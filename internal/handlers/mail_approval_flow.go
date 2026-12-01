@@ -1212,7 +1212,7 @@ func (h *mailApprovalHandlerImpl) expireLocked(ctx context.Context, q *database.
 		Kind:       database.MailApprovalEventKindExpired,
 		At:         h.now(),
 	})
-	return approvalNotice{kind: noticeResolved, decision: decisionExpired, decidedBy: "SkyNotify"}, err
+	return approvalNotice{kind: noticeResolved, decision: decisionExpired, decidedBy: "Notify"}, err
 }
 
 // A sweep expires at most this many requests; the next one goes on.
