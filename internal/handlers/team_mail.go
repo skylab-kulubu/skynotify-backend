@@ -55,7 +55,7 @@ var (
 	errTeamNotLed = apperrors.New("team_mail.not_leader",
 		"You do not lead a Team you picked (core's answer now). params.team_ids names them.", fiber.StatusForbidden)
 	errTeamFreeAnnouncementOnly = apperrors.New("team_mail.free_announcement_only",
-		"Without SkyNotify's roles a Leader sends a free announcement (free.basic) to their Teams, no other template.", fiber.StatusForbidden)
+		"Without Notify's roles a Leader sends a free announcement (free.basic) to their Teams, no other template.", fiber.StatusForbidden)
 	errTeamPurposeFixed = apperrors.New("team_mail.purpose_fixed",
 		"Team mail is always duyuru, each Team's send with its own category team:<id>:duyuru: send no purpose other than duyuru and no other category.", fiber.StatusBadRequest)
 	errTeamMailOffAtApproval = apperrors.New("mail_approval.team_mail_off",
@@ -367,7 +367,7 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 		return a, approvalNotice{}, false, atSend(errApprovalAudienceUnavailable)
 	}
 	if len(plan.sends) == 0 {
-		reason := "SkyNotify: gönderen artık seçilen ekiplerin hiçbirinin lideri değil (core'un onay anındaki cevabı): " +
+		reason := "Notify: gönderen artık seçilen ekiplerin hiçbirinin lideri değil (core'un onay anındaki cevabı): " +
 			strings.Join(plan.lostNames, ", ") + "."
 		if len(plan.gone) > 0 {
 			reason += " " + goneTeamsNote(plan)
@@ -379,7 +379,7 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 			return a, approvalNotice{}, false, err
 		}
 		notice := resolvedNotice(decisionRejected, caller, nil, reason)
-		notice.decidedBy = "SkyNotify"
+		notice.decidedBy = "Notify"
 		return a, notice, true, nil
 	}
 	kept := plan.kept()
@@ -407,7 +407,7 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 func droppedTeamsNote(plan *teamPlan) string {
 	var parts []string
 	if len(plan.lost) > 0 {
-		parts = append(parts, "SkyNotify: gönderenin liderliği bittiği için bu ekipler gönderimden çıkarıldı (core'un onay anındaki cevabı): "+
+		parts = append(parts, "Notify: gönderenin liderliği bittiği için bu ekipler gönderimden çıkarıldı (core'un onay anındaki cevabı): "+
 			strings.Join(plan.lostNames, ", ")+".")
 	}
 	if len(plan.gone) > 0 {
@@ -422,7 +422,7 @@ func goneTeamsNote(plan *teamPlan) string {
 	for i, id := range plan.gone {
 		ids[i] = id.String()
 	}
-	return "SkyNotify: Keycloak'ta artık bulunmadığı için bu ekipler gönderimden çıkarıldı: " + strings.Join(ids, ", ") + "."
+	return "Notify: Keycloak'ta artık bulunmadığı için bu ekipler gönderimden çıkarıldı: " + strings.Join(ids, ", ") + "."
 }
 
 // queueToTeams queues a Team mail request, locked, as one send per Team in

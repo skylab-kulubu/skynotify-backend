@@ -40,7 +40,7 @@ const skipNoUnsubscribeURL = "no_unsubscribe_url"
 
 var (
 	errNewsSendOff = apperrors.New("news_send.not_enabled",
-		"Sending a News record is off on this SkyNotify (SKYNOTIFY_NEWS_SEND).", fiber.StatusServiceUnavailable)
+		"Sending a News record is off on this Notify (SKYNOTIFY_NEWS_SEND).", fiber.StatusServiceUnavailable)
 	errNewsCommercialStatement = apperrors.New("news_send.commercial_statement_required",
 		"A News send needs commercial_content_absent true: the mail's main purpose is not promotion (a short thanks to a sponsor or its logo is allowed).", fiber.StatusBadRequest)
 	errNewsTeams = apperrors.New("news_send.teams_invalid",
@@ -62,7 +62,7 @@ var (
 	errNewsAudienceUnavailable = apperrors.New("news_send.audience_unavailable",
 		"core did not answer who the record goes to. Nothing was queued; retry.", fiber.StatusServiceUnavailable)
 	errNewsSlugTooLong = apperrors.New("news_send.slug_too_long",
-		"The record's slug is longer than 200 characters: SkyNotify keeps a News send's source as news:<slug> of at most 200.", fiber.StatusBadRequest)
+		"The record's slug is longer than 200 characters: Notify keeps a News send's source as news:<slug> of at most 200.", fiber.StatusBadRequest)
 	errNewsNoRecipients = apperrors.New("news_send.no_recipients",
 		"Nobody is left to send the record to: params says who was left out and why.", fiber.StatusUnprocessableEntity)
 )

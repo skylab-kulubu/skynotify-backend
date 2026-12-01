@@ -252,11 +252,15 @@ bileti bilet-qr-ve-pdf 08). İlk kullanıcı core'un PDF biletidir.
   parametre ve büyük harf yok sayılır); dosya türünün imzasıyla başlamalı
   (`%PDF-`, PNG imzası; değilse `attachment.content_type_mismatch`); içerik
   standart base64, dolgulu (`attachment.content_invalid`); çözülmüş toplam
-  en çok 512 KB (`attachment.too_large`). Hepsi `400`, `params.index` hangi
+  en çok 2 MB (`attachment.too_large`). Hepsi `400`, `params.index` hangi
   dosya olduğunu söyler. Sağlayıcıların sınırı çok daha yüksek (Gmail ve
   Exchange Online ~20–25 MB, Graph JSON isteği 4 MB, SES v2 40 MB, Postmark
   10 MB; Postmark da yasak liste yerine izinli tür listesi kullanır):
-  sınır, eki olağan bir işlem postası gibi tutmak için düşük.
+  sınır, eki olağan bir işlem postası gibi tutmak için düşük. 2 MB, Graph'ın
+  4 MB isteğine iki yolda da sığan en büyük değer: JSON yolunda dosya bir kez
+  base64 (~2,7 MB), MIME yolunda iki kez (~3,7 MB, satır sonlarıyla); geriye
+  postanın HTML'ine yer kalır. Arka planlı sertifika PDF'leri 512 KB'ı aşıp
+  eksiz gidiyordu.
 - **Dosya adı** reddedilmez, sadeleşir: Türkçe harf Latin karşılığına, boşluk
   `-`'ye döner; harf, rakam, `.`, `-`, `_` dışındaki karakter ve yol düşer;
   türün uzantısıyla (`.pdf`, `.png`) biter; en çok 100 karakter. Boş kalırsa

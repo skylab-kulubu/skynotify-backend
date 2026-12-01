@@ -223,9 +223,14 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 		{"?q=fatma", "E"},                // an approved send's requester
 		{"?q=%25", ""},                   // % and _ are text, not patterns
 		{"?q=_", ""},
-		{"?kind=bulk", "NEA"},   // a News send, an approved send, a list
-		{"?kind=system", "CFG"}, // by lane (C), notification (F), service (G)
-		{"?kind=single", "DB"},  // B is a person's, though in the system lane
+		{"?kind=bulk", "NEA"},          // a News send, an approved send, a list
+		{"?kind=system", "CFG"},        // by lane (C), notification (F), service (G)
+		{"?kind=single", "DB"},         // B is a person's, though in the system lane
+		{"?kind=bulk,single", "DNBEA"}, // what a person sent: every kind but system
+		{"?kind=single&kind=bulk", "DNBEA"},
+		{"?kind=BULK%2C+single&kind=bulk", "DNBEA"},
+		{"?kind=bulk,single,system", "CFDNBEGA"},
+		{"?kind=system,single&q=bahar", "FDBG"},
 		{"?template_id=" + searchSystemTemplate, "C"},
 		{"?list_id=" + searchList, "A"},
 		{"?sent_by=" + searchOther, "B"},
@@ -294,7 +299,7 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 		}
 	}
 
-	for _, query := range []string{"?kind=list", "?from=yesterday", "?to=2026-13-01", "?template_id=x", "?list_id=1",
+	for _, query := range []string{"?kind=list", "?kind=bulk,list", "?kind=bulk&kind=automatic", "?from=yesterday", "?to=2026-13-01", "?template_id=x", "?list_id=1",
 		"?_sort=subject", "?_order=up", "?from=2026-11-20&to=2026-11-10", "?q=" + strings.Repeat("a", 201),
 		"?q=a%00b", "?q=%FF%FE", "?sent_by=%00"} {
 		if status, raw, _ := searchGet(t, app, searchTracker, "/v1/mail_tasks"+query); status != 400 || !strings.Contains(raw, "validation.error") {
@@ -462,6 +467,94 @@ func TestDailySentIsSplitByStream(t *testing.T) {
 	// Queue rows count by created_at (queued now), not sent_at.
 	if sent != 16 || duyuru != 14 || islem != 1 || system != 1 {
 		t.Errorf("sent %d: duyuru %d, islem %d, system %d; want 16: 14, 1, 1", sent, duyuru, islem, system)
+	}
+}
+
+// TestSummaryFiltersByKind: the home screen's numbers for what people sent
+// (kind=bulk,single) leave out the mail services sent, and each send count is
+// the X-Total-Count of the list under the same kinds.
+func TestSummaryFiltersByKind(t *testing.T) {
+	app, _ := searchApp(t)
+	type summary struct {
+		SendCounts struct {
+			Failed  int64 `json:"failed"`
+			Sending int64 `json:"sending"`
+			Sent    int64 `json:"sent"`
+		} `json:"send_counts"`
+		DailySent []struct {
+			Sent     int64 `json:"sent"`
+			ByStream struct {
+				Duyuru int64 `json:"duyuru"`
+				Islem  int64 `json:"islem"`
+				System int64 `json:"system"`
+			} `json:"by_stream"`
+		} `json:"daily_sent"`
+		RecentSends []searchedSend `json:"recent_sends"`
+	}
+	read := func(query string) summary {
+		t.Helper()
+		status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/summary?days=3&recent=20"+query)
+		if status != 200 {
+			t.Fatalf("%s: %d %s", query, status, raw)
+		}
+		var out summary
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	for _, tc := range []struct {
+		query                       string
+		kinds                       string
+		failed, sending, sent       int64
+		mail, duyuru, islem, system int64
+		recent                      string
+	}{
+		// A, B, C, E, N sent; D failed; F and G wait. Mail: A's 12, B's one,
+		// C's login code, E's one, N's one.
+		{"", "", 1, 2, 5, 16, 14, 1, 1, "CFDNBEGA"},
+		{"&kind=bulk,single", "bulk,single", 1, 0, 4, 15, 14, 1, 0, "DNBEA"},
+		{"&kind=single&kind=bulk", "bulk,single", 1, 0, 4, 15, 14, 1, 0, "DNBEA"},
+		{"&kind=system", "system", 0, 2, 1, 1, 0, 0, 1, "CFG"},
+	} {
+		got := read(tc.query)
+		if got.SendCounts.Failed != tc.failed || got.SendCounts.Sending != tc.sending || got.SendCounts.Sent != tc.sent {
+			t.Errorf("%s: send_counts %+v; want %d failed, %d sending, %d sent", tc.query, got.SendCounts, tc.failed, tc.sending, tc.sent)
+		}
+		var mail, duyuru, islem, system int64
+		for _, day := range got.DailySent {
+			mail += day.Sent
+			duyuru += day.ByStream.Duyuru
+			islem += day.ByStream.Islem
+			system += day.ByStream.System
+		}
+		if mail != tc.mail || duyuru != tc.duyuru || islem != tc.islem || system != tc.system {
+			t.Errorf("%s: mail %d (duyuru %d, islem %d, system %d); want %d (%d, %d, %d)",
+				tc.query, mail, duyuru, islem, system, tc.mail, tc.duyuru, tc.islem, tc.system)
+		}
+		raw, err := json.Marshal(got.RecentSends)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recent := letters(t, string(raw)); recent != tc.recent {
+			t.Errorf("%s: recent_sends %q; want %q", tc.query, recent, tc.recent)
+		}
+		// The status tiles open the list under the same kinds.
+		for status, count := range map[string]int64{"failed": tc.failed, "sending": tc.sending, "sent": tc.sent} {
+			list := "/v1/mail_tasks?status=" + status
+			if tc.kinds != "" {
+				list += "&kind=" + tc.kinds
+			}
+			if code, raw, total := searchGet(t, app, searchReader, list); code != 200 || total != fmt.Sprint(count) {
+				t.Errorf("%s: %d %s, X-Total-Count %s; want %d", list, code, raw, total, count)
+			}
+		}
+	}
+
+	if status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/summary?kind=bulk,automatic"); status != 400 ||
+		!strings.Contains(raw, "validation.error") || !strings.Contains(raw, `"kind"`) {
+		t.Errorf("an unknown kind: %d %s; want 400 validation.error naming kind", status, raw)
 	}
 }
 
