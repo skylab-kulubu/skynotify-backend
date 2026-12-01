@@ -19,12 +19,18 @@ import (
 // and Exchange Online take about 20-25 MB, Graph's JSON request 4 MB, SES v2
 // 40 MB, Postmark 10 MB) and keep a mail with them an ordinary transactional mail:
 // one or two small expected files, of a type the recipient's client opens.
+// 2 MB decoded in all: a certificate PDF with a background image fits (most
+// ran over the former 512 KB and went without). It is the most Graph's 4 MB
+// request still carries on both paths: the JSON sendMail holds the files
+// base64 (about 2.7 MB), the MIME one base64 twice (about 3.7 MB with the
+// line breaks), leaving room for the mail's own HTML; a request to SkyNotify
+// carries them base64 once, under Fiber's 4 MB body limit.
 
 const (
 	// MaxAttachments is how many files one mail may carry.
 	MaxAttachments = 2
 	// MaxAttachmentBytes is the files' size together, decoded.
-	MaxAttachmentBytes = 512 << 10
+	MaxAttachmentBytes = 2 << 20
 	// maxAttachmentFilename is the longest name a file keeps.
 	maxAttachmentFilename = 100
 )
@@ -57,7 +63,7 @@ var (
 	errAttachmentsTooMany = apperrors.New("attachment.too_many",
 		"A mail carries at most 2 attachments.", fiber.StatusBadRequest)
 	errAttachmentsTooLarge = apperrors.New("attachment.too_large",
-		"A mail's attachments are at most 512 KB together, decoded.", fiber.StatusBadRequest)
+		"A mail's attachments are at most 2 MB together, decoded.", fiber.StatusBadRequest)
 	errAttachmentTypeNotAllowed = apperrors.New("attachment.type_not_allowed",
 		"An attachment is application/pdf or image/png.", fiber.StatusBadRequest)
 	errAttachmentContentInvalid = apperrors.New("attachment.content_invalid",
