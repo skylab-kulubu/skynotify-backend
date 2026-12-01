@@ -157,12 +157,12 @@ func TestAServicesSingleMailCarriesItsAttachment(t *testing.T) {
 }
 
 // Refused attachments queue nothing: a person's token, too many, a type
-// SkyNotify does not take, a file not of its type, over 512 KB.
+// SkyNotify does not take, a file not of its type, over 2 MB.
 func TestRefusedAttachmentsQueueNothing(t *testing.T) {
 	app, w := singleSendWorld(t)
 	png := map[string]any{"filename": "qr.png", "content_type": "image/png",
 		"content_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}
-	large := make([]byte, 512<<10+1)
+	large := make([]byte, 2<<20+1)
 	copy(large, "%PDF-")
 	for _, c := range []struct {
 		name        string
@@ -174,7 +174,7 @@ func TestRefusedAttachmentsQueueNothing(t *testing.T) {
 		{"three files", true, []any{pdfAttachment("a.pdf", ticketPDF), png, pdfAttachment("b.pdf", ticketPDF)}, "attachment.too_many"},
 		{"a zip", true, []any{map[string]any{"filename": "a.zip", "content_type": "application/zip", "content_base64": "UEsDBA=="}}, "attachment.type_not_allowed"},
 		{"a PNG called a PDF", true, []any{map[string]any{"filename": "a.pdf", "content_type": "application/pdf", "content_base64": png["content_base64"]}}, "attachment.content_type_mismatch"},
-		{"over 512 KB", true, []any{pdfAttachment("a.pdf", large)}, "attachment.too_large"},
+		{"over 2 MB", true, []any{pdfAttachment("a.pdf", large)}, "attachment.too_large"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := w.count(`SELECT count(*) FROM mail_tasks`)

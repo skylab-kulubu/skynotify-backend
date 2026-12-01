@@ -87,7 +87,7 @@ Content-Type: application/json
 - `attachments` (isteğe bağlı, ADR 0082 Mail attachment): yalnız **tek
   alıcılı** istekte (`recipients` uzunluğu 1; değilse
   `400 attachment.single_recipient_only`). En çok 2 dosya, `application/pdf`
-  ya da `image/png`, çözülmüş toplam 512 KB, standart base64:
+  ya da `image/png`, çözülmüş toplam 2 MB, standart base64:
   `[{"filename": "bilet-gecekodu-2026.pdf", "content_type": "application/pdf", "content_base64": "JVBERi0x…"}]`.
   Yalnız e-posta taşır, kutu yok sayar; kişi atlanırsa (ör. `not_allowed`)
   dosya saklanmaz. Dosya postanın satırıyla yalnız gönderilene kadar durur.

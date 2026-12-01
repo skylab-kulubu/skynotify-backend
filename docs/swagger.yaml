@@ -2653,8 +2653,8 @@ components:
       properties:
         attachments:
           description: 'Mail attachments (ADR 0082), only with exactly one recipient
-            (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 512
-            KB decoded in all. Only the e-mail carries them; the inbox ignores them.
+            (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 2
+            MB decoded in all. Only the e-mail carries them; the inbox ignores them.
             Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key''s
             request digest: a retry with a file drawn again is the same notification.'
           items:
@@ -2696,7 +2696,7 @@ components:
       properties:
         attachments:
           description: 'A service''s Mail attachments (ADR 0082): at most 2, PDF or
-            PNG, 512 KB decoded in all; a person''s token is refused (400 attachment.service_only).
+            PNG, 2 MB decoded in all; a person''s token is refused (400 attachment.service_only).
             Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key''s
             request digest: a retry with a file drawn again is the same mail.'
           items:
@@ -4576,7 +4576,7 @@ paths:
         answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours;
         a different request with it is 422. Without it a retry queues the mail again.
         A service''s mail may carry Mail attachments (ADR 0082; README "Posta eki"):
-        at most 2, application/pdf or image/png, 512 KB decoded in all, standard base64;
+        at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64;
         the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the
         type''s extension. The files go with the e-mail (SMTP multipart/mixed; Graph
         fileAttachment) and are kept only until the row''s outcome is written; the
