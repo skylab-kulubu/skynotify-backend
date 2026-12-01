@@ -102,9 +102,10 @@ type Querier interface {
 	// past jit_above_cost, and JIT compiling took longer than the count.
 	CountMailTaskSends(ctx context.Context, arg CountMailTaskSendsParams) (int64, error)
 	CountMailTasks(ctx context.Context) (int64, error)
-	// Sends by the status mail_task_status derives, over every send: the same
-	// numbers CountMailTaskSends gives for each status filter.
-	CountMailTasksByStatus(ctx context.Context) (CountMailTasksByStatusRow, error)
+	// Sends by the status mail_task_status derives, over every send whose
+	// mail_task_kind() is one of kinds (every send when kinds is NULL): the same
+	// numbers CountMailTaskSends gives for each status filter with those kinds.
+	CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error)
 	// How an approved request's sends went, in totals only (GET
 	// /mail_approvals/{id} result): one row per recipient. A skipped row is
 	// mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
@@ -278,7 +279,9 @@ type Querier interface {
 	// order: duyuru (the send's purpose: a News send too, whose template is a
 	// System one), system (a System template's mail), duyuru again for a send
 	// without a purpose whose row is in the bulk lane (the rule of before), and
-	// islem (any other).
+	// islem (any other). kinds keeps the mail of the sends whose mail_task_kind()
+	// is one of them (every send's when NULL); the kind is read once per send,
+	// not once per recipient.
 	GetDailySentCounts(ctx context.Context, arg GetDailySentCountsParams) ([]GetDailySentCountsRow, error)
 	// Which of the sends of rows just taken are paused or cancelled: their rows
 	// go back parked, or are written cancelled, instead of being sent (a retry
@@ -467,7 +470,8 @@ type Querier interface {
 	// Forms form's title, an approved send's requester, or, on a send to people
 	// (no list, no Forms source, not a News send), a recipient's address or name,
 	// as skynotify_search_fold() compares them; created_from and created_before
-	// bound created_at; kind is mail_task_kind() (bulk, system, single). Newest
+	// bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
+	// system, single) is one of them. Newest
 	// first, the order idx_mail_tasks_created_at_id keeps: the page is read down
 	// the index, filtered on mail_tasks alone (every other table is asked through
 	// EXISTS), and cut before anything is counted, so the first page costs as

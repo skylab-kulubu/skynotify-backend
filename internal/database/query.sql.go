@@ -955,7 +955,7 @@ WHERE ($1::text IS NULL OR mail_task_status(mt.id) = $1::text)
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($2::text)) > 0))))
   AND ($3::timestamptz IS NULL OR mt.created_at >= $3::timestamptz)
   AND ($4::timestamptz IS NULL OR mt.created_at < $4::timestamptz)
-  AND ($5::text IS NULL OR mail_task_kind(mt.id) = $5::text)
+  AND ($5::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($5::text[]))
   AND ($6::uuid IS NULL OR mt.template_id = $6::uuid)
   AND ($7::uuid IS NULL OR mt.mail_list_id = $7::uuid)
   AND ($8::text IS NULL OR mt.sent_by = $8::text)
@@ -966,7 +966,7 @@ type CountMailTaskSendsParams struct {
 	Search        *string    `json:"search"`
 	CreatedFrom   *time.Time `json:"created_from"`
 	CreatedBefore *time.Time `json:"created_before"`
-	Kind          *string    `json:"kind"`
+	Kinds         []string   `json:"kinds"`
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
@@ -982,7 +982,7 @@ func (q *Queries) CountMailTaskSends(ctx context.Context, arg CountMailTaskSends
 		arg.Search,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
-		arg.Kind,
+		arg.Kinds,
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,
@@ -1008,7 +1008,10 @@ const countMailTasksByStatus = `-- name: CountMailTasksByStatus :one
 SELECT count(*) FILTER (WHERE s.status = 'failed')  AS failed,
        count(*) FILTER (WHERE s.status = 'sending') AS sending,
        count(*) FILTER (WHERE s.status = 'sent')    AS sent
-FROM (SELECT mail_task_status(mt.id) AS status FROM mail_tasks mt) s
+FROM (SELECT mail_task_status(mt.id) AS status
+      FROM mail_tasks mt
+      WHERE $1::text[] IS NULL
+         OR mail_task_kind(mt.id) = ANY ($1::text[])) s
 `
 
 type CountMailTasksByStatusRow struct {
@@ -1017,10 +1020,11 @@ type CountMailTasksByStatusRow struct {
 	Sent    int64 `json:"sent"`
 }
 
-// Sends by the status mail_task_status derives, over every send: the same
-// numbers CountMailTaskSends gives for each status filter.
-func (q *Queries) CountMailTasksByStatus(ctx context.Context) (CountMailTasksByStatusRow, error) {
-	row := q.db.QueryRow(ctx, countMailTasksByStatus)
+// Sends by the status mail_task_status derives, over every send whose
+// mail_task_kind() is one of kinds (every send when kinds is NULL): the same
+// numbers CountMailTaskSends gives for each status filter with those kinds.
+func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error) {
+	row := q.db.QueryRow(ctx, countMailTasksByStatus, kinds)
 	var i CountMailTasksByStatusRow
 	err := row.Scan(&i.Failed, &i.Sending, &i.Sent)
 	return i, err
@@ -2703,7 +2707,14 @@ WITH today AS (SELECT ($2::timestamptz AT TIME ZONE $1::text)::date AS day),
                        JOIN mail_tasks mt ON mt.id = q.task_id
                        LEFT JOIN templates t ON t.id = mt.template_id
               WHERE q.status = 'sent'
-                AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE $1::text))
+                AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE $1::text)
+                AND ($4::text[] IS NULL
+                    OR q.task_id IN (SELECT k.task_id
+                                     FROM (SELECT DISTINCT s.task_id
+                                           FROM mail_queue s
+                                           WHERE s.status = 'sent'
+                                             AND s.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE $1::text)) k
+                                     WHERE mail_task_kind(k.task_id) = ANY ($4::text[]))))
 SELECT d.day::date        AS day,
        count(s.created_at) AS sent,
        count(s.created_at) FILTER (WHERE s.stream = 'duyuru') AS duyuru,
@@ -2721,6 +2732,7 @@ type GetDailySentCountsParams struct {
 	TimeZone string    `json:"time_zone"`
 	AsOf     time.Time `json:"as_of"`
 	Days     int       `json:"days"`
+	Kinds    []string  `json:"kinds"`
 }
 
 type GetDailySentCountsRow struct {
@@ -2742,9 +2754,16 @@ type GetDailySentCountsRow struct {
 // order: duyuru (the send's purpose: a News send too, whose template is a
 // System one), system (a System template's mail), duyuru again for a send
 // without a purpose whose row is in the bulk lane (the rule of before), and
-// islem (any other).
+// islem (any other). kinds keeps the mail of the sends whose mail_task_kind()
+// is one of them (every send's when NULL); the kind is read once per send,
+// not once per recipient.
 func (q *Queries) GetDailySentCounts(ctx context.Context, arg GetDailySentCountsParams) ([]GetDailySentCountsRow, error) {
-	rows, err := q.db.Query(ctx, getDailySentCounts, arg.TimeZone, arg.AsOf, arg.Days)
+	rows, err := q.db.Query(ctx, getDailySentCounts,
+		arg.TimeZone,
+		arg.AsOf,
+		arg.Days,
+		arg.Kinds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -5234,7 +5253,7 @@ WITH page AS (SELECT mt.id
                                           OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($5::text)) > 0))))
                 AND ($6::timestamptz IS NULL OR mt.created_at >= $6::timestamptz)
                 AND ($7::timestamptz IS NULL OR mt.created_at < $7::timestamptz)
-                AND ($8::text IS NULL OR mail_task_kind(mt.id) = $8::text)
+                AND ($8::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($8::text[]))
                 AND ($9::uuid IS NULL OR mt.template_id = $9::uuid)
                 AND ($10::uuid IS NULL OR mt.mail_list_id = $10::uuid)
                 AND ($11::text IS NULL OR mt.sent_by = $11::text)
@@ -5321,7 +5340,7 @@ type ListMailTaskSendsParams struct {
 	Search        *string    `json:"search"`
 	CreatedFrom   *time.Time `json:"created_from"`
 	CreatedBefore *time.Time `json:"created_before"`
-	Kind          *string    `json:"kind"`
+	Kinds         []string   `json:"kinds"`
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
@@ -5382,7 +5401,8 @@ type ListMailTaskSendsRow struct {
 // Forms form's title, an approved send's requester, or, on a send to people
 // (no list, no Forms source, not a News send), a recipient's address or name,
 // as skynotify_search_fold() compares them; created_from and created_before
-// bound created_at; kind is mail_task_kind() (bulk, system, single). Newest
+// bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
+// system, single) is one of them. Newest
 // first, the order idx_mail_tasks_created_at_id keeps: the page is read down
 // the index, filtered on mail_tasks alone (every other table is asked through
 // EXISTS), and cut before anything is counted, so the first page costs as
@@ -5397,7 +5417,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 		arg.Search,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
-		arg.Kind,
+		arg.Kinds,
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,
@@ -5495,7 +5515,7 @@ WITH matching AS (SELECT mt.id,
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($6::text)) > 0))))
   AND ($7::timestamptz IS NULL OR mt.created_at >= $7::timestamptz)
   AND ($8::timestamptz IS NULL OR mt.created_at < $8::timestamptz)
-  AND ($9::text IS NULL OR mail_task_kind(mt.id) = $9::text)
+  AND ($9::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($9::text[]))
   AND ($10::uuid IS NULL OR mt.template_id = $10::uuid)
   AND ($11::uuid IS NULL OR mt.mail_list_id = $11::uuid)
   AND ($12::text IS NULL OR mt.sent_by = $12::text)),
@@ -5629,7 +5649,7 @@ type ListMailTaskSendsSortedParams struct {
 	Search        *string    `json:"search"`
 	CreatedFrom   *time.Time `json:"created_from"`
 	CreatedBefore *time.Time `json:"created_before"`
-	Kind          *string    `json:"kind"`
+	Kinds         []string   `json:"kinds"`
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
@@ -5700,7 +5720,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 		arg.Search,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
-		arg.Kind,
+		arg.Kinds,
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,

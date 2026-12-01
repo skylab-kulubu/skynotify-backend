@@ -334,7 +334,7 @@ func TestQueueCloseRestoredApplyClosesOnlyWhatWasQueuedBeforeTheRestore(t *testi
 			t.Errorf("send %s = %+v, want %+v", id, gotSends[id], want)
 		}
 	}
-	summary, err := store.CountMailTasksByStatus(ctx)
+	summary, err := store.CountMailTasksByStatus(ctx, nil)
 	if err != nil || summary != (database.CountMailTasksByStatusRow{Failed: 3, Sending: 1}) {
 		t.Errorf("summary = %+v %v", summary, err)
 	}

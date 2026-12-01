@@ -1291,7 +1291,7 @@ func TestAnUndecidedRequestExpiresAndIsNeverSent(t *testing.T) {
 		}
 	}
 	if len(expiredNotices) != 2 || expiredNotices[0].recipients[0] != elif.email || expiredNotices[0].sentBy != "skynotify" ||
-		expiredNotices[0].variables["DecidedBy"] != "SkyNotify" || expiredNotices[0].variables["DecisionNote"] == "" {
+		expiredNotices[0].variables["DecidedBy"] != "Notify" || expiredNotices[0].variables["DecisionNote"] == "" {
 		t.Fatalf("expiry notices = %+v", expiredNotices)
 	}
 
