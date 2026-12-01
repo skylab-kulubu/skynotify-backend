@@ -1674,7 +1674,9 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending')    AS pending,
 -- order: duyuru (the send's purpose: a News send too, whose template is a
 -- System one), system (a System template's mail), duyuru again for a send
 -- without a purpose whose row is in the bulk lane (the rule of before), and
--- islem (any other).
+-- islem (any other). kinds keeps the mail of the sends whose mail_task_kind()
+-- is one of them (every send's when NULL); the kind is read once per send,
+-- not once per recipient.
 -- name: GetDailySentCounts :many
 WITH today AS (SELECT (sqlc.arg(as_of)::timestamptz AT TIME ZONE sqlc.arg(time_zone)::text)::date AS day),
      days AS (SELECT today.day - back AS day
@@ -1691,7 +1693,14 @@ WITH today AS (SELECT (sqlc.arg(as_of)::timestamptz AT TIME ZONE sqlc.arg(time_z
                        JOIN mail_tasks mt ON mt.id = q.task_id
                        LEFT JOIN templates t ON t.id = mt.template_id
               WHERE q.status = 'sent'
-                AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE sqlc.arg(time_zone)::text))
+                AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE sqlc.arg(time_zone)::text)
+                AND (sqlc.narg(kinds)::text[] IS NULL
+                    OR q.task_id IN (SELECT k.task_id
+                                     FROM (SELECT DISTINCT s.task_id
+                                           FROM mail_queue s
+                                           WHERE s.status = 'sent'
+                                             AND s.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE sqlc.arg(time_zone)::text)) k
+                                     WHERE mail_task_kind(k.task_id) = ANY (sqlc.narg(kinds)::text[]))))
 SELECT d.day::date        AS day,
        count(s.created_at) AS sent,
        count(s.created_at) FILTER (WHERE s.stream = 'duyuru') AS duyuru,
@@ -1712,7 +1721,8 @@ ORDER BY d.day;
 -- Forms form's title, an approved send's requester, or, on a send to people
 -- (no list, no Forms source, not a News send), a recipient's address or name,
 -- as skynotify_search_fold() compares them; created_from and created_before
--- bound created_at; kind is mail_task_kind() (bulk, system, single). Newest
+-- bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
+-- system, single) is one of them. Newest
 -- first, the order idx_mail_tasks_created_at_id keeps: the page is read down
 -- the index, filtered on mail_tasks alone (every other table is asked through
 -- EXISTS), and cut before anything is counted, so the first page costs as
@@ -1751,7 +1761,7 @@ WITH page AS (SELECT mt.id
                                           OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
                 AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
                 AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
-                AND (sqlc.narg(kind)::text IS NULL OR mail_task_kind(mt.id) = sqlc.narg(kind)::text)
+                AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
                 AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
                 AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
                 AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
@@ -1866,7 +1876,7 @@ WITH matching AS (SELECT mt.id,
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
-  AND (sqlc.narg(kind)::text IS NULL OR mail_task_kind(mt.id) = sqlc.narg(kind)::text)
+  AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
   AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)),
@@ -1990,13 +2000,17 @@ ORDER BY CASE WHEN sqlc.arg(ascending)::boolean THEN page.open_rate END ASC NULL
          CASE WHEN sqlc.arg(ascending)::boolean THEN page.id END,
          page.created_at DESC, page.id DESC;
 
--- Sends by the status mail_task_status derives, over every send: the same
--- numbers CountMailTaskSends gives for each status filter.
+-- Sends by the status mail_task_status derives, over every send whose
+-- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
+-- numbers CountMailTaskSends gives for each status filter with those kinds.
 -- name: CountMailTasksByStatus :one
 SELECT count(*) FILTER (WHERE s.status = 'failed')  AS failed,
        count(*) FILTER (WHERE s.status = 'sending') AS sending,
        count(*) FILTER (WHERE s.status = 'sent')    AS sent
-FROM (SELECT mail_task_status(mt.id) AS status FROM mail_tasks mt) s;
+FROM (SELECT mail_task_status(mt.id) AS status
+      FROM mail_tasks mt
+      WHERE sqlc.narg(kinds)::text[] IS NULL
+         OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[])) s;
 
 -- The sends ListMailTaskSends lists under the same filters, every page. It
 -- joins the other tables rather than asking them through EXISTS, as the page
@@ -2028,7 +2042,7 @@ WHERE (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(st
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
-  AND (sqlc.narg(kind)::text IS NULL OR mail_task_kind(mt.id) = sqlc.narg(kind)::text)
+  AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
   AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text);

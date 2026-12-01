@@ -4522,7 +4522,7 @@ const docTemplate = `{
         },
         "/mail_tasks": {
             "get": {
-                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; it needs skynotify:mails:tracking:read (403 mail_task.sort_forbidden), since the order tells counts that endpoint may withhold. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
+                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; it needs skynotify:mails:tracking:read (403 mail_task.sort_forbidden), since the order tells counts that endpoint may withhold. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -4578,17 +4578,21 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent), single (a person's single mail)",
+                        "description": "Sends of any of these kinds, comma separated (kind=bulk,single) or repeated (kind=bulk\u0026kind=single): bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent), single (a person's single mail). kind=bulk,single is what people sent.",
                         "in": "query",
                         "name": "kind",
                         "schema": {
-                            "enum": [
-                                "bulk",
-                                "single",
-                                "system"
-                            ],
-                            "type": "string"
-                        }
+                            "items": {
+                                "enum": [
+                                    "bulk",
+                                    "single",
+                                    "system"
+                                ],
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "style": "form"
                     },
                     {
                         "description": "Sends of this template",
@@ -4996,7 +5000,7 @@ const docTemplate = `{
         },
         "/mail_tasks/summary": {
             "get": {
-                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
+                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
                 "parameters": [
                     {
                         "description": "Days in the daily series, ending today in Europe/Istanbul (1-90)",
@@ -5015,6 +5019,23 @@ const docTemplate = `{
                             "default": 5,
                             "type": "integer"
                         }
+                    },
+                    {
+                        "description": "Only sends of any of these kinds, comma separated or repeated, as the send list takes them: bulk, single, system",
+                        "in": "query",
+                        "name": "kind",
+                        "schema": {
+                            "items": {
+                                "enum": [
+                                    "bulk",
+                                    "single",
+                                    "system"
+                                ],
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "style": "form"
                     }
                 ],
                 "responses": {

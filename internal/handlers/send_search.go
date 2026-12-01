@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,7 +75,7 @@ func (q sendListQuery) list(limit, offset int32) database.ListMailTaskSendsParam
 		Search:        q.filter.Search,
 		CreatedFrom:   q.filter.CreatedFrom,
 		CreatedBefore: q.filter.CreatedBefore,
-		Kind:          q.filter.Kind,
+		Kinds:         q.filter.Kinds,
 		TemplateID:    q.filter.TemplateID,
 		ListID:        q.filter.ListID,
 		SentBy:        q.filter.SentBy,
@@ -92,7 +93,7 @@ func (q sendListQuery) sorted(limit, offset int32) database.ListMailTaskSendsSor
 		Search:        q.filter.Search,
 		CreatedFrom:   q.filter.CreatedFrom,
 		CreatedBefore: q.filter.CreatedBefore,
-		Kind:          q.filter.Kind,
+		Kinds:         q.filter.Kinds,
 		TemplateID:    q.filter.TemplateID,
 		ListID:        q.filter.ListID,
 		SentBy:        q.filter.SentBy,
@@ -137,12 +138,10 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 		invalid["to"] = "must not be before from"
 	}
 
-	switch kind := strings.ToLower(strings.TrimSpace(c.Query("kind"))); kind {
-	case "":
-	case SendKindBulk, SendKindSingle, SendKindSystem:
-		out.filter.Kind = &kind
-	default:
-		invalid["kind"] = "must be one of bulk, single, system"
+	if kinds, ok := sendKindsParam(c); ok {
+		out.filter.Kinds = kinds
+	} else {
+		invalid["kind"] = sendKindsRule
 	}
 
 	if raw := strings.TrimSpace(c.Query("template_id")); raw != "" {
@@ -189,6 +188,33 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 		return out, errOpenRateSortForbidden
 	}
 	return out, nil
+}
+
+// sendKindsRule is what a kind must be.
+const sendKindsRule = "must be one or more of bulk, single, system: kind=bulk,single or kind=bulk&kind=single"
+
+// sendKindsParam is the send kinds the query's kind asks for: one, several
+// comma separated (kind=bulk,single), or the parameter repeated
+// (kind=bulk&kind=single), or both; any case, each once, in the order given.
+// nil, every kind, when there is none; false when one is not a kind.
+func sendKindsParam(c fiber.Ctx) ([]string, bool) {
+	var kinds []string
+	for _, raw := range c.Request().URI().QueryArgs().PeekMulti("kind") {
+		for _, part := range strings.Split(string(raw), ",") {
+			kind := strings.ToLower(strings.TrimSpace(part))
+			switch kind {
+			case "":
+				continue
+			case SendKindBulk, SendKindSingle, SendKindSystem:
+			default:
+				return nil, false
+			}
+			if !slices.Contains(kinds, kind) {
+				kinds = append(kinds, kind)
+			}
+		}
+	}
+	return kinds, true
 }
 
 // searchRule is what a q must be.

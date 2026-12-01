@@ -640,6 +640,9 @@ func TestSendSummaryAndListRejectBadInput(t *testing.T) {
 		{"/mail_tasks/summary?recent=0", "recent"},
 		{"/mail_tasks/summary?recent=21", "recent"},
 		{"/mail_tasks/summary?recent=five", "recent"},
+		{"/mail_tasks/summary?kind=list", "kind"},
+		{"/mail_tasks/summary?kind=bulk,single&kind=automatic", "kind"},
+		{"/mail_tasks?kind=bulk,list", "kind"},
 		{"/mail_tasks?status=deleted", "status"},
 		{"/mail_tasks?status=empty", "status"},
 		{"/mail_tasks?status=pending", "status"},
@@ -667,6 +670,8 @@ func TestSendSummaryAndListRejectBadInput(t *testing.T) {
 		"/mail_tasks/summary?days=1&recent=1",
 		"/mail_tasks/summary?days=90&recent=20",
 		"/mail_tasks?status=",
+		"/mail_tasks/summary?kind=bulk,single",
+		"/mail_tasks?kind=bulk&kind=single",
 	} {
 		var out any
 		getJSON(t, app, path, &out)
