@@ -257,11 +257,12 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 // GetSummary godoc
 //
 //	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
+//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
 //	@Tags			Mail
 //	@Produce		json
-//	@Param			days	query		int	false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"	default(30)
-//	@Param			recent	query		int	false	"Latest sends to list, newest first (1-20)"							default(5)
+//	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
+//	@Param			recent	query		int			false	"Latest sends to list, newest first (1-20)"																			default(5)
+//	@Param			kind	query		[]string	false	"Only sends of any of these kinds, comma separated or repeated, as the send list takes them: bulk, single, system"	Enums(bulk,single,system)	collectionFormat(csv)
 //	@Success		200		{object}	handlers.SendSummary
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
@@ -276,13 +277,17 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	kinds, ok := sendKindsParam(c)
+	if !ok {
+		return apperrors.ErrValidation.WithParams(map[string]interface{}{"kind": sendKindsRule})
+	}
 
 	counts, err := h.db.CountMailQueueByStatus(c.Context())
 	if err != nil {
 		return err
 	}
 
-	sendCounts, err := h.db.CountMailTasksByStatus(c.Context())
+	sendCounts, err := h.db.CountMailTasksByStatus(c.Context(), kinds)
 	if err != nil {
 		return err
 	}
@@ -291,6 +296,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		TimeZone: summaryTimeZone,
 		AsOf:     h.now(),
 		Days:     days,
+		Kinds:    kinds,
 	})
 	if err != nil {
 		return err
@@ -303,6 +309,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 
 	sends, err := h.db.ListMailTaskSends(c.Context(), database.ListMailTaskSendsParams{
 		Limit: int32(recent),
+		Kinds: kinds,
 	})
 	if err != nil {
 		return err
