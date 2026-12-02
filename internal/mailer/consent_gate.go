@@ -473,7 +473,7 @@ func (m *mailerImpl) deferWaiting(ctx context.Context, q *database.Queries, logg
 	}
 	if len(undecided) > 0 {
 		if _, err := q.SkipUnsubscribedClaimedRows(ctx, database.SkipUnsubscribedClaimedRowsParams{
-			Ids: undecided, ClaimedBy: m.claimant, Error: rule.undecidedError,
+			Ids: undecided, ClaimedBy: m.claimant, Error: rule.undecidedError, FailureClass: failureClassOf(rule.undecidedError),
 		}); err != nil {
 			return fmt.Errorf("close rows core never answered for: %w", err)
 		}
@@ -636,7 +636,7 @@ func (m *mailerImpl) writeHeld(ctx context.Context, q *database.Queries, logger 
 	}
 	for reason, ids := range byReason {
 		if _, err := q.SkipUnsubscribedClaimedRows(ctx, database.SkipUnsubscribedClaimedRowsParams{
-			Ids: ids, ClaimedBy: m.claimant, Error: reason,
+			Ids: ids, ClaimedBy: m.claimant, Error: reason, FailureClass: failureClassOf(reason),
 		}); err != nil {
 			return fmt.Errorf("hold rows without a consent: %w", err)
 		}

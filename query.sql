@@ -722,12 +722,15 @@ RETURNING *;
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
--- GetHeldTasks (mailer, bulk_guard.go).
+-- GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
+-- (send_started_at): one an earlier claim or an image left behind never makes
+-- this claim's row uncertain before its own send begins.
 -- name: ProcessBulkQueueItems :many
 UPDATE mail_queue
-SET status     = 'processing',
-    claimed_at = NOW(),
-    claimed_by = sqlc.arg(claimed_by)::text
+SET status          = 'processing',
+    claimed_at      = NOW(),
+    claimed_by      = sqlc.arg(claimed_by)::text,
+    send_started_at = NULL
 WHERE id IN (SELECT id
              FROM mail_queue
              WHERE status = 'pending'
@@ -761,6 +764,7 @@ RETURNING held_until;
 -- with its reply as the error and no attempt counted: the reply is about the
 -- account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
 -- such replies: past maxRowThrottles the row's attempts count (bulk_guard.go).
+-- The relay refused the mail, so its send did not begin: send_started_at goes.
 -- name: DeferThrottledMailQueueItem :execrows
 UPDATE mail_queue
 SET status          = 'pending',
@@ -768,7 +772,8 @@ SET status          = 'pending',
     error           = sqlc.narg(error)::text,
     next_attempt_at = NOW() + (sqlc.arg(delay_seconds)::int * INTERVAL '1 second'),
     claimed_at      = NULL,
-    claimed_by      = NULL
+    claimed_by      = NULL,
+    send_started_at = NULL
 WHERE id = sqlc.arg(id)
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text
@@ -1026,8 +1031,9 @@ WHERE mt.id = q.task_id
 -- the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
 -- name: CancelClaimedRows :execrows
 UPDATE mail_queue
-SET status     = 'failed',
-    error      = 'cancelled',
+SET status        = 'failed',
+    error         = 'cancelled',
+    failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = NULL
@@ -1042,8 +1048,9 @@ WHERE id = ANY (sqlc.arg(ids)::uuid[])
 -- source_ref.
 -- name: CancelPendingRows :execrows
 UPDATE mail_queue q
-SET status     = 'failed',
-    error      = 'cancelled',
+SET status        = 'failed',
+    error         = 'cancelled',
+    failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = NULL
@@ -1105,25 +1112,57 @@ WHERE status = 'processing'
 
 -- Puts back to pending the processing rows whose lease has run out: the
 -- process that took them is gone, or a restored dump holds them so. A row
--- another process took within the lease is left to it.
--- name: ResetDeadJobs :execrows
+-- another process took within the lease is left to it. A bulk row whose send
+-- began (send_started_at) is not put back: the mail may have gone out, so it
+-- is written failed, uncertain, and keeps its claim, so that the claim's own
+-- late outcome of sent still lands (SetMailQueueItemSent). The system lane is
+-- put back as ever: a login code is worth a second mail.
+-- name: ResetDeadJobs :one
+WITH reset AS (
+    UPDATE mail_queue
+        SET status        = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'failed'::mail_queue_status
+                                ELSE 'pending'::mail_queue_status END,
+            error         = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'uncertain: lease_expired'
+                                ELSE error END,
+            failure_class = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'uncertain'
+                                ELSE failure_class END,
+            claimed_at    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_at END,
+            claimed_by    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_by END
+        WHERE status = 'processing'
+            AND claimed_at < NOW() - (sqlc.arg(lease_seconds)::int * INTERVAL '1 second')
+        RETURNING status)
+SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+       count(*) FILTER (WHERE status = 'failed')  AS uncertain
+FROM reset;
+
+-- Stamps the start of a bulk row's send, right before the relay is dialled
+-- or Graph is asked: from here on a lease that runs out makes the row
+-- uncertain instead of pending (ResetDeadJobs). Fenced like the outcomes;
+-- zero rows: the claim is no longer this process's, and the mail is not sent.
+-- name: StampMailQueueSendStarted :execrows
 UPDATE mail_queue
-SET status     = 'pending',
-    claimed_at = NULL,
-    claimed_by = NULL
-WHERE status = 'processing'
-  AND claimed_at < NOW() - (sqlc.arg(lease_seconds)::int * INTERVAL '1 second');
+SET send_started_at = NOW()
+WHERE id = sqlc.arg(id)
+  AND status = 'processing'
+  AND claimed_by = sqlc.arg(claimed_by)::text
+  AND claimed_at = sqlc.arg(claimed_at)::timestamptz;
 
 -- Gives back a row this process took and never began to send: at shutdown,
 -- a row the dispatcher handed to the workers' channel that no worker took.
 -- It is pending again at once, with its attempts and due time as they were,
 -- so another process sends it without waiting out the lease. Fenced like the
--- outcomes: only this claim of the row.
+-- outcomes: only this claim of the row. Also a row whose send was cut off at
+-- shutdown before the relay took the connection (a dialError): nothing went
+-- out, so its send start goes too.
 -- name: ReleaseMailQueueItem :execrows
 UPDATE mail_queue
-SET status     = 'pending',
-    claimed_at = NULL,
-    claimed_by = NULL
+SET status          = 'pending',
+    claimed_at      = NULL,
+    claimed_by      = NULL,
+    send_started_at = NULL
 WHERE id = sqlc.arg(id)
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text
@@ -1156,7 +1195,9 @@ FROM queued;
 -- Closes the rows CountRestoredQueueItems counts as restored without sending
 -- them: failed, with the error the send's page shows. mail_task_status then
 -- reports their sends as failed. attempts is left as it was: nothing tried
--- them. It counts what it closed by the status each row had.
+-- them. Their class is permanent: never tried again on their own, as the
+-- restore closes them so that nothing the dump held goes out. It counts what
+-- it closed by the status each row had.
 -- name: CloseRestoredQueueItems :one
 WITH closing AS (SELECT id, status AS was
                  FROM mail_queue
@@ -1164,8 +1205,9 @@ WITH closing AS (SELECT id, status AS was
                    AND (created_at IS NULL OR created_at < sqlc.arg(before)::timestamptz)
                  FOR UPDATE),
      closed AS (UPDATE mail_queue q
-                SET status = 'failed',
-                    error  = sqlc.arg(error)::text
+                SET status        = 'failed',
+                    error         = sqlc.arg(error)::text,
+                    failure_class = 'permanent'
                 FROM closing c
                 WHERE q.id = c.id
                 RETURNING c.was, q.task_id, q.created_at)
@@ -1184,30 +1226,40 @@ FROM closed;
 -- returned. A claim whose lease ran out changes nothing once the row was put
 -- back or taken again, by another process or by this one (claimed_at differs
 -- then); zero rows says so. A sent or failed row keeps its claim: the process
--- that finished it.
+-- that finished it. One exception: a bulk row its lease made uncertain
+-- (ResetDeadJobs) keeps the claim that began its send, and that claim's late
+-- sent still lands: the row is sent, not uncertain any more.
 -- name: SetMailQueueItemSent :execrows
 UPDATE mail_queue
-SET status    = 'sent',
-    error     = NULL,
-    sent_at   = NOW()
+SET status        = 'sent',
+    error         = NULL,
+    failure_class = NULL,
+    sent_at       = NOW()
 WHERE id = sqlc.arg(id)
-  AND status = 'processing'
+  AND (status = 'processing' OR (status = 'failed' AND failure_class = 'uncertain'))
   AND claimed_by = sqlc.arg(claimed_by)::text
   AND claimed_at = sqlc.arg(claimed_at)::timestamptz;
 
+-- failure_class: transient (the attempts ran out) or permanent (the relay
+-- or Graph refused the address), docs/delivery-failures.md. As with sent, the
+-- claim that began an uncertain row's send still writes its late refusal: the
+-- mail did not go out, and the row says why.
 -- name: SetMailQueueItemFailed :execrows
 UPDATE mail_queue
-SET status    = 'failed',
-    attempts  = attempts + 1,
-    error     = sqlc.narg(error)::text
+SET status        = 'failed',
+    attempts      = attempts + 1,
+    error         = sqlc.narg(error)::text,
+    failure_class = sqlc.arg(failure_class)::text
 WHERE id = sqlc.arg(id)
-  AND status = 'processing'
+  AND (status = 'processing' OR (status = 'failed' AND failure_class = 'uncertain'))
   AND claimed_by = sqlc.arg(claimed_by)::text
   AND claimed_at = sqlc.arg(claimed_at)::timestamptz;
 
 -- Puts a row back to pending for another attempt, and counts the retry in
 -- its send's retried event of the hour (mail_task_events): one row a send
 -- and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
+-- The relay did not take the mail, so its send did not begin:
+-- send_started_at goes, and the next claim stamps its own.
 -- name: RescheduleMailQueueItem :one
 WITH retried AS (
     UPDATE mail_queue q
@@ -1216,7 +1268,8 @@ WITH retried AS (
             error = sqlc.narg(error)::text,
             next_attempt_at = NOW() + (sqlc.arg(delay_seconds)::int * INTERVAL '1 second'),
             claimed_at = NULL,
-            claimed_by = NULL
+            claimed_by = NULL,
+            send_started_at = NULL
         WHERE q.id = sqlc.arg(id)
             AND q.status = 'processing'
             AND q.claimed_by = sqlc.arg(claimed_by)::text
@@ -1292,10 +1345,11 @@ INSERT INTO mail_queue (
 -- name: CreateFailedMailQueueItem :exec
 INSERT INTO mail_queue (
     task_id, recipient_full_name, recipient_email,
-    subject, body, priority, status, error, recipient_sub
+    subject, body, priority, status, error, recipient_sub, failure_class
 ) VALUES (
     sqlc.arg(task_id), sqlc.arg(recipient_full_name), sqlc.arg(recipient_email),
-    '', '', sqlc.arg(priority), 'failed', sqlc.arg(error)::text, sqlc.narg(recipient_sub)::uuid
+    '', '', sqlc.arg(priority), 'failed', sqlc.arg(error)::text, sqlc.narg(recipient_sub)::uuid,
+    sqlc.arg(failure_class)::text
 );
 
 -- Whether a send is never tracked, whatever was asked: its template is a
@@ -1385,7 +1439,9 @@ FROM mail_tasks;
 -- address or name contains it, as skynotify_search_fold() compares them.
 -- suppressed_but_sent: account mail sent to a suppressed address, flagged.
 -- undelivered: a report said the address does not exist (a hard bounce of
--- the row's own address) after the relay took the mail.
+-- the row's own address) after the relay took the mail. failure_class: a
+-- failed row's class (its own, or mail_failure_class for a row failed before
+-- the column); '' for any other status (served as null, handlers.QueueItem).
 -- name: GetMailQueueItemsByTaskId :many
 SELECT id, channel, recipient_full_name, recipient_email, status, error, attempts, next_attempt_at, created_at,
        suppressed_but_sent,
@@ -1393,7 +1449,10 @@ SELECT id, channel, recipient_full_name, recipient_email, status, error, attempt
                FROM mail_bounces b
                WHERE b.queue_id = mail_queue.id
                  AND b.kind = 'hard'
-                 AND b.recipient_matched)::boolean AS undelivered
+                 AND b.recipient_matched)::boolean AS undelivered,
+       (CASE
+            WHEN status = 'failed' THEN COALESCE(failure_class, mail_failure_class(error))
+            ELSE '' END)::text AS failure_class
 FROM mail_queue
 WHERE task_id = $1
   AND (sqlc.narg(status)::mail_queue_status IS NULL OR status = sqlc.narg(status)::mail_queue_status)
@@ -1406,6 +1465,17 @@ WHERE task_id = $1
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
 ORDER BY created_at DESC, id DESC
 LIMIT $2 OFFSET $3;
+
+-- A send's failed recipients by class (docs/delivery-failures.md): a row's
+-- failure_class, or for a row failed before the column, the class its error
+-- reads as (mail_failure_class). Counts only.
+-- name: CountMailTaskFailureClasses :many
+SELECT COALESCE(failure_class, mail_failure_class(error))::text AS failure_class,
+       count(*)                                                 AS count
+FROM mail_queue
+WHERE task_id = sqlc.arg(task_id)
+  AND status = 'failed'
+GROUP BY 1;
 
 -- name: CountMailQueueItemsByTaskId :one
 SELECT count(*)
@@ -2875,11 +2945,14 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.claimed_by = sqlc.arg(claimed_by)::text;
 
 -- Writes failed the claimed rows whose address left the stream after they
--- were queued: skipped, never sent, nothing tried (attempts stays).
+-- were queued: skipped, never sent, nothing tried (attempts stays). Also the
+-- rows a contact consent or a preference holds back, with their own reason
+-- and class (failureClassOf).
 -- name: SkipUnsubscribedClaimedRows :execrows
 UPDATE mail_queue
-SET status = 'failed',
-    error  = sqlc.arg(error)::text
+SET status        = 'failed',
+    error         = sqlc.arg(error)::text,
+    failure_class = sqlc.arg(failure_class)::text
 WHERE id = ANY (sqlc.arg(ids)::uuid[])
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text;

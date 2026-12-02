@@ -456,6 +456,7 @@ func TestPauseAndCancelTouchTheRightRows(t *testing.T) {
 	if row := guardRowOf(t, db, transient); row.Status != "failed" || row.Error != "cancelled" {
 		t.Fatalf("after the sweep the row is %+v, want failed with 'cancelled'", row)
 	}
+	expectClass(t, db, "cancelled", "cancelled")
 	var status string
 	if err := db.Conn.QueryRow(ctx, `SELECT mail_task_status($1)`, a).Scan(&status); err != nil {
 		t.Fatal(err)

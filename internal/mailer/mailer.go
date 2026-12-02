@@ -586,6 +586,12 @@ func (m *mailerImpl) releaseWaiting(ctx context.Context) int {
 // is pending again, unclaimed, with no attempt counted.
 func (m *mailerImpl) release(ctx context.Context, logger *zerolog.Logger, job database.MailQueue) bool {
 	defer m.untake(job)
+	return m.giveBack(ctx, logger, job)
+}
+
+// giveBack puts job back to pending, unclaimed, its send start cleared, with
+// no attempt counted (ReleaseMailQueueItem, fenced by the claim).
+func (m *mailerImpl) giveBack(ctx context.Context, logger *zerolog.Logger, job database.MailQueue) bool {
 	n, err := m.db.ReleaseMailQueueItem(ctx, database.ReleaseMailQueueItemParams{
 		ID:        job.ID,
 		ClaimedBy: m.claimant,
@@ -632,7 +638,9 @@ func (m *mailerImpl) startReaper(ctx context.Context) {
 
 // reclaimExpired starts the lease of every processing row that has none (taken
 // by an image from before the lease) and puts back to pending every processing
-// row whose lease has run out.
+// row whose lease has run out, but a bulk row whose send began: that one may
+// have gone out, and is written failed, uncertain (ResetDeadJobs,
+// docs/delivery-failures.md).
 func (m *mailerImpl) reclaimExpired(ctx context.Context) {
 	stamped, err := m.db.StartLeaseOnUnclaimedJobs(ctx)
 	if err != nil {
@@ -647,8 +655,12 @@ func (m *mailerImpl) reclaimExpired(ctx context.Context) {
 		m.logger.Err(err).Msg("Failed to reset dead jobs")
 		return
 	}
-	if reset > 0 {
-		m.logger.Warn().Int64("count", reset).Dur("lease", m.lease).
+	if reset.Uncertain > 0 {
+		m.logger.Warn().Int64("count", reset.Uncertain).Dur("lease", m.lease).Str("event", "mail_rows_uncertain").
+			Msg("Bulk rows whose send began and whose lease ran out: written failed, uncertain, never sent again on their own")
+	}
+	if reset.Pending > 0 {
+		m.logger.Warn().Int64("count", reset.Pending).Dur("lease", m.lease).
 			Msg("Put processing rows whose lease ran out back to pending")
 		m.wake()
 	}
@@ -1220,6 +1232,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 				Priority:          int16(q.priority),
 				Error:             reservedDomainError,
 				RecipientSub:      row.RecipientSub,
+				FailureClass:      FailureReserved,
 			})
 			continue
 		}
@@ -1234,6 +1247,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 				Priority:          int16(q.priority),
 				Error:             suppressedError(suppression),
 				RecipientSub:      row.RecipientSub,
+				FailureClass:      FailureSuppressed,
 			})
 			continue
 		}
@@ -1247,6 +1261,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 				Priority:          int16(q.priority),
 				Error:             unsubscribedError,
 				RecipientSub:      row.RecipientSub,
+				FailureClass:      FailurePreference,
 			})
 			continue
 		}
@@ -1265,6 +1280,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 					Priority:          int16(q.priority),
 					Error:             outcome.skip,
 					RecipientSub:      row.RecipientSub,
+					FailureClass:      failureClassOf(outcome.skip),
 				})
 				continue
 			}
@@ -1288,6 +1304,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 				Priority:          int16(q.priority),
 				Error:             err.Error(),
 				RecipientSub:      row.RecipientSub,
+				FailureClass:      FailureRender,
 			})
 			continue
 		}
@@ -1544,13 +1561,31 @@ func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender,
 	} else {
 		err = unknownChannel(job.Channel)
 	}
-	if err != nil && known && ctx.Err() != nil {
-		logger.Warn().Err(err).Str("job_id", job.ID.String()).Dur("lease", m.lease).
-			Msg("Send cut off by shutdown: no attempt counted; the row is sent again after its lease runs out")
+	if errors.Is(err, errSendLeaseLost) {
+		// The claim was no longer this process's when the send was to begin:
+		// nothing was sent, and the row is another claim's.
+		m.lostLease(logger, job, "begin")
 		return
 	}
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
+	if err != nil && known && ctx.Err() != nil {
+		var dial dialError
+		if errors.As(err, &dial) {
+			// Cut off before the relay took the connection (the dial,
+			// STARTTLS or AUTH): not even MAIL FROM went out. The row is
+			// given back at once, its send start cleared, instead of being
+			// written uncertain after its lease.
+			if m.giveBack(record, logger, job) {
+				logger.Warn().Err(err).Str("job_id", job.ID.String()).
+					Msg("Send cut off by shutdown before the relay took the connection: the row is given back, no attempt counted")
+			}
+			return
+		}
+		logger.Warn().Err(err).Str("job_id", job.ID.String()).Dur("lease", m.lease).
+			Msg("Send cut off by shutdown: no attempt counted; after its lease the row is sent again, or written uncertain if it is a bulk row whose send began")
+		return
+	}
 	if err != nil {
 		m.recordSendFailure(record, logger, job, err)
 		return
@@ -1578,13 +1613,47 @@ func claimedAt(job database.MailQueue) time.Time {
 	return *job.ClaimedAt
 }
 
+// errSendLeaseLost is a send that did not begin: when it was to stamp its
+// start, the row's claim was no longer this process's (its lease ran out, or
+// another process took it). Nothing was sent; nothing is recorded.
+var errSendLeaseLost = errors.New("send not begun: the row's claim is no longer this process's")
+
+// beginSend stamps the start of job's send (send_started_at), right before
+// the mail is handed over: the relay dialled, Graph asked. From then on a
+// lease that runs out makes a bulk row uncertain instead of putting it back
+// (ResetDeadJobs): it may have gone out, and is not sent again on its own
+// once its lease runs out. Only a bulk row this process took through a claim is stamped:
+// the system lane is put back as ever after its lease, and a row without a
+// claim (SendOnce) has none to fence on. A failed stamp sends nothing: the
+// error is tried again later, or errSendLeaseLost when the claim is gone.
+func (m *mailerImpl) beginSend(ctx context.Context, job database.MailQueue) error {
+	if m.db == nil || job.ClaimedAt == nil || Priority(job.Priority) > PriorityBulk {
+		return nil
+	}
+	n, err := m.db.StampMailQueueSendStarted(ctx, database.StampMailQueueSendStartedParams{
+		ID:        job.ID,
+		ClaimedBy: m.claimant,
+		ClaimedAt: *job.ClaimedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("send failed: stamp the send's start: %w", err)
+	}
+	if n == 0 {
+		return errSendLeaseLost
+	}
+	return nil
+}
+
 // lostLease logs an outcome this process could not record: the row's lease
-// ran out and it was put back to pending, or another process took it since.
-// That process sends it and records the outcome.
+// ran out and it was put back to pending (another process sends it and
+// records the outcome), another process took it since, or, a bulk row whose
+// send began, it was written uncertain. An uncertain row still takes this
+// claim's sent or failed for good (SetMailQueueItemSent,
+// SetMailQueueItemFailed), not a retry: it stays uncertain.
 func (m *mailerImpl) lostLease(logger *zerolog.Logger, job database.MailQueue, outcome string) {
 	logger.Warn().Str("job_id", job.ID.String()).Str("outcome", outcome).
 		Str("claimant", m.claimant).Dur("lease", m.lease).
-		Msg("Lease on the mail queue item ran out: outcome not recorded")
+		Msg("Lease on the mail queue item ran out: outcome not recorded (the row was put back, taken again, or written uncertain)")
 }
 
 // permanentError marks a failure that retrying cannot fix — a malformed address
@@ -1602,20 +1671,25 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 	}
 	reason := sendErr.Error()
 
-	var permanent permanentError
-	givingUp := errors.As(sendErr, &permanent) || job.Attempts+1 >= maxSendAttempts
+	// The class says why (docs/delivery-failures.md): permanent when the
+	// relay or Graph refused the address (permanentError), else transient
+	// once the attempts ran out.
+	class := sendFailureClass(sendErr)
+	givingUp := class == FailurePermanent || job.Attempts+1 >= maxSendAttempts
 
 	if givingUp {
 		logger.Err(sendErr).
 			Str("job_id", job.ID.String()).
 			Int("attempts", job.Attempts+1).
+			Str("failure_class", class).
 			Msg("Giving up on email")
 
 		n, err := m.db.SetMailQueueItemFailed(ctx, database.SetMailQueueItemFailedParams{
-			ID:        job.ID,
-			ClaimedBy: m.claimant,
-			ClaimedAt: claimedAt(job),
-			Error:     &reason,
+			ID:           job.ID,
+			ClaimedBy:    m.claimant,
+			ClaimedAt:    claimedAt(job),
+			Error:        &reason,
+			FailureClass: class,
 		})
 		if err != nil {
 			logger.Err(err).Str("job_id", job.ID.String()).Msg("Failed to set mail queue item")

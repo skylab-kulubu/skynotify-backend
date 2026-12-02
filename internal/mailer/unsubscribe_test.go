@@ -68,6 +68,7 @@ func TestAnUnsubscribedRecipientIsSkippedInTheDuyuruStream(t *testing.T) {
 	if status := sendStatus(t, db, task); status != "sending" {
 		t.Errorf("send status = %q, want sending: the unsubscribed recipient is skipped", status)
 	}
+	expectClass(t, db, "suppressed: unsubscribed", "preference")
 
 	logs.mu.Lock()
 	logged := logs.buf.String()
@@ -165,6 +166,7 @@ func TestAnAddressThatLeftAfterQueueingGetsNoMail(t *testing.T) {
 			if row := rowTo(t, db, list, "Deniz@example.com"); row.status != "failed" || row.error != "suppressed: unsubscribed" || row.attempts != 0 {
 				t.Errorf("Deniz's list mail: %+v, want failed with suppressed: unsubscribed and nothing tried", row)
 			}
+			expectClass(t, db, "suppressed: unsubscribed", "preference")
 			if budget != nil {
 				if n := count(t, db, `SELECT coalesce(sum(taken), 0)::int FROM mail_send_windows WHERE lane = 0 AND span_seconds = 60`); n != 2 {
 					t.Errorf("bulk rows counted in the budget = %d, want the two taken", n)

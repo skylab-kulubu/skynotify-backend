@@ -177,6 +177,7 @@ func TestADuyuruSendObeysCoreWhenItIsQueued(t *testing.T) {
 	if err := db.Conn.QueryRow(context.Background(), `SELECT mail_task_status($1)`, task).Scan(&status); err != nil || status != "sending" {
 		t.Errorf("send status %q %v, want sending: the held are skipped", status, err)
 	}
+	expectClass(t, db, "preference: %", "preference")
 	logs.mu.Lock()
 	written := logs.buf.String()
 	logs.mu.Unlock()
@@ -373,6 +374,7 @@ func TestATeamGoneSinceQueueingHoldsItsRows(t *testing.T) {
 	if got := rowTo(t, db, task, "ayse@example.com"); got.status != "failed" || got.error != "preference: category_unknown" {
 		t.Errorf("Ayşe: %+v, want failed preference: category_unknown", got)
 	}
+	expectClass(t, db, "preference: category_unknown", "permanent")
 }
 
 // SKYNOTIFY_BULK_PREFERENCE reads off or on; on needs purposes, the one-click

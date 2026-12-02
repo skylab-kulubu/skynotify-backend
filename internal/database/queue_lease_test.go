@@ -130,8 +130,8 @@ func TestResetDeadJobsPutsBackOnlyRowsWhoseLeaseRanOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reset != 1 {
-		t.Fatalf("reset %d rows, want only the stale one", reset)
+	if reset.Pending != 1 || reset.Uncertain != 0 {
+		t.Fatalf("reset %+v, want only the stale one back to pending", reset)
 	}
 	for _, id := range []uuid.UUID{fresh, almost} {
 		if c := claimOf(t, db, id); c.Status != "processing" || c.ClaimedBy == nil || *c.ClaimedBy != "skynotify-old-1" {
@@ -167,8 +167,8 @@ func TestUnclaimedProcessingRowGetsALeaseBeforeItCanBeReset(t *testing.T) {
 	if err != nil || stamped != 1 {
 		t.Fatalf("stamped %d rows (%v), want 1", stamped, err)
 	}
-	if reset, err := db.ResetDeadJobs(ctx, leaseSeconds); err != nil || reset != 0 {
-		t.Fatalf("reset %d rows (%v) right after the stamp, want none", reset, err)
+	if reset, err := db.ResetDeadJobs(ctx, leaseSeconds); err != nil || reset.Pending != 0 || reset.Uncertain != 0 {
+		t.Fatalf("reset %+v (%v) right after the stamp, want none", reset, err)
 	}
 	if c := claimOf(t, db, ids[0]); c.Status != "processing" || c.ClaimedAt == nil || c.ClaimedBy != nil {
 		t.Fatalf("row = %+v, want processing with a lease start and no claimant", c)
@@ -179,8 +179,8 @@ func TestUnclaimedProcessingRowGetsALeaseBeforeItCanBeReset(t *testing.T) {
 	if stamped, err := db.StartLeaseOnUnclaimedJobs(ctx); err != nil || stamped != 0 {
 		t.Fatalf("second stamp touched %d rows (%v)", stamped, err)
 	}
-	if reset, err := db.ResetDeadJobs(ctx, leaseSeconds); err != nil || reset != 1 {
-		t.Fatalf("reset %d rows (%v) one lease later, want 1", reset, err)
+	if reset, err := db.ResetDeadJobs(ctx, leaseSeconds); err != nil || reset.Pending != 1 {
+		t.Fatalf("reset %+v (%v) one lease later, want 1", reset, err)
 	}
 }
 
@@ -201,8 +201,8 @@ func takeOne(t *testing.T, db *Store, claimant string) MailQueue {
 func expire(t *testing.T, db *Store, id uuid.UUID) {
 	t.Helper()
 	claimedAgo(t, db, id, 11*time.Minute)
-	if n, err := db.ResetDeadJobs(context.Background(), leaseSeconds); err != nil || n != 1 {
-		t.Fatalf("reset %d rows (%v), want 1", n, err)
+	if n, err := db.ResetDeadJobs(context.Background(), leaseSeconds); err != nil || n.Pending != 1 {
+		t.Fatalf("reset %+v (%v), want 1", n, err)
 	}
 }
 
