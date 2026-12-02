@@ -132,8 +132,10 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
   eski imaj açılır (göç bulmaz).
 - Testpostgres'te ileri → geri → ileri, satırlar baytı baytına aynı ve eski
   imajın şeması: `internal/migrations/skynotify_tasima_test.go`.
-- Pencereye kadar bu depoya başka migration girmez: `sema-geri.sql` önceki
-  sürümü adıyla bilir.
+- Pencere kapandı (26.11 yayını); sonraki göçler girdi. `sema-geri.sql`
+  yalnız `20261125090000`'da çalışır: daha yeni bir sürümde hiçbir şey
+  değiştirmeden reddeder (test bunu da dener). Bundan sonra geri dönüş
+  sonraki göçlerin down'larıyla olur.
 
 ## Kirli (dirty) sürüm
 
@@ -166,11 +168,12 @@ ona dokunmayın (düşerse sürüm geri çekildiği için bir daha kurulmaz).
 | `20261015120100` | `idx_mail_queue_tracking_token` | `20261015120000` |
 | `20261015120200` | `idx_mail_queue_tracking_subject` | `20261015120100` |
 | `20261015120300` | `idx_mail_tasks_tracking_open` | `20261015120200` |
+| `20261202160100` | `idx_mail_queue_recipient_address` | `20261202160000` |
 
 Önce indeksin durumuna bakın (salt okunur):
 
 ```sql
-SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass::text LIKE 'idx_mail_queue_pending_%' OR indexrelid::regclass::text LIKE 'idx_mail_queue_tracking_%' OR indexrelid::regclass::text IN ('idx_mail_tasks_content_kept', 'idx_mail_tasks_content_mask_due', 'idx_mail_tasks_template', 'idx_mail_tasks_tracking_open');
+SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass::text LIKE 'idx_mail_queue_pending_%' OR indexrelid::regclass::text LIKE 'idx_mail_queue_tracking_%' OR indexrelid::regclass::text IN ('idx_mail_queue_recipient_address', 'idx_mail_tasks_content_kept', 'idx_mail_tasks_content_mask_due', 'idx_mail_tasks_template', 'idx_mail_tasks_tracking_open');
 ```
 
 - İndeks yoksa: yalnız sürümü yukarıdaki değere çekin.
