@@ -305,8 +305,9 @@ func (q *Queries) BulkLaneHeldUntil(ctx context.Context) (BulkLaneHeldUntilRow, 
 
 const cancelClaimedRows = `-- name: CancelClaimedRows :execrows
 UPDATE mail_queue
-SET status     = 'failed',
-    error      = 'cancelled',
+SET status        = 'failed',
+    error         = 'cancelled',
+    failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = NULL
@@ -360,8 +361,9 @@ func (q *Queries) CancelMailTask(ctx context.Context, arg CancelMailTaskParams) 
 
 const cancelPendingRows = `-- name: CancelPendingRows :execrows
 UPDATE mail_queue q
-SET status     = 'failed',
-    error      = 'cancelled',
+SET status        = 'failed',
+    error         = 'cancelled',
+    failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = NULL
@@ -511,8 +513,9 @@ WITH closing AS (SELECT id, status AS was
                    AND (created_at IS NULL OR created_at < $1::timestamptz)
                  FOR UPDATE),
      closed AS (UPDATE mail_queue q
-                SET status = 'failed',
-                    error  = $2::text
+                SET status        = 'failed',
+                    error         = $2::text,
+                    failure_class = 'permanent'
                 FROM closing c
                 WHERE q.id = c.id
                 RETURNING c.was, q.task_id, q.created_at)
@@ -544,7 +547,9 @@ type CloseRestoredQueueItemsRow struct {
 // Closes the rows CountRestoredQueueItems counts as restored without sending
 // them: failed, with the error the send's page shows. mail_task_status then
 // reports their sends as failed. attempts is left as it was: nothing tried
-// them. It counts what it closed by the status each row had.
+// them. Their class is permanent: never tried again on their own, as the
+// restore closes them so that nothing the dump held goes out. It counts what
+// it closed by the status each row had.
 func (q *Queries) CloseRestoredQueueItems(ctx context.Context, arg CloseRestoredQueueItemsParams) (CloseRestoredQueueItemsRow, error) {
 	row := q.db.QueryRow(ctx, closeRestoredQueueItems, arg.Before, arg.Error)
 	var i CloseRestoredQueueItemsRow
@@ -781,6 +786,43 @@ func (q *Queries) CountMailQueueItemsByTaskId(ctx context.Context, arg CountMail
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countMailTaskFailureClasses = `-- name: CountMailTaskFailureClasses :many
+SELECT COALESCE(failure_class, mail_failure_class(error))::text AS failure_class,
+       count(*)                                                 AS count
+FROM mail_queue
+WHERE task_id = $1
+  AND status = 'failed'
+GROUP BY 1
+`
+
+type CountMailTaskFailureClassesRow struct {
+	FailureClass string `json:"failure_class"`
+	Count        int64  `json:"count"`
+}
+
+// A send's failed recipients by class (docs/delivery-failures.md): a row's
+// failure_class, or for a row failed before the column, the class its error
+// reads as (mail_failure_class). Counts only.
+func (q *Queries) CountMailTaskFailureClasses(ctx context.Context, taskID uuid.UUID) ([]CountMailTaskFailureClassesRow, error) {
+	rows, err := q.db.Query(ctx, countMailTaskFailureClasses, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountMailTaskFailureClassesRow
+	for rows.Next() {
+		var i CountMailTaskFailureClassesRow
+		if err := rows.Scan(&i.FailureClass, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countMailTaskRows = `-- name: CountMailTaskRows :one
@@ -1275,10 +1317,11 @@ func (q *Queries) CountUnsubscribeReactivations(ctx context.Context) (int64, err
 const createFailedMailQueueItem = `-- name: CreateFailedMailQueueItem :exec
 INSERT INTO mail_queue (
     task_id, recipient_full_name, recipient_email,
-    subject, body, priority, status, error, recipient_sub
+    subject, body, priority, status, error, recipient_sub, failure_class
 ) VALUES (
     $1, $2, $3,
-    '', '', $4, 'failed', $5::text, $6::uuid
+    '', '', $4, 'failed', $5::text, $6::uuid,
+    $7::text
 )
 `
 
@@ -1289,6 +1332,7 @@ type CreateFailedMailQueueItemParams struct {
 	Priority          int16      `json:"priority"`
 	Error             string     `json:"error"`
 	RecipientSub      *uuid.UUID `json:"recipient_sub"`
+	FailureClass      string     `json:"failure_class"`
 }
 
 // A recipient whose mail did not render, say a template that slices an empty
@@ -1303,6 +1347,7 @@ func (q *Queries) CreateFailedMailQueueItem(ctx context.Context, arg CreateFaile
 		arg.Priority,
 		arg.Error,
 		arg.RecipientSub,
+		arg.FailureClass,
 	)
 	return err
 }
@@ -1801,7 +1846,8 @@ SET status          = 'pending',
     error           = $1::text,
     next_attempt_at = NOW() + ($2::int * INTERVAL '1 second'),
     claimed_at      = NULL,
-    claimed_by      = NULL
+    claimed_by      = NULL,
+    send_started_at = NULL
 WHERE id = $3
   AND status = 'processing'
   AND claimed_by = $4::text
@@ -1820,6 +1866,7 @@ type DeferThrottledMailQueueItemParams struct {
 // with its reply as the error and no attempt counted: the reply is about the
 // account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
 // such replies: past maxRowThrottles the row's attempts count (bulk_guard.go).
+// The relay refused the mail, so its send did not begin: send_started_at goes.
 func (q *Queries) DeferThrottledMailQueueItem(ctx context.Context, arg DeferThrottledMailQueueItemParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deferThrottledMailQueueItem,
 		arg.Error,
@@ -2885,7 +2932,10 @@ SELECT id, channel, recipient_full_name, recipient_email, status, error, attempt
                FROM mail_bounces b
                WHERE b.queue_id = mail_queue.id
                  AND b.kind = 'hard'
-                 AND b.recipient_matched)::boolean AS undelivered
+                 AND b.recipient_matched)::boolean AS undelivered,
+       (CASE
+            WHEN status = 'failed' THEN COALESCE(failure_class, mail_failure_class(error))
+            ELSE '' END)::text AS failure_class
 FROM mail_queue
 WHERE task_id = $1
   AND ($4::mail_queue_status IS NULL OR status = $4::mail_queue_status)
@@ -2921,6 +2971,7 @@ type GetMailQueueItemsByTaskIdRow struct {
 	CreatedAt         *time.Time          `json:"created_at"`
 	SuppressedButSent bool                `json:"suppressed_but_sent"`
 	Undelivered       bool                `json:"undelivered"`
+	FailureClass      string              `json:"failure_class"`
 }
 
 // A send's recipients, newest first. A list send's rows come from one insert
@@ -2932,7 +2983,9 @@ type GetMailQueueItemsByTaskIdRow struct {
 // address or name contains it, as skynotify_search_fold() compares them.
 // suppressed_but_sent: account mail sent to a suppressed address, flagged.
 // undelivered: a report said the address does not exist (a hard bounce of
-// the row's own address) after the relay took the mail.
+// the row's own address) after the relay took the mail. failure_class: a
+// failed row's class (its own, or mail_failure_class for a row failed before
+// the column); ” for any other status (served as null, handlers.QueueItem).
 func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueueItemsByTaskIdParams) ([]GetMailQueueItemsByTaskIdRow, error) {
 	rows, err := q.db.Query(ctx, getMailQueueItemsByTaskId,
 		arg.TaskID,
@@ -2961,6 +3014,7 @@ func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueu
 			&i.CreatedAt,
 			&i.SuppressedButSent,
 			&i.Undelivered,
+			&i.FailureClass,
 		); err != nil {
 			return nil, err
 		}
@@ -7327,7 +7381,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at
 `
 
 type ProcessBulkQueueItemsParams struct {
@@ -7378,6 +7432,8 @@ func (q *Queries) ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueu
 			&i.PreferenceCheckedAt,
 			&i.Throttles,
 			&i.RecipientAccountAt,
+			&i.FailureClass,
+			&i.SendStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -7401,7 +7457,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at
 `
 
 type ProcessSystemQueueItemsParams struct {
@@ -7453,6 +7509,8 @@ func (q *Queries) ProcessSystemQueueItems(ctx context.Context, arg ProcessSystem
 			&i.PreferenceCheckedAt,
 			&i.Throttles,
 			&i.RecipientAccountAt,
+			&i.FailureClass,
+			&i.SendStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -8114,7 +8172,8 @@ WITH retried AS (
             error = $1::text,
             next_attempt_at = NOW() + ($2::int * INTERVAL '1 second'),
             claimed_at = NULL,
-            claimed_by = NULL
+            claimed_by = NULL,
+            send_started_at = NULL
         WHERE q.id = $3
             AND q.status = 'processing'
             AND q.claimed_by = $4::text
@@ -8142,6 +8201,8 @@ type RescheduleMailQueueItemParams struct {
 // Puts a row back to pending for another attempt, and counts the retry in
 // its send's retried event of the hour (mail_task_events): one row a send
 // and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
+// The relay did not take the mail, so its send did not begin:
+// send_started_at goes, and the next claim stamps its own.
 func (q *Queries) RescheduleMailQueueItem(ctx context.Context, arg RescheduleMailQueueItemParams) (int, error) {
 	row := q.db.QueryRow(ctx, rescheduleMailQueueItem,
 		arg.Error,
@@ -8155,24 +8216,45 @@ func (q *Queries) RescheduleMailQueueItem(ctx context.Context, arg RescheduleMai
 	return attempts, err
 }
 
-const resetDeadJobs = `-- name: ResetDeadJobs :execrows
-UPDATE mail_queue
-SET status     = 'pending',
-    claimed_at = NULL,
-    claimed_by = NULL
-WHERE status = 'processing'
-  AND claimed_at < NOW() - ($1::int * INTERVAL '1 second')
+const resetDeadJobs = `-- name: ResetDeadJobs :one
+WITH reset AS (
+    UPDATE mail_queue
+        SET status        = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'failed'::mail_queue_status
+                                ELSE 'pending'::mail_queue_status END,
+            error         = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'uncertain: lease_expired'
+                                ELSE error END,
+            failure_class = CASE
+                                WHEN priority <= 0 AND send_started_at IS NOT NULL THEN 'uncertain'
+                                ELSE failure_class END,
+            claimed_at    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_at END,
+            claimed_by    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_by END
+        WHERE status = 'processing'
+            AND claimed_at < NOW() - ($1::int * INTERVAL '1 second')
+        RETURNING status)
+SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+       count(*) FILTER (WHERE status = 'failed')  AS uncertain
+FROM reset
 `
+
+type ResetDeadJobsRow struct {
+	Pending   int64 `json:"pending"`
+	Uncertain int64 `json:"uncertain"`
+}
 
 // Puts back to pending the processing rows whose lease has run out: the
 // process that took them is gone, or a restored dump holds them so. A row
-// another process took within the lease is left to it.
-func (q *Queries) ResetDeadJobs(ctx context.Context, leaseSeconds int) (int64, error) {
-	result, err := q.db.Exec(ctx, resetDeadJobs, leaseSeconds)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// another process took within the lease is left to it. A bulk row whose send
+// began (send_started_at) is not put back: the mail may have gone out, so it
+// is written failed, uncertain, and keeps its claim, so that the claim's own
+// late outcome of sent still lands (SetMailQueueItemSent). The system lane is
+// put back as ever: a login code is worth a second mail.
+func (q *Queries) ResetDeadJobs(ctx context.Context, leaseSeconds int) (ResetDeadJobsRow, error) {
+	row := q.db.QueryRow(ctx, resetDeadJobs, leaseSeconds)
+	var i ResetDeadJobsRow
+	err := row.Scan(&i.Pending, &i.Uncertain)
+	return i, err
 }
 
 const resolveTrackingLink = `-- name: ResolveTrackingLink :one
@@ -8626,25 +8708,30 @@ func (q *Queries) SetMailApprovalVariables(ctx context.Context, arg SetMailAppro
 
 const setMailQueueItemFailed = `-- name: SetMailQueueItemFailed :execrows
 UPDATE mail_queue
-SET status    = 'failed',
-    attempts  = attempts + 1,
-    error     = $1::text
-WHERE id = $2
+SET status        = 'failed',
+    attempts      = attempts + 1,
+    error         = $1::text,
+    failure_class = $2::text
+WHERE id = $3
   AND status = 'processing'
-  AND claimed_by = $3::text
-  AND claimed_at = $4::timestamptz
+  AND claimed_by = $4::text
+  AND claimed_at = $5::timestamptz
 `
 
 type SetMailQueueItemFailedParams struct {
-	Error     *string   `json:"error"`
-	ID        uuid.UUID `json:"id"`
-	ClaimedBy string    `json:"claimed_by"`
-	ClaimedAt time.Time `json:"claimed_at"`
+	Error        *string   `json:"error"`
+	FailureClass string    `json:"failure_class"`
+	ID           uuid.UUID `json:"id"`
+	ClaimedBy    string    `json:"claimed_by"`
+	ClaimedAt    time.Time `json:"claimed_at"`
 }
 
+// failure_class: transient (the attempts ran out) or permanent (the relay
+// or Graph refused the address), docs/delivery-failures.md.
 func (q *Queries) SetMailQueueItemFailed(ctx context.Context, arg SetMailQueueItemFailedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setMailQueueItemFailed,
 		arg.Error,
+		arg.FailureClass,
 		arg.ID,
 		arg.ClaimedBy,
 		arg.ClaimedAt,
@@ -8657,11 +8744,12 @@ func (q *Queries) SetMailQueueItemFailed(ctx context.Context, arg SetMailQueueIt
 
 const setMailQueueItemSent = `-- name: SetMailQueueItemSent :execrows
 UPDATE mail_queue
-SET status    = 'sent',
-    error     = NULL,
-    sent_at   = NOW()
+SET status        = 'sent',
+    error         = NULL,
+    failure_class = NULL,
+    sent_at       = NOW()
 WHERE id = $1
-  AND status = 'processing'
+  AND (status = 'processing' OR (status = 'failed' AND failure_class = 'uncertain'))
   AND claimed_by = $2::text
   AND claimed_at = $3::timestamptz
 `
@@ -8677,7 +8765,9 @@ type SetMailQueueItemSentParams struct {
 // returned. A claim whose lease ran out changes nothing once the row was put
 // back or taken again, by another process or by this one (claimed_at differs
 // then); zero rows says so. A sent or failed row keeps its claim: the process
-// that finished it.
+// that finished it. One exception: a bulk row its lease made uncertain
+// (ResetDeadJobs) keeps the claim that began its send, and that claim's late
+// sent still lands: the row is sent, not uncertain any more.
 func (q *Queries) SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setMailQueueItemSent, arg.ID, arg.ClaimedBy, arg.ClaimedAt)
 	if err != nil {
@@ -8869,23 +8959,59 @@ func (q *Queries) ShareLockTemplate(ctx context.Context, id uuid.UUID) (Template
 
 const skipUnsubscribedClaimedRows = `-- name: SkipUnsubscribedClaimedRows :execrows
 UPDATE mail_queue
-SET status = 'failed',
-    error  = $1::text
-WHERE id = ANY ($2::uuid[])
+SET status        = 'failed',
+    error         = $1::text,
+    failure_class = $2::text
+WHERE id = ANY ($3::uuid[])
   AND status = 'processing'
-  AND claimed_by = $3::text
+  AND claimed_by = $4::text
 `
 
 type SkipUnsubscribedClaimedRowsParams struct {
-	Error     string      `json:"error"`
-	Ids       []uuid.UUID `json:"ids"`
-	ClaimedBy string      `json:"claimed_by"`
+	Error        string      `json:"error"`
+	FailureClass string      `json:"failure_class"`
+	Ids          []uuid.UUID `json:"ids"`
+	ClaimedBy    string      `json:"claimed_by"`
 }
 
 // Writes failed the claimed rows whose address left the stream after they
-// were queued: skipped, never sent, nothing tried (attempts stays).
+// were queued: skipped, never sent, nothing tried (attempts stays). Also the
+// rows a contact consent or a preference holds back, with their own reason
+// and class (failureClassOf).
 func (q *Queries) SkipUnsubscribedClaimedRows(ctx context.Context, arg SkipUnsubscribedClaimedRowsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, skipUnsubscribedClaimedRows, arg.Error, arg.Ids, arg.ClaimedBy)
+	result, err := q.db.Exec(ctx, skipUnsubscribedClaimedRows,
+		arg.Error,
+		arg.FailureClass,
+		arg.Ids,
+		arg.ClaimedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const stampMailQueueSendStarted = `-- name: StampMailQueueSendStarted :execrows
+UPDATE mail_queue
+SET send_started_at = NOW()
+WHERE id = $1
+  AND status = 'processing'
+  AND claimed_by = $2::text
+  AND claimed_at = $3::timestamptz
+`
+
+type StampMailQueueSendStartedParams struct {
+	ID        uuid.UUID `json:"id"`
+	ClaimedBy string    `json:"claimed_by"`
+	ClaimedAt time.Time `json:"claimed_at"`
+}
+
+// Stamps the start of a bulk row's send, right before the relay is dialled
+// or Graph is asked: from here on a lease that runs out makes the row
+// uncertain instead of pending (ResetDeadJobs). Fenced like the outcomes;
+// zero rows: the claim is no longer this process's, and the mail is not sent.
+func (q *Queries) StampMailQueueSendStarted(ctx context.Context, arg StampMailQueueSendStartedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, stampMailQueueSendStarted, arg.ID, arg.ClaimedBy, arg.ClaimedAt)
 	if err != nil {
 		return 0, err
 	}

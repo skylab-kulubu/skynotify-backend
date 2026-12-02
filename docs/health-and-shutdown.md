@@ -146,12 +146,16 @@ context ends (`withSend` in `internal/mailer/lease.go`), so the cut at step 4
 ends the conversation then and there:
 
 - cut before the relay answered `250` to the end of DATA, the relay has not
-  taken the mail. The send counts no failed attempt: the row keeps its claim
-  and goes back to `pending` when its lease runs out (10 minutes), as after a
-  crash, and is sent then, once;
+  taken the mail. The send counts no failed attempt: the row keeps its claim.
+  When its lease runs out (10 minutes) a system lane row goes back to
+  `pending`, as after a crash, and is sent then, once. A bulk lane row whose
+  send began (`send_started_at`, stamped right before the dial) is written
+  failed, `uncertain`, and is not sent again on its own
+  ([`delivery-failures.md`](delivery-failures.md#uncertain-rows));
 - cut between the end of DATA and the relay's `250`, the relay may or may not
-  have taken it; the row goes again after the lease, so the person may get it
-  twice, as after a crash. That window is a round trip;
+  have taken it. A system lane row goes again after the lease, so the person
+  may get it twice, as after a crash; a bulk lane row is `uncertain`, so the
+  person gets it at most once. That window is a round trip;
 - once the relay has answered `250`, the mail is sent, whatever happens to
   what go-mail says after it (`RSET`, then `QUIT`; SkyNotify's client sends no
   `NOOP`, `mail.WithoutNoop`): one of them failing, stalling or being cut

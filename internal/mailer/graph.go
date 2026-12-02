@@ -203,6 +203,11 @@ func (s *emailSender) postSendMail(ctx context.Context, job database.MailQueue, 
 	req.Header.Set("Content-Type", contentType)
 	// Graph echoes it and Microsoft's support finds the request by it.
 	req.Header.Set("client-request-id", job.ID.String())
+	// From here Graph may take the mail: a bulk row whose process goes away
+	// now is uncertain, never sent again on its own.
+	if err := s.beginSend(ctx, job); err != nil {
+		return err
+	}
 	resp, err := s.graphClient.Do(req)
 	if err != nil {
 		// Without the URL's error text: only that it did not answer.
