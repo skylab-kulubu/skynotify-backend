@@ -242,8 +242,10 @@ func TestSchemaRollbackFileLeavesTheOldImagesSchema(t *testing.T) {
 	}
 	want := schemaDump(t, db, "eski")
 
-	if _, err := migrations.Run(ctx, db.URL, 0); err != nil {
-		t.Fatalf("up: %v", err)
+	// Up to the rename, not further: the file is for the rename window, and a
+	// later migration's version stops it (a test of that is below).
+	if err := migrationRunner(t, db.URL).Migrate(renameToSkyNotify); err != nil {
+		t.Fatalf("up to the rename: %v", err)
 	}
 	// Without -1 it stops before it changes anything.
 	if _, err := runTasima(t, db, "skynotifytest", "sema-geri.sql", false); err == nil {
@@ -296,8 +298,15 @@ func TestSchemaRollbackFileLeavesTheOldImagesSchema(t *testing.T) {
 
 	// This image starts again: it migrates forward, and its queries fold.
 	version, err := migrations.Run(ctx, db.URL, 0)
-	if err != nil || version != renameToSkyNotify {
-		t.Fatalf("up again: version %d %v; want %d", version, err, renameToSkyNotify)
+	if err != nil || version != latestMigrationVersion {
+		t.Fatalf("up again: version %d %v; want %d", version, err, latestMigrationVersion)
+	}
+	// Past the rename it is refused, and nothing changes.
+	if _, err := runTasima(t, db, "skynotifytest", "sema-geri.sql", true); err == nil || !strings.Contains(err.Error(), "beklenen tek satır") {
+		t.Fatalf("sema-geri.sql past the rename: %v; want it refused", err)
+	}
+	if got := foldFunctions(t, db); !slices.Equal(got, []string{newFold}) {
+		t.Fatalf("after a refused run past the rename: fold functions %v, want %s", got, newFold)
 	}
 	search := "IŞIK"
 	if _, err := database.New(db.Pool).CountTemplates(ctx, &search); err != nil {
