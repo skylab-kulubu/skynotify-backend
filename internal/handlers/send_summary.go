@@ -374,6 +374,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			MailListID:       send.MailListID,
 			BodyVariables:    variables,
 			ContentAccess:    access,
+			ContentSensitive: send.ContentSensitive,
 			ContentExpiresAt: expires,
 			CreatedAt:        send.CreatedAt,
 			TemplateName:     send.TemplateName,

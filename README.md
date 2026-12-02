@@ -1524,7 +1524,9 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   `sent_content_views`'a yazılır (`masked_by` `none`: gönderildiği gibi;
   yazılamazsa içerik dönmez). Gönderim listesi ve ayrıntısı hassas
   gönderimin `body_variables`'ını dönmez: değerleri (kod, bağlantı) alıcı
-  alıcı, kaydedilerek açılır.
+  alıcı, kaydedilerek açılır. Her gönderim `content_sensitive` (bool,
+  `mail_task_content_sensitive()`) taşır; ekran hassas gönderimde "Kim
+  açtı" bölümünü buna göre gösterir.
 - Hassaslık gönderim anında `mail_tasks.content_sensitive_at_send`'e
   kopyalanır; anahtarı o anda kilitliyse şablon ne derse desin `true`
   yazılır. Gönderim, bu kopya **ya da** şablonun şimdiki değeri ya da

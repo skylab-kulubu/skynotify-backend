@@ -154,7 +154,7 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid mail content retention configuration")
 	}
-	// How long the record of who opened a masked mail is kept.
+	// How long the record of who opened a sensitive mail is kept.
 	viewRetentionDays, err := handlers.ViewRetentionDaysFromEnv(config.Value)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid sent content views retention configuration")
