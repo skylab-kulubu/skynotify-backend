@@ -23,7 +23,8 @@ import (
 //     logged as queued, no tracking is planned, the dispatcher is not woken.
 //   - What the dispatcher decides (a contact consent, consent_gate.go): its
 //     rule (consentNeedOf) on each row that would be queued, decided from
-//     what core says now, in a cache of the count's own.
+//     what core said at most consentCacheTTL ago, in a cache the counts
+//     share apart from the dispatcher's.
 //
 // A row's class is the failure class it would be written with
 // (docs/delivery-failures.md): suppressed, preference (no consent included),
@@ -169,15 +170,26 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 	if len(promotional) == 0 && len(announcements) == 0 {
 		return count, nil
 	}
-	cache := newConsentCache()
+	// The counts share one cache (countConsents): a count within
+	// consentCacheTTL of another asks core nothing it already said.
+	cache := m.countConsents
 	v := cache.decide(promotional, announcements)
 	if len(v.waiting) > 0 {
-		if err := m.fetchInto(ctx, cache, cache.needs); err != nil {
+		cache.mu.Lock()
+		needs := cache.needs
+		cache.needs = consentNeeds{}
+		cache.mu.Unlock()
+		if err := m.fetchInto(ctx, cache, needs); err != nil {
 			m.logger.Warn().Err(err).Msg("Skip count: core did not say who consented; consents not counted")
 			count.Unknown = append(count.Unknown, "consent")
 			return count, nil
 		}
 		v = cache.decide(promotional, announcements)
+		if len(v.waiting) > 0 {
+			// Another count's answers went stale in between: what is still
+			// not known is not counted.
+			count.Unknown = append(count.Unknown, "consent")
+		}
 	}
 	held := len(v.held)
 	count.NotSent += held

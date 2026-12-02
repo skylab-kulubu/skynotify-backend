@@ -362,6 +362,10 @@ type mailerImpl struct {
 	// consentFetches the fetches under way.
 	consentCache   *consentCache
 	consentFetches sync.WaitGroup
+	// countConsents is what core said about consents to the counts of who
+	// a send would not reach (skip_count.go): kept apart from the
+	// dispatcher's, shared by the counts for consentCacheTTL.
+	countConsents *consentCache
 	// preferences is the bulk preference check (WithPreferenceGate;
 	// preference_gate.go), preferenceCache what core said in the
 	// dispatcher's turns and preferenceFetches the fetches under way.
@@ -433,6 +437,7 @@ func NewMailer(db *database.Store, smtpConfig SMTPConfig, sender Sender, opts ..
 	m.templateKey = m.databaseTemplateKey
 	m.attachments = m.databaseAttachments
 	m.consentCache = newConsentCache()
+	m.countConsents = newConsentCache()
 	m.preferenceCache = newPreferenceCache()
 	m.channels = map[string]newChannelSender{ChannelEmail: m.newEmailSender}
 	for _, opt := range opts {

@@ -179,3 +179,35 @@ func TestTheSkipCountCountsAMissingConsent(t *testing.T) {
 	}
 	w.nothingWritten()
 }
+
+// A promotional count of an account template is refused as the send would
+// be: the count never says a send that would not be queued would reach
+// anyone.
+func TestTheSkipCountRefusesWhatTheSendRefuses(t *testing.T) {
+	w := newFormSourceWorld(t, purposesOn(), mailer.WithConsentGate(mailer.ConsentGate{Promotional: true}))
+	account := w.seedTemplate("account.notice", "Hesap bildirimi", "Hesap", "<p>{{.Subject}}</p>", "{{.Subject}}", `[]`)
+	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE templates SET system = true WHERE id = $1`, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	send := with(w.listSend(), map[string]any{"template_id": account.ID, "purpose": "duyuru", "category": "club:duyuru", "commercial_content_absent": false})
+	raw, err := json.Marshal(send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/mail_tasks/skip-count", "/v1/mail_tasks"} {
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-User", "yusuf")
+		resp, err := w.app.Test(req, fiber.TestConfig{Timeout: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failure apiError
+		_ = json.NewDecoder(resp.Body).Decode(&failure)
+		resp.Body.Close()
+		if resp.StatusCode != fiber.StatusBadRequest || failure.Code != "mail_task.promotional_account_template" {
+			t.Errorf("%s = %d %s, want 400 mail_task.promotional_account_template", path, resp.StatusCode, failure.Code)
+		}
+	}
+	w.nothingWritten()
+}
