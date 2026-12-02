@@ -57,6 +57,10 @@ func labelText(label string, description *string) (string, *string) {
 	return label, description
 }
 
+// operatorLabelsMax is how many labels operators may write on one template,
+// as many as the seed may send.
+const operatorLabelsMax = 100
+
 // blankLabel refuses a label that is only whitespace.
 func blankLabel(field string) error {
 	return apperrors.ErrValidation.WithParams(map[string]interface{}{
@@ -89,7 +93,7 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 // SetVariableLabel godoc
 //
 //	@Summary		Label a variable of a template
-//	@Description	Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.
+//	@Description	Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.
 //	@Tags			Templates
 //	@Accept			json
 //	@Produce		json
@@ -97,7 +101,7 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 //	@Param			name	path		string						true	"Variable name"
 //	@Param			label	body		requests.SetVariableLabel	true	"The label"
 //	@Success		200		{object}	handlers.Template
-//	@Failure		400		{object}	apperrors.Problem	"The name is not a variable name (template.invalid_variable_name), or the label is blank or too long (validation.error)"
+//	@Failure		400		{object}	apperrors.Problem	"The name is not a variable name (template.invalid_variable_name), the label is blank or too long, or the template would hold more than 100 operators' labels (validation.error)"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
@@ -120,11 +124,24 @@ func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 		return blankLabel("label")
 	}
 
-	template, err := h.db.SetOperatorVariableLabel(c.Context(), database.SetOperatorVariableLabelParams{
-		ID:          id,
-		Name:        name,
-		Label:       label,
-		Description: description,
+	var template database.Template
+	err = h.db.InTx(c.Context(), func(q *database.Queries) error {
+		written, err := q.SetOperatorVariableLabel(c.Context(), database.SetOperatorVariableLabelParams{
+			ID:          id,
+			Name:        name,
+			Label:       label,
+			Description: description,
+		})
+		if err != nil {
+			return err
+		}
+		if len(written.OperatorVariableLabels) > operatorLabelsMax {
+			return apperrors.ErrValidation.WithParams(map[string]interface{}{
+				"errors": []validator.FieldError{{Field: "variable_labels", Code: "max"}},
+			})
+		}
+		template = written
+		return nil
 	})
 	if err != nil {
 		return err

@@ -47,9 +47,13 @@ func seedRefusal(row database.Template) *SeedRefusal {
 	return &SeedRefusal{RefusedAt: *row.SeedRefusedAt, Rules: rules, PayloadSHA256: *row.SeedRefusedPayloadSha256}
 }
 
-// seedPayloadSHA256 is a SHA-256 of what a seed asks to write, in hex: every
-// field of the payload, the contract set as the database would keep it, in a
-// fixed order. The same content hashes the same whatever the JSON looked like.
+// seedPayloadSHA256 is a SHA-256 of what a seed asks to write, in hex: the
+// content a version holds and the contract set as the database would keep it,
+// in a fixed order. The same content hashes the same whatever the JSON looked
+// like. The row's settings — content_sensitive, sensitive_variables and the
+// variable labels — are left out on purpose: they record no version, so they
+// never refuse a seed, and a refusal kept for the same content stays the same
+// refusal (its refused_at) when only they change.
 func seedPayloadSHA256(key string, params requests.UpsertTemplateByKey, contract []byte) (string, error) {
 	canonical, err := json.Marshal(struct {
 		Key               string          `json:"key"`
