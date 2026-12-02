@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -198,4 +199,58 @@ func TestAVariableLabelIsRefusedWhenItIsNoLabel(t *testing.T) {
 		}
 	}
 	assertLabels(t, labelsNow(t, app, seeded.ID))
+}
+
+// A seed that would change the content of a template an operator changed is
+// refused whole: its labels are not written either, until it goes through.
+func TestARefusedSeedWritesNoLabels(t *testing.T) {
+	db := lifecycleHandlerStore(t)
+	app := variableLabelsApp(t, db)
+	const key = "core.welcome"
+	seeded := seededTemplate(t, app, key)
+
+	response, _, body := saveDraft(t, app, seeded.ID, map[string]any{
+		"subject": "Taslak", "main_mode": "html", "html_source": "<p>Taslak {{.FullName}}</p>",
+		"html_content": "<p>Taslak {{.FullName}}</p>", "plain_text_content": "Taslak {{.FullName}}",
+		"base_version_id": seeded.PublishedVersionID,
+	})
+	if response.StatusCode != fiber.StatusCreated {
+		t.Fatalf("draft = %d %s", response.StatusCode, body)
+	}
+	payload := welcomeSeedWithLabels(key, []map[string]any{{"name": "FullName", "label": "Alıcının adı"}})
+	payload["html_content"] = "<p>Yeni hoş geldin {{.FullName}}</p>"
+	refusedSeed(t, app, key, payload)
+	assertLabels(t, labelsNow(t, app, seeded.ID))
+
+	if response, _, body := seedAs(t, app, key, payload, true); response.StatusCode != fiber.StatusOK {
+		t.Fatalf("forced seed = %d %s", response.StatusCode, body)
+	}
+	assertLabels(t, labelsNow(t, app, seeded.ID), VariableLabel{Name: "FullName", Label: "Alıcının adı", Source: "seed"})
+}
+
+// Operators write at most 100 labels on a template; rewriting one they have
+// is no new one.
+func TestOperatorsWriteAtMostAHundredLabels(t *testing.T) {
+	db := lifecycleHandlerStore(t)
+	app := variableLabelsApp(t, db)
+	seeded := seededTemplate(t, app, "core.welcome")
+
+	if _, err := db.Conn.Exec(context.Background(), `
+		UPDATE templates
+		SET operator_variable_labels = (SELECT jsonb_agg(jsonb_build_object('name', 'V' || lpad(n::text, 3, '0'), 'label', 'Ad', 'description', NULL)
+		                                                 ORDER BY 'V' || lpad(n::text, 3, '0'))
+		                                FROM generate_series(1, 100) AS n)
+		WHERE id = $1`, seeded.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := setLabel(t, app, seeded.ID, "V001", map[string]any{"label": "Yeni ad"}); status != fiber.StatusOK {
+		t.Fatalf("rewriting one of 100 = %d %s, want 200", status, body)
+	}
+	status, body := setLabel(t, app, seeded.ID, "FullName", map[string]any{"label": "Alıcının adı"})
+	if status != fiber.StatusBadRequest || refusalOf(t, body).Code != "validation.error" {
+		t.Fatalf("a 101st label = %d %s, want 400 validation.error", status, body)
+	}
+	if got := len(labelsNow(t, app, seeded.ID)); got != 100 {
+		t.Fatalf("labels after the refused 101st = %d, want 100", got)
+	}
 }
