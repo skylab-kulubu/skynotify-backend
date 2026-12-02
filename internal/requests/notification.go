@@ -12,7 +12,7 @@ const MaxNotificationRecipients = 1000
 
 // SendNotification is POST /v1/notifications: what happened (type), to whom
 // (recipients, people by their Keycloak sub), the variables its text needs
-// and where it came from. SkyMail picks each person's channels.
+// and where it came from. SkyNotify picks each person's channels.
 type SendNotification struct {
 	// The notification type's key (GET /notification_types), the Template key's alphabet.
 	Type string `json:"type" validate:"required,templatekey" example:"event.cancelled"`
@@ -24,7 +24,7 @@ type SendNotification struct {
 	Source *NotificationSource `json:"source"`
 	// When what the notification is about ends (an event that is over): its inbox items go then rather than after 90 days. Must be in the future; left out, 90 days.
 	ExpiresAt *time.Time `json:"expires_at,omitempty" example:"2026-11-01T18:00:00Z"`
-	// Mail attachments (ADR 0082), only with exactly one recipient (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 512 KB decoded in all. Only the e-mail carries them; the inbox ignores them. Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same notification.
+	// Mail attachments (ADR 0082), only with exactly one recipient (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 2 MB decoded in all. Only the e-mail carries them; the inbox ignores them. Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same notification.
 	Attachments []MailAttachment `json:"attachments,omitempty"`
 }
 
@@ -32,13 +32,13 @@ type SendNotification struct {
 type NotificationRecipient struct {
 	// The person's Keycloak subject.
 	Sub uuid.UUID `json:"sub" validate:"required" example:"31ef736f-72da-4a40-8791-d523199cf9f0"`
-	// The address to e-mail, when the caller knows it; left out, SkyMail reads the person's primary e-mail from Keycloak.
+	// The address to e-mail, when the caller knows it; left out, SkyNotify reads the person's primary e-mail from Keycloak.
 	Email string `json:"email" validate:"omitempty,email,max=254" example:"ayse@example.com"`
 	// The name the mail greets; left out, the name in Keycloak.
 	Name string `json:"name" validate:"max=200" example:"Ayşe Kaya"`
 	// The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it.
 	AllowedChannels *[]string `json:"allowed_channels" validate:"omitempty,dive,oneof=email inbox push sms" example:"email"`
-	// The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and, while SKYMAIL_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without < > , or ".
+	// The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without < > , or ".
 	UnsubscribeURL string `json:"unsubscribe_url,omitempty" validate:"omitempty,max=960" example:"https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB"`
 }
 

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skylab-kulubu/skymail-backend/internal/apperrors"
-	"github.com/skylab-kulubu/skymail-backend/internal/requests"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
 var (
@@ -27,8 +27,8 @@ func codeOf(err error) string {
 	return ""
 }
 
-// What SkyMail takes: a PDF or a PNG whose file begins as its type does, at
-// most two, 512 KB decoded together; the type may carry parameters and any
+// What SkyNotify takes: a PDF or a PNG whose file begins as its type does, at
+// most two, 2 MB decoded together; the type may carry parameters and any
 // case.
 func TestParseAttachments(t *testing.T) {
 	pdf := attachmentOf("bilet.pdf", "application/pdf", tinyPDF)
@@ -53,8 +53,8 @@ func TestParseAttachments(t *testing.T) {
 		{"empty", []requests.MailAttachment{{Filename: "a.pdf", ContentType: "application/pdf"}}, "attachment.content_invalid", 0},
 		{"a PNG called a PDF", []requests.MailAttachment{attachmentOf("a.pdf", "application/pdf", tinyPNG)}, "attachment.content_type_mismatch", 0},
 		{"an executable called a PNG", []requests.MailAttachment{pdf, attachmentOf("a.png", "image/png", []byte("MZ\x90\x00"))}, "attachment.content_type_mismatch", 1},
-		{"two halves over 512 KB", []requests.MailAttachment{attachmentOf("a.pdf", "application/pdf", big), attachmentOf("b.pdf", "application/pdf", big)}, "attachment.too_large", nil},
-		{"one over 512 KB", []requests.MailAttachment{attachmentOf("a.pdf", "application/pdf", append(big, big...))}, "attachment.too_large", nil},
+		{"two halves over 2 MB", []requests.MailAttachment{attachmentOf("a.pdf", "application/pdf", big), attachmentOf("b.pdf", "application/pdf", big)}, "attachment.too_large", nil},
+		{"one over 2 MB", []requests.MailAttachment{attachmentOf("a.pdf", "application/pdf", append(big, big...))}, "attachment.too_large", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := parseAttachments(c.in)

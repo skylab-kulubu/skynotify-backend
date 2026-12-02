@@ -8,12 +8,12 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
-	"github.com/skylab-kulubu/skymail-backend/internal/apperrors"
-	"github.com/skylab-kulubu/skymail-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
 // A person's mail history (hub ticket skymail-yeni-tasarim B2): GET
-// /recipients/history?email=, every mail SkyMail queued to an address — its
+// /recipients/history?email=, every mail SkyNotify queued to an address — its
 // send, whether it went, whether it was opened or clicked — newest first.
 // Every read is recorded before it is answered (recipient_history_views),
 // as an opening of masked content is.
@@ -80,7 +80,7 @@ type RecipientHistoryTracking struct {
 // RecipientHistorySend is the send a mail of the history was part of.
 type RecipientHistorySend struct {
 	CreatedAt time.Time `json:"created_at"`
-	// Who sent it (the Keycloak subject; skymail for SkyMail's own notices; Silinmiş kullanıcı's subject once erased).
+	// Who sent it (the Keycloak subject; skynotify for SkyNotify's own notices; Silinmiş kullanıcı's subject once erased).
 	SentBy string `json:"sent_by"`
 	// bulk, single or system, as GET /mail_tasks's kind.
 	Kind         string     `json:"kind" enums:"bulk,single,system"`
@@ -96,7 +96,7 @@ type RecipientHistorySend struct {
 // GetRecipientHistory godoc
 //
 //	@Summary		List the mail queued to an address
-//	@Description	Every mail SkyMail queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skymail:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.
+//	@Description	Every mail SkyNotify queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skynotify:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			email	query		string	true	"The address (at most 320 bytes)"

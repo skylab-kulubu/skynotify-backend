@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/skylab-kulubu/skymail-backend/internal/database"
-	"github.com/skylab-kulubu/skymail-backend/internal/handlers"
-	"github.com/skylab-kulubu/skymail-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skymail-backend/internal/migrations"
-	"github.com/skylab-kulubu/skymail-backend/internal/testpostgres"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
+	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
 // A person's mail history (skymail-yeni-tasarim B2): GET
@@ -67,7 +67,7 @@ func historyApp(t *testing.T, roles ...string) (*fiber.App, *database.Store) {
 		c.Locals("roles", roles)
 		return c.Next()
 	})
-	auth := middlewares.NewAuthMiddleware("skymail", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
+	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
 	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, idleMailer{}, noGroups{}))
 	return app, store
 }
@@ -96,7 +96,7 @@ func historyCall(t *testing.T, app *fiber.App, query string, out any) (int, stri
 // Mehmet's mail is not in it. The read is recorded, by whom and whose (the
 // address's SHA-256), before it is answered.
 func TestARecipientsHistoryListsHerMail(t *testing.T) {
-	app, store := historyApp(t, "skymail:access", "skymail:mails:read")
+	app, store := historyApp(t, "skynotify:access", "skynotify:mails:read")
 
 	var items []handlers.RecipientHistoryItem
 	status, raw, total := historyCall(t, app, "email="+url.QueryEscape(" AYSE@example.com "), &items)
@@ -172,7 +172,7 @@ func TestARecipientsHistoryListsHerMail(t *testing.T) {
 
 // An address no mail went to: an empty page, counted 0, and recorded.
 func TestAnUnknownAddressHasNoHistory(t *testing.T) {
-	app, store := historyApp(t, "skymail:access", "skymail:mails:read")
+	app, store := historyApp(t, "skynotify:access", "skynotify:mails:read")
 	var items []handlers.RecipientHistoryItem
 	if status, raw, total := historyCall(t, app, "email=kimse@example.com", &items); status != 200 || total != "0" || len(items) != 0 || raw != "[]" {
 		t.Fatalf("unknown address: %d %s total %s", status, raw, total)
@@ -182,11 +182,11 @@ func TestAnUnknownAddressHasNoHistory(t *testing.T) {
 	}
 }
 
-// skymail:mails:read reads any address's history; nothing less does, and
+// skynotify:mails:read reads any address's history; nothing less does, and
 // nothing is recorded then. An email that is not an address is a validation
 // problem whose status is the number.
 func TestARecipientsHistoryTakesMailsReadAndAnAddress(t *testing.T) {
-	app, store := historyApp(t, "skymail:access", "skymail:mails:write")
+	app, store := historyApp(t, "skynotify:access", "skynotify:mails:write")
 	if status, raw, _ := historyCall(t, app, "email=ayse@example.com", nil); status != 403 {
 		t.Errorf("without mails:read: %d %s", status, raw)
 	}
@@ -194,7 +194,7 @@ func TestARecipientsHistoryTakesMailsReadAndAnAddress(t *testing.T) {
 		t.Errorf("a refused read was recorded")
 	}
 
-	app, _ = historyApp(t, "skymail:access", "skymail:mails:read")
+	app, _ = historyApp(t, "skynotify:access", "skynotify:mails:read")
 	for _, query := range []string{"", "email=", "email=ayse", "email=%40example.com", "email=a%40b%40c", "email=a%09b%40example.com",
 		"email=" + strings.Repeat("a", 320) + "%40example.com"} {
 		status, raw, _ := historyCall(t, app, query, nil)

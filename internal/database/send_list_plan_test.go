@@ -9,7 +9,8 @@ import (
 )
 
 // The send list's queries, and a person's mail history (ticket 17), over
-// 50,000 sends (hub ticket skymail-yeni-tasarim 16, review): 48,000 single mails of one recipient each and 2,000 tracked
+// 50,000 sends (hub ticket skynotify-yeni-tasarim 16, review): 48,000 single
+// mails of one recipient each and 2,000 tracked
 // list sends of 20, 88,000 queue rows. Each plan's execution time is logged
 // (go test -v), for the pull request; nothing is asserted about it, a CI
 // runner's speed varies.
