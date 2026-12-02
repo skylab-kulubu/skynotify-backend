@@ -14,9 +14,10 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// The send's own sender (yusuf) reads its people only while
-// SKYNOTIFY_SENDER_SEES_RECIPIENTS is on (Yusuf, 2026-11-08; ADR-0074 decision
-// 9, addendum 2026-11-08); off, the default, the role alone does.
+// skynotify:mails:read (baska) reads every send's counts and people; the
+// send's own sender (yusuf) reads its people without it (Yusuf, 2026-11-24;
+// ADR-0074 addendum 2026-11-24 items 3 and 4); the old tracking role alone
+// opens nothing.
 func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	w, _ := trackedWorld(t, true)
 	ctx := context.Background()
@@ -43,9 +44,9 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 			t.Errorf("summary contract: %s", raw)
 		}
 	}
-	approvalPeople["tracking_admin"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", handlers.TrackingReadRole}}
+	approvalPeople["tracking_admin"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:tracking:read"}}
 	defer delete(approvalPeople, "tracking_admin")
-	for who, want := range map[string]int{"yusuf": 403, "baska": 403, "fatih": 403, "tracking_admin": 200} {
+	for who, want := range map[string]int{"yusuf": 200, "baska": 200, "fatih": 403, "tracking_admin": 403} {
 		status, raw := w.call(who, "GET", base+"/recipients", nil, nil)
 		if status != want {
 			t.Errorf("recipients as %s: %d %s", who, status, raw)
@@ -55,7 +56,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"?filter=invalid", "?page=0", "?page_size=101"} {
-		if status, _ := w.call("tracking_admin", "GET", base+"/recipients"+query, nil, nil); status != 400 {
+		if status, _ := w.call("baska", "GET", base+"/recipients"+query, nil, nil); status != 400 {
 			t.Errorf("%s status %d", query, status)
 		}
 	}
@@ -69,7 +70,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		if age == "1 day" || age == "89 days" {
 			want = 200
 		}
-		if status, raw := w.call("tracking_admin", "GET", base+"/recipients", nil, nil); status != want {
+		if status, raw := w.call("baska", "GET", base+"/recipients", nil, nil); status != want {
 			t.Errorf("%s: %d %s", age, status, raw)
 		}
 	}
@@ -91,7 +92,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	if status != 200 || retained["tracked_recipients"] != float64(10) {
 		t.Fatalf("retained counts: %d %s", status, raw)
 	}
-	if status, _ := w.call("baska", "GET", base+"/recipients", nil, nil); status != 403 {
+	if status, _ := w.call("fatih", "GET", base+"/recipients", nil, nil); status != 403 {
 		t.Error("expired existence revealed before recipient authorization")
 	}
 	// Every send keeps its counts now (KVKK notice s6); those of fewer than
@@ -100,7 +101,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_tracking_totals SET tracked_recipients=3 WHERE task_id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	approvalPeople["tracking_reader"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:read", handlers.TrackingReadRole}}
+	approvalPeople["tracking_reader"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", handlers.MailsReadRole, "skynotify:mails:tracking:read"}}
 	defer delete(approvalPeople, "tracking_reader")
 	for who, wantWithheld := range map[string]bool{"baska": false, "tracking_reader": false} {
 		var small struct {
@@ -118,51 +119,42 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	}
 }
 
-// SKYNOTIFY_SENDER_SEES_RECIPIENTS=on gives the send's own sender its people
-// back, as before 2026-11-08; another person still needs the role. The
-// summary says to whom it would give them (recipients_readable).
-func TestTheSenderReadsItsPeopleWhileTheSwitchIsOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		var opts []handlers.MailHandlerOption
-		if on {
-			opts = append(opts, handlers.WithSenderSeesRecipients(true))
+// A send's own sender reads its people whatever roles they hold, and so does
+// anyone with skynotify:mails:read; another person without it, or with the
+// old tracking role alone, does not. The summary says to whom it gives them
+// (recipients_readable).
+func TestTheSenderAndMailsReadReadASendsPeople(t *testing.T) {
+	w, _ := trackedWorld(t, true)
+	send := w.listSend()
+	send["mail_list_id"] = w.group
+	send["tracking"] = true
+	var created struct {
+		ID uuid.UUID `json:"id"`
+	}
+	if status, raw := w.call("yusuf", "POST", "/v1/mail_tasks", send, &created); status != 201 {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE mail_queue SET status='sent',sent_at=now()-interval '2 minutes' WHERE task_id=$1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/mail_tasks/" + created.ID.String() + "/tracking"
+	approvalPeople["yusuf_okur"] = approvalPerson{sub: yusuf.sub, name: yusuf.name, email: yusuf.email, roles: append(append([]string{}, yusuf.roles...), handlers.MailsReadRole)}
+	approvalPeople["takip_okur"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:tracking:read"}}
+	defer delete(approvalPeople, "yusuf_okur")
+	defer delete(approvalPeople, "takip_okur")
+	for who, want := range map[string]int{"yusuf": 200, "yusuf_okur": 200, "baska": 200, "fatih": 403, "takip_okur": 403} {
+		if status, raw := w.call(who, "GET", base+"/recipients", nil, nil); status != want {
+			t.Errorf("recipients as %s: %d %s; want %d", who, status, raw, want)
 		}
-		w, _ := trackedWorldWith(t, true, opts...)
-		send := w.listSend()
-		send["mail_list_id"] = w.group
-		send["tracking"] = true
-		var created struct {
-			ID uuid.UUID `json:"id"`
+	}
+	for _, who := range []string{"yusuf_okur", "baska"} {
+		var summary struct {
+			RecipientsReadable *bool `json:"recipients_readable"`
 		}
-		if status, raw := w.call("yusuf", "POST", "/v1/mail_tasks", send, &created); status != 201 {
-			t.Fatalf("create: %d %s", status, raw)
+		status, raw := w.call(who, "GET", base, nil, &summary)
+		if status != 200 || summary.RecipientsReadable == nil || !*summary.RecipientsReadable {
+			t.Errorf("summary as %s: %d %s; want recipients_readable true", who, status, raw)
 		}
-		if _, err := w.store.Conn.Exec(context.Background(), `UPDATE mail_queue SET status='sent',sent_at=now()-interval '2 minutes' WHERE task_id=$1`, created.ID); err != nil {
-			t.Fatal(err)
-		}
-		base := "/v1/mail_tasks/" + created.ID.String() + "/tracking"
-		approvalPeople["yusuf_okur"] = approvalPerson{sub: yusuf.sub, name: yusuf.name, email: yusuf.email, roles: append(append([]string{}, yusuf.roles...), "skynotify:mails:read")}
-		approvalPeople["takip_okur"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:read", handlers.TrackingReadRole}}
-		senderWant := fiber.StatusForbidden
-		if on {
-			senderWant = fiber.StatusOK
-		}
-		for who, want := range map[string]int{"yusuf": senderWant, "yusuf_okur": senderWant, "baska": 403, "takip_okur": 200} {
-			if status, raw := w.call(who, "GET", base+"/recipients", nil, nil); status != want {
-				t.Errorf("switch on=%v, recipients as %s: %d %s; want %d", on, who, status, raw, want)
-			}
-		}
-		for who, want := range map[string]bool{"yusuf_okur": on, "baska": false, "takip_okur": true} {
-			var summary struct {
-				RecipientsReadable *bool `json:"recipients_readable"`
-			}
-			status, raw := w.call(who, "GET", base, nil, &summary)
-			if status != 200 || summary.RecipientsReadable == nil || *summary.RecipientsReadable != want {
-				t.Errorf("switch on=%v, summary as %s: %d %s; want recipients_readable %v", on, who, status, raw, want)
-			}
-		}
-		delete(approvalPeople, "yusuf_okur")
-		delete(approvalPeople, "takip_okur")
 	}
 }
 
@@ -316,8 +308,6 @@ func TestTrackingReportsShowWhereTheLinksGo(t *testing.T) {
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_links SET url=NULL,url_cleared_reason='expired' WHERE link_token=$1`, tokens[2]); err != nil {
 		t.Fatal(err)
 	}
-	approvalPeople["takip_okur"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:read", handlers.TrackingReadRole}}
-	defer delete(approvalPeople, "takip_okur")
 	base := "/v1/mail_tasks/" + created.ID.String() + "/tracking"
 
 	type link struct {
@@ -366,7 +356,7 @@ func TestTrackingReportsShowWhereTheLinksGo(t *testing.T) {
 			ClickedLinks []link `json:"clicked_links"`
 		} `json:"items"`
 	}
-	status, raw = w.call("takip_okur", "GET", base+"/recipients?filter=clicked", nil, &people)
+	status, raw = w.call("baska", "GET", base+"/recipients?filter=clicked", nil, &people)
 	if status != 200 || len(people.Items) != 1 {
 		t.Fatalf("recipients: %d %s", status, raw)
 	}

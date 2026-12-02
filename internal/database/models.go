@@ -546,6 +546,20 @@ type MailTask struct {
 	SentByService *bool `json:"sent_by_service"`
 }
 
+// A send's pauses, resumes, cancels (who) and retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
+type MailTaskEvent struct {
+	ID        int64      `json:"id"`
+	TaskID    uuid.UUID  `json:"task_id"`
+	Kind      string     `json:"kind"`
+	Reason    *string    `json:"reason"`
+	ActorSub  *string    `json:"actor_sub"`
+	ActorName *string    `json:"actor_name"`
+	Count     *int       `json:"count"`
+	Hour      *time.Time `json:"hour"`
+	CreatedAt time.Time  `json:"created_at"`
+	LastAt    time.Time  `json:"last_at"`
+}
+
 // A service's Idempotency-Key on POST /mail_tasks/single: the request's digest, the send it queued and its answer, replayed to a retry. No address. Kept 72 hours.
 type MailTaskIdempotencyKey struct {
 	SentBy         string `json:"sent_by"`
@@ -675,6 +689,16 @@ type Recipient struct {
 	AccountAt *time.Time `json:"-"`
 }
 
+// Each read of an address's mail history: whose (SHA-256 of the address), who, when. Account erasure deletes the person's and replaces the reader.
+type RecipientHistoryView struct {
+	ID            int64     `json:"id"`
+	AddressSha256 string    `json:"address_sha256"`
+	ActorSub      *string   `json:"actor_sub"`
+	ActorName     *string   `json:"actor_name"`
+	Results       int       `json:"results"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
 // Receipts of the recipient retention run: mode, times, status, counts. No person, address or name.
 type RecipientRetentionRun struct {
 	ID         int64      `json:"id"`
@@ -685,7 +709,7 @@ type RecipientRetentionRun struct {
 	Counts     []byte     `json:"counts"`
 }
 
-// Each opening of a sensitive send's masked content: who, which send and queue row, when. Account erasure replaces the actor.
+// Each opening of a sensitive send's content — as sent (masked_by none), or masked by an older release: who, which send and queue row, when. Account erasure replaces the actor.
 type SentContentView struct {
 	ID              uuid.UUID `json:"id"`
 	TaskID          uuid.UUID `json:"task_id"`

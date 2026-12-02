@@ -136,8 +136,9 @@ func TestAServicesSingleSendIsTrackedWithSystemTracking(t *testing.T) {
 		}
 	}
 
-	// Who opened a service's mail is read with the role only: the service,
-	// though sent_by is its own, is no sender a person's report is for.
+	// Who opened a service's mail is read with skynotify:mails:read only: the
+	// service, though sent_by is its own, is no sender a person's report is
+	// for, and the old tracking role alone opens nothing.
 	read := func(sub string, service bool, roles ...string) int {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/v1/mail_tasks/"+lastService.String()+"/tracking/recipients", nil)
@@ -151,8 +152,11 @@ func TestAServicesSingleSendIsTrackedWithSystemTracking(t *testing.T) {
 	if status := read(serviceSub, true, "skynotify:access", "skynotify:mails:send"); status != fiber.StatusForbidden {
 		t.Errorf("the service read the people of the mail it sent: %d", status)
 	}
-	if status := read(uuid.NewString(), false, "skynotify:access", handlers.TrackingReadRole); status != fiber.StatusOK {
-		t.Errorf("a person with %s: %d", handlers.TrackingReadRole, status)
+	if status := read(uuid.NewString(), false, "skynotify:access", handlers.MailsReadRole); status != fiber.StatusOK {
+		t.Errorf("a person with %s: %d", handlers.MailsReadRole, status)
+	}
+	if status := read(uuid.NewString(), false, "skynotify:access", "skynotify:mails:tracking:read"); status != fiber.StatusForbidden {
+		t.Errorf("a person with the old tracking role alone: %d", status)
 	}
 
 	notSensitive := false

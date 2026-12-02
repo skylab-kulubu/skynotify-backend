@@ -78,9 +78,16 @@ func TestRecipientNameTagsInMarkup(t *testing.T) {
 	}
 }
 
+// templateParts is one version of a template's three parts.
+type templateParts struct {
+	Subject   string
+	PlainText string
+	HTML      string
+}
+
 // free.basic as the seed writes it, in short: the subject, the preheader and
 // the heading print variables, the body is markup.
-var freeBasic = TemplateParts{
+var freeBasic = templateParts{
 	Subject:   `{{.Subject}}`,
 	PlainText: `{{if .Heading}}{{.Heading}}{{end}} {{safeHTML .BodyHtml}}`,
 	HTML:      `<span class="preheader">{{.Subject}}</span>{{if .Heading}}<h1>{{.Heading}}</h1>{{end}}<div>{{safeHTML .BodyHtml}}</div>{{if .CtaUrl}}<a href="{{.CtaUrl}}">{{.CtaLabel}}</a>{{end}}`,
@@ -222,25 +229,5 @@ func TestATemplateWithoutMarkupFillsNothing(t *testing.T) {
 	}
 	if out.Subject != "{{.FullName}} anketi yanıtın" {
 		t.Errorf("subject = %q", out.Subject)
-	}
-}
-
-// Masking renders a sent mail again and trusts it only when it gives back
-// exactly the mail that went: the name filled at sending is filled again.
-func TestAMaskedFreeAnnouncementRendersAgainWithTheName(t *testing.T) {
-	vars := map[string]any{"Subject": "{{.FullName}}", "BodyHtml": `<p>Sayın {{.FullName}}, kodun 482913.</p>`}
-	sent, raw := sendOf(t, freeBasic, vars)
-	if sent.Subject != ayse.FullName {
-		t.Fatalf("subject = %q", sent.Subject)
-	}
-	masked, err := MaskSent(sent, raw, ayse, []TemplateParts{freeBasic})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if masked.Method != MaskedByVariables {
-		t.Errorf("method = %s, want %s", masked.Method, MaskedByVariables)
-	}
-	if !strings.Contains(masked.HTML, "Sayın Ayşe Kaya,") {
-		t.Errorf("masked html lost the name:\n%s", masked.HTML)
 	}
 }

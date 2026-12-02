@@ -305,7 +305,7 @@ const docTemplate = `{
                 "type": "object"
             },
             "handlers.ContentAccess": {
-                "description": "Whether the caller may open the send's content (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why.\nmasked: a sensitive send, kept with its codes and one-time links masked; pending: a sensitive send not masked yet, not shown; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain).",
+                "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
                 "enum": [
                     "available",
                     "masked",
@@ -317,14 +317,10 @@ const docTemplate = `{
                     "unavailable",
                     "available",
                     "masked",
-                    "pending",
-                    "restricted",
                     "expired",
                     "not_kept",
                     "available",
                     "masked",
-                    "pending",
-                    "restricted",
                     "expired",
                     "not_kept",
                     "unavailable"
@@ -960,7 +956,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalTracking"
                     },
                     "tracking_withheld": {
-                        "description": "Its sends were tracked, but their counts tell of people (the system lane) and the caller may not read the sends' people: tracking is null.",
+                        "description": "Always false: kept for older clients, which read true as opens and clicks withheld.",
                         "type": "boolean"
                     }
                 },
@@ -1018,6 +1014,125 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.MailTaskEvent": {
+                "properties": {
+                    "actor": {
+                        "$ref": "#/components/schemas/handlers.MailTaskEventActor"
+                    },
+                    "approval_id": {
+                        "description": "approval_*: the request.",
+                        "type": "string"
+                    },
+                    "at": {
+                        "description": "When it happened. retried: the first retry of the hour; finished: about when the last recipient was answered (its sending, or the attempt that failed it); bounced: the latest report.",
+                        "type": "string"
+                    },
+                    "counts": {
+                        "$ref": "#/components/schemas/handlers.MailTaskEventCounts"
+                    },
+                    "kind": {
+                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retried, cancelled, finished or bounced.",
+                        "enum": [
+                            "approval_submitted",
+                            "approval_resubmitted",
+                            "approval_edited",
+                            "approval_returned",
+                            "approval_accepted",
+                            "approval_declined",
+                            "approval_approved",
+                            "approval_rejected",
+                            "approval_expired",
+                            "created",
+                            "queued",
+                            "paused",
+                            "resumed",
+                            "retried",
+                            "cancelled",
+                            "finished",
+                            "bounced"
+                        ],
+                        "type": "string"
+                    },
+                    "note": {
+                        "description": "An approval event's note: a rejection's reason, or the note an approver or submitter left; null otherwise.",
+                        "type": "string"
+                    },
+                    "reason": {
+                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null otherwise.",
+                        "enum": [
+                            "operator",
+                            "failure_rate"
+                        ],
+                        "type": "string"
+                    },
+                    "until": {
+                        "description": "retried: the last retry of the hour; null otherwise.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.MailTaskEventActor": {
+                "description": "Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).",
+                "properties": {
+                    "deleted": {
+                        "description": "The account was erased or is no longer in Keycloak.",
+                        "type": "boolean"
+                    },
+                    "kind": {
+                        "description": "person, service (a service account's token: a login code, a Forms confirmation) or system (SkyNotify itself, as the sender of its own notices).",
+                        "enum": [
+                            "person",
+                            "service",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The name: as the event's record keeps it, or as Keycloak names the account now. \"Silinmiş kullanıcı\" for an erased account or one Keycloak no longer has; null when Keycloak did not answer in time.",
+                        "type": "string"
+                    },
+                    "sub": {
+                        "description": "The Keycloak subject; null for SkyNotify.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.MailTaskEventCounts": {
+                "description": "The numbers the event tells; null on an event that tells none.",
+                "properties": {
+                    "bounced": {
+                        "description": "bounced: the recipients a report said do not exist (a hard bounce naming the row's own address), after their mail was sent.",
+                        "type": "integer"
+                    },
+                    "cancelled": {
+                        "description": "cancelled: the pending recipients the cancel skipped; finished: every recipient skipped by a cancel.",
+                        "type": "integer"
+                    },
+                    "failed": {
+                        "description": "finished: failed for good at the relay (a permanent refusal, or every retry spent).",
+                        "type": "integer"
+                    },
+                    "recipients": {
+                        "description": "queued: the recipients queued.",
+                        "type": "integer"
+                    },
+                    "retries": {
+                        "description": "retried: the retries scheduled in the hour; finished: the recipients tried more than once.",
+                        "type": "integer"
+                    },
+                    "sent": {
+                        "description": "finished: sent.",
+                        "type": "integer"
+                    },
+                    "skipped": {
+                        "description": "finished: skipped, never sent: a reserved domain, a suppressed or unsubscribed address, core's no (opted out, inactive, ambiguous).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.MailTaskItem": {
                 "properties": {
                     "audience": {
@@ -1048,6 +1163,10 @@ const docTemplate = `{
                     "content_expires_at": {
                         "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
                         "type": "string"
+                    },
+                    "content_sensitive": {
+                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "type": "boolean"
                     },
                     "created_at": {
                         "type": "string"
@@ -1533,6 +1652,161 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.RecipientHistoryItem": {
+                "properties": {
+                    "attempts": {
+                        "type": "integer"
+                    },
+                    "content": {
+                        "description": "available, or deleted: the send's content was emptied (MAIL_CONTENT_RETENTION_DAYS, a sensitive send not kept) or this mail's own body was. GET /mail_tasks/{task_id}/queue/{id}/content opens it while available.",
+                        "enum": [
+                            "available",
+                            "deleted"
+                        ],
+                        "type": "string"
+                    },
+                    "error": {
+                        "description": "Why it failed or was skipped (suppressed:…, preference: …, reserved_domain:…, cancelled, the relay's reply); null otherwise.",
+                        "type": "string"
+                    },
+                    "id": {
+                        "description": "The queue row.",
+                        "type": "string"
+                    },
+                    "queued_at": {
+                        "type": "string"
+                    },
+                    "recipient_email": {
+                        "description": "The row's address and name as queued; an account erasure or the recipient retention run empties them, and the row is then no longer found by its address.",
+                        "type": "string"
+                    },
+                    "recipient_full_name": {
+                        "type": "string"
+                    },
+                    "recipient_sub": {
+                        "type": "string"
+                    },
+                    "send": {
+                        "$ref": "#/components/schemas/handlers.RecipientHistorySend"
+                    },
+                    "sent_at": {
+                        "description": "When the relay took it; null when not sent (or sent by an image from before sent_at).",
+                        "type": "string"
+                    },
+                    "skipped": {
+                        "description": "Not sent on purpose (a reserved domain, a suppressed or unsubscribed address, core's no, a cancelled send): failed, never making the send read failed.",
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "description": "pending, processing, sent or failed.",
+                        "enum": [
+                            "pending",
+                            "processing",
+                            "sent",
+                            "failed"
+                        ],
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "The mail's subject as it was rendered; \"\" once erased.",
+                        "type": "string"
+                    },
+                    "suppressed_but_sent": {
+                        "description": "Account mail sent to a suppressed address anyway.",
+                        "type": "boolean"
+                    },
+                    "task_id": {
+                        "description": "The send (GET /mail_tasks/{id}).",
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "$ref": "#/components/schemas/handlers.RecipientHistoryTracking"
+                    },
+                    "undelivered": {
+                        "description": "Sent, then a report said the address does not exist (a hard bounce naming the row's own address).",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RecipientHistorySend": {
+                "description": "The send the mail was part of.",
+                "properties": {
+                    "category": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "bulk, single or system, as GET /mail_tasks's kind.",
+                        "enum": [
+                            "bulk",
+                            "single",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "mail_list_name": {
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "sent_by": {
+                        "description": "Who sent it (the Keycloak subject; skynotify for SkyNotify's own notices; Silinmiş kullanıcı's subject once erased).",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RecipientHistoryTracking": {
+                "description": "Openings and clicks.",
+                "properties": {
+                    "clicks": {
+                        "type": "integer"
+                    },
+                    "first_likely_human_open_at": {
+                        "description": "The first opening or click not marked as likely automated.",
+                        "type": "string"
+                    },
+                    "first_open_at": {
+                        "description": "The first opening, a mail client's prefetch included.",
+                        "type": "string"
+                    },
+                    "last_clicked_at": {
+                        "type": "string"
+                    },
+                    "opens": {
+                        "type": "integer"
+                    },
+                    "skip_reason": {
+                        "description": "Why a row of a tracked send was not tracked; null otherwise.",
+                        "type": "string"
+                    },
+                    "tracked": {
+                        "description": "The row had a tracking token: its openings and clicks were recorded.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.SeedOverride": {
                 "description": "What a forced seed wrote over: the rules that held, the version that was sent and the operator's versions after the last seed — what an unforced seed's 409 names. Left out when the seed overrode nothing, forced or not.",
                 "properties": {
@@ -1597,7 +1871,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "content_sensitive_locked": {
-                        "description": "The template's mail carries a credential (a code, a one-time or account link, a ticket's code): its content stays hidden, and content_sensitive cannot be set to false.",
+                        "description": "The template's mail carries a credential (a code, a one-time or account link, a ticket's code): it stays sensitive, and content_sensitive cannot be set to false.",
                         "type": "boolean"
                     },
                     "contract_required_variables": {
@@ -1825,10 +2099,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "masked_by": {
-                        "description": "How the mail was masked when it was opened, and the variables masked.",
+                        "description": "How the mail was masked when it was opened — variables or patterns, for a send masked by an older release — or none: opened as sent. masked_variables are the variables masked, [] for none.",
                         "enum": [
                             "variables",
-                            "patterns"
+                            "patterns",
+                            "none"
                         ],
                         "type": "string"
                     },
@@ -1856,7 +2131,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "html": {
-                        "description": "The HTML part: show it only in a sandboxed frame, with remote content\nblocked unless the operator asks for it. Masked, each masked value in its\ntext is \u003cmark data-skynotify-masked=\"\"\u003e••••••\u003c/mark\u003e.",
+                        "description": "The HTML part: show it only in a sandboxed frame, with remote content\nblocked unless the operator asks for it. Masked (a send masked by an\nolder release), each masked value in its text is\n\u003cmark data-skynotify-masked=\"\"\u003e••••••\u003c/mark\u003e.",
                         "type": "string"
                     },
                     "id": {
@@ -2061,7 +2336,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "content_sensitive_locked": {
-                        "description": "The template's mail carries a credential (a code, a one-time or account link, a ticket's code): its content stays hidden, and content_sensitive cannot be set to false.",
+                        "description": "The template's mail carries a credential (a code, a one-time or account link, a ticket's code): it stays sensitive, and content_sensitive cannot be set to false.",
                         "type": "boolean"
                     },
                     "contract_required_variables": {
@@ -3265,7 +3540,7 @@ const docTemplate = `{
             "requests.SetContentSensitive": {
                 "properties": {
                     "content_sensitive": {
-                        "description": "true hides the content of the template's sends from everyone; false shows it to those who may read a send's content.",
+                        "description": "true makes the template's sends sensitive (links never counted, each opening of their content recorded); false makes them not. Neither hides their content from those who may read a send.",
                         "type": "boolean"
                     }
                 },
@@ -3388,7 +3663,7 @@ const docTemplate = `{
             "requests.UpsertTemplateByKey": {
                 "properties": {
                     "content_sensitive": {
-                        "description": "Whether the content of this template's sends is never shown in SkyNotify: true for mail that carries a code or a one-time link, false for mail whose content may be shown. Leave it out (or null) to keep what the template has; a template that never said leaves it to the kind of send, a single mail hidden and a send to many shown.",
+                        "description": "Whether this template's sends are sensitive: true for mail that carries a code or a one-time link — its links are never counted and every opening of its content is recorded — false for any other. Nothing is hidden either way: whoever holds skynotify:mails:read reads each mail as sent. Leave it out (or null) to keep what the template has; a template that never said leaves it to the kind of send, a single mail sensitive and a send to many not.",
                         "type": "boolean"
                     },
                     "contract_required_variables": {
@@ -3414,7 +3689,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "sensitive_variables": {
-                        "description": "The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. A sensitive send's masking hides each one whole, whatever its name or shape, and everything under it; the others are still masked by their names and shapes. Leave it out (or null) to keep the list the template has; send [] to clear it. A template with no list is masked by names and shapes alone.",
+                        "description": "The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. Kept for the seed's contract; since masking stopped nothing is masked by it. Leave it out (or null) to keep the list the template has; send [] to clear it.",
                         "example": [
                             "code",
                             "link"
@@ -3840,7 +4115,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}": {
             "get": {
-                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, null and tracking_withheld true when a send is mail the system sends and the caller may not read the sends' people, by GET /mail_tasks/{id}/tracking's rule; shown whatever the number of tracked recipients), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null with tracking_withheld false. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -4522,7 +4797,7 @@ const docTemplate = `{
         },
         "/mail_tasks": {
             "get": {
-                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; it needs skynotify:mails:tracking:read (403 mail_task.sort_forbidden), since the order tells counts that endpoint may withhold. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
+                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -5253,7 +5528,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/content-views": {
             "get": {
-                "description": "Every opening of a recipient's masked mail of the send (GET /mail_tasks/{id}/queue/{itemId}/content answering masked), newest first: who, when, which queue row, how it was masked. Names no recipient. Takes skynotify:audit:read, which the roles that open the content do not carry. An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "description": "Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -5344,7 +5619,82 @@ const docTemplate = `{
                         "description": "Internal Server Error"
                     }
                 },
-                "summary": "List who opened a send's masked content",
+                "summary": "List who opened a send's sensitive content",
+                "tags": [
+                    "Mail"
+                ]
+            }
+        },
+        "/mail_tasks/{id}/events": {
+            "get": {
+                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume and cancel with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
+                "parameters": [
+                    {
+                        "description": "Task ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.MailTaskEvent"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "List a send's events",
                 "tags": [
                     "Mail"
                 ]
@@ -5526,7 +5876,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/queue/{itemId}/content": {
             "get": {
-                "description": "The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it. access says whether and how they are shown: available — as sent; masked — the send is sensitive (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say it may be shown), and the content sweep replaced every code, one-time link and IP address with •••••• once the send was done (masked_variables, masked_by); the unmasked mail is not kept, and each opening is recorded in sent_content_views; pending — sensitive and not masked yet (a row still to go out, or sent in the last minutes): not shown; restricted — shown to the send's sender, for a send to a list, a group or an approved request to holders of skynotify:mails:write, and to holders of skynotify:system-mails:read; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). The fields are null unless access is available or masked. The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.",
+                "description": "The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent (Yusuf, 2026-11-24). access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -5669,7 +6019,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/tracking": {
             "get": {
-                "description": "Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. A send's counts are shown to anyone with skynotify:mails:read whatever its number of tracked recipients (Yusuf, 2026-11-24, K6); only mail the system sends (the system lane) tells of people: then only one who may read its people (GET /mail_tasks/{id}/tracking/recipients: skynotify:mails:tracking:read; the send's own sender outside the system lane only while SKYNOTIFY_SENDER_SEES_RECIPIENTS=on) gets report; anyone else gets withheld true and report null (KVKK notice s3, §4). recipients_readable says whether the caller may read the send's people.",
+                "description": "Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.",
                 "parameters": [
                     {
                         "description": "Mail task ID",
@@ -5721,7 +6071,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/tracking/recipients": {
             "get": {
-                "description": "Requires skynotify:mails:tracking:read. The send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role) reads it only while SKYNOTIFY_SENDER_SEES_RECIPIENTS=on; off, the default, the sender gets 403 and reads the counts (GET /mail_tasks/{id}/tracking). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only: its sender is refused. First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).",
+                "description": "Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).",
                 "parameters": [
                     {
                         "description": "Mail task ID",
@@ -7632,6 +7982,95 @@ const docTemplate = `{
                 ]
             }
         },
+        "/recipients/history": {
+            "get": {
+                "description": "Every mail SkyNotify queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skynotify:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.",
+                "parameters": [
+                    {
+                        "description": "The address (at most 320 bytes)",
+                        "in": "query",
+                        "name": "email",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.RecipientHistoryItem"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of mails queued to the address",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "validation_error: email missing or not an address"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "List the mail queued to an address",
+                "tags": [
+                    "Mail"
+                ]
+            }
+        },
         "/suppressions": {
             "get": {
                 "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.",
@@ -8641,7 +9080,7 @@ const docTemplate = `{
         },
         "/templates/{id}/content-sensitive": {
             "put": {
-                "description": "Sets the template's content_sensitive, as the panel's switch does: true keeps the content of its sends masked (every code and one-time link replaced on the server once a send is done, for good), false lets those who may read a send's content see it as sent — for sends from then on: a send sensitive when it was queued stays so. A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.",
+                "description": "Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -8722,7 +9161,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.content_sensitive_locked: the template carries a credential and stays hidden; params.key"
+                        "description": "template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
                     },
                     "500": {
                         "content": {
@@ -8735,7 +9174,7 @@ const docTemplate = `{
                         "description": "Internal Server Error"
                     }
                 },
-                "summary": "Set whether a template's sends show their content",
+                "summary": "Set whether a template's sends are sensitive",
                 "tags": [
                     "Templates"
                 ]

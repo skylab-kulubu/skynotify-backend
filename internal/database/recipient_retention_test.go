@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -397,6 +398,67 @@ func TestRecipientRetentionWithoutKeycloakKeepsEveryAddress(t *testing.T) {
 	}
 }
 
+// The records of who read a mail history (recipient_history_views) of an
+// address the run empties from a send's rows go in the same transaction, by
+// the address's SHA-256, as Account erasure deletes a person's. The reads of
+// a member's address, of an address Keycloak did not answer for, and of one
+// on no emptied row stay; a dry run deletes none.
+func TestRecipientRetentionDeletesTheHistoryReadsOfAnEmptiedAddress(t *testing.T) {
+	s := recipientRetentionStore(t)
+	ctx := context.Background()
+	reader, readerName := "70000000-0000-4000-8000-0000000000aa", "Okuyan Kişi"
+	for _, address := range []string{
+		// Emptied from rrClearedSend: Konuk1@Guest.example, konuk2@guest.example.
+		"konuk1@guest.example", " KONUK2@guest.example ", "konuk2@guest.example",
+		// Kept: a member, an address Keycloak did not answer for, a list
+		// person no send's row holds.
+		"uye@member.example", "bilinmeyen@guest.example", "yalniz@guest.example",
+	} {
+		if err := s.RecordRecipientHistoryView(ctx, RecordRecipientHistoryViewParams{
+			Email: address, ActorSub: &reader, ActorName: &readerName, Results: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := func() int { return queryCount(t, s, `SELECT count(*) FROM recipient_history_views`) }
+
+	dry := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionDryRun, Accounts: newRecipientAccounts()})
+	if dry.Counts.HistoryViewsDeleted != 3 {
+		t.Errorf("dry run history_views_deleted = %d, want 3", dry.Counts.HistoryViewsDeleted)
+	}
+	if n := reads(); n != 6 {
+		t.Fatalf("the dry run left %d reads, want all 6", n)
+	}
+
+	apply := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
+	if apply.Counts.HistoryViewsDeleted != 3 || apply.Counts.QueueRowsCleared != 2 {
+		t.Errorf("apply history_views_deleted = %d, queue_rows_cleared = %d; want 3 and 2",
+			apply.Counts.HistoryViewsDeleted, apply.Counts.QueueRowsCleared)
+	}
+	if n := reads(); n != 3 {
+		t.Errorf("%d reads left, want the 3 of addresses not emptied", n)
+	}
+	for _, address := range []string{"uye@member.example", "bilinmeyen@guest.example", "yalniz@guest.example"} {
+		if n := queryCount(t, s, `SELECT count(*) FROM recipient_history_views
+		                         WHERE address_sha256 = encode(sha256(convert_to($1::text, 'UTF8')), 'hex')`, address); n != 1 {
+			t.Errorf("the read of %s: %d left, want 1", address, n)
+		}
+	}
+	var receipt string
+	if err := s.Conn.QueryRow(ctx, `SELECT counts::text FROM recipient_retention_runs WHERE mode = 'apply' ORDER BY id DESC LIMIT 1`).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(receipt, `"history_views_deleted": 3`) {
+		t.Errorf("the receipt does not count the deleted reads: %s", receipt)
+	}
+
+	// Nothing left to delete: a repeat run deletes none.
+	again := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
+	if again.Counts.HistoryViewsDeleted != 0 || reads() != 3 {
+		t.Errorf("repeat: history_views_deleted = %d, %d reads left; want 0 and 3", again.Counts.HistoryViewsDeleted, reads())
+	}
+}
+
 // A run asks Keycloak about a bounded number of addresses, send by send, and
 // keeps what it found on the rows: with sends at the head whose people all
 // have an account, the queue still moves on, one send a run, and no address
@@ -664,5 +726,117 @@ func TestRecipientRetentionSettings(t *testing.T) {
 		if _, err := RecipientRetentionMaxRowsFromEnv(env(map[string]string{RecipientRetentionMaxRowsEnv: raw})); err == nil {
 			t.Errorf("brake %q accepted", raw)
 		}
+	}
+}
+
+// A sensitive send's variables (a reset link, a code) are emptied 30 days
+// after it was created (ADR-0062: system mail's variables, 30 days), once
+// none of its rows is still to go out; its rendered mail stays for the
+// content retention period. A dry run counts and changes nothing; apply
+// empties them; a repeat finds nothing. A send not sensitive, one younger
+// than 30 days, one still going out and one whose content the sweep emptied
+// are left as they are.
+func TestRecipientRetentionEmptiesSensitiveVariablesAfterThirtyDays(t *testing.T) {
+	s := retentionStore(t)
+	ctx := context.Background()
+	const (
+		due       = "79000000-0000-4000-8000-000000000001"
+		young     = "79000000-0000-4000-8000-000000000002"
+		shown     = "79000000-0000-4000-8000-000000000003"
+		going     = "79000000-0000-4000-8000-000000000004"
+		emptied   = "79000000-0000-4000-8000-000000000005"
+		locked    = "79000000-0000-4000-8000-000000000006"
+		variables = `{"link": "https://e.example/reset?key=abcdefgh", "code": "482913"}`
+	)
+	if _, err := s.Conn.Exec(ctx, `
+		INSERT INTO templates (id, name, key, subject, html_content, plain_text_content, react_email_content, content_sensitive) VALUES
+		    ('79100000-0000-4000-8000-000000000001', 'Parola', 'keycloak.reset-password', 'Parola', '<p>x</p>', 'x', '', NULL),
+		    ('79100000-0000-4000-8000-000000000002', 'Kod', NULL, 'Kod', '<p>x</p>', 'x', '', true);
+		INSERT INTO mail_tasks (id, sent_by, template_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send) VALUES
+		    ('`+due+`', 'service', '79100000-0000-4000-8000-000000000002', '`+variables+`', now() - interval '31 days', NULL, 'true'),
+		    ('`+young+`', 'service', '79100000-0000-4000-8000-000000000002', '`+variables+`', now() - interval '29 days', NULL, 'true'),
+		    ('`+shown+`', 'service', '`+retentionTemplate+`', '`+variables+`', now() - interval '31 days', NULL, 'false'),
+		    ('`+going+`', 'service', '79100000-0000-4000-8000-000000000002', '`+variables+`', now() - interval '31 days', NULL, 'true'),
+		    ('`+emptied+`', 'service', '79100000-0000-4000-8000-000000000002', '`+variables+`', now() - interval '31 days', now() - interval '1 day', 'true'),
+		    ('`+locked+`', 'service', '79100000-0000-4000-8000-000000000001', '`+variables+`', now() - interval '40 days', NULL, 'unset');
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status) VALUES
+		    ('`+due+`', 'Ayşe', 'ayse@example.com', 'Kodun 482913', 'https://e.example/reset?key=abcdefgh', 'sent'),
+		    ('`+young+`', 'Ayşe', 'ayse@example.com', 'Kodun 482913', 'x', 'sent'),
+		    ('`+shown+`', 'Ayşe', 'ayse@example.com', 'Duyuru', 'x', 'sent'),
+		    ('`+going+`', 'Ayşe', 'ayse@example.com', 'Kodun 482913', 'x', 'pending'),
+		    ('`+emptied+`', 'Ayşe', 'ayse@example.com', '', '', 'sent'),
+		    ('`+locked+`', 'Ayşe', 'ayse@example.com', 'Parola', 'x', 'failed');`); err != nil {
+		t.Fatal(err)
+	}
+	state := func() map[string]string {
+		t.Helper()
+		rows, err := s.Conn.Query(ctx, `
+			SELECT t.id::text, t.body_variables::text || ' | ' || string_agg(q.subject || ' ' || q.body, ',')
+			FROM mail_tasks t JOIN mail_queue q ON q.task_id = t.id
+			WHERE t.id::text LIKE '79000000-%' GROUP BY t.id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for rows.Next() {
+			var id, value string
+			if err := rows.Scan(&id, &value); err != nil {
+				t.Fatal(err)
+			}
+			out[id] = value
+		}
+		return out
+	}
+	before := state()
+	// The emptied send's recipient is someone's: the run's other rule keeps
+	// her, and asks Keycloak, which answers.
+	accounts := func() *fakeAccounts { return &fakeAccounts{answers: map[string]bool{"ayse@example.com": true}} }
+
+	dry := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionDryRun, Accounts: accounts()})
+	if dry.Counts.SensitiveSends != 2 || dry.Counts.SensitiveVariablesCleared != 2 || dry.Status != "ok" {
+		t.Errorf("dry run: %+v %s, want 2 sensitive sends counted, ok", dry.Counts, dry.Status)
+	}
+	if after := state(); !maps.Equal(after, before) {
+		t.Fatalf("the dry run changed rows:\nbefore %v\nafter  %v", before, after)
+	}
+
+	apply := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: accounts()})
+	if apply.Counts.SensitiveSends != 2 || apply.Counts.SensitiveVariablesCleared != 2 || apply.Status != "ok" {
+		t.Errorf("apply: %+v %s, want 2 sensitive sends emptied, ok", apply.Counts, apply.Status)
+	}
+	after := state()
+	for id, want := range map[string]string{
+		due:    `{} | Kodun 482913 https://e.example/reset?key=abcdefgh`,
+		locked: `{} | Parola x`,
+	} {
+		if after[id] != want {
+			t.Errorf("%s: %q, want %q", id, after[id], want)
+		}
+	}
+	for _, id := range []string{young, shown, going, emptied} {
+		if after[id] != before[id] {
+			t.Errorf("%s changed: %q, was %q", id, after[id], before[id])
+		}
+	}
+	var receipt string
+	if err := s.Conn.QueryRow(ctx, `SELECT counts::text FROM recipient_retention_runs WHERE id = $1`, apply.RunID).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(receipt, `"sensitive_variables_cleared": 2`) {
+		t.Errorf("receipt %s, want sensitive_variables_cleared 2", receipt)
+	}
+
+	again := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: accounts()})
+	if again.Counts.SensitiveSends != 0 || again.Counts.SensitiveVariablesCleared != 0 {
+		t.Errorf("repeat: %+v, want nothing", again.Counts)
+	}
+
+	// The brake counts them too.
+	if _, err := s.Conn.Exec(ctx, `UPDATE mail_tasks SET body_variables = '`+variables+`' WHERE id IN ('`+due+`', '`+locked+`')`); err != nil {
+		t.Fatal(err)
+	}
+	refused := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: accounts(), BrakeMaxRows: 1})
+	if refused.Status != "refused_large" || state()[due] != before[due] {
+		t.Errorf("past the brake: %s, %q; want refused_large and nothing changed", refused.Status, state()[due])
 	}
 }

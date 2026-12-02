@@ -34,12 +34,6 @@ const (
 	sendSortOpenRate  = "open_rate"
 )
 
-// errOpenRateSortForbidden refuses _sort=open_rate to a caller who may not
-// read every send's tracking counts: the order would tell the counts GET
-// /mail_tasks/{id}/tracking withholds from them.
-var errOpenRateSortForbidden = apperrors.New("mail_task.sort_forbidden",
-	"Sorting by open rate needs skynotify:mails:tracking:read.", fiber.StatusForbidden)
-
 // sendListQuery is GET /mail_tasks's filters and order, read from the query.
 type sendListQuery struct {
 	filter    database.CountMailTaskSendsParams
@@ -102,7 +96,7 @@ func (q sendListQuery) sorted(limit, offset int32) database.ListMailTaskSendsSor
 
 // parseSendListQuery reads status, q, from, to, kind, template_id, list_id,
 // sent_by, _sort and _order. Every invalid value is named in one validation
-// error; open_rate needs skynotify:mails:tracking:read.
+// error; open_rate needs no role beyond the route's skynotify:mails:read.
 func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 	var out sendListQuery
 	invalid := map[string]interface{}{}
@@ -183,9 +177,6 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 
 	if len(invalid) > 0 {
 		return out, apperrors.ErrValidation.WithParams(invalid)
-	}
-	if out.sort == sendSortOpenRate && !contentCallerOf(c).has(TrackingReadRole) {
-		return out, errOpenRateSortForbidden
 	}
 	return out, nil
 }

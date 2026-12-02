@@ -223,23 +223,15 @@ func TestAServicesSingleMailSaysWhetherItsRecipientIsTracked(t *testing.T) {
 	}
 }
 
-// Who opened a mail the system sends is read with the role only, even when
-// sent_by names a person (KVKK notice s3, §4): the requester whose request
+// Who opened a mail the system sends is read with skynotify:mails:read only,
+// even when sent_by names a person (ADR-0074 addendum 2026-11-24 item 4: mail
+// the system sends has no person sending it): the requester whose request
 // sent the approvers their notice, and the approver whose decision sent the
-// requester theirs, are refused its people. The requester reads the people
-// of her own send, approved and queued in the bulk lane, only while
-// SKYNOTIFY_SENDER_SEES_RECIPIENTS is on (ADR-0074 decision 9, addendum
-// 2026-11-08); off, the default, she reads its counts only.
-func TestASystemMailsPeopleAreReadWithTheRoleOnly(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		t.Run(map[bool]string{false: "switch off", true: "switch on"}[on], func(t *testing.T) {
-			aSystemMailsPeopleAreReadWithTheRoleOnly(t, on)
-		})
-	}
-}
-
-func aSystemMailsPeopleAreReadWithTheRoleOnly(t *testing.T, senderSees bool) {
-	w, _ := systemTrackedWorldWith(t, handlers.WithSenderSeesRecipients(senderSees))
+// requester theirs, are refused its people without the role; a holder of the
+// role reads them. The requester reads the people of her own send, approved
+// and queued in the bulk lane, without the role.
+func TestASystemMailsPeopleAreReadWithMailsReadOnly(t *testing.T) {
+	w, _ := systemTrackedWorldWith(t)
 	w.account(fatih, true, true)
 	w.account(yusuf, true, true)
 	request := w.submit("elif", w.listSend())
@@ -267,17 +259,16 @@ func aSystemMailsPeopleAreReadWithTheRoleOnly(t *testing.T, senderSees bool) {
 			if status := people(who, sent.taskID); status != fiber.StatusForbidden {
 				t.Errorf("%s read the people of the notice their action sent: %d, want 403", who, status)
 			}
+			if status := people("baska", sent.taskID); status != fiber.StatusOK {
+				t.Errorf("mails:read reading the people of a notice: %d, want 200", status)
+			}
 		}
 	}
 	if notices[w.requested.ID] != 2 || notices[w.resolved.ID] != 1 {
 		t.Fatalf("notices %v; want 2 requested and 1 resolved", notices)
 	}
-	want := fiber.StatusForbidden
-	if senderSees {
-		want = fiber.StatusOK
-	}
-	if status := people("elif", answer.send()); status != want {
-		t.Errorf("Elif reading the people of her own approved send: %d, want %d", status, want)
+	if status := people("elif", answer.send()); status != fiber.StatusOK {
+		t.Errorf("Elif reading the people of her own approved send: %d, want 200", status)
 	}
 }
 

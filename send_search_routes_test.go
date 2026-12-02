@@ -160,10 +160,7 @@ func searchApp(t *testing.T) (*fiber.App, *database.Store) {
 	return app, store
 }
 
-const (
-	searchReader  = "skynotify:mails:read,skynotify:templates:read"
-	searchTracker = searchReader + "," + handlers.TrackingReadRole
-)
+const searchReader = "skynotify:mails:read,skynotify:templates:read"
 
 func searchGet(t *testing.T, app *fiber.App, roles, target string) (int, string, string) {
 	t.Helper()
@@ -278,11 +275,8 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 		t.Errorf("kinds %v; want %v", kinds, want)
 	}
 
-	// The open rate order tells the counts GET /:id/tracking may withhold:
-	// only the tracking role sorts by it. Sends with no rate come last.
-	if status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?_sort=open_rate"); status != 403 || !strings.Contains(raw, "mail_task.sort_forbidden") {
-		t.Errorf("open rate without the role: %d %s", status, raw)
-	}
+	// The open rate order is open to skynotify:mails:read, as the counts are
+	// (Yusuf, 2026-11-24). Sends with no rate come last.
 	for query, want := range map[string]string{
 		"?_sort=open_rate":                      "BEACFDNG", // 1.0, 0.5 (rolled up), 0.25, then newest first
 		"?_sort=open_rate&_order=asc":           "AEBGNDFC",
@@ -290,7 +284,7 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 		"?_sort=open_rate&_start=2&_end=4":      "AC",
 		"?_sort=open_rate&kind=bulk&_order=asc": "AEN",
 	} {
-		status, raw, _ := searchGet(t, app, searchTracker, "/v1/mail_tasks"+query+sep(query)+"x=1")
+		status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks"+query+sep(query)+"x=1")
 		if status != 200 {
 			t.Fatalf("%s: %d %s", query, status, raw)
 		}
@@ -302,7 +296,7 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 	for _, query := range []string{"?kind=list", "?kind=bulk,list", "?kind=bulk&kind=automatic", "?from=yesterday", "?to=2026-13-01", "?template_id=x", "?list_id=1",
 		"?_sort=subject", "?_order=up", "?from=2026-11-20&to=2026-11-10", "?q=" + strings.Repeat("a", 201),
 		"?q=a%00b", "?q=%FF%FE", "?sent_by=%00"} {
-		if status, raw, _ := searchGet(t, app, searchTracker, "/v1/mail_tasks"+query); status != 400 || !strings.Contains(raw, "validation.error") {
+		if status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks"+query); status != 400 || !strings.Contains(raw, "validation.error") {
 			t.Errorf("%s: %d %s; want 400 validation.error", query, status, raw)
 		}
 	}
