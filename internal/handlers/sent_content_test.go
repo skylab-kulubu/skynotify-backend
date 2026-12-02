@@ -248,8 +248,10 @@ func TestSentMailContentPastRetentionOrEmptiedIsExpired(t *testing.T) {
 	}
 }
 
-// A send says whether its content is kept, to every reader alike. Its values
-// are listed unless it is sensitive: a sensitive send's values (a code or a
+// A send says whether its content is kept, to every reader alike, and
+// whether it is sensitive (content_sensitive: each opening of its content is
+// recorded, so a screen shows who opened it). Its values are listed unless it
+// is sensitive: a sensitive send's values (a code or a
 // link for Keycloak's mails) are read one recipient's mail at a time, each
 // opening recorded.
 func TestSendCarriesContentAccessAndListsTheValuesOfSendsNotSensitive(t *testing.T) {
@@ -259,11 +261,15 @@ func TestSendCarriesContentAccessAndListsTheValuesOfSendsNotSensitive(t *testing
 	recent := now.Add(-time.Hour)
 	listTask, _ := seedContentSend(t, db, contentSend{list: true, sentBy: contentSender, createdAt: recent})
 	singleTask, _ := seedContentSend(t, db, contentSend{sentBy: contentSender, createdAt: recent})
+	yes, no := true, false
+	markedTask, _ := seedContentSend(t, db, contentSend{sensitive: &yes, list: true, sentBy: contentSender, createdAt: recent})
+	shownTask, _ := seedContentSend(t, db, contentSend{sensitive: &no, sentBy: contentSender, createdAt: recent})
 	reader := []string{"skynotify:access", MailsReadRole}
 
 	type send struct {
 		ID               uuid.UUID       `json:"id"`
 		ContentAccess    string          `json:"content_access"`
+		ContentSensitive *bool           `json:"content_sensitive"`
 		ContentExpiresAt *time.Time      `json:"content_expires_at"`
 		BodyVariables    json.RawMessage `json:"body_variables"`
 	}
@@ -300,6 +306,18 @@ func TestSendCarriesContentAccessAndListsTheValuesOfSendsNotSensitive(t *testing
 		if got := read(path)[singleTask]; got.ContentAccess != "available" || string(got.BodyVariables) != "null" ||
 			got.ContentExpiresAt == nil || !got.ContentExpiresAt.Equal(expires) {
 			t.Errorf("%s, sensitive single mail to a reader: %+v, want available, no values listed, an expiry", path, got)
+		}
+	}
+	// content_sensitive is mail_task_content_sensitive(): a list send is not
+	// unless its template says so; a single mail is unless its template says
+	// it is not.
+	for _, path := range []string{"/mail_tasks", "/mail_tasks/" + listTask.String(), "/mail_tasks/" + singleTask.String(),
+		"/mail_tasks/" + markedTask.String(), "/mail_tasks/" + shownTask.String()} {
+		for id, got := range read(path) {
+			want := id == singleTask || id == markedTask
+			if got.ContentSensitive == nil || *got.ContentSensitive != want {
+				t.Errorf("%s, send %s: content_sensitive %v, want %v", path, id, got.ContentSensitive, want)
+			}
 		}
 	}
 	if n := countViews(t, db, singleTask); n != 0 {

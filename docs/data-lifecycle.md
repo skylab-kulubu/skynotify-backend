@@ -526,7 +526,9 @@ the actor with Silinmiş kullanıcı.
 **Sensitive, now.** A sensitive send is kept and shown as sent, like any
 other. Being sensitive still means two things: its links are never counted
 (the pixel only, ADR-0074 decision 5), and every opening of its content is
-recorded (below). The send list and a send's page do not list its
+recorded (below). Every send says so (`content_sensitive`, as
+`mail_task_content_sensitive()` decides), so a screen shows who opened it.
+The send list and a send's page do not list its
 `body_variables`: its values (a code, a link) are opened one recipient's mail
 at a time, recorded; the retention run empties them 30 days after the send
 (see [Recipients without an account](#recipients-without-an-account)), the

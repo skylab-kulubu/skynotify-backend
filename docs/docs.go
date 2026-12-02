@@ -1164,6 +1164,10 @@ const docTemplate = `{
                         "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
                         "type": "string"
                     },
+                    "content_sensitive": {
+                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "type": "boolean"
+                    },
                     "created_at": {
                         "type": "string"
                     },
