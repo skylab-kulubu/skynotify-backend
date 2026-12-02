@@ -88,8 +88,8 @@ func fillRecipientNameMarkup(markup, name string) string {
 }
 
 // fillRecipientNameInText fills the tags in the text of trusted markup —
-// the allowlist's output, or a masked mail's markup (mask.go) — escaped,
-// and leaves every tag and attribute as it is.
+// the allowlist's output, or a markup value (htmlt.HTML) — escaped, and
+// leaves every tag and attribute as it is.
 func fillRecipientNameInText(markup, name string) string {
 	if !strings.Contains(markup, recipientNameMarker) {
 		return markup
@@ -191,8 +191,8 @@ func markupFields(node parse.Node, found map[string]bool) {
 }
 
 // withName is a send variable's value with the recipient's name filled in,
-// when the template takes the tags in it. A masked mail's markup values
-// (htmlt.HTML, mask.go) are filled in their text.
+// when the template takes the tags in it. Markup values (htmlt.HTML) are
+// filled in their text.
 func (f nameFields) withName(key string, value any, name string) any {
 	if !f.markup[key] && !f.plain[key] {
 		return value

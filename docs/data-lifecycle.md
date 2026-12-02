@@ -203,8 +203,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   [Sent mail content](#sent-mail-content). `list_unsubscribe_url`, the
   recipient's one-click unsubscribe link as core signed it (its token names
   the recipient's subject; README "Tek tık çıkış"), goes with that content:
-  emptied with it (retention, the masking deadline, a send not kept) and on
-  Account erasure; the API never serves it.
+  emptied with it (retention, a send not kept) and on Account erasure; the
+  API never serves it.
 - A send with `mail_tasks.erase_after_send` (core's account deletion
   notices, sent after the person's Erasure command; README "Kayıt bırakmayan
   posta") keeps none of the above past its outcome: the row is erased as
@@ -227,9 +227,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   the send's report shows; callers never put a person's name in a file name.
   The record goes when the content sweep empties its send (with the
   rendered mail, `MAIL_CONTENT_RETENTION_DAYS`), with its queue row, and on
-  Account erasure of mail to the person. A sensitive send is masked once
-  none of its rows is to go out, so its files are gone by then; masking has
-  nothing of them to keep. Backups hold what the table held at dump time: a
+  Account erasure of mail to the person. Backups hold what the table held at dump time: a
   file of a mail not yet sent then (minutes, usually). Outside SkyNotify's
   database: a delivery status notification (bounce) that a receiving server
   returns to the sender mailbox may carry the original mail whole, its file
@@ -250,7 +248,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - `template_content_sensitive_events.actor_sub` with `actor_name` — who changed
   whether a template's sends show their content.
 - `sent_content_views.actor_sub` with `actor_name` — who opened a sensitive
-  send's masked content (see [Sent mail content](#sent-mail-content)).
+  send's content (see [Sent mail content](#sent-mail-content)).
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -465,8 +463,11 @@ Every queue row holds its recipient's mail: `subject`, `body` (plain text)
 and `body_html`. A send's page shows it, recipient by recipient, through
 `GET /v1/mail_tasks/{id}/queue/{itemId}/content` (`Cache-Control: no-store`).
 Yusuf, 2026-10-12: shown; 2026-10-13: the sensitive ones too, their codes and
-one-time links masked. After the #63 review the orchestrator decided to mask
-when the content is stored: a sensitive send's raw mail is not kept.
+one-time links masked when stored; 2026-11-24 (ADR-0074 addendum 2026-11-24
+item 3), in force since masking stopped (skynotify-backend B8): **nothing is
+masked**. Whoever holds
+`skynotify:mails:read` sees every send's content as sent, a login code, a
+one-time link and an IP address included.
 
 **Which mail is sensitive.** `templates.content_sensitive`: `true` for mail
 that carries a code or a one-time link (Keycloak's verification, reset and
@@ -479,8 +480,8 @@ when it is queued (`mail_tasks.content_sensitive_at_send`: `true`, `false`,
 `unset`); a template whose key is locked (below) is copied `true` whatever
 its row says (`20261020120000`). A send is sensitive if that copy **or** its
 template now says so, or its template's key is locked now: changing a
-template to `false` after a send never shows that send as sent, and neither
-does taking the lock off its key. `mail_task_content_sensitive()` is the one
+template to `false` after a send never makes that send not sensitive, and
+neither does taking the lock off its key. `mail_task_content_sensitive()` is the one
 definition and reads the copy first; the lock on the key as it is now stays
 behind it as a defence (the sends an image from before `20261020120000`
 queues during a rollout copy the template's value alone). That migration
@@ -506,118 +507,57 @@ seed, is a row of `template_content_sensitive_events`: `actor_kind`,
 (`GET /v1/templates/{id}/content-sensitive/events`). Account erasure replaces
 the actor with Silinmiş kullanıcı.
 
-**Masked when stored** (`internal/mailer/mask.go`, `mask_sweep.go`). Every
-five minutes, in every replica, the content sweep takes the sends still to be
-decided on (`mail_tasks.content_mask_due`, indexed) that are done (none of
-their rows pending or processing, five minutes old), **one send a
-transaction** (`FOR UPDATE SKIP LOCKED`). A send found not sensitive is not
-looked at again until its template's `content_sensitive` or key changes (a
-trigger makes its unmasked sends due again). A sensitive one has each row's
-subject, plain text and HTML replaced with its masked copy, 500 rows at a
-time, and its `body_variables` with their masked values
-(`content_masked_at`, `content_masked_by`, `content_masked_variables`). The
-rows are read `FOR UPDATE` and written only while they still hold a mail and
-the send is not masked or emptied: a row Account erasure empties meanwhile is
-never written back. A send whose masking fails (a panic
-included) is put back: tried again after five minutes, doubled for each
-failure (a day at most, `content_mask_retry_at`), behind the sends that never
-failed, so broken sends at the head of the queue hold no other back. Its
-failure waits (`content_mask_unconfirmed`) and is counted
-(`content_mask_failures`) only when the same run masks some other send — the
-fault was the send's — and only that run's failure: a run that masks none
-counts none, as the fault may be SkyNotify's, and its failures are never
-counted later (they are dropped when the send's next failure is counted), so
-a fault across SkyNotify empties nothing once it is over. On
-its third counted failure the send is emptied (`not_kept`), so its raw mail
-is not kept. Counted or not, a sensitive send whose masking has kept failing
-for **seven days** since its first failure (`content_mask_failing_since`,
-cleared when it is masked) is emptied at the end of every run: a queue of
-broken sends alone, whose failures no run counts, keeps no raw mail for the
-retention period. Each send emptied for its failures writes an error line
-`"event":"sensitive_content_mask_attention"` with `"reason":"failures"` or
-`"deadline"` and the send's id, never its content; each failed try a warning
-`"event":"sensitive_content_mask_failed"` (README, Gönderilen içerik, for the
-count). A run stops after five sends fail one after another. A run masks at most 200 sensitive sends; sends found
-not sensitive do not count (at most 5000 a run). The migration left due only
-the kept sends that were sensitive then, so the first runs do not read the
-history first. A template's `content_sensitive` or key change makes its
-unmasked sends due again (`templates_mask_due`, `idx_mail_tasks_template`),
-waiting for a sweep that is deciding on one of them. Every code, one-time link and IP address becomes
-`••••••`; in the HTML's text `<mark data-skynotify-masked="">••••••</mark>`.
-Nothing is masked on reading. Two ways, the first when it can be proved:
+**Sensitive, now.** A sensitive send is kept and shown as sent, like any
+other. Being sensitive still means two things: its links are never counted
+(the pixel only, ADR-0074 decision 5), and every opening of its content is
+recorded (below). The send list and a send's page do not list its
+`body_variables`: its values (a code, a link) are opened one recipient's mail
+at a time, recorded. The Template seed's `sensitive_variables` are still kept
+and mask nothing.
 
-1. *Variables.* The send's variables that carry a code, a link, an IP address
-   or a place are masked — first those its template lists
-   (`templates.sensitive_variables`, set by the Template seed's
-   `sensitive_variables`), each whole with everything under it, whatever its
-   name or shape; then, listed or not, by name (the last word: `link`, `url`,
-   `code`, `otp`, `pin`, `token`, `password`, `secret`, `verifier`, `invite`,
-   `key`, `verification`, `passphrase`, `kod`, `bağlantı`, `şifre`, `parola`,
-   `davet`, `doğrulama`…; `IpAddress`, `ClientIP`,
-   `Location`, `Konum`; but `subjectKey`, and a number under `…Minutes`,
-   `…Seconds`, `…Hours`, `…Days`, `…Count`, stay), by shape (an address with
-   or without a scheme, an IPv4 or IPv6 address with or without a port, four
-   or more digits, a code such as `QR-88K2` or `x7Gk2pQ9`, a token of 20 or
-   more characters) and inside text (each such piece on its own; a date or a
-   time stays). The mail is rendered again with **the template as it stood
-   when the send was queued** only: the row, if it has not been written
-   since, and the newest version published by then. A version written after
-   the send is never used: its render could depend on the hidden value. The
-   render is used only if the unmasked variables render exactly the stored
-   mail.
-2. *Patterns,* when it does not, or the variables are gone. The known values
-   are replaced in the stored mail in every form the renderers print them
-   (`&amp;`, `&#43;`, URL escapes) — in the subject, the plain text, and the
-   HTML's text, comments, attribute values and style sheets' quoted strings,
-   never in its tags, layout attributes or the rest of its style sheets (a
-   known `482` leaves `color:#482c8f`), and one of fewer than four characters
-   only where no letter or digit touches it — then every address, IP address, run of
-   four or more digits, code cut by spaces (`483 920`), code- or token-shaped
-   word is masked in the subject, the plain text, and the HTML's text,
-   comments and attributes (`data-*`, `id`, `class` and `name` too: a
-   template may write a value into one, `id="c-{{.code}}"`; a class with no
-   code in it stays); every address in an attribute is
-   masked whole (relative ones too; a `mailto:`, a `tel:` and a `#` link
-   stay); a style sheet's strings and long numbers are masked, its colours
-   and sizes kept. It masks more than it must.
+**Masked by an older release.** Until masking stopped, the content sweep replaced a
+sensitive send's rows and `body_variables` with masked copies once it was
+done (`content_masked_at`, `content_masked_by`, `content_masked_variables`;
+every code, one-time link and IP address `••••••`, in the HTML's text
+`<mark data-skynotify-masked="">••••••</mark>`), or emptied it when it could
+not mask it for certain. The raw mail of those sends was not kept: they stay
+masked (`masked`) or emptied (`not_kept`). The masking columns, the
+`templates_mask_due` trigger and `template_key_content_locked()` stay in the
+schema for an image from before; the sweep no longer reads or writes them.
 
-A last check, both ways: every credential the variables held (a code, a
-token, an IP address, a link that carries a query or a code-shaped path, and
-each of its query values, raw and decoded) is looked for in every escaped
-form, letter case aside, and a number one with its digits cut apart; and any
-code-shaped string the mail shows must be one the template writes itself,
-the recipient's, or a value left as it is. One found: the send is not kept —
-its content is emptied (`content_cleared_at`) and reads `not_kept`.
+**Reading.** In this order: still kept (`expired`), emptied (`not_kept` if
+sensitive, else `expired`), masked by an older release (`masked`, with
+`masked_variables` and `masked_by`), or as sent (`available`). A row that
+holds nothing is `unavailable`. `restricted` and `pending` are no longer
+answered.
 
-**Reading.** In this order: who asks (`restricted`), still kept (`expired`),
-emptied (`not_kept` if sensitive, else `expired`), then masked (`masked`, with
-`masked_variables` and `masked_by`), sensitive but not masked yet (`pending`:
-nothing shown until the sweep has masked it), or as sent (`available`). A
-send's `body_variables` are listed only when `available`.
+**Who opened it.** Every opening of a recipient's mail of a sensitive send is
+a row of `sent_content_views`: `task_id`, `queue_item_id`, `actor_sub`,
+`actor_name` (from the token), `masked_by` (`none`: opened as sent;
+`variables` or `patterns`: masked by an older release), `masked_variables`,
+`created_at`. No content is returned unless the row is written. It names no
+recipient; Account erasure replaces the actor; it is deleted after
+`SENT_CONTENT_VIEWS_RETENTION_DAYS` (two years by default, below).
+`GET /v1/mail_tasks/{id}/content-views` reads it, newest first, paged with
+`X-Total-Count`, never the recipient, and only for holders of
+`skynotify:audit:read` (DK; Yusuf, 2026-11-22). The role that opens the
+content does not read the record of its openings.
 
-**Who opened it.** Every opening of a recipient's masked mail is a row of
-`sent_content_views`: `task_id`, `queue_item_id`, `actor_sub`, `actor_name`
-(from the token), `masked_by`, `masked_variables`, `created_at`. No content
-is returned unless the row is written. It names no recipient; Account erasure
-replaces the actor; it is deleted after `SENT_CONTENT_VIEWS_RETENTION_DAYS`
-(two years by default, below). `GET /v1/mail_tasks/{id}/content-views` reads
-it, newest first, paged with `X-Total-Count`, never the recipient, and only
-for holders of `skynotify:audit:read` (DK; Yusuf, 2026-11-22). The roles that
-open the content do not read the record of their openings.
+**Who sees it.** The route takes `skynotify:mails:read`, and that is the one
+rule: every send's content, whoever sent it, whatever its kind, sensitive or
+not (Yusuf, 2026-11-24). The same role reads every send's recipients
+(`GET /v1/mail_tasks/{id}/queue`) and its tracking, person by person
+included; a send's own sender reads its tracking people without it (README,
+"Kim okur").
 
-**Who sees it.** The route takes `skynotify:mails:read`; the handler then shows
-the content to the send's sender, for a send to many to holders of
-`skynotify:mails:write`, and to holders of `skynotify:system-mails:read`, the
-administrator's role. Anyone else gets `access: restricted`, sensitive or
-not.
-
-**How long.** The same sweep, after masking, takes the sends none of whose
-rows is still to go out and empties each `MAIL_CONTENT_RETENTION_DAYS` after
-it was created, sensitive or not (unset: 365, a year): its rows'
+**How long.** The content sweep, every five minutes, takes the sends none of
+whose rows is still to go out and empties each `MAIL_CONTENT_RETENTION_DAYS`
+after it was created, sensitive or not (unset: 365, a year): its rows'
 `subject` and `body` become `''` and `body_html` `NULL`, its `body_variables`
 `{}`, and `mail_tasks.content_cleared_at` says when. Status, recipient, error
 and the counts stay. Past the period the API answers `expired` even before
-the sweep has run. It runs while the sender is paused too.
+the sweep has run. It runs while the sender is paused too. These periods did
+not change when masking stopped.
 
 **Not kept: before 2026-10-13.** From #61's release (2026-10-13 11:16) until
 sensitive content was kept masked, the sweep emptied every sensitive send
@@ -626,11 +566,11 @@ sends from before #61 among them (Keycloak's mails, Forms' single mails,
 core's consent confirmations). Only the nightly dump still holds them. The
 API answers `not_kept` for such a send.
 
-**Rolling back.** An image from before this one (#61) empties every
-sensitive send on its first sweep, masked or not: safe, and for good. Its
-sends are queued with `content_sensitive_at_send = unset` (the column's
-default). Do not run the down migration of `20261013140000`: it drops
-`sent_content_views`, the record of who opened what.
+**Rolling back.** An image from before masking stopped masks again: its sweep
+masks the sensitive sends kept as sent since, and they stay masked. It reads
+`masked_by` `none` as any text. Do not run the down migration of
+`20261013140000`: it drops `sent_content_views`, the record of who opened
+what. The down of `20261202150000` keeps the `none` records.
 
 The default is a year, what production is set to (KVKK notice s6, the
 lawyer's answer 12; it replaces Yusuf's 2026-10-12 "the longest allowed"):
@@ -638,7 +578,7 @@ the content names and addresses people, and KVKK's storage limitation
 principle (Law 6698, art. 4(2)(d): kept only as long as needed for its
 purpose) asks for no more. Another period is set with the variable alone.
 `sent_content_views` has its own period: `SENT_CONTENT_VIEWS_RETENTION_DAYS`
-(below, under Where the raw mail still is).
+(below).
 
 The sweep covers what a send keeps, not a Mail onayı request:
 `mail_approvals.body_variables` stays as the request was (see Mail approvals)
@@ -646,53 +586,37 @@ until Account erasure.
 
 **Account erasure** empties the person's rows and the rows that name them
 (below); the content route then answers `unavailable` for them. A restore
-brings content back with the dump; the sweep masks or empties it again on its
-next run.
+brings content back with the dump; the sweep empties it again on its next
+run when it is past retention.
 
-### Where the raw mail still is
+### Where the mail is kept besides
 
-Masking replaces a sensitive send's raw mail in the live rows. The raw code
-or link is still, for a while, in these places (#63 review, R5):
+The live rows hold each mail, a code or a link included, for the retention
+period. Besides them:
 
-- **Until the send is done, and a run after.** The queue needs the mail to
-  send it. The sweep takes a send five minutes after it is queued and once
-  none of its rows is `pending` or `processing`, so the raw mail lives as long
-  as the send is going out, plus up to one interval (five minutes) and the
-  run. A paused sender (`MAIL_SENDER=paused`) or rows waiting for a retry keep
-  it longer. A send whose masking fails keeps it until it is masked, three
-  counted failures, or seven days after its first failure. All that time the
-  API answers `pending` and shows nothing.
 - **The nightly dump.** The production backup dumps the database every night
   (encrypted, off the server; object lock 30 days, deleted on day 31: hub
-  ticket account-erasure 19). A dump taken before a send was masked holds its
-  raw mail until the dump is deleted. A restored dump comes back with
-  `content_masked_at` empty for those sends, so the sweep masks them again on
-  its first run. Manual dumps (`skynotify-production-dump-wizard.sh`) are kept at
-  most `PERIODIC_DESTRUCTION_INTERVAL` (90 days).
+  ticket account-erasure 19). A dump holds the mail its rows held then until
+  the dump is deleted. Manual dumps (`skynotify-production-dump-wizard.sh`)
+  are kept at most `PERIODIC_DESTRUCTION_INTERVAL` (90 days).
 - **PostgreSQL's dead row versions.** An `UPDATE` writes a new row version;
-  the old one, with the raw mail, stays in the table's pages until `VACUUM`
+  the old one, with the mail, stays in the table's pages until `VACUUM`
   removes it and the space is reused. No query, the API and `pg_dump`
   included, reads a dead version: it is there only for whoever can read the
-  data files, who can read the live database too. Autovacuum takes a table
-  once about a fifth of its rows are dead (PostgreSQL's default
-  `autovacuum_vacuum_scale_factor`, 0.2), which on `mail_queue`, mostly
-  appended to, may be days or longer. So routine masking needs nothing more.
-  After a large backlog is masked or emptied at once (a first release, a
-  restore, a long sender pause), run on the database, once the sweep is
-  through: `VACUUM (VERBOSE) mail_queue; VACUUM (VERBOSE) mail_tasks;`. Plain
-  `VACUUM` takes no lock that stops reads or writes; `VACUUM FULL` is not
-  needed and locks the tables.
-- **The WAL.** Every write, the raw mail with it, is in the write-ahead log
-  until its segment is removed or recycled after a later checkpoint (every
-  five minutes on PostgreSQL's defaults), unless a replication slot or
+  data files, who can read the live database too. After a large backlog is
+  emptied at once (a restore, a long sender pause), run on the database, once
+  the sweep is through: `VACUUM (VERBOSE) mail_queue; VACUUM (VERBOSE)
+  mail_tasks;`. Plain `VACUUM` takes no lock that stops reads or writes;
+  `VACUUM FULL` is not needed and locks the tables.
+- **The WAL.** Every write, the mail with it, is in the write-ahead log until
+  its segment is removed or recycled after a later checkpoint (every five
+  minutes on PostgreSQL's defaults), unless a replication slot or
   `wal_keep_size` holds it. WAL archiving is off in production, so no
   point-in-time recovery archive holds it (hub ticket account-erasure 19).
-  Turning archiving on would keep raw mail in the archive as long as the
+  Turning archiving on would keep mail in the archive as long as the
   archive; this page must then say how long.
 - **`mail_approvals.body_variables`.** A Mail onayı request keeps the values it
-  was submitted with until Account erasure (see Mail approvals); the sweep
-  does not mask it. Approved sends are to many, sensitive only when their
-  template says so.
+  was submitted with until Account erasure (see Mail approvals).
 - **The sender mailbox's Sent Items.** Exchange Online copies a mail sent
   over SMTP into the sending mailbox's Sent Items: the off path (SMTP AUTH
   from `SMTP_FROM`) and a lane sent with `xoauth2` (README, "Gönderen
@@ -705,11 +629,11 @@ or link is still, for a while, in these places (#63 review, R5):
   counts, never a subject or a body.
 
 **`sent_content_views` period (Yusuf, 2026-10-14: two years).** A record of
-who opened a masked mail is deleted `SENT_CONTENT_VIEWS_RETENTION_DAYS` after
+who opened a sensitive mail is deleted `SENT_CONTENT_VIEWS_RETENTION_DAYS` after
 `created_at` (unset: 730, two years; a whole number from 1 to 3650, anything
 else stops startup), by the same sweep, after the content, 500 rows a
 statement.
-The rows are an access log of who opened a person's masked mail, there to
+The rows are an access log of who opened a person's sensitive mail, there to
 answer "who saw my mail" and to review an operator's use. KVKK fixes no
 period for such a log; it asks for one tied to its purpose (art. 4(2)(d)).
 Two years covers a full board term and the one after it: a question about

@@ -7,11 +7,11 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
-// Who opened a masked mail (hub ticket skynotify-frontend-rewrite 32; Yusuf,
-// 2026-11-22): GET /v1/mail_tasks/{id}/content-views takes the audit role
-// alone. The roles that open the content — system-mails:read, mails:write —
-// and mails:read and the tracking role do not read it: those audited do not
-// read their own record (Purview's Audit Reader, NIST SP 800-53 AU-9(4)).
+// Who opened a sensitive mail (hub ticket skynotify-frontend-rewrite 32;
+// Yusuf, 2026-11-22): GET /v1/mail_tasks/{id}/content-views takes the audit
+// role alone. The role that opens the content, mails:read, and any other do
+// not read it: those audited do not read their own record (Purview's Audit
+// Reader, NIST SP 800-53 AU-9(4)).
 // (skynotify:access, /v1's own gate, is protectedAPI's: this world does not
 // mount it.)
 func TestContentViewsTakeTheAuditRoleAlone(t *testing.T) {
@@ -24,8 +24,8 @@ func TestContentViewsTakeTheAuditRoleAlone(t *testing.T) {
 		t.Fatalf("create: %d %s", status, raw)
 	}
 	approvalPeople["denetci"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", handlers.AuditReadRole}}
-	approvalPeople["icerik_acan"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", "skynotify:mails:read",
-		"skynotify:mails:write", handlers.SystemMailsReadRole, handlers.TrackingReadRole}}
+	approvalPeople["icerik_acan"] = approvalPerson{sub: uuid.NewString(), roles: []string{"skynotify:access", handlers.MailsReadRole,
+		"skynotify:mails:write"}}
 	defer delete(approvalPeople, "denetci")
 	defer delete(approvalPeople, "icerik_acan")
 	path := "/v1/mail_tasks/" + created.ID.String() + "/content-views"

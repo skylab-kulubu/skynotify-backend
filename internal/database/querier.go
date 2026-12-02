@@ -44,8 +44,8 @@ type Querier interface {
 	CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error)
 	// Empties the content of up to batch_size sends none of whose rows is still to
 	// go out (pending or processing) once they are older than retention_days,
-	// sensitive or not: a sensitive send's content is kept as long as any other's
-	// and shown masked (2026-10-13). Their rows' subject and body become '' and
+	// sensitive or not: a sensitive send's content is kept as long as any other's,
+	// as sent. Their rows' subject and body become '' and
 	// body_html NULL, as Account erasure leaves a row; the send's body_variables
 	// become {}; content_cleared_at says when. Status, recipient, error and counts
 	// stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -59,13 +59,6 @@ type Querier interface {
 	// System or sensitive template) says it is not tracked: no token, no row
 	// reasons, tracking_requested false, as TrackingApplies told the caller.
 	ClearMailTaskTracking(ctx context.Context, taskID uuid.UUID) error
-	// Empties a send the sweep could not mask for certain, or failed to mask three
-	// times: it is not kept.
-	ClearSendContent(ctx context.Context, taskID uuid.UUID) error
-	// Empties up to batch_size sensitive sends whose masking has been failing for
-	// longer than deadline_seconds, counted or not, the oldest first: their raw
-	// mail is not kept (not_kept). Returns each send and since when it failed.
-	ClearSendsPastMaskDeadline(ctx context.Context, arg ClearSendsPastMaskDeadlineParams) ([]ClearSendsPastMaskDeadlineRow, error)
 	// A tracked row whose mail goes out while SKYNOTIFY_TRACKING is off: it goes
 	// out clean and its token is closed, so nothing is recorded for it should the
 	// flag be turned on again.
@@ -75,14 +68,6 @@ type Querier interface {
 	// reports their sends as failed. attempts is left as it was: nothing tried
 	// them. It counts what it closed by the status each row had.
 	CloseRestoredQueueItems(ctx context.Context, arg CloseRestoredQueueItemsParams) (CloseRestoredQueueItemsRow, error)
-	// Counts the failure of each send that failed in a run that masked some other
-	// send — the fault was the send's — and only that run's: a failure from a run
-	// that masked none (the fault may have been SkyNotify's) is never counted, so a
-	// fault across SkyNotify empties nothing once it is over. Those it leaves go
-	// (content_mask_unconfirmed = 0): they would hold the send's retry at a day,
-	// and an image from before this rule would count them all (#65 review, B2).
-	// Returns each send and its count.
-	ConfirmMaskFailures(ctx context.Context, ids []uuid.UUID) ([]ConfirmMaskFailuresRow, error)
 	ConsumeMailFormSource(ctx context.Context, arg ConsumeMailFormSourceParams) (MailFormSource, error)
 	CountAllMailingListsIncludingArchived(ctx context.Context, search *string) (int64, error)
 	CountAllTemplatesIncludingArchived(ctx context.Context, search *string) (int64, error)
@@ -197,10 +182,6 @@ type Querier interface {
 	// to be taken again delay_ms from now: their contact consent is not known
 	// yet (internal/mailer/consent_gate.go).
 	DeferClaimedRows(ctx context.Context, arg DeferClaimedRowsParams) (int64, error)
-	// Puts a send whose masking failed back: not counted yet, tried again after
-	// base_seconds doubled for each failure it has had (a day at most). The first
-	// failure since the send was last masked starts its deadline.
-	DeferMaskFailure(ctx context.Context, arg DeferMaskFailureParams) error
 	// Puts a row the relay throttled back to pending, delay_seconds from now,
 	// with its reply as the error and no attempt counted: the reply is about the
 	// account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
@@ -220,8 +201,8 @@ type Querier interface {
 	// Deletes up to batch_size of the keys older than retention_hours: the
 	// content sweep's step.
 	DeleteOldMailTaskIdempotencyKeys(ctx context.Context, arg DeleteOldMailTaskIdempotencyKeysParams) (int64, error)
-	// Deletes up to batch_size of the oldest records of who opened a masked mail
-	// that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+	// Deletes up to batch_size of the oldest records of who opened a sensitive
+	// mail that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 	DeleteOldSentContentViews(ctx context.Context, arg DeleteOldSentContentViewsParams) (int64, error)
 	// Deletes up to batch_size of the oldest records of a removed suppression
 	// three years after they were written, as the records of a reversed
@@ -292,10 +273,9 @@ type Querier interface {
 	// internal one (a Keycloak group's is Keycloak's to give), the people it goes
 	// to and the sends it queued, each in order.
 	GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApprovalRow, error)
-	// One recipient's mail as it is kept — as sent, or masked by the content
-	// sweep — with what decides who may see it: the send's sender, whether it is
-	// bulk, whether its content is sensitive, whether the sweep has masked or
-	// emptied it.
+	// One recipient's mail as it is kept — as sent, or as an older release's
+	// content sweep masked it — with how it is shown: whether its content is
+	// sensitive (each opening recorded), whether it was masked or emptied.
 	GetMailQueueItemContent(ctx context.Context, arg GetMailQueueItemContentParams) (GetMailQueueItemContentRow, error)
 	// A send's recipients, newest first. A list send's rows come from one insert
 	// and share a created_at, so the id breaks the tie: pages neither repeat nor
@@ -320,7 +300,7 @@ type Querier interface {
 	GetMailTaskTemplateKey(ctx context.Context, taskID uuid.UUID) (GetMailTaskTemplateKeyRow, error)
 	// Whether a send is never tracked, whatever was asked: its template is a
 	// System template, or its content is sensitive by the one definition the
-	// content panel and the masking sweep use (mail_task_content_sensitive: the
+	// content panel uses (mail_task_content_sensitive: the
 	// template says so now or said so when the send was queued, or its key is
 	// locked sensitive). A send without a template is never tracked.
 	GetMailTaskTrackingExclusion(ctx context.Context, taskID uuid.UUID) (GetMailTaskTrackingExclusionRow, error)
@@ -504,13 +484,9 @@ type Querier interface {
 	// The Authoring mode of each template's Main source as it is sent: its
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
-	// The next rows of a send that still hold a mail, after the row after, for the
-	// sweep to mask; locked until it has, so Account erasure cannot empty one
-	// between the reading and the writing (a row it is emptying is waited for and
-	// read again: emptied, it is not taken).
-	ListQueueRowsToMask(ctx context.Context, arg ListQueueRowsToMaskParams) ([]ListQueueRowsToMaskRow, error)
-	// The openings of a send's masked content, newest first: who, which queue row,
-	// how it was masked. No recipient (idx_sent_content_views_task).
+	// The openings of a send's sensitive content, newest first: who, which queue
+	// row, how it was masked (none: as sent). No recipient
+	// (idx_sent_content_views_task).
 	ListSentContentViews(ctx context.Context, arg ListSentContentViewsParams) ([]ListSentContentViewsRow, error)
 	// The addresses that had threshold or more soft bounces in the last days
 	// (hub ticket skynotify-bounce-isleme 13; ADR 0073 decision 5): a soft bounce
@@ -536,10 +512,6 @@ type Querier interface {
 	// draft that someone else's publish made stale still is listed, until its
 	// author writes again or discards it.
 	ListTemplateDrafts(ctx context.Context, templateIds []uuid.UUID) ([]TemplateVersionSummary, error)
-	// A template's parts as they stood when a send was queued: the row, if it has
-	// not been written since, and the newest version published by then. Never a
-	// version written after: its render could depend on the hidden value.
-	ListTemplatePartsInForceAt(ctx context.Context, arg ListTemplatePartsInForceAtParams) ([]ListTemplatePartsInForceAtRow, error)
 	// A template's Mail template versions, newest first, without their sources or
 	// render. A NULL published lists every version; true only published ones,
 	// false only drafts, discarded ones included.
@@ -605,12 +577,6 @@ type Querier interface {
 	// archived. A mark already there keeps its time. Nothing when the item is not
 	// theirs, does not exist or has expired.
 	MarkInboxItem(ctx context.Context, arg MarkInboxItemParams) (InboxItem, error)
-	// Marks a send masked and puts its masked variables in place of its own.
-	MarkSendMasked(ctx context.Context, arg MarkSendMaskedParams) error
-	// A send found not sensitive: not looked at again until its template changes.
-	// Its failures from when it was sensitive go: made sensitive again, it starts
-	// afresh, its deadline too (#65 review, K2).
-	MarkSendNotDueForMasking(ctx context.Context, id uuid.UUID) error
 	// The third distinct link in five seconds identifies the whole burst, not
 	// just its last click. Only this classifier version's contemporaneous events
 	// change; newer rules never reinterpret historical events.
@@ -669,7 +635,8 @@ type Querier interface {
 	// content refused last time again keeps when it was first refused; other
 	// content starts over. Nothing that is sent changes, so updated_at stays.
 	RecordSeedRefusal(ctx context.Context, arg RecordSeedRefusalParams) error
-	// Records that someone opened one recipient's masked mail of a sensitive send.
+	// Records that someone opened one recipient's mail of a sensitive send:
+	// masked_by none as sent, variables or patterns as masked by an older release.
 	RecordSentContentView(ctx context.Context, arg RecordSentContentViewParams) error
 	RecordTemplateContentSensitiveEvent(ctx context.Context, arg RecordTemplateContentSensitiveEventParams) error
 	// Writes an operator's draft, numbered after the template's last version,
@@ -767,10 +734,6 @@ type Querier interface {
 	// written in the transaction that queues the send, after its rows.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
-	// Puts each row's masked mail in place of what was sent; an empty HTML is
-	// none. Only a row of the send that still holds a mail, of a send not masked
-	// or emptied yet: never one Account erasure emptied.
-	SetMaskedQueueContent(ctx context.Context, arg SetMaskedQueueContentParams) error
 	SetNotificationResult(ctx context.Context, arg SetNotificationResultParams) error
 	// Required variable sets are sorted byte by byte (COLLATE "C"), the order the
 	// handler sorts a contract set in and a missing list comes in, whatever the
@@ -802,15 +765,6 @@ type Querier interface {
 	// clearing is waited for and then found empty, and nothing is written). A
 	// suppressed address is counted again and keeps its first_seen.
 	SuppressQueueRowAddress(ctx context.Context, arg SuppressQueueRowAddressParams) (int64, error)
-	// The next send the content sweep has to decide on masking (content_mask_due,
-	// idx_mail_tasks_content_mask_due): not masked or emptied, five minutes old,
-	// none of whose rows is still to go out, not among those it already tried in
-	// this run, and, if its masking failed before, due to be tried again. The
-	// sends that never failed go first. sensitive says whether to mask it;
-	// sensitive_variables are the variables its template lists as sensitive
-	// (empty: none listed). SKIP LOCKED lets a second replica's sweep take
-	// another.
-	TakeSendToMask(ctx context.Context, tried []uuid.UUID) ([]TakeSendToMaskRow, error)
 	TrackingHasOpen(ctx context.Context, queueID uuid.UUID) (bool, error)
 	// system_lane: a row of the send is in the system lane (priority > 0, as
 	// ProcessSystemQueueItems reads it). A tracked mail there is always one the

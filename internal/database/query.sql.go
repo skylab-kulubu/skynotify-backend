@@ -430,8 +430,8 @@ type ClearDueMailContentRow struct {
 
 // Empties the content of up to batch_size sends none of whose rows is still to
 // go out (pending or processing) once they are older than retention_days,
-// sensitive or not: a sensitive send's content is kept as long as any other's
-// and shown masked (2026-10-13). Their rows' subject and body become ” and
+// sensitive or not: a sensitive send's content is kept as long as any other's,
+// as sent. Their rows' subject and body become ” and
 // body_html NULL, as Account erasure leaves a row; the send's body_variables
 // become {}; content_cleared_at says when. Status, recipient, error and counts
 // stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -482,88 +482,6 @@ WHERE id = $1
 func (q *Queries) ClearMailTaskTracking(ctx context.Context, taskID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, clearMailTaskTracking, taskID)
 	return err
-}
-
-const clearSendContent = `-- name: ClearSendContent :exec
-WITH emptied AS (UPDATE mail_queue
-    SET subject = '', body = '', body_html = NULL, list_unsubscribe_url = NULL
-    WHERE mail_queue.task_id = $1
-    RETURNING mail_queue.id)
-UPDATE mail_tasks
-SET body_variables     = '{}',
-    content_mask_due   = false,
-    content_cleared_at = now()
-WHERE mail_tasks.id = $1
-`
-
-// Empties a send the sweep could not mask for certain, or failed to mask three
-// times: it is not kept.
-func (q *Queries) ClearSendContent(ctx context.Context, taskID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, clearSendContent, taskID)
-	return err
-}
-
-const clearSendsPastMaskDeadline = `-- name: ClearSendsPastMaskDeadline :many
-WITH due AS (SELECT mt.id, mt.content_mask_failing_since
-             FROM mail_tasks mt
-             WHERE mt.content_mask_failing_since < now() - $1::float8 * INTERVAL '1 second'
-               AND mt.content_masked_at IS NULL
-               AND mt.content_cleared_at IS NULL
-               AND mail_task_content_sensitive(mt.id)
-               AND NOT EXISTS (SELECT 1
-                               FROM mail_queue q
-                               WHERE q.task_id = mt.id
-                                 AND q.status IN ('pending', 'processing'))
-             ORDER BY mt.content_mask_failing_since
-             LIMIT $2::int FOR UPDATE OF mt SKIP LOCKED),
-     emptied AS (UPDATE mail_queue q
-         SET subject              = '',
-             body                 = '',
-             body_html            = NULL,
-             list_unsubscribe_url = NULL
-         FROM due
-         WHERE q.task_id = due.id
-         RETURNING q.task_id)
-UPDATE mail_tasks mt
-SET body_variables     = '{}',
-    content_mask_due   = false,
-    content_cleared_at = now()
-FROM due
-WHERE mt.id = due.id
-RETURNING mt.id, due.content_mask_failing_since::timestamptz AS failing_since
-`
-
-type ClearSendsPastMaskDeadlineParams struct {
-	DeadlineSeconds float64 `json:"deadline_seconds"`
-	BatchSize       int     `json:"batch_size"`
-}
-
-type ClearSendsPastMaskDeadlineRow struct {
-	ID           uuid.UUID `json:"id"`
-	FailingSince time.Time `json:"failing_since"`
-}
-
-// Empties up to batch_size sensitive sends whose masking has been failing for
-// longer than deadline_seconds, counted or not, the oldest first: their raw
-// mail is not kept (not_kept). Returns each send and since when it failed.
-func (q *Queries) ClearSendsPastMaskDeadline(ctx context.Context, arg ClearSendsPastMaskDeadlineParams) ([]ClearSendsPastMaskDeadlineRow, error) {
-	rows, err := q.db.Query(ctx, clearSendsPastMaskDeadline, arg.DeadlineSeconds, arg.BatchSize)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ClearSendsPastMaskDeadlineRow
-	for rows.Next() {
-		var i ClearSendsPastMaskDeadlineRow
-		if err := rows.Scan(&i.ID, &i.FailingSince); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const closeQueueTrackingFlagOff = `-- name: CloseQueueTrackingFlagOff :execrows
@@ -639,49 +557,6 @@ func (q *Queries) CloseRestoredQueueItems(ctx context.Context, arg CloseRestored
 		&i.Undated,
 	)
 	return i, err
-}
-
-const confirmMaskFailures = `-- name: ConfirmMaskFailures :many
-UPDATE mail_tasks
-SET content_mask_failures    = content_mask_failures + 1,
-    content_mask_unconfirmed = 0
-WHERE id = ANY ($1::uuid[])
-  AND content_mask_unconfirmed > 0
-  AND content_masked_at IS NULL
-  AND content_cleared_at IS NULL
-RETURNING id, content_mask_failures
-`
-
-type ConfirmMaskFailuresRow struct {
-	ID                  uuid.UUID `json:"id"`
-	ContentMaskFailures int16     `json:"content_mask_failures"`
-}
-
-// Counts the failure of each send that failed in a run that masked some other
-// send — the fault was the send's — and only that run's: a failure from a run
-// that masked none (the fault may have been SkyNotify's) is never counted, so a
-// fault across SkyNotify empties nothing once it is over. Those it leaves go
-// (content_mask_unconfirmed = 0): they would hold the send's retry at a day,
-// and an image from before this rule would count them all (#65 review, B2).
-// Returns each send and its count.
-func (q *Queries) ConfirmMaskFailures(ctx context.Context, ids []uuid.UUID) ([]ConfirmMaskFailuresRow, error) {
-	rows, err := q.db.Query(ctx, confirmMaskFailures, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ConfirmMaskFailuresRow
-	for rows.Next() {
-		var i ConfirmMaskFailuresRow
-		if err := rows.Scan(&i.ID, &i.ContentMaskFailures); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const consumeMailFormSource = `-- name: ConsumeMailFormSource :one
@@ -1905,29 +1780,6 @@ func (q *Queries) DeferClaimedRows(ctx context.Context, arg DeferClaimedRowsPara
 	return result.RowsAffected(), nil
 }
 
-const deferMaskFailure = `-- name: DeferMaskFailure :exec
-UPDATE mail_tasks
-SET content_mask_unconfirmed   = content_mask_unconfirmed + 1,
-    content_mask_retry_at      = now() + LEAST($1::float8
-                                                   * power(2, content_mask_failures + content_mask_unconfirmed),
-                                               86400) * INTERVAL '1 second',
-    content_mask_failing_since = COALESCE(content_mask_failing_since, now())
-WHERE id = $2
-`
-
-type DeferMaskFailureParams struct {
-	BaseSeconds float64   `json:"base_seconds"`
-	ID          uuid.UUID `json:"id"`
-}
-
-// Puts a send whose masking failed back: not counted yet, tried again after
-// base_seconds doubled for each failure it has had (a day at most). The first
-// failure since the send was last masked starts its deadline.
-func (q *Queries) DeferMaskFailure(ctx context.Context, arg DeferMaskFailureParams) error {
-	_, err := q.db.Exec(ctx, deferMaskFailure, arg.BaseSeconds, arg.ID)
-	return err
-}
-
 const deferThrottledMailQueueItem = `-- name: DeferThrottledMailQueueItem :execrows
 UPDATE mail_queue
 SET status          = 'pending',
@@ -2114,8 +1966,8 @@ type DeleteOldSentContentViewsParams struct {
 	BatchSize     int `json:"batch_size"`
 }
 
-// Deletes up to batch_size of the oldest records of who opened a masked mail
-// that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+// Deletes up to batch_size of the oldest records of who opened a sensitive
+// mail that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 func (q *Queries) DeleteOldSentContentViews(ctx context.Context, arg DeleteOldSentContentViewsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldSentContentViews, arg.RetentionDays, arg.BatchSize)
 	if err != nil {
@@ -2926,13 +2778,11 @@ SELECT q.id,
        q.body,
        q.body_html,
        q.created_at,
-       mt.sent_by,
        mt.created_at                               AS task_created_at,
        mt.content_cleared_at,
        mt.content_masked_at,
        mt.content_masked_by,
        mt.content_masked_variables,
-       mail_task_bulk(mt.id)::boolean              AS bulk,
        mail_task_content_sensitive(mt.id)::boolean AS content_sensitive,
        t.key                                       AS template_key
 FROM mail_queue q
@@ -2955,21 +2805,18 @@ type GetMailQueueItemContentRow struct {
 	Body                   string              `json:"body"`
 	BodyHtml               *string             `json:"body_html"`
 	CreatedAt              *time.Time          `json:"created_at"`
-	SentBy                 string              `json:"sent_by"`
 	TaskCreatedAt          time.Time           `json:"task_created_at"`
 	ContentClearedAt       *time.Time          `json:"content_cleared_at"`
 	ContentMaskedAt        *time.Time          `json:"content_masked_at"`
 	ContentMaskedBy        *string             `json:"content_masked_by"`
 	ContentMaskedVariables []string            `json:"content_masked_variables"`
-	Bulk                   bool                `json:"bulk"`
 	ContentSensitive       bool                `json:"content_sensitive"`
 	TemplateKey            *string             `json:"template_key"`
 }
 
-// One recipient's mail as it is kept — as sent, or masked by the content
-// sweep — with what decides who may see it: the send's sender, whether it is
-// bulk, whether its content is sensitive, whether the sweep has masked or
-// emptied it.
+// One recipient's mail as it is kept — as sent, or as an older release's
+// content sweep masked it — with how it is shown: whether its content is
+// sensitive (each opening recorded), whether it was masked or emptied.
 func (q *Queries) GetMailQueueItemContent(ctx context.Context, arg GetMailQueueItemContentParams) (GetMailQueueItemContentRow, error) {
 	row := q.db.QueryRow(ctx, getMailQueueItemContent, arg.TaskID, arg.ID)
 	var i GetMailQueueItemContentRow
@@ -2981,13 +2828,11 @@ func (q *Queries) GetMailQueueItemContent(ctx context.Context, arg GetMailQueueI
 		&i.Body,
 		&i.BodyHtml,
 		&i.CreatedAt,
-		&i.SentBy,
 		&i.TaskCreatedAt,
 		&i.ContentClearedAt,
 		&i.ContentMaskedAt,
 		&i.ContentMaskedBy,
 		&i.ContentMaskedVariables,
-		&i.Bulk,
 		&i.ContentSensitive,
 		&i.TemplateKey,
 	)
@@ -3298,7 +3143,7 @@ type GetMailTaskTrackingExclusionRow struct {
 
 // Whether a send is never tracked, whatever was asked: its template is a
 // System template, or its content is sensitive by the one definition the
-// content panel and the masking sweep use (mail_task_content_sensitive: the
+// content panel uses (mail_task_content_sensitive: the
 // template says so now or said so when the send was queued, or its key is
 // locked sensitive). A send without a template is never tracked.
 func (q *Queries) GetMailTaskTrackingExclusion(ctx context.Context, taskID uuid.UUID) (GetMailTaskTrackingExclusionRow, error) {
@@ -6016,64 +5861,6 @@ func (q *Queries) ListPublishedMainModes(ctx context.Context, templateIds []uuid
 	return items, nil
 }
 
-const listQueueRowsToMask = `-- name: ListQueueRowsToMask :many
-SELECT id, recipient_full_name, recipient_email, subject, body, body_html, list_unsubscribe_url
-FROM mail_queue
-WHERE task_id = $1
-  AND id > $2
-  AND (subject <> '' OR body <> '' OR body_html IS NOT NULL)
-ORDER BY id
-LIMIT $3 FOR UPDATE
-`
-
-type ListQueueRowsToMaskParams struct {
-	TaskID   uuid.UUID `json:"task_id"`
-	After    uuid.UUID `json:"after"`
-	RowLimit int32     `json:"row_limit"`
-}
-
-type ListQueueRowsToMaskRow struct {
-	ID                 uuid.UUID `json:"id"`
-	RecipientFullName  string    `json:"recipient_full_name"`
-	RecipientEmail     string    `json:"recipient_email"`
-	Subject            string    `json:"subject"`
-	Body               string    `json:"body"`
-	BodyHtml           *string   `json:"body_html"`
-	ListUnsubscribeUrl *string   `json:"-"`
-}
-
-// The next rows of a send that still hold a mail, after the row after, for the
-// sweep to mask; locked until it has, so Account erasure cannot empty one
-// between the reading and the writing (a row it is emptying is waited for and
-// read again: emptied, it is not taken).
-func (q *Queries) ListQueueRowsToMask(ctx context.Context, arg ListQueueRowsToMaskParams) ([]ListQueueRowsToMaskRow, error) {
-	rows, err := q.db.Query(ctx, listQueueRowsToMask, arg.TaskID, arg.After, arg.RowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListQueueRowsToMaskRow
-	for rows.Next() {
-		var i ListQueueRowsToMaskRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.RecipientFullName,
-			&i.RecipientEmail,
-			&i.Subject,
-			&i.Body,
-			&i.BodyHtml,
-			&i.ListUnsubscribeUrl,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSentContentViews = `-- name: ListSentContentViews :many
 SELECT id, queue_item_id, actor_sub, actor_name, masked_by, masked_variables, created_at
 FROM sent_content_views
@@ -6098,8 +5885,9 @@ type ListSentContentViewsRow struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-// The openings of a send's masked content, newest first: who, which queue row,
-// how it was masked. No recipient (idx_sent_content_views_task).
+// The openings of a send's sensitive content, newest first: who, which queue
+// row, how it was masked (none: as sent). No recipient
+// (idx_sent_content_views_task).
 func (q *Queries) ListSentContentViews(ctx context.Context, arg ListSentContentViewsParams) ([]ListSentContentViewsRow, error) {
 	rows, err := q.db.Query(ctx, listSentContentViews, arg.TaskID, arg.RowOffset, arg.RowLimit)
 	if err != nil {
@@ -6386,56 +6174,6 @@ func (q *Queries) ListTemplateDrafts(ctx context.Context, templateIds []uuid.UUI
 			&i.DiscardedAt,
 			&i.Name,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listTemplatePartsInForceAt = `-- name: ListTemplatePartsInForceAt :many
-SELECT parts.subject, parts.plain_text_content, parts.html_content
-FROM (SELECT t.subject, t.plain_text_content, t.html_content, 0 AS rank
-      FROM templates t
-      WHERE t.id = $1
-        AND t.updated_at <= $2
-      UNION ALL
-      (SELECT v.subject, v.plain_text_content, v.html_content, 1 AS rank
-       FROM template_versions v
-       WHERE v.template_id = $1
-         AND v.published_at <= $2
-       ORDER BY v.published_at DESC, v.seq DESC
-       LIMIT 1)) parts
-ORDER BY parts.rank
-`
-
-type ListTemplatePartsInForceAtParams struct {
-	TemplateID uuid.UUID `json:"template_id"`
-	SentAt     time.Time `json:"sent_at"`
-}
-
-type ListTemplatePartsInForceAtRow struct {
-	Subject          string `json:"subject"`
-	PlainTextContent string `json:"plain_text_content"`
-	HtmlContent      string `json:"html_content"`
-}
-
-// A template's parts as they stood when a send was queued: the row, if it has
-// not been written since, and the newest version published by then. Never a
-// version written after: its render could depend on the hidden value.
-func (q *Queries) ListTemplatePartsInForceAt(ctx context.Context, arg ListTemplatePartsInForceAtParams) ([]ListTemplatePartsInForceAtRow, error) {
-	rows, err := q.db.Query(ctx, listTemplatePartsInForceAt, arg.TemplateID, arg.SentAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListTemplatePartsInForceAtRow
-	for rows.Next() {
-		var i ListTemplatePartsInForceAtRow
-		if err := rows.Scan(&i.Subject, &i.PlainTextContent, &i.HtmlContent); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -7070,56 +6808,6 @@ func (q *Queries) MarkInboxItem(ctx context.Context, arg MarkInboxItemParams) (I
 	return i, err
 }
 
-const markSendMasked = `-- name: MarkSendMasked :exec
-UPDATE mail_tasks
-SET body_variables             = $1,
-    content_mask_due           = false,
-    content_mask_failures      = 0,
-    content_mask_unconfirmed   = 0,
-    content_mask_retry_at      = NULL,
-    content_mask_failing_since = NULL,
-    content_masked_at          = now(),
-    content_masked_by          = $2,
-    content_masked_variables   = $3::text[]
-WHERE id = $4
-`
-
-type MarkSendMaskedParams struct {
-	BodyVariables   []byte    `json:"body_variables"`
-	MaskedBy        *string   `json:"masked_by"`
-	MaskedVariables []string  `json:"masked_variables"`
-	ID              uuid.UUID `json:"id"`
-}
-
-// Marks a send masked and puts its masked variables in place of its own.
-func (q *Queries) MarkSendMasked(ctx context.Context, arg MarkSendMaskedParams) error {
-	_, err := q.db.Exec(ctx, markSendMasked,
-		arg.BodyVariables,
-		arg.MaskedBy,
-		arg.MaskedVariables,
-		arg.ID,
-	)
-	return err
-}
-
-const markSendNotDueForMasking = `-- name: MarkSendNotDueForMasking :exec
-UPDATE mail_tasks
-SET content_mask_due           = false,
-    content_mask_failures      = 0,
-    content_mask_unconfirmed   = 0,
-    content_mask_retry_at      = NULL,
-    content_mask_failing_since = NULL
-WHERE id = $1
-`
-
-// A send found not sensitive: not looked at again until its template changes.
-// Its failures from when it was sensitive go: made sensitive again, it starts
-// afresh, its deadline too (#65 review, K2).
-func (q *Queries) MarkSendNotDueForMasking(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markSendNotDueForMasking, id)
-	return err
-}
-
 const markTrackingScannerBurst = `-- name: MarkTrackingScannerBurst :exec
 UPDATE mail_tracking_events e SET source_class = 'scanner_likely', automated_likely = true
 WHERE e.queue_id = $1 AND e.kind = 'click'
@@ -7636,7 +7324,8 @@ type RecordSentContentViewParams struct {
 	MaskedVariables []string  `json:"masked_variables"`
 }
 
-// Records that someone opened one recipient's masked mail of a sensitive send.
+// Records that someone opened one recipient's mail of a sensitive send:
+// masked_by none as sent, variables or patterns as masked by an older release.
 func (q *Queries) RecordSentContentView(ctx context.Context, arg RecordSentContentViewParams) error {
 	_, err := q.db.Exec(ctx, recordSentContentView,
 		arg.TaskID,
@@ -8590,47 +8279,6 @@ func (q *Queries) SetMailTaskNotification(ctx context.Context, arg SetMailTaskNo
 	return err
 }
 
-const setMaskedQueueContent = `-- name: SetMaskedQueueContent :exec
-UPDATE mail_queue q
-SET subject   = u.subject,
-    body      = u.body,
-    body_html = NULLIF(u.body_html, '')
-FROM (SELECT unnest($2::uuid[])      AS id,
-             unnest($3::text[]) AS subject,
-             unnest($4::text[])   AS body,
-             unnest($5::text[])    AS body_html) u
-WHERE q.id = u.id
-  AND q.task_id = $1
-  AND (q.subject <> '' OR q.body <> '' OR q.body_html IS NOT NULL)
-  AND EXISTS (SELECT 1
-              FROM mail_tasks mt
-              WHERE mt.id = q.task_id
-                AND mt.content_masked_at IS NULL
-                AND mt.content_cleared_at IS NULL)
-`
-
-type SetMaskedQueueContentParams struct {
-	TaskID   uuid.UUID   `json:"task_id"`
-	Ids      []uuid.UUID `json:"ids"`
-	Subjects []string    `json:"subjects"`
-	Bodies   []string    `json:"bodies"`
-	Htmls    []string    `json:"htmls"`
-}
-
-// Puts each row's masked mail in place of what was sent; an empty HTML is
-// none. Only a row of the send that still holds a mail, of a send not masked
-// or emptied yet: never one Account erasure emptied.
-func (q *Queries) SetMaskedQueueContent(ctx context.Context, arg SetMaskedQueueContentParams) error {
-	_, err := q.db.Exec(ctx, setMaskedQueueContent,
-		arg.TaskID,
-		arg.Ids,
-		arg.Subjects,
-		arg.Bodies,
-		arg.Htmls,
-	)
-	return err
-}
-
 const setNotificationResult = `-- name: SetNotificationResult :exec
 UPDATE notifications
 SET result = $1::jsonb
@@ -8838,76 +8486,6 @@ func (q *Queries) SuppressQueueRowAddress(ctx context.Context, arg SuppressQueue
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const takeSendToMask = `-- name: TakeSendToMask :many
-SELECT mt.id,
-       mt.template_id,
-       mt.body_variables,
-       mt.created_at,
-       mt.content_mask_failures,
-       mail_task_content_sensitive(mt.id)::boolean      AS sensitive,
-       COALESCE(t.sensitive_variables, '{}')::text[] AS sensitive_variables
-FROM mail_tasks mt
-         LEFT JOIN templates t ON t.id = mt.template_id
-WHERE mt.content_mask_due
-  AND mt.content_masked_at IS NULL
-  AND mt.content_cleared_at IS NULL
-  AND mt.created_at < now() - INTERVAL '5 minutes'
-  AND NOT EXISTS (SELECT 1
-                  FROM mail_queue q
-                  WHERE q.task_id = mt.id
-                    AND q.status IN ('pending', 'processing'))
-  AND NOT (mt.id = ANY ($1::uuid[]))
-  AND (mt.content_mask_retry_at IS NULL OR mt.content_mask_retry_at <= now())
-ORDER BY mt.content_mask_retry_at NULLS FIRST, mt.created_at
-LIMIT 1 FOR UPDATE OF mt SKIP LOCKED
-`
-
-type TakeSendToMaskRow struct {
-	ID                  uuid.UUID  `json:"id"`
-	TemplateID          *uuid.UUID `json:"template_id"`
-	BodyVariables       []byte     `json:"body_variables"`
-	CreatedAt           time.Time  `json:"created_at"`
-	ContentMaskFailures int16      `json:"content_mask_failures"`
-	Sensitive           bool       `json:"sensitive"`
-	SensitiveVariables  []string   `json:"sensitive_variables"`
-}
-
-// The next send the content sweep has to decide on masking (content_mask_due,
-// idx_mail_tasks_content_mask_due): not masked or emptied, five minutes old,
-// none of whose rows is still to go out, not among those it already tried in
-// this run, and, if its masking failed before, due to be tried again. The
-// sends that never failed go first. sensitive says whether to mask it;
-// sensitive_variables are the variables its template lists as sensitive
-// (empty: none listed). SKIP LOCKED lets a second replica's sweep take
-// another.
-func (q *Queries) TakeSendToMask(ctx context.Context, tried []uuid.UUID) ([]TakeSendToMaskRow, error) {
-	rows, err := q.db.Query(ctx, takeSendToMask, tried)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TakeSendToMaskRow
-	for rows.Next() {
-		var i TakeSendToMaskRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TemplateID,
-			&i.BodyVariables,
-			&i.CreatedAt,
-			&i.ContentMaskFailures,
-			&i.Sensitive,
-			&i.SensitiveVariables,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const trackingHasOpen = `-- name: TrackingHasOpen :one
@@ -9268,12 +8846,14 @@ ON CONFLICT (key) DO UPDATE
         plain_text_content  = EXCLUDED.plain_text_content,
         react_email_content = EXCLUDED.react_email_content,
         system              = EXCLUDED.system,
-        -- Whether a send's content is shown is the seed's too: a seed that
-        -- says (true or false) sets it, a seed that does not (NULL) leaves it.
+        -- Whether a send's content is sensitive is the seed's too: a seed
+        -- that says (true or false) sets it, a seed that does not (NULL)
+        -- leaves it.
         content_sensitive   = COALESCE($9::boolean, templates.content_sensitive),
-        -- So are the variables a send's masking hides whole: a seed that
-        -- sends a list (sorted, each name once, by the caller; [] clears it)
-        -- replaces it, a seed that sends none (NULL) leaves it.
+        -- So are the variables that carry a credential (masked whole until
+        -- masking stopped; kept): a seed that sends a list (sorted, each name once,
+        -- by the caller; [] clears it) replaces it, a seed that sends none
+        -- (NULL) leaves it.
         sensitive_variables = COALESCE($10::text[], templates.sensitive_variables),
         -- The contract set is the seed's, like the key: a seed that sends one
         -- replaces it (sorted, each name once, by the caller), a seed that

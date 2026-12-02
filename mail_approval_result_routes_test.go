@@ -16,16 +16,15 @@ import (
 // An approved request tells its submitter how its sends went, in totals only,
 // without skynotify:mails:read (hub ticket ekip-postasi 09): sent, skipped,
 // failed and pending over every send, one total for a request to people, and
-// no person in it. Opens and clicks follow GET /mail_tasks/{id}/tracking's
-// rule (ADR-0074 decision 9, addendum 2026-11-08): shown whatever the number
-// of tracked recipients (Yusuf, 2026-11-24, K6), to the submitter, an approver
-// and the tracking role alike. A request that went nowhere has no result; who may read a request is
+// no person in it. Opens and clicks are never withheld (Yusuf, 2026-11-24):
+// shown whatever the number of tracked recipients, to the submitter, an
+// approver and a holder of skynotify:mails:read alike. A request that went nowhere has no result; who may read a request is
 // unchanged.
 func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 	w := newApprovalWorld(t)
 	ctx := context.Background()
 	approvalPeople["takip_onayci"] = approvalPerson{sub: uuid.NewString(), name: "Takip Onaycısı", email: "takip@yildizskylab.com",
-		roles: []string{"skynotify:access", "skynotify:mails:approve", handlers.TrackingReadRole}}
+		roles: []string{"skynotify:access", "skynotify:mails:approve", handlers.MailsReadRole}}
 	defer delete(approvalPeople, "takip_onayci")
 
 	type result struct {
@@ -186,7 +185,7 @@ func TestAResultThatCannotBeReadLeavesTheRequestReadable(t *testing.T) {
 		return status, answer.Result
 	}
 	approvalPeople["takip_onayci"] = approvalPerson{sub: uuid.NewString(), name: "Takip Onaycısı", email: "takip@yildizskylab.com",
-		roles: []string{"skynotify:access", "skynotify:mails:approve", handlers.TrackingReadRole}}
+		roles: []string{"skynotify:access", "skynotify:mails:approve", handlers.MailsReadRole}}
 	defer delete(approvalPeople, "takip_onayci")
 
 	// The reports read the send's links: locked, tracking is unread.

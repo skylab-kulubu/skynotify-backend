@@ -34,12 +34,6 @@ const (
 	sendSortOpenRate  = "open_rate"
 )
 
-// errOpenRateSortForbidden refuses _sort=open_rate to a caller who may not
-// read every send's tracking counts: the order would tell the counts GET
-// /mail_tasks/{id}/tracking withholds from them.
-var errOpenRateSortForbidden = apperrors.New("mail_task.sort_forbidden",
-	"Sorting by open rate needs skynotify:mails:tracking:read.", fiber.StatusForbidden)
-
 // sendListQuery is GET /mail_tasks's filters and order, read from the query.
 type sendListQuery struct {
 	filter    database.CountMailTaskSendsParams
@@ -183,9 +177,6 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 
 	if len(invalid) > 0 {
 		return out, apperrors.ErrValidation.WithParams(invalid)
-	}
-	if out.sort == sendSortOpenRate && !contentCallerOf(c).has(TrackingReadRole) {
-		return out, errOpenRateSortForbidden
 	}
 	return out, nil
 }

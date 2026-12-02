@@ -33,12 +33,14 @@ ON CONFLICT (key) DO UPDATE
         plain_text_content  = EXCLUDED.plain_text_content,
         react_email_content = EXCLUDED.react_email_content,
         system              = EXCLUDED.system,
-        -- Whether a send's content is shown is the seed's too: a seed that
-        -- says (true or false) sets it, a seed that does not (NULL) leaves it.
+        -- Whether a send's content is sensitive is the seed's too: a seed
+        -- that says (true or false) sets it, a seed that does not (NULL)
+        -- leaves it.
         content_sensitive   = COALESCE(sqlc.narg(content_sensitive)::boolean, templates.content_sensitive),
-        -- So are the variables a send's masking hides whole: a seed that
-        -- sends a list (sorted, each name once, by the caller; [] clears it)
-        -- replaces it, a seed that sends none (NULL) leaves it.
+        -- So are the variables that carry a credential (masked whole until
+        -- masking stopped; kept): a seed that sends a list (sorted, each name once,
+        -- by the caller; [] clears it) replaces it, a seed that sends none
+        -- (NULL) leaves it.
         sensitive_variables = COALESCE(sqlc.narg(sensitive_variables)::text[], templates.sensitive_variables),
         -- The contract set is the seed's, like the key: a seed that sends one
         -- replaces it (sorted, each name once, by the caller), a seed that
@@ -1199,7 +1201,7 @@ INSERT INTO mail_queue (
 
 -- Whether a send is never tracked, whatever was asked: its template is a
 -- System template, or its content is sensitive by the one definition the
--- content panel and the masking sweep use (mail_task_content_sensitive: the
+-- content panel uses (mail_task_content_sensitive: the
 -- template says so now or said so when the send was queued, or its key is
 -- locked sensitive). A send without a template is never tracked.
 -- name: GetMailTaskTrackingExclusion :one
@@ -1320,10 +1322,9 @@ WHERE task_id = $1
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0);
 
 
--- One recipient's mail as it is kept — as sent, or masked by the content
--- sweep — with what decides who may see it: the send's sender, whether it is
--- bulk, whether its content is sensitive, whether the sweep has masked or
--- emptied it.
+-- One recipient's mail as it is kept — as sent, or as an older release's
+-- content sweep masked it — with how it is shown: whether its content is
+-- sensitive (each opening recorded), whether it was masked or emptied.
 -- name: GetMailQueueItemContent :one
 SELECT q.id,
        q.task_id,
@@ -1332,13 +1333,11 @@ SELECT q.id,
        q.body,
        q.body_html,
        q.created_at,
-       mt.sent_by,
        mt.created_at                               AS task_created_at,
        mt.content_cleared_at,
        mt.content_masked_at,
        mt.content_masked_by,
        mt.content_masked_variables,
-       mail_task_bulk(mt.id)::boolean              AS bulk,
        mail_task_content_sensitive(mt.id)::boolean AS content_sensitive,
        t.key                                       AS template_key
 FROM mail_queue q
@@ -1347,191 +1346,8 @@ FROM mail_queue q
 WHERE q.task_id = sqlc.arg(task_id)
   AND q.id = sqlc.arg(id);
 
--- The next send the content sweep has to decide on masking (content_mask_due,
--- idx_mail_tasks_content_mask_due): not masked or emptied, five minutes old,
--- none of whose rows is still to go out, not among those it already tried in
--- this run, and, if its masking failed before, due to be tried again. The
--- sends that never failed go first. sensitive says whether to mask it;
--- sensitive_variables are the variables its template lists as sensitive
--- (empty: none listed). SKIP LOCKED lets a second replica's sweep take
--- another.
--- name: TakeSendToMask :many
-SELECT mt.id,
-       mt.template_id,
-       mt.body_variables,
-       mt.created_at,
-       mt.content_mask_failures,
-       mail_task_content_sensitive(mt.id)::boolean      AS sensitive,
-       COALESCE(t.sensitive_variables, '{}')::text[] AS sensitive_variables
-FROM mail_tasks mt
-         LEFT JOIN templates t ON t.id = mt.template_id
-WHERE mt.content_mask_due
-  AND mt.content_masked_at IS NULL
-  AND mt.content_cleared_at IS NULL
-  AND mt.created_at < now() - INTERVAL '5 minutes'
-  AND NOT EXISTS (SELECT 1
-                  FROM mail_queue q
-                  WHERE q.task_id = mt.id
-                    AND q.status IN ('pending', 'processing'))
-  AND NOT (mt.id = ANY (sqlc.arg(tried)::uuid[]))
-  AND (mt.content_mask_retry_at IS NULL OR mt.content_mask_retry_at <= now())
-ORDER BY mt.content_mask_retry_at NULLS FIRST, mt.created_at
-LIMIT 1 FOR UPDATE OF mt SKIP LOCKED;
-
--- A send found not sensitive: not looked at again until its template changes.
--- Its failures from when it was sensitive go: made sensitive again, it starts
--- afresh, its deadline too (#65 review, K2).
--- name: MarkSendNotDueForMasking :exec
-UPDATE mail_tasks
-SET content_mask_due           = false,
-    content_mask_failures      = 0,
-    content_mask_unconfirmed   = 0,
-    content_mask_retry_at      = NULL,
-    content_mask_failing_since = NULL
-WHERE id = sqlc.arg(id);
-
--- Puts a send whose masking failed back: not counted yet, tried again after
--- base_seconds doubled for each failure it has had (a day at most). The first
--- failure since the send was last masked starts its deadline.
--- name: DeferMaskFailure :exec
-UPDATE mail_tasks
-SET content_mask_unconfirmed   = content_mask_unconfirmed + 1,
-    content_mask_retry_at      = now() + LEAST(sqlc.arg(base_seconds)::float8
-                                                   * power(2, content_mask_failures + content_mask_unconfirmed),
-                                               86400) * INTERVAL '1 second',
-    content_mask_failing_since = COALESCE(content_mask_failing_since, now())
-WHERE id = sqlc.arg(id);
-
--- Counts the failure of each send that failed in a run that masked some other
--- send — the fault was the send's — and only that run's: a failure from a run
--- that masked none (the fault may have been SkyNotify's) is never counted, so a
--- fault across SkyNotify empties nothing once it is over. Those it leaves go
--- (content_mask_unconfirmed = 0): they would hold the send's retry at a day,
--- and an image from before this rule would count them all (#65 review, B2).
--- Returns each send and its count.
--- name: ConfirmMaskFailures :many
-UPDATE mail_tasks
-SET content_mask_failures    = content_mask_failures + 1,
-    content_mask_unconfirmed = 0
-WHERE id = ANY (sqlc.arg(ids)::uuid[])
-  AND content_mask_unconfirmed > 0
-  AND content_masked_at IS NULL
-  AND content_cleared_at IS NULL
-RETURNING id, content_mask_failures;
-
--- Empties up to batch_size sensitive sends whose masking has been failing for
--- longer than deadline_seconds, counted or not, the oldest first: their raw
--- mail is not kept (not_kept). Returns each send and since when it failed.
--- name: ClearSendsPastMaskDeadline :many
-WITH due AS (SELECT mt.id, mt.content_mask_failing_since
-             FROM mail_tasks mt
-             WHERE mt.content_mask_failing_since < now() - sqlc.arg(deadline_seconds)::float8 * INTERVAL '1 second'
-               AND mt.content_masked_at IS NULL
-               AND mt.content_cleared_at IS NULL
-               AND mail_task_content_sensitive(mt.id)
-               AND NOT EXISTS (SELECT 1
-                               FROM mail_queue q
-                               WHERE q.task_id = mt.id
-                                 AND q.status IN ('pending', 'processing'))
-             ORDER BY mt.content_mask_failing_since
-             LIMIT sqlc.arg(batch_size)::int FOR UPDATE OF mt SKIP LOCKED),
-     emptied AS (UPDATE mail_queue q
-         SET subject              = '',
-             body                 = '',
-             body_html            = NULL,
-             list_unsubscribe_url = NULL
-         FROM due
-         WHERE q.task_id = due.id
-         RETURNING q.task_id)
-UPDATE mail_tasks mt
-SET body_variables     = '{}',
-    content_mask_due   = false,
-    content_cleared_at = now()
-FROM due
-WHERE mt.id = due.id
-RETURNING mt.id, due.content_mask_failing_since::timestamptz AS failing_since;
-
--- A template's parts as they stood when a send was queued: the row, if it has
--- not been written since, and the newest version published by then. Never a
--- version written after: its render could depend on the hidden value.
--- name: ListTemplatePartsInForceAt :many
-SELECT parts.subject, parts.plain_text_content, parts.html_content
-FROM (SELECT t.subject, t.plain_text_content, t.html_content, 0 AS rank
-      FROM templates t
-      WHERE t.id = sqlc.arg(template_id)
-        AND t.updated_at <= sqlc.arg(sent_at)
-      UNION ALL
-      (SELECT v.subject, v.plain_text_content, v.html_content, 1 AS rank
-       FROM template_versions v
-       WHERE v.template_id = sqlc.arg(template_id)
-         AND v.published_at <= sqlc.arg(sent_at)
-       ORDER BY v.published_at DESC, v.seq DESC
-       LIMIT 1)) parts
-ORDER BY parts.rank;
-
--- The next rows of a send that still hold a mail, after the row after, for the
--- sweep to mask; locked until it has, so Account erasure cannot empty one
--- between the reading and the writing (a row it is emptying is waited for and
--- read again: emptied, it is not taken).
--- name: ListQueueRowsToMask :many
-SELECT id, recipient_full_name, recipient_email, subject, body, body_html, list_unsubscribe_url
-FROM mail_queue
-WHERE task_id = sqlc.arg(task_id)
-  AND id > sqlc.arg(after)
-  AND (subject <> '' OR body <> '' OR body_html IS NOT NULL)
-ORDER BY id
-LIMIT sqlc.arg(row_limit) FOR UPDATE;
-
--- Puts each row's masked mail in place of what was sent; an empty HTML is
--- none. Only a row of the send that still holds a mail, of a send not masked
--- or emptied yet: never one Account erasure emptied.
--- name: SetMaskedQueueContent :exec
-UPDATE mail_queue q
-SET subject   = u.subject,
-    body      = u.body,
-    body_html = NULLIF(u.body_html, '')
-FROM (SELECT unnest(sqlc.arg(ids)::uuid[])      AS id,
-             unnest(sqlc.arg(subjects)::text[]) AS subject,
-             unnest(sqlc.arg(bodies)::text[])   AS body,
-             unnest(sqlc.arg(htmls)::text[])    AS body_html) u
-WHERE q.id = u.id
-  AND q.task_id = sqlc.arg(task_id)
-  AND (q.subject <> '' OR q.body <> '' OR q.body_html IS NOT NULL)
-  AND EXISTS (SELECT 1
-              FROM mail_tasks mt
-              WHERE mt.id = q.task_id
-                AND mt.content_masked_at IS NULL
-                AND mt.content_cleared_at IS NULL);
-
--- Marks a send masked and puts its masked variables in place of its own.
--- name: MarkSendMasked :exec
-UPDATE mail_tasks
-SET body_variables             = sqlc.arg(body_variables),
-    content_mask_due           = false,
-    content_mask_failures      = 0,
-    content_mask_unconfirmed   = 0,
-    content_mask_retry_at      = NULL,
-    content_mask_failing_since = NULL,
-    content_masked_at          = now(),
-    content_masked_by          = sqlc.arg(masked_by),
-    content_masked_variables   = sqlc.arg(masked_variables)::text[]
-WHERE id = sqlc.arg(id);
-
--- Empties a send the sweep could not mask for certain, or failed to mask three
--- times: it is not kept.
--- name: ClearSendContent :exec
-WITH emptied AS (UPDATE mail_queue
-    SET subject = '', body = '', body_html = NULL, list_unsubscribe_url = NULL
-    WHERE mail_queue.task_id = sqlc.arg(task_id)
-    RETURNING mail_queue.id)
-UPDATE mail_tasks
-SET body_variables     = '{}',
-    content_mask_due   = false,
-    content_cleared_at = now()
-WHERE mail_tasks.id = sqlc.arg(task_id);
-
--- Deletes up to batch_size of the oldest records of who opened a masked mail
--- that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+-- Deletes up to batch_size of the oldest records of who opened a sensitive
+-- mail that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 -- name: DeleteOldSentContentViews :execrows
 DELETE
 FROM sent_content_views
@@ -1541,14 +1357,16 @@ WHERE id IN (SELECT v.id
              ORDER BY v.created_at
              LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
 
--- Records that someone opened one recipient's masked mail of a sensitive send.
+-- Records that someone opened one recipient's mail of a sensitive send:
+-- masked_by none as sent, variables or patterns as masked by an older release.
 -- name: RecordSentContentView :exec
 INSERT INTO sent_content_views (task_id, queue_item_id, actor_sub, actor_name, masked_by, masked_variables)
 VALUES (sqlc.arg(task_id), sqlc.arg(queue_item_id), sqlc.narg(actor_sub), sqlc.narg(actor_name),
         sqlc.arg(masked_by), sqlc.arg(masked_variables)::text[]);
 
--- The openings of a send's masked content, newest first: who, which queue row,
--- how it was masked. No recipient (idx_sent_content_views_task).
+-- The openings of a send's sensitive content, newest first: who, which queue
+-- row, how it was masked (none: as sent). No recipient
+-- (idx_sent_content_views_task).
 -- name: ListSentContentViews :many
 SELECT id, queue_item_id, actor_sub, actor_name, masked_by, masked_variables, created_at
 FROM sent_content_views
@@ -1563,8 +1381,8 @@ WHERE task_id = sqlc.arg(task_id);
 
 -- Empties the content of up to batch_size sends none of whose rows is still to
 -- go out (pending or processing) once they are older than retention_days,
--- sensitive or not: a sensitive send's content is kept as long as any other's
--- and shown masked (2026-10-13). Their rows' subject and body become '' and
+-- sensitive or not: a sensitive send's content is kept as long as any other's,
+-- as sent. Their rows' subject and body become '' and
 -- body_html NULL, as Account erasure leaves a row; the send's body_variables
 -- become {}; content_cleared_at says when. Status, recipient, error and counts
 -- stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
