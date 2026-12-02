@@ -165,12 +165,6 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid open and click tracking configuration")
 	}
-	// Who reads a send's people: skynotify:mails:tracking:read; its own sender
-	// too only while SKYNOTIFY_SENDER_SEES_RECIPIENTS=on (README, tracking).
-	senderSeesRecipients, err := handlers.SenderSeesRecipientsFromEnv(config.Value)
-	if err != nil {
-		log.Fatal().Err(err).Msg("invalid open and click tracking configuration")
-	}
 	// Its retention run: off unless SKYNOTIFY_TRACKING_RETENTION says
 	// dry-run, apply or purge (README, tracking retention).
 	trackingRetention, err := tracking.RetentionModeFromEnv(config.Value, trackingConfig)
@@ -277,8 +271,6 @@ func main() {
 		Msg("open and click tracking (SKYNOTIFY_TRACKING)")
 	logSystemTracking(trackingConfig)
 	logOperatorTracking(trackingConfig)
-	log.Info().Bool("on", senderSeesRecipients).
-		Msg("a send's own sender reads its people (SKYNOTIFY_SENDER_SEES_RECIPIENTS; off: the counts only)")
 	log.Info().Str("mode", string(trackingRetention)).Int("event_retention_days", tracking.EventRetentionDays).Int64("max_rows", trackingRetentionMaxRows).
 		Msg("open and click tracking retention (SKYNOTIFY_TRACKING_RETENTION)")
 	log.Info().Str("mode", string(recipientRetention)).Int("content_retention_days", contentRetentionDays).Int64("max_rows", recipientRetentionMaxRows).
@@ -350,13 +342,11 @@ func main() {
 
 	templateHandler := handlers.NewTemplateHandler(db)
 	listHandler := handlers.NewListHandler(db, kcClient)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithSenderSeesRecipients(senderSeesRecipients))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID: cfg.KeycloakClientID,
 		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
 		Teams:    teamLeaders,
-
-		SenderSeesRecipients: senderSeesRecipients,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
@@ -680,6 +670,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Get("/tracking-mode", mail.GetTrackingMode)
 	tasks.Get("/:id", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTask)
 	tasks.Get("/:id/tracking", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTracking)
+	// Its people: skynotify:mails:read, or the send's own sender without it
+	// (the handler, handlers.MailsReadRole).
 	tasks.Get("/:id/tracking/recipients", mail.GetTrackingRecipients)
 	tasks.Get("/:id/queue", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTaskQueueItems)
 	tasks.Get("/:id/events", auth.RequireAnyPermission("skynotify:mails:read"), mail.ListTaskEvents)
@@ -689,11 +681,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
-	// Who may see the content itself the handler decides from the send and
-	// the caller's roles (handlers.SystemMailsReadRole).
+	// Every send's content, as sent, to whoever reads the send: nothing is
+	// masked (Yusuf, 2026-11-24).
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetQueueItemContent)
-	// Who opened a masked mail: the audit role alone (handlers.AuditReadRole),
-	// not the roles that open the content, nor mails:read.
+	// Who opened a sensitive mail: the audit role alone (handlers.AuditReadRole),
+	// not the role that opens the content, mails:read.
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.AuditReadRole), mail.ListContentViews)
 
 	// A person's mail history by address (B2): every reader is recorded.
@@ -701,9 +693,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	recipients.Get("/history", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetRecipientHistory)
 }
 
-// contentSweepInterval is how often the content sweep runs: a sensitive
-// send's raw mail is masked within it of the send being done, and a send's
-// content is gone within it of its retention period ending.
+// contentSweepInterval is how often the content sweep runs: a send's content
+// is gone within it of its retention period ending.
 const contentSweepInterval = 5 * time.Minute
 
 // contentSweepBatch is how many sends one statement of the sweep empties. A
@@ -712,16 +703,16 @@ const contentSweepInterval = 5 * time.Minute
 // transactions rather than a few long ones.
 const contentSweepBatch = 20
 
-// viewSweepBatch is how many records of who opened a masked mail one
+// viewSweepBatch is how many records of who opened a sensitive mail one
 // statement deletes.
 const viewSweepBatch = 500
 
-// clearMailContent masks the sensitive sends that are done and empties the
-// content of the sends due — past retentionDays, sensitive or not, once none
-// of its rows is still to go out — at
-// startup and every interval after (docs/data-lifecycle.md, sent mail
-// content). It runs while the sender is paused too: it touches no row still
-// to go out. Then it deletes the records of who opened a masked mail and of
+// clearMailContent empties the content of the sends due — past
+// retentionDays, sensitive or not, once none of its rows is still to go out —
+// at startup and every interval after (docs/data-lifecycle.md, sent mail
+// content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
+// 2026-11-24). It runs while the sender is paused too: it touches no row still
+// to go out. Then it deletes the records of who opened a sensitive mail and of
 // who read a mail history (recipient_history_views) older
 // than viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
@@ -734,17 +725,6 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		// Sensitive sends are masked first, so the raw mail is gone within a
-		// tick of a send being done (internal/mailer/mask.go).
-		masked, err := mailer.MaskSensitiveContent(ctx, db, mailer.MaskOptions{})
-		if err != nil && ctx.Err() == nil {
-			log.Error().Err(err).Msg("sensitive content masking failed")
-		}
-		if masked.Sends > 0 || masked.NotKept > 0 || masked.Failed > 0 {
-			log.Info().Int("sends", masked.Sends).Int("rows", masked.Rows).Int("not_kept", masked.NotKept).
-				Int("past_deadline", masked.PastDeadline).Int("failed", masked.Failed).Int("not_sensitive", masked.NotSensitive).
-				Msg("masked the content of sensitive sends")
-		}
 		sends, rows, err := db.ClearMailContent(ctx, retentionDays, contentSweepBatch)
 		if err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("mail content sweep failed")
@@ -766,7 +746,7 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 			log.Error().Err(err).Msg("sent content views sweep failed")
 		}
 		if views > 0 {
-			log.Info().Int64("views", views).Msg("deleted the records of masked mail openings past retention")
+			log.Info().Int64("views", views).Msg("deleted the records of sensitive mail openings past retention")
 		}
 		reads, err := db.DeleteRecipientHistoryViews(ctx, viewRetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {

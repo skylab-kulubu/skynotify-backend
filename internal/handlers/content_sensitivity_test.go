@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,9 +91,9 @@ func TestPanelSetsContentSensitiveEitherWayAndRecordsWho(t *testing.T) {
 	}
 }
 
-// A template whose mail carries a credential stays hidden: the panel cannot
-// show it, the seed's false is written true, and a write that gives a template
-// such a key marks it.
+// A template whose mail carries a credential stays sensitive: the panel cannot
+// unmark it, the seed's false is written true, and a write that gives a
+// template such a key marks it.
 func TestCredentialTemplatesAreLockedSensitive(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	app := templateVersionsApp(t, db)
@@ -186,10 +187,11 @@ func TestCredentialTemplatesAreLockedSensitive(t *testing.T) {
 	}
 }
 
-// A locked template's sends are sensitive, so masked, even if its row says
-// otherwise (a hand edit, a restored dump): the list is read when content is
-// asked for.
-func TestLockedTemplateContentIsMaskedWhateverItsRowSays(t *testing.T) {
+// A locked template's sends are sensitive even if its row says otherwise (a
+// hand edit, a restored dump): the list is read when content is asked for.
+// Sensitive, the content is shown as sent all the same, the opening recorded,
+// and the send's values are not listed.
+func TestLockedTemplateContentIsSensitiveWhateverItsRowSays(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
 	app := contentApp(t, db, now)
@@ -200,28 +202,31 @@ func TestLockedTemplateContentIsMaskedWhateverItsRowSays(t *testing.T) {
 		WHERE id = (SELECT template_id FROM mail_tasks WHERE id = $1)`, task); err != nil {
 		t.Fatal(err)
 	}
-	maskNow(t, db)
-	if answer := contentAs(t, app, task, row, contentOther, "skynotify:access", "skynotify:mails:read", SystemMailsReadRole); answer.Access != "masked" || answer.MaskedBy == nil {
-		t.Errorf("content = %+v, want masked", answer)
+	if answer := contentAs(t, app, task, row, contentOther, "skynotify:access", MailsReadRole); answer.Access != "available" || answer.MaskedBy != nil {
+		t.Errorf("content = %+v, want available", answer)
 	}
-	status, body := getAs(t, app, "/mail_tasks/"+task.String(), contentSender, "skynotify:access", "skynotify:mails:read")
+	if n := countViews(t, db, task); n != 1 {
+		t.Errorf("openings recorded = %d, want 1", n)
+	}
+	status, body := getAs(t, app, "/mail_tasks/"+task.String(), contentSender, "skynotify:access", MailsReadRole)
 	var send struct {
-		ContentAccess string `json:"content_access"`
+		ContentAccess string          `json:"content_access"`
+		BodyVariables json.RawMessage `json:"body_variables"`
 	}
-	if err := json.Unmarshal(body, &send); status != fiber.StatusOK || err != nil || send.ContentAccess != "masked" {
-		t.Errorf("send = %d %s, want content_access masked", status, body)
+	if err := json.Unmarshal(body, &send); status != fiber.StatusOK || err != nil || send.ContentAccess != "available" || string(send.BodyVariables) != "null" {
+		t.Errorf("send = %d %s, want content_access available and no values", status, body)
 	}
 }
 
 // A new single-mail template nobody has said anything about is sensitive:
 // content_sensitive NULL leaves a single mail to its kind of send. Its code,
-// one-time password, token, link or URL is masked, whatever the variable is
-// called among these, in the subject, the plain text and the HTML.
-func TestANewSingleTemplateCarryingACodeOrALinkIsMaskedByDefault(t *testing.T) {
+// one-time password, token, link or URL is shown as sent, in the subject, the
+// plain text and the HTML, and each opening is recorded.
+func TestANewSingleTemplateIsSensitiveByDefaultAndShownAsSent(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
 	app := contentApp(t, db, now)
-	system := []string{"skynotify:access", "skynotify:mails:read", "skynotify:mails:write", SystemMailsReadRole}
+	reader := []string{"skynotify:access", MailsReadRole}
 	values := map[string]string{
 		"code":  "583014",
 		"otp":   "771290",
@@ -243,13 +248,17 @@ func TestANewSingleTemplateCarryingACodeOrALinkIsMaskedByDefault(t *testing.T) {
 			sentBy:    contentSender,
 			createdAt: now.Add(-time.Hour),
 		})
-		maskNow(t, db)
-		answer := contentAs(t, app, task, row, contentSender, system...)
-		if answer.Access != "masked" || answer.Subject == nil || answer.HTML == nil || answer.PlainText == nil {
-			t.Errorf("%s: content = %+v, want masked content", variable, answer)
+		answer := contentAs(t, app, task, row, contentOther, reader...)
+		if answer.Access != "available" || answer.Subject == nil || answer.HTML == nil || answer.PlainText == nil {
+			t.Errorf("%s: content = %+v, want the mail as sent", variable, answer)
 			continue
 		}
-		assertNoSecret(t, variable, answer, values[variable])
+		if !strings.Contains(*answer.Subject, values[variable]) || !strings.Contains(*answer.PlainText, values[variable]) {
+			t.Errorf("%s: content = %+v, want %q as sent", variable, answer, values[variable])
+		}
+		if n := countViews(t, db, task); n != 1 {
+			t.Errorf("%s: openings recorded = %d, want 1", variable, n)
+		}
 	}
 }
 

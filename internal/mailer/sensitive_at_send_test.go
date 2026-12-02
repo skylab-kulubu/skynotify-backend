@@ -3,7 +3,6 @@ package mailer_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -108,8 +107,8 @@ func TestEveryWayToQueueFreezesALockedKeyAsSensitive(t *testing.T) {
 }
 
 // A send queued while its template's key was locked stays sensitive when the
-// key changes and the row says false (#61 review D1): it reads sensitive and
-// the content sweep masks it.
+// key changes and the row says false (#61 review D1): its links stay
+// uncounted and each opening of its content is recorded.
 func TestALockedSendStaysSensitiveWhenItsTemplateLosesTheLock(t *testing.T) {
 	db := frozenQueue(t)
 	m := mailer.NewMailer(db, mailer.SMTPConfig{}, mailer.SenderOn)
@@ -139,20 +138,5 @@ func TestALockedSendStaysSensitiveWhenItsTemplateLosesTheLock(t *testing.T) {
 	}
 	if !sensitive {
 		t.Fatal("the send lost its sensitivity with its template's lock")
-	}
-
-	result, err := mailer.MaskSensitiveContent(ctx, db, mailer.MaskOptions{RetryAfter: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Sends != 1 || result.NotSensitive != 0 {
-		t.Fatalf("sweep = %+v, want the send masked", result)
-	}
-	var subject string
-	if err := db.Conn.QueryRow(ctx, `SELECT subject FROM mail_queue WHERE task_id = $1`, task).Scan(&subject); err != nil {
-		t.Fatal(err)
-	}
-	if subject == "Biletin 482910" {
-		t.Errorf("the code is still in the subject: %q", subject)
 	}
 }

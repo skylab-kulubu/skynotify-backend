@@ -709,7 +709,7 @@ type RecipientRetentionRun struct {
 	Counts     []byte     `json:"counts"`
 }
 
-// Each opening of a sensitive send's masked content: who, which send and queue row, when. Account erasure replaces the actor.
+// Each opening of a sensitive send's content — as sent (masked_by none), or masked by an older release: who, which send and queue row, when. Account erasure replaces the actor.
 type SentContentView struct {
 	ID              uuid.UUID `json:"id"`
 	TaskID          uuid.UUID `json:"task_id"`

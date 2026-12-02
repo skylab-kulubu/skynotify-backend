@@ -153,5 +153,5 @@ func (h *mailHandlerImpl) controlTask(c fiber.Ctx, control taskControl) error {
 	if len(sends) == 0 {
 		return pgx.ErrNoRows
 	}
-	return c.JSON(h.mailTaskItems(ctx, caller, sends)[0])
+	return c.JSON(h.mailTaskItems(ctx, sends)[0])
 }

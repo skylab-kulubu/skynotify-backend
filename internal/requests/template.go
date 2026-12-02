@@ -35,11 +35,11 @@ type UpsertTemplateByKey struct {
 	ReactEmailContent string `json:"react_email_content" validate:"required"`
 	// Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system (the Template seed's service account); without it, send what the template has.
 	System bool `json:"system"`
-	// Whether the content of this template's sends is never shown in SkyNotify: true for mail that carries a code or a one-time link, false for mail whose content may be shown. Leave it out (or null) to keep what the template has; a template that never said leaves it to the kind of send, a single mail hidden and a send to many shown.
+	// Whether this template's sends are sensitive: true for mail that carries a code or a one-time link — its links are never counted and every opening of its content is recorded — false for any other. Nothing is hidden either way: whoever holds skynotify:mails:read reads each mail as sent. Leave it out (or null) to keep what the template has; a template that never said leaves it to the kind of send, a single mail sensitive and a send to many not.
 	ContentSensitive *bool `json:"content_sensitive"`
 	// The Required variables the sending service's contract declares, which the body must keep referencing, each with why the mail needs it. An entry may also be the name alone, as a string; its reason is then null. They replace the template's contract set; a name among them leaves the operators' set. Leave the field out (or null) to keep the set the template has; send [] to clear it.
 	ContractRequiredVariables *[]ContractVariable `json:"contract_required_variables" validate:"omitempty,max=50,dive"`
-	// The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. A sensitive send's masking hides each one whole, whatever its name or shape, and everything under it; the others are still masked by their names and shapes. Leave it out (or null) to keep the list the template has; send [] to clear it. A template with no list is masked by names and shapes alone.
+	// The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. Kept for the seed's contract; since masking stopped nothing is masked by it. Leave it out (or null) to keep the list the template has; send [] to clear it.
 	SensitiveVariables *[]string `json:"sensitive_variables" validate:"omitempty,max=50,dive,variablename" example:"code,link"`
 }
 
@@ -107,8 +107,8 @@ type PublishOver struct {
 	OverVersionID uuid.UUID `json:"over_version_id" validate:"required"`
 }
 
-// SetContentSensitive is the panel's switch: whether the template's sends hide their content.
+// SetContentSensitive is the panel's switch: whether the template's sends are sensitive.
 type SetContentSensitive struct {
-	// true hides the content of the template's sends from everyone; false shows it to those who may read a send's content.
+	// true makes the template's sends sensitive (links never counted, each opening of their content recorded); false makes them not. Neither hides their content from those who may read a send.
 	ContentSensitive *bool `json:"content_sensitive" validate:"required"`
 }

@@ -76,7 +76,7 @@ func sweptStateOf(t *testing.T, db *Store, task uuid.UUID) sweptState {
 }
 
 // Every send is kept for the retention period, sensitive or not: a sensitive
-// send's content is shown masked (2026-10-13), no longer emptied at once.
+// send's content is kept (2026-10-13), as sent since masking stopped.
 func TestContentSweepKeepsEverySendForTheRetentionPeriod(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -194,157 +194,7 @@ func TestApprovedSendToAPersonIsBulk(t *testing.T) {
 	}
 }
 
-// Account erasure empties a recipient's row of a sensitive send while the
-// sweep is masking that send (#63 re-review R1): the sweep's reading waits for
-// the erasure and then does not take the emptied row, and its writing never
-// puts a mail back into an emptied row.
-func TestMaskingNeverWritesBackARowErasureEmptied(t *testing.T) {
-	db := lifecycleStore(t)
-	ctx := context.Background()
-	yes := true
-	task := seedSweepSend(t, db, sweepSend{sensitive: &yes, list: true, age: time.Hour, statuses: []string{"sent", "sent"}})
-	var ids []uuid.UUID
-	rows, err := db.Conn.Query(ctx, `SELECT id FROM mail_queue WHERE task_id = $1 ORDER BY id`, task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-
-	// Erasure empties the rows, not committed yet.
-	erasure, err := db.Conn.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = erasure.Rollback(ctx) }()
-	if _, err := erasure.Exec(ctx, `UPDATE mail_queue SET recipient_full_name = 'Silinmiş kullanıcı', recipient_email = '',
-		subject = '', body = '', body_html = NULL WHERE task_id = $1`, task); err != nil {
-		t.Fatal(err)
-	}
-
-	sweep, err := db.Conn.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = sweep.Rollback(ctx) }()
-	q := New(sweep)
-	sends, err := q.TakeSendToMask(ctx, []uuid.UUID{})
-	if err != nil || len(sends) != 1 || sends[0].ID != task || !sends[0].Sensitive {
-		t.Fatalf("sends %+v err %v", sends, err)
-	}
-	read := make(chan []ListQueueRowsToMaskRow, 1)
-	failed := make(chan error, 1)
-	go func() {
-		rows, err := q.ListQueueRowsToMask(ctx, ListQueueRowsToMaskParams{TaskID: task, RowLimit: 10})
-		if err != nil {
-			failed <- err
-			return
-		}
-		read <- rows
-	}()
-	select {
-	case rows := <-read:
-		t.Fatalf("the sweep read %d rows while erasure held them", len(rows))
-	case err := <-failed:
-		t.Fatal(err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err := erasure.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case rows := <-read:
-		if len(rows) != 0 {
-			t.Fatalf("the sweep took %d rows erasure emptied", len(rows))
-		}
-	case err := <-failed:
-		t.Fatal(err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("the sweep's reading never came back")
-	}
-
-	// A write from a reading made before the erasure does not land.
-	if err := q.SetMaskedQueueContent(ctx, SetMaskedQueueContentParams{
-		TaskID:   task,
-		Ids:      ids,
-		Subjects: []string{"Kodun ••••••", "Kodun ••••••"},
-		Bodies:   []string{"Merhaba Ayşe Kaya", "Merhaba Ayşe Kaya"},
-		Htmls:    []string{"<p>Merhaba Ayşe Kaya</p>", "<p>Merhaba Ayşe Kaya</p>"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := sweep.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var held int
-	if err := db.Conn.QueryRow(ctx, `SELECT count(*) FROM mail_queue WHERE task_id = $1 AND (subject <> '' OR body <> '' OR body_html IS NOT NULL)`, task).Scan(&held); err != nil {
-		t.Fatal(err)
-	}
-	if held != 0 {
-		t.Fatalf("%d erased rows hold a mail again", held)
-	}
-}
-
-// The sweep marks a send not sensitive and, before it commits, the send's
-// template is made sensitive (#63 Ek 2, Y1): the template's write waits for
-// the sweep and makes the send due again, so it is masked.
-func TestATemplateMadeSensitiveWhileTheSweepDecidesMakesTheSendDue(t *testing.T) {
-	db := lifecycleStore(t)
-	ctx := context.Background()
-	no := false
-	task := seedSweepSend(t, db, sweepSend{sensitive: &no, list: true, age: time.Hour, statuses: []string{"sent"}})
-
-	sweep, err := db.Conn.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = sweep.Rollback(ctx) }()
-	q := New(sweep)
-	sends, err := q.TakeSendToMask(ctx, []uuid.UUID{})
-	if err != nil || len(sends) != 1 || sends[0].Sensitive {
-		t.Fatalf("sends %+v err %v", sends, err)
-	}
-	if err := q.MarkSendNotDueForMasking(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := db.Conn.Exec(ctx, `UPDATE templates SET content_sensitive = true WHERE id = (SELECT template_id FROM mail_tasks WHERE id = $1)`, task)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("the template's write did not wait for the sweep (err %v)", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err := sweep.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the template's write never came back")
-	}
-	var due, sensitive bool
-	if err := db.Conn.QueryRow(ctx, `SELECT content_mask_due, mail_task_content_sensitive(id) FROM mail_tasks WHERE id = $1`, task).Scan(&due, &sensitive); err != nil {
-		t.Fatal(err)
-	}
-	if !sensitive || !due {
-		t.Fatalf("after both: sensitive %v, due %v; want a sensitive send due to be masked", sensitive, due)
-	}
-}
-
-// The record of who opened a masked mail is kept retentionDays and then
+// The record of who opened a sensitive mail is kept retentionDays and then
 // deleted, a batch at a time (Yusuf, 2026-10-14: two years by default).
 func TestSentContentViewsAreDeletedPastTheirRetention(t *testing.T) {
 	db := lifecycleStore(t)
@@ -376,31 +226,5 @@ func TestSentContentViewsAreDeletedPastTheirRetention(t *testing.T) {
 	}
 	if left != 2 || all != 2 {
 		t.Errorf("left %d of %d views, want the two younger than 730 days", left, all)
-	}
-}
-
-// A send that is not kept loses its rows' unsubscribe links with their mail:
-// emptied at once (ClearSendContent) or past the masking deadline.
-func TestASendNotKeptLosesItsUnsubscribeLinks(t *testing.T) {
-	db := lifecycleStore(t)
-	ctx := context.Background()
-	yes := true
-	emptied := seedSweepSend(t, db, sweepSend{sensitive: &yes, age: time.Hour, statuses: []string{"sent", "sent"}})
-	if err := db.ClearSendContent(ctx, emptied); err != nil {
-		t.Fatal(err)
-	}
-	if state := sweptStateOf(t, db, emptied); !state.cleared || state.content != 0 {
-		t.Errorf("ClearSendContent: %+v", state)
-	}
-
-	late := seedSweepSend(t, db, sweepSend{sensitive: &yes, age: time.Hour, statuses: []string{"sent"}})
-	if _, err := db.Conn.Exec(ctx, `UPDATE mail_tasks SET content_mask_failing_since = now() - INTERVAL '2 days' WHERE id = $1`, late); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ClearSendsPastMaskDeadline(ctx, ClearSendsPastMaskDeadlineParams{DeadlineSeconds: 3600, BatchSize: 10}); err != nil {
-		t.Fatal(err)
-	}
-	if state := sweptStateOf(t, db, late); !state.cleared || state.content != 0 {
-		t.Errorf("past the masking deadline: %+v", state)
 	}
 }

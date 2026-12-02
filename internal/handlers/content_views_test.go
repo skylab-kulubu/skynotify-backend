@@ -51,15 +51,15 @@ func contentViewsAs(t *testing.T, app *fiber.App, task uuid.UUID, query string) 
 	return answer
 }
 
-// Who opened a masked mail (hub ticket skynotify-frontend-rewrite 32): every
-// opening, newest first, with the queue row and how it was masked; never the
-// recipient. Paged with X-Total-Count; an erased account reads as Silinmiş
-// kullanıcı.
-func TestContentViewsListWhoOpenedAMaskedMailNewestFirst(t *testing.T) {
+// Who opened a sensitive mail (hub ticket skynotify-frontend-rewrite 32):
+// every opening, newest first, with the queue row and how it was masked (none:
+// as sent); never the recipient. Paged with X-Total-Count; an erased account
+// reads as Silinmiş kullanıcı.
+func TestContentViewsListWhoOpenedASensitiveMailNewestFirst(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	app := contentApp(t, db, now)
-	system := []string{"skynotify:access", "skynotify:mails:read", SystemMailsReadRole}
+	reader := []string{"skynotify:access", MailsReadRole}
 	task, row := seedRenderedSend(t, db, keycloakLike("keycloak.reset-password", "service-account-keycloak-mailer", now.Add(-time.Hour)))
 	other, _ := seedRenderedSend(t, db, keycloakLike("keycloak.verify-email", "service-account-keycloak-mailer", now.Add(-time.Hour)))
 
@@ -68,11 +68,10 @@ func TestContentViewsListWhoOpenedAMaskedMailNewestFirst(t *testing.T) {
 		t.Fatalf("before any opening: %d total %q %s", got.status, got.total, got.body)
 	}
 
-	maskNow(t, db)
 	path := "/mail_tasks/" + task.String() + "/queue/" + row.String() + "/content"
 	first, second := uuid.NewString(), uuid.NewString()
 	for _, opener := range []struct{ sub, name string }{{first, "Ece Yıldız"}, {second, "Mert Kaya"}, {second, "Mert Kaya"}} {
-		if status, body, _ := getAsNamed(t, app, path, opener.sub, opener.name, system...); status != fiber.StatusOK {
+		if status, body, _ := getAsNamed(t, app, path, opener.sub, opener.name, reader...); status != fiber.StatusOK {
 			t.Fatalf("opening as %s: %d %s", opener.name, status, body)
 		}
 	}
@@ -93,7 +92,7 @@ func TestContentViewsListWhoOpenedAMaskedMailNewestFirst(t *testing.T) {
 		if view.Actor.Name == nil || *view.Actor.Name != wantNames[i] {
 			t.Errorf("view %d: actor %+v, want %s (newest first)", i, view.Actor, wantNames[i])
 		}
-		if view.QueueItemID != row || view.MaskedBy != "variables" || strings.Join(view.MaskedVariables, ",") != "code,link" {
+		if view.QueueItemID != row || view.MaskedBy != "none" || view.MaskedVariables == nil || len(view.MaskedVariables) != 0 {
 			t.Errorf("view %d: row %s masked %s %v", i, view.QueueItemID, view.MaskedBy, view.MaskedVariables)
 		}
 		if i > 0 && view.CreatedAt.After(views[i-1].CreatedAt) {
@@ -108,7 +107,11 @@ func TestContentViewsListWhoOpenedAMaskedMailNewestFirst(t *testing.T) {
 			t.Errorf("the list names the recipient (%q): %s", recipient, got.body)
 		}
 	}
-	assertNoSecret(t, "the list", got.body, resetLink, loginCode)
+	for _, secret := range []string{loginCode, "action-token"} {
+		if strings.Contains(got.body, secret) {
+			t.Errorf("the list holds %q: %s", secret, got.body)
+		}
+	}
 
 	// Paged: the second newest alone, the total still all of them.
 	page := contentViewsAs(t, app, task, "?_start=1&_end=2")

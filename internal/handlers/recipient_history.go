@@ -16,7 +16,7 @@ import (
 // /recipients/history?email=, every mail SkyNotify queued to an address — its
 // send, whether it went, whether it was opened or clicked — newest first.
 // Every read is recorded before it is answered (recipient_history_views),
-// as an opening of masked content is.
+// as an opening of a sensitive mail's content is.
 
 // maxAddress is the longest address the history takes, in bytes (RFC 5321's
 // 64-octet local part, @ and 255-octet domain).

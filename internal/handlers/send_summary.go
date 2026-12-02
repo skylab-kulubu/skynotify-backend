@@ -344,29 +344,27 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 			Sent:    sendCounts.Sent,
 		},
 		DailySent:   dailySent,
-		RecentSends: h.mailTaskItems(c.Context(), contentCallerOf(c), sends),
+		RecentSends: h.mailTaskItems(c.Context(), sends),
 	})
 }
 
 // mailTaskItems shapes sends the one way every screen shows them, naming the
 // Keycloak groups among them in one bounded lookup.
-func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, caller contentCaller, sends []database.ListMailTaskSendsRow) []MailTaskItem {
+func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) []MailTaskItem {
 	groupNames := h.keycloakGroupNames(ctx, sends)
 	items := make([]MailTaskItem, len(sends))
 	for i, send := range sends {
-		access, expires := h.contentAccess(caller, sendContent{
-			sentBy:    send.SentBy,
-			bulk:      send.Bulk,
+		access, expires := h.contentAccess(sendContent{
 			sensitive: send.ContentSensitive,
 			createdAt: send.CreatedAt,
 			clearedAt: send.ContentClearedAt,
 			maskedAt:  send.ContentMaskedAt,
 		})
-		// A masked send's values are masked too, but they are listed only as
-		// sent: its content is opened one recipient at a time, and recorded
-		// (GetQueueItemContent).
+		// A sensitive send's values (its code, its link) are not listed: its
+		// content is opened one recipient at a time, as sent, and each opening
+		// is recorded (GetQueueItemContent). Nothing is hidden by that.
 		var variables []byte
-		if access == ContentAvailable {
+		if access == ContentAvailable && !send.ContentSensitive {
 			variables = send.BodyVariables
 		}
 		items[i] = MailTaskItem{
