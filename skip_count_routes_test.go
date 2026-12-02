@@ -132,9 +132,11 @@ type skipConsents struct {
 	invited  map[string]bool
 	accounts map[string]bool
 	down     bool
+	asked    int
 }
 
 func (f *skipConsents) Audience(_ context.Context, purpose string) ([]consent.Item, error) {
+	f.asked++
 	if f.down {
 		return nil, context.DeadlineExceeded
 	}
@@ -148,6 +150,7 @@ func (f *skipConsents) Audience(_ context.Context, purpose string) ([]consent.It
 }
 
 func (f *skipConsents) Matched(_ context.Context, _ string, addresses []string) (map[string]bool, error) {
+	f.asked++
 	if f.down {
 		return nil, context.DeadlineExceeded
 	}
@@ -160,7 +163,9 @@ func (f *skipConsents) Matched(_ context.Context, _ string, addresses []string) 
 
 // An internal list's address without an account and without the
 // announcement consent is counted as the dispatcher would hold it; the own
-// event statement lifts it, as it lifts the gate.
+// event statement lifts it, as it lifts the gate. The counts share what core
+// said for a minute: core down then still counts from it; core down with
+// nothing said leaves consents uncounted, and says so.
 func TestTheSkipCountCountsAMissingConsent(t *testing.T) {
 	core := &skipConsents{invited: map[string]bool{"ayse@example.com": true}}
 	w := newFormSourceWorld(t, purposesOn(), mailer.WithConsentGate(mailer.ConsentGate{ListConsent: true, Core: core}))
@@ -173,6 +178,15 @@ func TestTheSkipCountCountsAMissingConsent(t *testing.T) {
 		t.Errorf("own event: %d %+v, want none held", status, count)
 	}
 	core.down = true
+	asked := core.asked
+	if status, count := w.countSkips("yusuf", with(w.listSend(), duyuruFields)); status != fiber.StatusOK || count.NoConsent != 1 ||
+		len(count.Unknown) != 0 || core.asked != asked {
+		t.Errorf("core down, answers fresh: %d %+v (core asked %d more), want counted from what core said", status, count, core.asked-asked)
+	}
+	w.nothingWritten()
+
+	down := &skipConsents{down: true}
+	w = newFormSourceWorld(t, purposesOn(), mailer.WithConsentGate(mailer.ConsentGate{ListConsent: true, Core: down}))
 	if status, count := w.countSkips("yusuf", with(w.listSend(), duyuruFields)); status != fiber.StatusOK || count.NotSent != 0 ||
 		len(count.Unknown) != 1 || count.Unknown[0] != "consent" {
 		t.Errorf("core down: %d %+v, want consent unknown", status, count)
