@@ -132,8 +132,10 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
   eski imaj açılır (göç bulmaz).
 - Testpostgres'te ileri → geri → ileri, satırlar baytı baytına aynı ve eski
   imajın şeması: `internal/migrations/skynotify_tasima_test.go`.
-- Pencereye kadar bu depoya başka migration girmez: `sema-geri.sql` önceki
-  sürümü adıyla bilir.
+- Pencere kapandı (26.11 yayını); sonraki göçler girdi. `sema-geri.sql`
+  yalnız `20261125090000`'da çalışır: daha yeni bir sürümde hiçbir şey
+  değiştirmeden reddeder (test bunu da dener). Bundan sonra geri dönüş
+  sonraki göçlerin down'larıyla olur.
 
 ## Kirli (dirty) sürüm
 

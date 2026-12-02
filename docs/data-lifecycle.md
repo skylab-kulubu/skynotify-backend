@@ -261,7 +261,9 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   rows the answer counted, and the address as `address_sha256` (SHA-256 of it
   trimmed and lower-cased; no address is kept). Written before the history is
   answered; deleted after `SENT_CONTENT_VIEWS_RETENTION_DAYS` by the content
-  sweep.
+  sweep, and sooner with the address: by Account erasure, and by the recipient
+  retention run when it empties the address of someone without an account
+  (see [Recipients without an account](#recipients-without-an-account)).
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -321,6 +323,7 @@ run does:
 |---|---|---|
 | `mailing_list_recipients` of a person without an account on a manual list archived ≥ 1 year ago, and their `recipients` row when no other list holds it | one year from `mailing_lists.archived_at` | deleted; a person with an account, or one Keycloak did not answer for, stays on the list |
 | `mail_queue.recipient_email`, `recipient_full_name` of a recipient without an account | while the send's content is kept (`MAIL_CONTENT_RETENTION_DAYS`) | emptied once the content sweep emptied the send (`content_cleared_at`); an address in `error` is masked, its codes stay; the row and the send's counts stay. A News send's row keeps its address: it is the record's "bir kez" guard (`idx_mail_queue_news_once`), and core's audience is accounts |
+| `recipient_history_views` of such an address (by its `address_sha256`) | as the queue rows | deleted in the same transaction as the send's rows are emptied (`history_views_deleted`), as Account erasure deletes a person's; not under the brake |
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |

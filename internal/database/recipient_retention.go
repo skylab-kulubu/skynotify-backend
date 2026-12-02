@@ -32,7 +32,8 @@ import (
 //     send's content is gone (MAIL_CONTENT_RETENTION_DAYS, the content
 //     sweep's mail_tasks.content_cleared_at), and the address is masked in
 //     the row's error; so are the respondents of the Forms snapshot it was
-//     sent from (mail_form_source_recipients);
+//     sent from (mail_form_source_recipients); the records of who read
+//     those addresses' mail history (recipient_history_views) go with them;
 //   - so are those a Mail onayı request keeps (mail_approval_recipients, its
 //     Forms snapshot's respondents), and their addresses are masked in its
 //     variables (body_variables) and in the changes of its events, once the
@@ -184,6 +185,10 @@ type RecipientRetentionCounts struct {
 	ApprovalsDecided   int64 `json:"approvals_decided"`
 	// Respondents of a Forms snapshot a send or a request was made from.
 	FormRecipientsCleared int64 `json:"form_recipients_cleared"`
+	// Records of who read the mail history (recipient_history_views) of an
+	// address whose queue rows were emptied: deleted with them, as Account
+	// erasure deletes a person's.
+	HistoryViewsDeleted int64 `json:"history_views_deleted"`
 	// Rows (list people, queue rows, request people, respondents) found to
 	// be someone's: kept, and not asked about again.
 	AccountRowsMarked int64 `json:"account_rows_marked"`
@@ -220,6 +225,7 @@ func (c *RecipientRetentionCounts) addChanges(o RecipientRetentionCounts) {
 	c.ApprovalJSONMasked += o.ApprovalJSONMasked
 	c.ApprovalsDecided += o.ApprovalsDecided
 	c.FormRecipientsCleared += o.FormRecipientsCleared
+	c.HistoryViewsDeleted += o.HistoryViewsDeleted
 	c.AccountRowsMarked += o.AccountRowsMarked
 	c.Failed += o.Failed
 }
@@ -822,6 +828,18 @@ var sendRecipientRules = []recipientRetentionRule{
 		      WHERE q.task_id = @task AND ` + undecidedQueueRow + `
 		        AND lower(btrim(q.recipient_email)) = ANY (@with_account::text[])`,
 		count: func(c *RecipientRetentionCounts, n int64) { c.AccountRowsMarked += n },
+	},
+	{
+		// Who read the mail history of an address about to be emptied: the
+		// record names it by the SHA-256 of it trimmed and lower-cased
+		// (RecordRecipientHistoryView), and goes with it, as Account erasure
+		// deletes a person's. Before the rows are emptied, to find them.
+		sql: `DELETE FROM recipient_history_views v
+		      WHERE v.address_sha256 IN (SELECT encode(sha256(convert_to(lower(btrim(q.recipient_email)), 'UTF8')), 'hex')
+		                                 FROM mail_queue q
+		                                 WHERE q.task_id = @task AND ` + undecidedQueueRow + `
+		                                   AND lower(btrim(q.recipient_email)) = ANY (@without_account::text[]))`,
+		count: func(c *RecipientRetentionCounts, n int64) { c.HistoryViewsDeleted += n },
 	},
 	{
 		// The address and the name go; the error keeps its codes, with any

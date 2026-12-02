@@ -397,6 +397,67 @@ func TestRecipientRetentionWithoutKeycloakKeepsEveryAddress(t *testing.T) {
 	}
 }
 
+// The records of who read a mail history (recipient_history_views) of an
+// address the run empties from a send's rows go in the same transaction, by
+// the address's SHA-256, as Account erasure deletes a person's. The reads of
+// a member's address, of an address Keycloak did not answer for, and of one
+// on no emptied row stay; a dry run deletes none.
+func TestRecipientRetentionDeletesTheHistoryReadsOfAnEmptiedAddress(t *testing.T) {
+	s := recipientRetentionStore(t)
+	ctx := context.Background()
+	reader, readerName := "70000000-0000-4000-8000-0000000000aa", "Okuyan Kişi"
+	for _, address := range []string{
+		// Emptied from rrClearedSend: Konuk1@Guest.example, konuk2@guest.example.
+		"konuk1@guest.example", " KONUK2@guest.example ", "konuk2@guest.example",
+		// Kept: a member, an address Keycloak did not answer for, a list
+		// person no send's row holds.
+		"uye@member.example", "bilinmeyen@guest.example", "yalniz@guest.example",
+	} {
+		if err := s.RecordRecipientHistoryView(ctx, RecordRecipientHistoryViewParams{
+			Email: address, ActorSub: &reader, ActorName: &readerName, Results: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := func() int { return queryCount(t, s, `SELECT count(*) FROM recipient_history_views`) }
+
+	dry := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionDryRun, Accounts: newRecipientAccounts()})
+	if dry.Counts.HistoryViewsDeleted != 3 {
+		t.Errorf("dry run history_views_deleted = %d, want 3", dry.Counts.HistoryViewsDeleted)
+	}
+	if n := reads(); n != 6 {
+		t.Fatalf("the dry run left %d reads, want all 6", n)
+	}
+
+	apply := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
+	if apply.Counts.HistoryViewsDeleted != 3 || apply.Counts.QueueRowsCleared != 2 {
+		t.Errorf("apply history_views_deleted = %d, queue_rows_cleared = %d; want 3 and 2",
+			apply.Counts.HistoryViewsDeleted, apply.Counts.QueueRowsCleared)
+	}
+	if n := reads(); n != 3 {
+		t.Errorf("%d reads left, want the 3 of addresses not emptied", n)
+	}
+	for _, address := range []string{"uye@member.example", "bilinmeyen@guest.example", "yalniz@guest.example"} {
+		if n := queryCount(t, s, `SELECT count(*) FROM recipient_history_views
+		                         WHERE address_sha256 = encode(sha256(convert_to($1::text, 'UTF8')), 'hex')`, address); n != 1 {
+			t.Errorf("the read of %s: %d left, want 1", address, n)
+		}
+	}
+	var receipt string
+	if err := s.Conn.QueryRow(ctx, `SELECT counts::text FROM recipient_retention_runs WHERE mode = 'apply' ORDER BY id DESC LIMIT 1`).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(receipt, `"history_views_deleted": 3`) {
+		t.Errorf("the receipt does not count the deleted reads: %s", receipt)
+	}
+
+	// Nothing left to delete: a repeat run deletes none.
+	again := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
+	if again.Counts.HistoryViewsDeleted != 0 || reads() != 3 {
+		t.Errorf("repeat: history_views_deleted = %d, %d reads left; want 0 and 3", again.Counts.HistoryViewsDeleted, reads())
+	}
+}
+
 // A run asks Keycloak about a bounded number of addresses, send by send, and
 // keeps what it found on the rows: with sends at the head whose people all
 // have an account, the queue still moves on, one send a run, and no address
