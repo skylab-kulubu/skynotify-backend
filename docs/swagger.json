@@ -421,6 +421,44 @@
                 },
                 "type": "object"
             },
+            "handlers.FailureCounts": {
+                "description": "The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included.",
+                "properties": {
+                    "cancelled": {
+                        "description": "The send was cancelled while the recipient was pending.",
+                        "type": "integer"
+                    },
+                    "permanent": {
+                        "description": "The same mail would be refused again (the relay's or Graph's refusal of the address, an address that cannot be parsed, a mail too large), or a reason no rule knows.",
+                        "type": "integer"
+                    },
+                    "preference": {
+                        "description": "The person said no: a category turned off, an inactive or ambiguous account, the address left the duyuru stream, no contact consent; never sent.",
+                        "type": "integer"
+                    },
+                    "render": {
+                        "description": "The recipient's mail did not render; never sent.",
+                        "type": "integer"
+                    },
+                    "reserved": {
+                        "description": "An address in a domain reserved for examples and tests; never sent.",
+                        "type": "integer"
+                    },
+                    "suppressed": {
+                        "description": "The address is suppressed (a hard bounce, a complaint, an operator's entry); never sent.",
+                        "type": "integer"
+                    },
+                    "transient": {
+                        "description": "The automatic attempts ran out on a failure worth trying again (a relay's 4xx, a dropped connection, throttling, core not answering).",
+                        "type": "integer"
+                    },
+                    "uncertain": {
+                        "description": "The mail may have gone out (uncertain).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.FormMailSource": {
                 "properties": {
                     "duplicate_count": {
@@ -1007,6 +1045,122 @@
                 },
                 "type": "object"
             },
+            "handlers.MailTaskDetail": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/handlers.SendAudience"
+                    },
+                    "body_variables": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "cancelled_at": {
+                        "description": "When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.",
+                        "type": "string"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send (club:duyuru, club:haber, team:\u003cgroup id\u003e:duyuru|haber); null for any other.",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "type": "boolean"
+                    },
+                    "content_access": {
+                        "$ref": "#/components/schemas/handlers.ContentAccess"
+                    },
+                    "content_expires_at": {
+                        "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
+                        "type": "string"
+                    },
+                    "content_sensitive": {
+                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "failures": {
+                        "$ref": "#/components/schemas/handlers.FailureCounts"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.",
+                        "enum": [
+                            "bulk",
+                            "single",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "mail_list_name": {
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "type": "boolean"
+                    },
+                    "paused_at": {
+                        "description": "While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.",
+                        "type": "string"
+                    },
+                    "paused_reason": {
+                        "description": "operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.",
+                        "enum": [
+                            "operator",
+                            "failure_rate"
+                        ],
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipient_counts": {
+                        "$ref": "#/components/schemas/handlers.QueueTotals"
+                    },
+                    "sent_by": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).",
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "type": "boolean"
+                    },
+                    "uncertain": {
+                        "description": "Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.MailTaskEvent": {
                 "properties": {
                     "actor": {
@@ -1517,6 +1671,20 @@
                         "type": "string"
                     },
                     "error": {
+                        "type": "string"
+                    },
+                    "failure_class": {
+                        "description": "A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
+                        "enum": [
+                            "transient",
+                            "permanent",
+                            "suppressed",
+                            "preference",
+                            "reserved",
+                            "render",
+                            "cancelled",
+                            "uncertain"
+                        ],
                         "type": "string"
                     },
                     "id": {
@@ -5483,7 +5651,7 @@
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -5500,7 +5668,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/handlers.MailTaskItem"
+                                    "$ref": "#/components/schemas/handlers.MailTaskDetail"
                                 }
                             }
                         },

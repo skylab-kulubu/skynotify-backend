@@ -92,6 +92,7 @@ func TestASuppressedRecipientIsFailedWhenQueued(t *testing.T) {
 	if status := sendStatus(t, db, task); status != "sending" {
 		t.Errorf("send status = %q, want sending: the suppressed recipient is skipped", status)
 	}
+	expectClass(t, db, "suppressed: dsn%", "suppressed")
 
 	logs.mu.Lock()
 	logged := logs.buf.String()

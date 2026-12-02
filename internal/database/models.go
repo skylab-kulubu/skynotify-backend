@@ -447,6 +447,10 @@ type MailQueue struct {
 	Throttles int `json:"throttles"`
 	// When the recipient retention run found the row's address, with no subject, to be someone's account: kept, not asked about again.
 	RecipientAccountAt *time.Time `json:"-"`
+	// Why a failed row did not go out: transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (docs/delivery-failures.md). NULL on a row failed before 20261202190000: mail_failure_class(error) reads it.
+	FailureClass *string `json:"failure_class"`
+	// When this claim of a bulk row began handing the mail to the relay or Graph; a lease that runs out with it set makes the row uncertain, never sent again on its own.
+	SendStartedAt *time.Time `json:"send_started_at"`
 }
 
 type MailSendWindow struct {
