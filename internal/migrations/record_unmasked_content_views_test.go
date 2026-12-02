@@ -7,7 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-const recordUnmaskedContentViews = uint(20261202150000)
+const recordUnmaskedContentViews = uint(20261202170000)
 
 // Up lets a record of who opened a sensitive mail say it was opened as sent
 // (masked_by none); the records of masked mail stay as they are. Down refuses
@@ -49,7 +49,7 @@ func TestRecordUnmaskedContentViewsMigrationGoesUpAndDown(t *testing.T) {
 		t.Error("a masked_by outside the three was written")
 	}
 
-	if err := runner.Migrate(renameToSkyNotify); err != nil {
+	if err := runner.Steps(-1); err != nil {
 		t.Fatalf("down: %v", err)
 	}
 	if insert("none") == nil {

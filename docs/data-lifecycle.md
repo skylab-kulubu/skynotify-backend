@@ -570,7 +570,7 @@ API answers `not_kept` for such a send.
 masks the sensitive sends kept as sent since, and they stay masked. It reads
 `masked_by` `none` as any text. Do not run the down migration of
 `20261013140000`: it drops `sent_content_views`, the record of who opened
-what. The down of `20261202150000` keeps the `none` records.
+what. The down of `20261202170000` keeps the `none` records.
 
 The default is a year, what production is set to (KVKK notice s6, the
 lawyer's answer 12; it replaces Yusuf's 2026-10-12 "the longest allowed"):

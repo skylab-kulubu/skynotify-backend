@@ -1500,7 +1500,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
 - **Geri dönüş:** maskelemeyi kaldıran sürümden önceki imaja dönmek
   maskelemeyi geri getirir:
   süpürücü o ana dek gönderildiği gibi saklanan hassas gönderimleri maskeler
-  (geri gelmez). `20261202150000` down'ı `none` kayıtlarını silmez.
+  (geri gelmez). `20261202170000` down'ı `none` kayıtlarını silmez.
   `20261013140000` down migration'ı koşturulmaz (açılış kaydını siler).
 
 ## Hesapsız alıcıların saklaması (`SKYNOTIFY_RECIPIENT_RETENTION`)
