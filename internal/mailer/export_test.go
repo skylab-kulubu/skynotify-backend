@@ -95,13 +95,6 @@ func BulkRoom(budget RateBudget, at time.Time, counted []database.MailSendWindow
 // reaper does.
 func PruneSendWindows(ctx context.Context, m Transactional) { m.(*mailerImpl).pruneSendWindows(ctx) }
 
-// SetMaskSendHook runs hook before each send the masking sweep masks, until
-// the returned function is called.
-func SetMaskSendHook(hook func(uuid.UUID)) func() {
-	maskSendHook = hook
-	return func() { maskSendHook = nil }
-}
-
 // SetChannelSender makes m's workers send the rows of channel with send. Call
 // it before Start.
 func SetChannelSender(m Transactional, channel string, send func(ctx context.Context, job database.MailQueue) error) {

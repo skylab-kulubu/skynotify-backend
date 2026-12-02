@@ -32,13 +32,19 @@ import (
 //     send's content is gone (MAIL_CONTENT_RETENTION_DAYS, the content
 //     sweep's mail_tasks.content_cleared_at), and the address is masked in
 //     the row's error; so are the respondents of the Forms snapshot it was
-//     sent from (mail_form_source_recipients);
+//     sent from (mail_form_source_recipients); the records of who read
+//     those addresses' mail history (recipient_history_views) go with them;
 //   - so are those a Mail onayı request keeps (mail_approval_recipients, its
 //     Forms snapshot's respondents), and their addresses are masked in its
 //     variables (body_variables) and in the changes of its events, once the
 //     request is over (approved, rejected, declined or expired) and neither
 //     it nor its sends changed for MAIL_CONTENT_RETENTION_DAYS. The request
-//     and its events stay.
+//     and its events stay;
+//   - a sensitive send's variables (mail_tasks.body_variables: a reset or
+//     verification link, a code) are emptied SensitiveVariablesRetentionDays
+//     after it was created, once none of its rows is still to go out
+//     (ADR-0062: "sistem postası değişkenleri … 30 gün"). Its rendered mail
+//     stays for MAIL_CONTENT_RETENTION_DAYS, as any send's.
 //
 // A member's rows live with the account (ADR-0062: "üyede hesapla birlikte")
 // and go with Account erasure: a row is emptied only when it names no subject
@@ -62,6 +68,11 @@ const (
 	// RecipientRetentionApply changes the rows.
 	RecipientRetentionApply RecipientRetentionMode = "apply"
 )
+
+// SensitiveVariablesRetentionDays is how long a sensitive send keeps its
+// variables (ADR-0062: system mail's variables, reset and verification
+// links, 30 days).
+const SensitiveVariablesRetentionDays = 30
 
 // RecipientRetentionModeEnv names the variable that holds the mode.
 const RecipientRetentionModeEnv = "SKYNOTIFY_RECIPIENT_RETENTION"
@@ -184,6 +195,14 @@ type RecipientRetentionCounts struct {
 	ApprovalsDecided   int64 `json:"approvals_decided"`
 	// Respondents of a Forms snapshot a send or a request was made from.
 	FormRecipientsCleared int64 `json:"form_recipients_cleared"`
+	// Sensitive sends SensitiveVariablesRetentionDays old or more whose
+	// variables were not emptied yet, and those emptied ('{}').
+	SensitiveSends            int64 `json:"sensitive_sends"`
+	SensitiveVariablesCleared int64 `json:"sensitive_variables_cleared"`
+	// Records of who read the mail history (recipient_history_views) of an
+	// address whose queue rows were emptied: deleted with them, as Account
+	// erasure deletes a person's.
+	HistoryViewsDeleted int64 `json:"history_views_deleted"`
 	// Rows (list people, queue rows, request people, respondents) found to
 	// be someone's: kept, and not asked about again.
 	AccountRowsMarked int64 `json:"account_rows_marked"`
@@ -220,6 +239,8 @@ func (c *RecipientRetentionCounts) addChanges(o RecipientRetentionCounts) {
 	c.ApprovalJSONMasked += o.ApprovalJSONMasked
 	c.ApprovalsDecided += o.ApprovalsDecided
 	c.FormRecipientsCleared += o.FormRecipientsCleared
+	c.HistoryViewsDeleted += o.HistoryViewsDeleted
+	c.SensitiveVariablesCleared += o.SensitiveVariablesCleared
 	c.AccountRowsMarked += o.AccountRowsMarked
 	c.Failed += o.Failed
 }
@@ -227,7 +248,8 @@ func (c *RecipientRetentionCounts) addChanges(o RecipientRetentionCounts) {
 func (c RecipientRetentionCounts) refusedBy(brake int64) bool {
 	return c.ListMembershipsDeleted > brake || c.RecipientsDeleted > brake ||
 		c.QueueRowsCleared > brake || c.ApprovalRecipientsCleared > brake ||
-		c.FormRecipientsCleared > brake || c.ApprovalJSONMasked > brake
+		c.FormRecipientsCleared > brake || c.ApprovalJSONMasked > brake ||
+		c.SensitiveVariablesCleared > brake
 }
 
 // RecipientRetentionReport is what a run did; its receipt is the
@@ -366,6 +388,8 @@ type recipientRetentionPlan struct {
 	lists     []uuid.UUID
 	sends     []uuid.UUID
 	approvals []uuid.UUID
+	// Sensitive sends whose variables are due to be emptied.
+	sensitiveSends []uuid.UUID
 	// Lower-cased addresses whose rows are emptied.
 	withoutAccount []string
 	// Lower-cased addresses that are someone's: their rows are marked and
@@ -410,6 +434,14 @@ func (s *Store) recipientRetentionPlan(ctx context.Context, now time.Time, opts 
 		LIMIT @batch::int`, args); err != nil {
 		return nil, fmt.Errorf("requests due: %w", err)
 	}
+	if plan.sensitiveSends, err = collectIDs(ctx, s, `
+		SELECT t.id FROM mail_tasks t
+		WHERE `+sensitiveVariablesDue+`
+		ORDER BY t.created_at, t.id
+		LIMIT @batch::int`, pgx.NamedArgs{"now": now, "sensitive_days": SensitiveVariablesRetentionDays, "batch": recipientRetentionBatch}); err != nil {
+		return nil, fmt.Errorf("sensitive variables due: %w", err)
+	}
+	plan.counts.SensitiveSends = int64(len(plan.sensitiveSends))
 
 	units, err := s.recipientRetentionUnits(ctx, plan)
 	if err != nil {
@@ -701,6 +733,7 @@ func (s *Store) recipientRetentionPass(ctx context.Context, plan *recipientReten
 		"address_pattern": addressPattern,
 		"without_account": nonNil(plan.withoutAccount),
 		"with_account":    nonNil(plan.withAccount),
+		"sensitive_days":  SensitiveVariablesRetentionDays,
 	}
 	groups := []struct {
 		ids   []uuid.UUID
@@ -710,6 +743,7 @@ func (s *Store) recipientRetentionPass(ctx context.Context, plan *recipientReten
 		{plan.lists, "list", archivedListRules},
 		{plan.sends, "task", sendRecipientRules},
 		{plan.approvals, "approval", approvalRecipientRules(without, with)},
+		{plan.sensitiveSends, "t", sensitiveVariablesRules},
 	}
 	for _, group := range groups {
 		for _, id := range group.ids {
@@ -747,6 +781,28 @@ type recipientRetentionRule struct {
 	do    func(ctx context.Context, tx pgx.Tx, args pgx.NamedArgs) (int64, error)
 	stop  bool
 	count func(*RecipientRetentionCounts, int64)
+}
+
+// sensitiveVariablesDue is a sensitive send (t) whose variables are due to be
+// emptied: created @sensitive_days ago or more, none of its rows still to go
+// out, its content not emptied already (the content sweep empties the
+// variables with it) and its variables not emptied yet.
+const sensitiveVariablesDue = `t.created_at <= @now::timestamptz - make_interval(days => @sensitive_days::int)
+		  AND t.content_cleared_at IS NULL
+		  AND t.body_variables <> '{}'::jsonb
+		  AND mail_task_content_sensitive(t.id)
+		  AND NOT EXISTS (SELECT 1 FROM mail_queue q
+		                  WHERE q.task_id = t.id AND q.status IN ('pending', 'processing'))`
+
+// sensitiveVariablesRules: a sensitive send's variables (@t), emptied
+// SensitiveVariablesRetentionDays after it was created. Its rows' rendered
+// mail stays until the content sweep empties it.
+var sensitiveVariablesRules = []recipientRetentionRule{
+	{
+		sql: `UPDATE mail_tasks t SET body_variables = '{}'::jsonb
+		      WHERE t.id = @t AND ` + sensitiveVariablesDue,
+		count: func(c *RecipientRetentionCounts, n int64) { c.SensitiveVariablesCleared += n },
+	},
 }
 
 // archivedListRules: the people without an account of a manual list
@@ -822,6 +878,18 @@ var sendRecipientRules = []recipientRetentionRule{
 		      WHERE q.task_id = @task AND ` + undecidedQueueRow + `
 		        AND lower(btrim(q.recipient_email)) = ANY (@with_account::text[])`,
 		count: func(c *RecipientRetentionCounts, n int64) { c.AccountRowsMarked += n },
+	},
+	{
+		// Who read the mail history of an address about to be emptied: the
+		// record names it by the SHA-256 of it trimmed and lower-cased
+		// (RecordRecipientHistoryView), and goes with it, as Account erasure
+		// deletes a person's. Before the rows are emptied, to find them.
+		sql: `DELETE FROM recipient_history_views v
+		      WHERE v.address_sha256 IN (SELECT encode(sha256(convert_to(lower(btrim(q.recipient_email)), 'UTF8')), 'hex')
+		                                 FROM mail_queue q
+		                                 WHERE q.task_id = @task AND ` + undecidedQueueRow + `
+		                                   AND lower(btrim(q.recipient_email)) = ANY (@without_account::text[]))`,
+		count: func(c *RecipientRetentionCounts, n int64) { c.HistoryViewsDeleted += n },
 	},
 	{
 		// The address and the name go; the error keeps its codes, with any

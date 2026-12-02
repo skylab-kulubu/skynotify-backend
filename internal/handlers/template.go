@@ -89,7 +89,7 @@ type Template struct {
 	Drafts []TemplateVersionSummary `json:"drafts"`
 	// The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused.
 	SeedRefusal *SeedRefusal `json:"seed_refusal"`
-	// The template's mail carries a credential (a code, a one-time or account link, a ticket's code): its content stays hidden, and content_sensitive cannot be set to false.
+	// The template's mail carries a credential (a code, a one-time or account link, a ticket's code): it stays sensitive, and content_sensitive cannot be set to false.
 	ContentSensitiveLocked bool `json:"content_sensitive_locked"`
 }
 

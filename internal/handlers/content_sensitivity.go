@@ -17,11 +17,11 @@ import (
 
 // The templates whose sends carry a credential — a login or verification
 // code, a password reset or account link, a ticket's code — are locked
-// sensitive: whoever holds skynotify:system-mails:read would otherwise read
-// everyone's codes and links. Their content is kept and shown masked (every
-// code and one-time link replaced on the server), whatever their row says;
-// the panel and the seed cannot make them shown unmasked, and a write that
-// gives a template such a key marks it sensitive. This is the one list in Go;
+// sensitive, whatever their row says: their links are never counted (the
+// pixel only) and every opening of their content is recorded. Their content
+// is shown as sent all the same (Yusuf, 2026-11-24: nothing is masked). The
+// panel and the seed cannot unmark them, and a write that gives a template
+// such a key marks it sensitive. This is the one list in Go;
 // the database holds the same in template_key_content_locked() (migration
 // 20261013140000), and a test keeps the two together.
 //
@@ -91,13 +91,13 @@ func ContentSensitiveLocked(key *string) bool {
 
 var errSensitiveTemplateKey = apperrors.New(
 	"template.sensitive_key_immutable",
-	"This template's mail carries a code or a one-time link: its key, which keeps its content hidden, cannot be changed or removed.",
+	"This template's mail carries a code or a one-time link: its key, which keeps it sensitive, cannot be changed or removed.",
 	fiber.StatusConflict,
 )
 
 var errContentSensitiveLocked = apperrors.New(
 	"template.content_sensitive_locked",
-	"This template's mail carries a code or a one-time link, so its content stays hidden and cannot be shown.",
+	"This template's mail carries a code or a one-time link, so it stays sensitive.",
 	fiber.StatusConflict,
 )
 
@@ -135,8 +135,8 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 
 // SetContentSensitive godoc
 //
-//	@Summary		Set whether a template's sends show their content
-//	@Description	Sets the template's content_sensitive, as the panel's switch does: true keeps the content of its sends masked (every code and one-time link replaced on the server once a send is done, for good), false lets those who may read a send's content see it as sent — for sends from then on: a send sensitive when it was queued stays so. A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.
+//	@Summary		Set whether a template's sends are sensitive
+//	@Description	Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.
 //	@Tags			Templates
 //	@Accept			json
 //	@Produce		json
@@ -146,7 +146,7 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		409		{object}	apperrors.Problem	"template.content_sensitive_locked: the template carries a credential and stays hidden; params.key"
+//	@Failure		409		{object}	apperrors.Problem	"template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@Router			/templates/{id}/content-sensitive [put]
 func (h *templateHandlerImpl) SetContentSensitive(c fiber.Ctx) error {

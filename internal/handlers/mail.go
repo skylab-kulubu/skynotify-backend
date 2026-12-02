@@ -32,6 +32,8 @@ type MailHandler interface {
 	GetTaskQueueItems(c fiber.Ctx) error
 	GetQueueItemContent(c fiber.Ctx) error
 	ListContentViews(c fiber.Ctx) error
+	GetRecipientHistory(c fiber.Ctx) error
+	ListTaskEvents(c fiber.Ctx) error
 	GetSummary(c fiber.Ctx) error
 	GetTrackingMode(c fiber.Ctx) error
 	GetTracking(c fiber.Ctx) error
@@ -49,8 +51,6 @@ type mailHandlerImpl struct {
 	// How many days a send's content is shown; 0 is DefaultContentRetentionDays.
 	contentRetentionDays int
 	formSourceLimit      int
-	// SKYNOTIFY_SENDER_SEES_RECIPIENTS: a send's own sender reads its people.
-	senderSeesRecipients bool
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {
@@ -427,8 +427,9 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 // screen's recent sends all return it, so a send reads the same on every
 // screen. The fields up to mail_list_name are the ones the list and the detail
 // have always returned; the rest were added beside them. body_variables is
-// null unless content_access is available: the values are the send's content
-// too, a code or a link for Keycloak's mails.
+// null unless content_access is available and the send is not sensitive: the
+// values of a sensitive send (a code or a link for Keycloak's mails) are read
+// one recipient's mail at a time, each opening recorded.
 type MailTaskItem struct {
 	ID              uuid.UUID    `json:"id"`
 	SentBy          string       `json:"sent_by"`
@@ -444,9 +445,10 @@ type MailTaskItem struct {
 	Audience        SendAudience `json:"audience"`
 	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.
 	Kind string `json:"kind" enums:"bulk,single,system"`
-	// Whether the caller may open the send's content (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why.
-	// masked: a sensitive send, kept with its codes and one-time links masked; pending: a sensitive send not masked yet, not shown; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain).
-	ContentAccess ContentAccess `json:"content_access" enums:"available,masked,pending,restricted,expired,not_kept"`
+	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.
+	ContentAccess ContentAccess `json:"content_access" enums:"available,masked,expired,not_kept"`
+	// Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).
+	ContentSensitive bool `json:"content_sensitive"`
 	// When the content sweep empties the send's content; null unless content_access is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
 	// Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).
@@ -478,7 +480,7 @@ type SendPurposeFields struct {
 // GetTasks godoc
 //
 //	@Summary		List all mail tasks
-//	@Description	Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk&kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; it needs skynotify:mails:tracking:read (403 mail_task.sort_forbidden), since the order tells counts that endpoint may withhold. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.
+//	@Description	Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk&kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
@@ -518,7 +520,7 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 	}
 
 	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(count, 10))
-	return c.JSON(h.mailTaskItems(c.Context(), contentCallerOf(c), sends))
+	return c.JSON(h.mailTaskItems(c.Context(), sends))
 }
 
 // GetTask godoc
@@ -551,7 +553,7 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 		return pgx.ErrNoRows
 	}
 
-	return c.JSON(h.mailTaskItems(c.Context(), contentCallerOf(c), sends)[0])
+	return c.JSON(h.mailTaskItems(c.Context(), sends)[0])
 }
 
 // GetTaskQueueItems godoc

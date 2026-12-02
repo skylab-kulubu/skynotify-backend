@@ -147,12 +147,11 @@ func contentAs(t *testing.T, app *fiber.App, task, row uuid.UUID, sub string, ro
 	return answer
 }
 
-// Who sees what (Yusuf, 2026-10-12): a list send's content its sender, anyone
-// who may send to lists, and whoever reads system mail; a single mail's
-// content only its sender and whoever reads system mail. A sensitive mail's
-// content is shown to the same people masked (2026-10-13); this one holds no
-// code or link, so masked it reads as sent.
-func TestSentMailContentFollowsWhoMayReadIt(t *testing.T) {
+// Who sees what (Yusuf, 2026-11-24): whoever holds skynotify:mails:read reads
+// every send's content as sent — a list send, a single mail, a sensitive one —
+// whoever sent it, with no other role. Each opening of a sensitive send's
+// mail is recorded; of any other, not.
+func TestEveryReaderOpensEverySendsContentAsSent(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
 	app := contentApp(t, db, now)
@@ -163,53 +162,47 @@ func TestSentMailContentFollowsWhoMayReadIt(t *testing.T) {
 	singleTask, singleRow := seedContentSend(t, db, contentSend{sentBy: contentSender, createdAt: recent})
 	shownTask, shownRow := seedContentSend(t, db, contentSend{sensitive: &no, sentBy: contentSender, createdAt: recent})
 	markedTask, markedRow := seedContentSend(t, db, contentSend{sensitive: &yes, list: true, sentBy: contentSender, createdAt: recent})
-	maskNow(t, db)
 
-	reader := []string{"skynotify:access", "skynotify:mails:read"}
-	writer := []string{"skynotify:access", "skynotify:mails:read", "skynotify:mails:write"}
-	system := []string{"skynotify:access", "skynotify:mails:read", SystemMailsReadRole}
-
+	reader := []string{"skynotify:access", MailsReadRole}
 	cases := []struct {
 		name      string
 		task, row uuid.UUID
 		sub       string
-		roles     []string
-		want      string
+		recorded  bool
 	}{
-		{"list send, reader", listTask, listRow, contentOther, reader, "restricted"},
-		{"list send, its sender", listTask, listRow, contentSender, reader, "available"},
-		{"list send, list sender", listTask, listRow, contentOther, writer, "available"},
-		{"list send, system reader", listTask, listRow, contentOther, system, "available"},
-		{"single, sensitive by default, system reader", singleTask, singleRow, contentOther, system, "masked"},
-		{"single, sensitive by default, its sender", singleTask, singleRow, contentSender, writer, "masked"},
-		{"single, sensitive by default, list sender", singleTask, singleRow, contentOther, writer, "restricted"},
-		{"single, sensitive by default, reader", singleTask, singleRow, contentOther, reader, "restricted"},
-		{"single shown, list sender", shownTask, shownRow, contentOther, writer, "restricted"},
-		{"single shown, its sender", shownTask, shownRow, contentSender, reader, "available"},
-		{"single shown, system reader", shownTask, shownRow, contentOther, system, "available"},
-		{"list send marked sensitive, system reader", markedTask, markedRow, contentOther, append(system, "skynotify:mails:write"), "masked"},
-		{"list send marked sensitive, list sender", markedTask, markedRow, contentOther, writer, "masked"},
-		{"list send marked sensitive, reader", markedTask, markedRow, contentOther, reader, "restricted"},
+		{"list send, a reader", listTask, listRow, contentOther, false},
+		{"list send, its sender", listTask, listRow, contentSender, false},
+		{"single, sensitive by default, a reader", singleTask, singleRow, contentOther, true},
+		{"single, sensitive by default, its sender", singleTask, singleRow, contentSender, true},
+		{"single shown, a reader", shownTask, shownRow, contentOther, false},
+		{"list send marked sensitive, a reader", markedTask, markedRow, contentOther, true},
 	}
 	for _, tc := range cases {
-		answer := contentAs(t, app, tc.task, tc.row, tc.sub, tc.roles...)
-		if answer.Access != tc.want {
-			t.Errorf("%s: access %q, want %q", tc.name, answer.Access, tc.want)
+		before := countViews(t, db, tc.task)
+		answer := contentAs(t, app, tc.task, tc.row, tc.sub, reader...)
+		if answer.Access != "available" {
+			t.Errorf("%s: access %q, want available", tc.name, answer.Access)
 			continue
 		}
 		if answer.ID != tc.row || answer.TaskID != tc.task {
 			t.Errorf("%s: answered for %s/%s", tc.name, answer.TaskID, answer.ID)
 		}
-		shown := answer.Subject != nil || answer.PlainText != nil || answer.HTML != nil
-		if tc.want == "available" || tc.want == "masked" {
-			if !shown || *answer.Subject != "Duyuru" || *answer.PlainText != "Merhaba Ayşe" || *answer.HTML != "<p>Merhaba <b>Ayşe</b></p>" {
-				t.Errorf("%s: content %+v, want the mail as sent", tc.name, answer)
-			}
-			if answer.ExpiresAt == nil || !answer.ExpiresAt.Equal(recent.Add(90*24*time.Hour)) {
-				t.Errorf("%s: expires_at %v, want 90 days after the send", tc.name, answer.ExpiresAt)
-			}
-		} else if shown {
-			t.Errorf("%s: %s content carried subject, text or html: %+v", tc.name, tc.want, answer)
+		if answer.Subject == nil || *answer.Subject != "Duyuru" || answer.PlainText == nil || *answer.PlainText != "Merhaba Ayşe" ||
+			answer.HTML == nil || *answer.HTML != "<p>Merhaba <b>Ayşe</b></p>" {
+			t.Errorf("%s: content %+v, want the mail as sent", tc.name, answer)
+		}
+		if answer.MaskedBy != nil || answer.MaskedVariables != nil {
+			t.Errorf("%s: masked_by %v, masked_variables %v; want null", tc.name, answer.MaskedBy, answer.MaskedVariables)
+		}
+		if answer.ExpiresAt == nil || !answer.ExpiresAt.Equal(recent.Add(90*24*time.Hour)) {
+			t.Errorf("%s: expires_at %v, want 90 days after the send", tc.name, answer.ExpiresAt)
+		}
+		want := before
+		if tc.recorded {
+			want++
+		}
+		if got := countViews(t, db, tc.task); got != want {
+			t.Errorf("%s: openings recorded %d, want %d", tc.name, got, want)
 		}
 	}
 }
@@ -218,7 +211,7 @@ func TestSentMailContentPastRetentionOrEmptiedIsExpired(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
 	app := contentApp(t, db, now)
-	writer := []string{"skynotify:access", "skynotify:mails:read", "skynotify:mails:write"}
+	writer := []string{"skynotify:access", MailsReadRole}
 
 	// Past 90 days but not swept yet: expired all the same.
 	oldTask, oldRow := seedContentSend(t, db, contentSend{list: true, sentBy: contentSender, createdAt: now.Add(-91 * 24 * time.Hour)})
@@ -255,27 +248,33 @@ func TestSentMailContentPastRetentionOrEmptiedIsExpired(t *testing.T) {
 	}
 }
 
-// A send says whether its content can be opened, and its values — a code or a
-// link for Keycloak's mails — travel only with content the caller may read.
-func TestSendCarriesContentAccessAndHidesValuesItCannotShow(t *testing.T) {
+// A send says whether its content is kept, to every reader alike, and
+// whether it is sensitive (content_sensitive: each opening of its content is
+// recorded, so a screen shows who opened it). Its values are listed unless it
+// is sensitive: a sensitive send's values (a code or a
+// link for Keycloak's mails) are read one recipient's mail at a time, each
+// opening recorded.
+func TestSendCarriesContentAccessAndListsTheValuesOfSendsNotSensitive(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	now := time.Date(2026, time.October, 12, 12, 0, 0, 0, time.UTC)
 	app := contentApp(t, db, now)
 	recent := now.Add(-time.Hour)
 	listTask, _ := seedContentSend(t, db, contentSend{list: true, sentBy: contentSender, createdAt: recent})
 	singleTask, _ := seedContentSend(t, db, contentSend{sentBy: contentSender, createdAt: recent})
-	maskNow(t, db)
-	writer := []string{"skynotify:access", "skynotify:mails:read", "skynotify:mails:write"}
-	reader := []string{"skynotify:access", "skynotify:mails:read"}
+	yes, no := true, false
+	markedTask, _ := seedContentSend(t, db, contentSend{sensitive: &yes, list: true, sentBy: contentSender, createdAt: recent})
+	shownTask, _ := seedContentSend(t, db, contentSend{sensitive: &no, sentBy: contentSender, createdAt: recent})
+	reader := []string{"skynotify:access", MailsReadRole}
 
 	type send struct {
 		ID               uuid.UUID       `json:"id"`
 		ContentAccess    string          `json:"content_access"`
+		ContentSensitive *bool           `json:"content_sensitive"`
 		ContentExpiresAt *time.Time      `json:"content_expires_at"`
 		BodyVariables    json.RawMessage `json:"body_variables"`
 	}
-	read := func(path string, roles []string) map[uuid.UUID]send {
-		status, body := getAs(t, app, path, contentOther, roles...)
+	read := func(path string) map[uuid.UUID]send {
+		status, body := getAs(t, app, path, contentOther, reader...)
 		if status != fiber.StatusOK {
 			t.Fatalf("GET %s = %d %s", path, status, body)
 		}
@@ -296,25 +295,32 @@ func TestSendCarriesContentAccessAndHidesValuesItCannotShow(t *testing.T) {
 		return byID
 	}
 
-	list := read("/mail_tasks", writer)
-	if got := list[listTask]; got.ContentAccess != "available" || string(got.BodyVariables) == "null" ||
-		got.ContentExpiresAt == nil || !got.ContentExpiresAt.Equal(recent.Add(90*24*time.Hour)) {
-		t.Errorf("list send to a list sender: %+v, want available with its values and when it expires", got)
+	expires := recent.Add(90 * 24 * time.Hour)
+	for _, path := range []string{"/mail_tasks", "/mail_tasks/" + listTask.String()} {
+		if got := read(path)[listTask]; got.ContentAccess != "available" || string(got.BodyVariables) == "null" ||
+			got.ContentExpiresAt == nil || !got.ContentExpiresAt.Equal(expires) {
+			t.Errorf("%s, list send to a reader: %+v, want available with its values and when it expires", path, got)
+		}
 	}
-	if got := list[singleTask]; got.ContentAccess != "restricted" || string(got.BodyVariables) != "null" || got.ContentExpiresAt != nil {
-		t.Errorf("single mail to a list sender: %+v, want restricted, no values, no expiry", got)
+	for _, path := range []string{"/mail_tasks", "/mail_tasks/" + singleTask.String()} {
+		if got := read(path)[singleTask]; got.ContentAccess != "available" || string(got.BodyVariables) != "null" ||
+			got.ContentExpiresAt == nil || !got.ContentExpiresAt.Equal(expires) {
+			t.Errorf("%s, sensitive single mail to a reader: %+v, want available, no values listed, an expiry", path, got)
+		}
 	}
-	// Its sender opens it masked: its values, which may hold its code or its
-	// link, are not listed.
-	status, body := getAs(t, app, "/mail_tasks/"+singleTask.String(), contentSender, reader...)
-	var own send
-	if err := json.Unmarshal(body, &own); status != fiber.StatusOK || err != nil {
-		t.Fatalf("GET own single mail = %d %s", status, body)
+	// content_sensitive is mail_task_content_sensitive(): a list send is not
+	// unless its template says so; a single mail is unless its template says
+	// it is not.
+	for _, path := range []string{"/mail_tasks", "/mail_tasks/" + listTask.String(), "/mail_tasks/" + singleTask.String(),
+		"/mail_tasks/" + markedTask.String(), "/mail_tasks/" + shownTask.String()} {
+		for id, got := range read(path) {
+			want := id == singleTask || id == markedTask
+			if got.ContentSensitive == nil || *got.ContentSensitive != want {
+				t.Errorf("%s, send %s: content_sensitive %v, want %v", path, id, got.ContentSensitive, want)
+			}
+		}
 	}
-	if own.ContentAccess != "masked" || string(own.BodyVariables) != "null" || own.ContentExpiresAt == nil {
-		t.Errorf("single mail to its sender: %+v, want masked, no values, an expiry", own)
-	}
-	if got := read("/mail_tasks/"+listTask.String(), reader)[listTask]; got.ContentAccess != "restricted" || string(got.BodyVariables) != "null" {
-		t.Errorf("list send to a reader: %+v, want restricted with no values", got)
+	if n := countViews(t, db, singleTask); n != 0 {
+		t.Errorf("listing a sensitive send recorded %d openings, want 0", n)
 	}
 }

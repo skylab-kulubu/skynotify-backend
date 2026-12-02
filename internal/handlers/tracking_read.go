@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -17,17 +15,16 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-const TrackingReadRole = "skynotify:mails:tracking:read"
 const trackingReadBudget = 2 * time.Second
 
 // TrackingSummary has no identities or target URLs. 90 days after the last
 // mail went out (tracking.EventRetention) report is the retained aggregate,
 // or null when there is none (a send of fewer than 10 tracked recipients a
-// year after it was created). Withheld says the send is mail the system sends
-// (see GetTracking) and the caller may not read its people: report is then
-// null. RecipientsReadable
-// says whether the caller may read the send's people (GET
-// /mail_tasks/{id}/tracking/recipients), so a screen asks for them only then.
+// year after it was created). Withheld is kept for older clients and is
+// always false: no send's counts are withheld from a reader of the send
+// (Yusuf, 2026-11-24). RecipientsReadable says whether the caller may read the
+// send's people (GET /mail_tasks/{id}/tracking/recipients), so a screen asks
+// for them only then.
 type TrackingSummary struct {
 	TrackingAvailable  bool               `json:"tracking_available"`
 	TrackingRequested  bool               `json:"tracking_requested"`
@@ -35,32 +32,6 @@ type TrackingSummary struct {
 	Withheld           bool               `json:"withheld"`
 	RecipientsReadable bool               `json:"recipients_readable"`
 	Report             *TrackingAggregate `json:"report"`
-}
-
-// SenderSeesRecipientsEnv names the switch that gives a send's own sender
-// its people (ADR-0074 decision 9, addendum 2026-11-08; ADR-0075 addendum
-// 2026-11-08 item 10). Off, the default, the sender reads the counts only.
-const SenderSeesRecipientsEnv = "SKYNOTIFY_SENDER_SEES_RECIPIENTS"
-
-// SenderSeesRecipientsFromEnv reads SKYNOTIFY_SENDER_SEES_RECIPIENTS: off
-// (unset) or on. Anything else stops startup: a typo must not open the
-// people to their senders.
-func SenderSeesRecipientsFromEnv(getenv func(string) string) (bool, error) {
-	switch raw := strings.ToLower(strings.TrimSpace(getenv(SenderSeesRecipientsEnv))); raw {
-	case "", "off":
-		return false, nil
-	case "on":
-		return true, nil
-	default:
-		return false, fmt.Errorf("%s must be off or on, not %q", SenderSeesRecipientsEnv, raw)
-	}
-}
-
-// WithSenderSeesRecipients gives a send's own sender its people
-// (SKYNOTIFY_SENDER_SEES_RECIPIENTS=on); without it the sender reads the
-// counts only.
-func WithSenderSeesRecipients(on bool) MailHandlerOption {
-	return func(h *mailHandlerImpl) { h.senderSeesRecipients = on }
 }
 
 type TrackingRecipientPage struct {
@@ -163,7 +134,7 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 // GetTracking godoc
 //
 //	@Summary		Tracking counts, per-link counts and hour/day series
-//	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. A send's counts are shown to anyone with skynotify:mails:read whatever its number of tracked recipients (Yusuf, 2026-11-24, K6); only mail the system sends (the system lane) tells of people: then only one who may read its people (GET /mail_tasks/{id}/tracking/recipients: skynotify:mails:tracking:read; the send's own sender outside the system lane only while SKYNOTIFY_SENDER_SEES_RECIPIENTS=on) gets report; anyone else gets withheld true and report null (KVKK notice s3, §4). recipients_readable says whether the caller may read the send's people.
+//	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id	path		string	true	"Mail task ID"
@@ -187,11 +158,6 @@ func (h *mailHandlerImpl) GetTracking(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	people := h.mayReadTrackingPeople(c, task)
-	withheld := aggregate != nil && countsTellOfPeople(task) && !people
-	if withheld {
-		aggregate = nil
-	}
 	if aggregate != nil && len(aggregate.ClicksByLink) > 0 {
 		links, err := readTrackingLinks(ctx, h.db, task.ID)
 		if err != nil {
@@ -201,7 +167,7 @@ func (h *mailHandlerImpl) GetTracking(c fiber.Ctx) error {
 			aggregate.ClicksByLink[i].TrackingLinkTarget = links[aggregate.ClicksByLink[i].ID].target
 		}
 	}
-	return c.JSON(TrackingSummary{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingRequested: task.TrackingRequested, Retained: retained, Withheld: withheld, RecipientsReadable: people, Report: aggregate})
+	return c.JSON(TrackingSummary{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingRequested: task.TrackingRequested, Retained: retained, RecipientsReadable: mayReadTrackingPeople(c, task), Report: aggregate})
 }
 
 // trackingReportOf is a send's counts as GET /mail_tasks/{id}/tracking reads
@@ -230,43 +196,33 @@ func trackingReportOf(ctx context.Context, db *database.Store, task database.Tra
 	return aggregate, retained, nil
 }
 
-// countsTellOfPeople says a send's counts are as good as its people's: mail
-// the system sends, whose people only YK, DK and the admins see (KVKK notice
-// s3, §4). A send's counts are shown whatever its number of tracked
-// recipients (Yusuf, 2026-11-24, K6: ADR-0074 decision 9's threshold of 10,
-// addendum 2026-11-08 m.4, no longer limits who sees them); the retention
-// run still keeps the counts of fewer than tracking.TotalsMinRecipients only
-// a year (ADR-0074 decision 10).
-func countsTellOfPeople(task database.TrackingTaskAccessRow) bool {
-	return task.SystemLane
-}
-
 // mayReadTrackingPeople is who reads a send's people (trackingPeopleReadable).
-func (h *mailHandlerImpl) mayReadTrackingPeople(c fiber.Ctx, task database.TrackingTaskAccessRow) bool {
-	return trackingPeopleReadable(contentCallerOf(c), middlewares.IsServiceAccount(c), task, h.senderSeesRecipients)
+func mayReadTrackingPeople(c fiber.Ctx, task database.TrackingTaskAccessRow) bool {
+	return trackingPeopleReadable(contentCallerOf(c), middlewares.IsServiceAccount(c), task)
 }
 
-// trackingPeopleReadable is the rule: skynotify:mails:tracking:read (YK, DK,
-// ADMIN) reads any send's people. The send's own sender reads them only
-// while SKYNOTIFY_SENDER_SEES_RECIPIENTS is on (senderSees); off, the default
-// (Yusuf, 2026-11-08; ADR-0074 decision 9, addendum 2026-11-08), the sender
-// reads the counts only, Team mail's Leader and a Mail onayı requester alike.
-// A service is no sender here: the mail it sends (SKYNOTIFY_TRACKING_SYSTEM)
-// is read with the role only. Nor is the person a system mail names as its
-// sender (a Mail onayı notice's requester or decider): the system lane's
-// mail is the system's, whose people only YK, DK and the admins see (KVKK
-// notice s3, §4).
-func trackingPeopleReadable(caller contentCaller, service bool, task database.TrackingTaskAccessRow, senderSees bool) bool {
-	if caller.has(TrackingReadRole) {
+// trackingPeopleReadable is the rule (Yusuf, 2026-11-24; ADR-0074 addendum
+// 2026-11-24 items 3 and 4): skynotify:mails:read reads any send's people,
+// mail the system sends included. A send's own sender without it (a Mail
+// onayı requester, a Forms respondents' sender) reads the people of that send
+// alone: its counts, queue and content still take the role. The route is
+// under /v1, so a Team mail Leader without skynotify:access does not reach
+// it. A service is no sender here: the mail it sends
+// (SKYNOTIFY_TRACKING_SYSTEM) is read with the role only. Nor is the person a
+// system mail names as its sender (a Mail onayı notice's requester or
+// decider): mail the system sends has no person sending it, and is read with
+// the role.
+func trackingPeopleReadable(caller contentCaller, service bool, task database.TrackingTaskAccessRow) bool {
+	if caller.has(MailsReadRole) {
 		return true
 	}
-	return senderSees && caller.sub != "" && caller.sub == task.SentBy && !service && !task.SystemLane
+	return caller.sub != "" && caller.sub == task.SentBy && !service && !task.SystemLane
 }
 
 // GetTrackingRecipients godoc
 //
 //	@Summary		Recipient opening and click observations
-//	@Description	Requires skynotify:mails:tracking:read. The send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role) reads it only while SKYNOTIFY_SENDER_SEES_RECIPIENTS=on; off, the default, the sender gets 403 and reads the counts (GET /mail_tasks/{id}/tracking). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only: its sender is refused. First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).
+//	@Description	Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id			path		string	true	"Mail task ID"
@@ -290,7 +246,7 @@ func (h *mailHandlerImpl) GetTrackingRecipients(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if !h.mayReadTrackingPeople(c, task) {
+	if !mayReadTrackingPeople(c, task) {
 		return apperrors.ErrForbidden
 	}
 	if task.TrackingClosedAt != nil || !task.SentAt.Add(tracking.EventRetention).After(h.now()) {

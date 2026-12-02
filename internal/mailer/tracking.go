@@ -367,8 +367,8 @@ const (
 //     the caller; otherwise the links every recipient has (linksCommon);
 //   - a service's mail (trackSystem): tracked in any lane and of any
 //     template. Sensitive content (a code, a one-time link) gets the pixel
-//     and no click address at all (linksNone): what its links carry is what
-//     masking hides, and retention empties a sensitive send's links (D7).
+//     and no click address at all (linksNone): its links carry a
+//     credential, and retention empties a sensitive send's links (D7).
 //     Any other gets one only on the links its template writes out as they
 //     are (linksLiteral);
 //   - a person's send with SKYNOTIFY_TRACKING_OPERATOR on (trackOperator):
