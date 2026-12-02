@@ -11,8 +11,8 @@
 --
 -- send_started_at: stamped on a bulk row right before the relay is dialled or
 -- Graph is asked, fenced by the claim. A bulk row whose lease runs out with it
--- set is written failed, uncertain, instead of being put back to pending: the
--- bulk lane sends a mail at most once rather than at least once (SPEC M4).
+-- set is written failed, uncertain, instead of being put back to pending: it
+-- is not sent again on its own once its lease runs out (SPEC M4).
 --
 -- Expand only: two nullable columns without a default are a catalog change,
 -- the CHECK is NOT VALID (nothing is scanned), and an image from before

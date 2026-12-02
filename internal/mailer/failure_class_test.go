@@ -382,3 +382,120 @@ func expectClass(t *testing.T, db *database.Store, pattern, class string) {
 		t.Errorf("failed rows like %q: %d of class %s, %d of another; want all of it", pattern, right, class, wrong)
 	}
 }
+
+// A take starts its claim with no send start: one an earlier claim or an image
+// left on a pending row never makes the new claim's row uncertain before its
+// own send begins. Taken and never sent, the row goes back after its lease.
+func TestATakeClearsAnOldSendStart(t *testing.T) {
+	captureMailerLogs(t)
+	db, ids := bulkQueue(t, 1)
+	if _, err := db.Conn.Exec(context.Background(),
+		`UPDATE mail_queue SET send_started_at = NOW() - INTERVAL '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	first := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn)
+	ctx, die := context.WithCancel(context.Background())
+	t.Cleanup(die)
+	mailer.StartWithoutWorkers(first, ctx, 1)
+	first.Wake()
+	waitFor(t, "the first process to take the row", 10*time.Second, func() bool {
+		return classRowOf(t, db, ids[0]).status == "processing"
+	})
+	if row := classRowOf(t, db, ids[0]); row.started {
+		t.Fatalf("taken row = %+v, still carries the old send start", row)
+	}
+	die()
+	expireLeases(t, db)
+
+	relay := newRelay()
+	second := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn)
+	mailer.SetDeliver(second, relay.deliverAfter("second", 0))
+	startMailer(t, second, 1)
+	second.Wake()
+	waitFor(t, "the row to be sent", 10*time.Second, func() bool {
+		return classRowOf(t, db, ids[0]).status == "sent"
+	})
+	if n := relay.count(); n != 1 {
+		t.Fatalf("the row reached the relay %d times, want once", n)
+	}
+}
+
+// A send cut off by shutdown before the relay took the connection (here in
+// EHLO: not even MAIL FROM went out) is given back at once, its send start
+// cleared and no attempt counted, instead of being written uncertain after
+// its lease.
+func TestASendCutOffInItsDialIsGivenBack(t *testing.T) {
+	captureMailerLogs(t)
+	db, ids := bulkQueue(t, 1)
+	relay := startScriptedRelay(t, "EHLO")
+	m := mailer.NewMailer(db, relayConfig(relay), mailer.SenderOn)
+	plainSMTP(m)
+	ctx, cut := context.WithCancel(context.Background())
+	t.Cleanup(cut)
+	m.Start(ctx, 1)
+	m.Wake()
+	select {
+	case <-relay.stalled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the send did not reach EHLO")
+	}
+	if row := classRowOf(t, db, ids[0]); row.status != "processing" || !row.started {
+		t.Fatalf("row in EHLO = %+v, want processing with its send stamped as begun", row)
+	}
+	cut()
+	select {
+	case <-m.Stopped():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the process did not stop after the cut")
+	}
+	row := classRowOf(t, db, ids[0])
+	if row.status != "pending" || row.started || row.attempts != 0 || row.class != "" {
+		t.Fatalf("row cut off in its dial = %+v, want pending, no send start, no attempt, no class", row)
+	}
+	if claimed := leaseRows(t, db)[ids[0]].ClaimedBy; claimed != "" {
+		t.Errorf("row cut off in its dial is still claimed by %q", claimed)
+	}
+	if n := relay.mailsTaken(); n != 0 {
+		t.Errorf("the relay took %d mails", n)
+	}
+}
+
+// The claim that began an uncertain row's send still writes its late refusal
+// for good: the mail did not go out, and the row says why. Another claim's
+// does not land.
+func TestALateRefusalResolvesAnUncertainRow(t *testing.T) {
+	captureMailerLogs(t)
+	db, ids := bulkQueue(t, 1)
+	ctx := context.Background()
+	var claimedAt time.Time
+	if err := db.Conn.QueryRow(ctx, `
+		UPDATE mail_queue SET status = 'processing', claimed_by = 'slow', claimed_at = NOW() - INTERVAL '11 minutes',
+		                      send_started_at = NOW() - INTERVAL '11 minutes'
+		RETURNING claimed_at`).Scan(&claimedAt); err != nil {
+		t.Fatal(err)
+	}
+	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn)
+	mailer.SetDeliver(m, func(context.Context, database.MailQueue) error {
+		t.Error("an uncertain row was sent")
+		return nil
+	})
+	startMailer(t, m, 1)
+	waitFor(t, "the row to be written uncertain", 10*time.Second, func() bool {
+		return classRowOf(t, db, ids[0]).class == "uncertain"
+	})
+
+	reason := "smtp_rejected: RCPT TO 550 5.1.1"
+	if n, err := db.SetMailQueueItemFailed(ctx, database.SetMailQueueItemFailedParams{
+		ID: ids[0], ClaimedBy: "another", ClaimedAt: claimedAt, Error: &reason, FailureClass: "permanent",
+	}); err != nil || n != 0 {
+		t.Fatalf("another claim's refusal: %d rows, %v; want none", n, err)
+	}
+	if n, err := db.SetMailQueueItemFailed(ctx, database.SetMailQueueItemFailedParams{
+		ID: ids[0], ClaimedBy: "slow", ClaimedAt: claimedAt, Error: &reason, FailureClass: "permanent",
+	}); err != nil || n != 1 {
+		t.Fatalf("the slow claim's refusal: %d rows, %v; want the row", n, err)
+	}
+	if row := classRowOf(t, db, ids[0]); row.status != "failed" || row.class != "permanent" || row.error != reason {
+		t.Fatalf("row after the late refusal = %+v, want failed, permanent, with the reply", row)
+	}
+}

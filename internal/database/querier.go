@@ -640,7 +640,9 @@ type Querier interface {
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
-	// GetHeldTasks (mailer, bulk_guard.go).
+	// GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
+	// (send_started_at): one an earlier claim or an image left behind never makes
+	// this claim's row uncertain before its own send begins.
 	ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]MailQueue, error)
 	// Takes up to max_rows due rows of the system lane (priority above 0: single
 	// mail a person is waiting for) for one process, leased to it: claimed_by
@@ -730,7 +732,9 @@ type Querier interface {
 	// a row the dispatcher handed to the workers' channel that no worker took.
 	// It is pending again at once, with its attempts and due time as they were,
 	// so another process sends it without waiting out the lease. Fenced like the
-	// outcomes: only this claim of the row.
+	// outcomes: only this claim of the row. Also a row whose send was cut off at
+	// shutdown before the relay took the connection (a dialError): nothing went
+	// out, so its send start goes too.
 	ReleaseMailQueueItem(ctx context.Context, arg ReleaseMailQueueItemParams) (int64, error)
 	// Releases a variable operators marked. It cannot release a contract one: the
 	// sets never share a name, so a contract name is simply not in the operators'
@@ -781,7 +785,9 @@ type Querier interface {
 	SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalTeamsParams) (MailApproval, error)
 	SetMailApprovalVariables(ctx context.Context, arg SetMailApprovalVariablesParams) (MailApproval, error)
 	// failure_class: transient (the attempts ran out) or permanent (the relay
-	// or Graph refused the address), docs/delivery-failures.md.
+	// or Graph refused the address), docs/delivery-failures.md. As with sent, the
+	// claim that began an uncertain row's send still writes its late refusal: the
+	// mail did not go out, and the row says why.
 	SetMailQueueItemFailed(ctx context.Context, arg SetMailQueueItemFailedParams) (int64, error)
 	// The three outcomes of a send are written only by the claim that holds the
 	// row: still processing, claimed by this process, at the claimed_at the claim

@@ -722,12 +722,15 @@ RETURNING *;
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
--- GetHeldTasks (mailer, bulk_guard.go).
+-- GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
+-- (send_started_at): one an earlier claim or an image left behind never makes
+-- this claim's row uncertain before its own send begins.
 -- name: ProcessBulkQueueItems :many
 UPDATE mail_queue
-SET status     = 'processing',
-    claimed_at = NOW(),
-    claimed_by = sqlc.arg(claimed_by)::text
+SET status          = 'processing',
+    claimed_at      = NOW(),
+    claimed_by      = sqlc.arg(claimed_by)::text,
+    send_started_at = NULL
 WHERE id IN (SELECT id
              FROM mail_queue
              WHERE status = 'pending'
@@ -1151,12 +1154,15 @@ WHERE id = sqlc.arg(id)
 -- a row the dispatcher handed to the workers' channel that no worker took.
 -- It is pending again at once, with its attempts and due time as they were,
 -- so another process sends it without waiting out the lease. Fenced like the
--- outcomes: only this claim of the row.
+-- outcomes: only this claim of the row. Also a row whose send was cut off at
+-- shutdown before the relay took the connection (a dialError): nothing went
+-- out, so its send start goes too.
 -- name: ReleaseMailQueueItem :execrows
 UPDATE mail_queue
-SET status     = 'pending',
-    claimed_at = NULL,
-    claimed_by = NULL
+SET status          = 'pending',
+    claimed_at      = NULL,
+    claimed_by      = NULL,
+    send_started_at = NULL
 WHERE id = sqlc.arg(id)
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text
@@ -1235,7 +1241,9 @@ WHERE id = sqlc.arg(id)
   AND claimed_at = sqlc.arg(claimed_at)::timestamptz;
 
 -- failure_class: transient (the attempts ran out) or permanent (the relay
--- or Graph refused the address), docs/delivery-failures.md.
+-- or Graph refused the address), docs/delivery-failures.md. As with sent, the
+-- claim that began an uncertain row's send still writes its late refusal: the
+-- mail did not go out, and the row says why.
 -- name: SetMailQueueItemFailed :execrows
 UPDATE mail_queue
 SET status        = 'failed',
@@ -1243,7 +1251,7 @@ SET status        = 'failed',
     error         = sqlc.narg(error)::text,
     failure_class = sqlc.arg(failure_class)::text
 WHERE id = sqlc.arg(id)
-  AND status = 'processing'
+  AND (status = 'processing' OR (status = 'failed' AND failure_class = 'uncertain'))
   AND claimed_by = sqlc.arg(claimed_by)::text
   AND claimed_at = sqlc.arg(claimed_at)::timestamptz;
 

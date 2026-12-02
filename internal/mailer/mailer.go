@@ -583,6 +583,12 @@ func (m *mailerImpl) releaseWaiting(ctx context.Context) int {
 // is pending again, unclaimed, with no attempt counted.
 func (m *mailerImpl) release(ctx context.Context, logger *zerolog.Logger, job database.MailQueue) bool {
 	defer m.untake(job)
+	return m.giveBack(ctx, logger, job)
+}
+
+// giveBack puts job back to pending, unclaimed, its send start cleared, with
+// no attempt counted (ReleaseMailQueueItem, fenced by the claim).
+func (m *mailerImpl) giveBack(ctx context.Context, logger *zerolog.Logger, job database.MailQueue) bool {
 	n, err := m.db.ReleaseMailQueueItem(ctx, database.ReleaseMailQueueItemParams{
 		ID:        job.ID,
 		ClaimedBy: m.claimant,
@@ -1552,13 +1558,25 @@ func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender,
 		m.lostLease(logger, job, "begin")
 		return
 	}
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
+	defer cancel()
 	if err != nil && known && ctx.Err() != nil {
+		var dial dialError
+		if errors.As(err, &dial) {
+			// Cut off before the relay took the connection (the dial,
+			// STARTTLS or AUTH): not even MAIL FROM went out. The row is
+			// given back at once, its send start cleared, instead of being
+			// written uncertain after its lease.
+			if m.giveBack(record, logger, job) {
+				logger.Warn().Err(err).Str("job_id", job.ID.String()).
+					Msg("Send cut off by shutdown before the relay took the connection: the row is given back, no attempt counted")
+			}
+			return
+		}
 		logger.Warn().Err(err).Str("job_id", job.ID.String()).Dur("lease", m.lease).
 			Msg("Send cut off by shutdown: no attempt counted; after its lease the row is sent again, or written uncertain if it is a bulk row whose send began")
 		return
 	}
-	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
-	defer cancel()
 	if err != nil {
 		m.recordSendFailure(record, logger, job, err)
 		return
@@ -1594,8 +1612,8 @@ var errSendLeaseLost = errors.New("send not begun: the row's claim is no longer 
 // beginSend stamps the start of job's send (send_started_at), right before
 // the mail is handed over: the relay dialled, Graph asked. From then on a
 // lease that runs out makes a bulk row uncertain instead of putting it back
-// (ResetDeadJobs): it may have gone out, and the bulk lane sends a mail at
-// most once. Only a bulk row this process took through a claim is stamped:
+// (ResetDeadJobs): it may have gone out, and is not sent again on its own
+// once its lease runs out. Only a bulk row this process took through a claim is stamped:
 // the system lane is put back as ever after its lease, and a row without a
 // claim (SendOnce) has none to fence on. A failed stamp sends nothing: the
 // error is tried again later, or errSendLeaseLost when the claim is gone.
@@ -1618,12 +1636,15 @@ func (m *mailerImpl) beginSend(ctx context.Context, job database.MailQueue) erro
 }
 
 // lostLease logs an outcome this process could not record: the row's lease
-// ran out and it was put back to pending, or another process took it since.
-// That process sends it and records the outcome.
+// ran out and it was put back to pending (another process sends it and
+// records the outcome), another process took it since, or, a bulk row whose
+// send began, it was written uncertain. An uncertain row still takes this
+// claim's sent or failed for good (SetMailQueueItemSent,
+// SetMailQueueItemFailed), not a retry: it stays uncertain.
 func (m *mailerImpl) lostLease(logger *zerolog.Logger, job database.MailQueue, outcome string) {
 	logger.Warn().Str("job_id", job.ID.String()).Str("outcome", outcome).
 		Str("claimant", m.claimant).Dur("lease", m.lease).
-		Msg("Lease on the mail queue item ran out: outcome not recorded")
+		Msg("Lease on the mail queue item ran out: outcome not recorded (the row was put back, taken again, or written uncertain)")
 }
 
 // permanentError marks a failure that retrying cannot fix — a malformed address

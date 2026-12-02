@@ -43,11 +43,17 @@ the same way, and a test holds the two together.
 
 ## Uncertain rows
 
-The queue is "at least once" by its lease: a row whose process went away goes
-back to `pending` when its lease runs out (`MAIL_QUEUE_LEASE`, 10 minutes) and
-is sent again. For a login code that is right. For a bulk send (a list, a news
-send) a second copy to hundreds of people is worse than a missing one, so the
-bulk lane is "at most once":
+A row whose process went away goes back to `pending` when its lease runs out
+(`MAIL_QUEUE_LEASE`, 10 minutes) and is sent again. For a login code that is
+right. For a bulk send (a list, a news send) a second copy to hundreds of
+people is worse than a missing one, so a bulk row whose send began is not sent
+again on its own when its lease runs out. That is all this promises: a manual
+retry of uncertain rows (ticket 05) can still send a mail twice.
+
+- Each claim of a bulk row starts with no send start: taking it clears
+  `send_started_at` (`ProcessBulkQueueItems`), so a stamp left by an earlier
+  claim or another image never makes a row uncertain before its own send
+  begins.
 
 - Right before the relay is dialled (SMTP, XOAUTH2) or Graph is asked, the
   worker stamps `send_started_at` on the row, fenced by its claim (one
@@ -61,9 +67,14 @@ bulk lane is "at most once":
   the relay refused the mail, so nothing went out.
 - The uncertain row keeps the claim that began its send. If that process was
   only slow, its late `sent` still lands (`SetMailQueueItemSent`) and the row is
-  sent, not uncertain.
-- A send cut off by a shutdown after the stamp is uncertain too
-  ([`health-and-shutdown.md`](health-and-shutdown.md)).
+  sent; its late refusal for good lands too (`SetMailQueueItemFailed`), with its
+  class (a 5xx about the address: `permanent`, and the address is suppressed as
+  for any such refusal). A late reply worth a retry does not: the row stays
+  uncertain.
+- A send cut off by a shutdown before the relay took the connection (the dial,
+  STARTTLS or AUTH: not even `MAIL FROM` went out) is given back at once,
+  pending, its stamp cleared (`ReleaseMailQueueItem`). Cut off later, it is
+  uncertain ([`health-and-shutdown.md`](health-and-shutdown.md)).
 
 During a start-first deploy the previous image's reaper does not know the stamp
 and may still put such a row back to `pending`; that is the behaviour of before,
