@@ -1546,9 +1546,10 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   `queue_item_id`, `masked_by` (`none`, ya da eski maskeli içerik için
   `variables`/`patterns`), `masked_variables`, `created_at`. Alıcının adı ve
   adresi dönmez. Yalnız `skynotify:audit:read` okur (Yusuf, 2026-11-22: yalnız
-  DK). İçeriği açan rol (`skynotify:mails:read`) bu rolü taşımaz, kaydı
-  okuyamaz: denetlenen kendi kaydını okumaz (Microsoft Purview Audit Reader,
-  NIST SP 800-53 AU-9(4)). Silinen hesabın açılışı `Silinmiş kullanıcı` döner.
+  DK). İçeriği açan rol (`skynotify:mails:read`) bu rolü vermez: denetçi
+  olmayan okur (ADMIN, YK) kaydı okuyamaz (Microsoft Purview Audit Reader,
+  NIST SP 800-53 AU-9(4)). Ayrım role göredir, kişiye göre değil: DK ikisini
+  de taşır, kendi açılışlarının kaydını da okur. Silinen hesabın açılışı `Silinmiş kullanıcı` döner.
   Rol e-skylab-keycloak'ta tanımlanır ve DK'ya bir kez tohumlanır; rol yokken
   uç kimseye açık değildir (zararsız).
 - Süpürücü beş dakikada bir `MAIL_CONTENT_RETENTION_DAYS` (varsayılan `365`,
@@ -1564,9 +1565,11 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
 
 ## Hesapsız alıcıların saklaması (`SKYNOTIFY_RECIPIENT_RETENTION`)
 
-ADR-0062'nin iki satırı (hub sektör denetimi 2026-11-24, 06 düzeltme 3):
-"arşivlenmiş elle listenin alıcıları: arşivden 1 yıl sonra" ve "alıcı başına
-gövdesiz durum kaydı: üyede hesapla birlikte, konukta konuk süresince".
+ADR-0062'nin üç satırı (hub sektör denetimi 2026-11-24, 06 düzeltme 3):
+"arşivlenmiş elle listenin alıcıları: arşivden 1 yıl sonra", "alıcı başına
+gövdesiz durum kaydı: üyede hesapla birlikte, konukta konuk süresince" ve
+"sistem postası değişkenleri (sıfırlama ve doğrulama bağlantıları): 30 gün"
+(kural 4).
 ADR'den sapma: "konukta konuk süresince" yerine hesabı olmayan kişinin süresi
 gönderimin içerik süresidir (`MAIL_CONTENT_RETENTION_DAYS`, varsayılan 365;
 Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
@@ -1575,7 +1578,7 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|
 | `SKYNOTIFY_RECIPIENT_RETENTION` | `dry-run` | `off`, `dry-run` ya da `apply`; başka değer açılışı durdurur |
-| `SKYNOTIFY_RECIPIENT_RETENTION_MAX_ROWS` | `50000` | fren: bir apply'da silinecek liste üyeliği ya da alıcı, boşalacak kuyruk satırı, onay kişisi ya da Forms yanıtlayanı, maskelenecek değişken ya da değişiklik kaydı sınırı (1–10.000.000); başka değer açılışı durdurur |
+| `SKYNOTIFY_RECIPIENT_RETENTION_MAX_ROWS` | `50000` | fren: bir apply'da silinecek liste üyeliği ya da alıcı, boşalacak kuyruk satırı, onay kişisi ya da Forms yanıtlayanı, maskelenecek değişken ya da değişiklik kaydı, değişkenleri boşalacak hassas gönderim sınırı (1–10.000.000); başka değer açılışı durdurur |
 
 - **Kurallar** (her liste, gönderim ve onay isteği kendi işleminde):
   1. 1 yıldan önce arşivlenmiş elle listede hesabı olmayan kişinin
@@ -1604,6 +1607,15 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
      `body_variables` ve olayların `changes` alanındaki adresleri `••••••`
      olur (`changes`'te maskelenen adresin yanındaki ad da boşalır); istek
      ve olayları silinmez.
+  4. Hassas gönderimin (`mail_task_content_sensitive()`: Keycloak'ın
+     doğrulama/sıfırlama postaları, kod ya da tek kullanımlık bağlantı
+     taşıyan her şablon, içeriği hakkında bir şey söylemeyen tekil posta)
+     değişkenleri (`mail_tasks.body_variables`: bağlantı, kod) gönderim
+     oluşturulduktan **30 gün** sonra `{}` olur; kuyrukta gidecek satırı
+     kalmamış ve içeriği henüz boşalmamış olmalı. Alıcı başına oluşturulmuş
+     posta (konu, metin, HTML) `MAIL_CONTENT_RETENTION_DAYS` boyunca kalır.
+     Sayılar `sensitive_sends`, `sensitive_variables_cleared` (frene girer).
+     Hesap sorulmaz; Keycloak'a bağlı değildir.
 - **Hesabı olan kişiye dokunulmaz** (ADR-0062: "üyede hesapla birlikte";
   hesap silme siler). Satır yalnız şu üçü birden doğruysa boşalır:
   `recipient_sub` boş; SkyNotify adresi hiçbir yerde bir `sub`'a bağlamamış
@@ -1639,6 +1651,7 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
   `sends`, `queue_rows_cleared`, `sends_decided`, `approvals`,
   `approval_recipients_cleared`, `approval_json_masked`,
   `approvals_decided`, `form_recipients_cleared`, `history_views_deleted`,
+  `sensitive_sends`, `sensitive_variables_cleared`,
   `account_rows_marked`, `addresses`,
   `addresses_club`, `addresses_tied`, `addresses_with_account`,
   `addresses_without_account`,
@@ -1647,7 +1660,9 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
   satırındadır.
 - **Açılış:** varsayılan `dry-run`; ilk makbuzlar okunur, sayılar beklenenle
   uyuşunca `apply`'a alınır. Kilit: `MAIL_CONTENT_RETENTION_DAYS` dolmamış
-  hiçbir gönderime ve bitmemiş hiçbir isteğe dokunulmaz.
+  hiçbir gönderimin alıcısına ve bitmemiş hiçbir isteğe dokunulmaz; kural 4
+  yalnız 30 günü dolmuş hassas gönderimin değişkenlerini boşaltır. Kip
+  `dry-run`'da kaldıkça kural 4 de yalnız sayar.
 - **Geri dönüş:** imajı eskiye döndürmek yeterli (eski imaj yeni sütunları
   okumaz). Boşalan ve silinen satırlar hiçbir geri dönüşte geri gelmez.
   `20261124180000` down migration'ı boşalmış onay kişilerine ve Forms
@@ -1883,8 +1898,8 @@ açılmasını hiçbir zaman engellemez).
   ile okunur; `sent_by` bir kişiyi (bildirimi doğuran isteyen ya da karar
   veren) adlandırsa da o kişi rol olmadan okuyamaz: sistem postasının
   gönderen kişisi yoktur (ADR-0074 2026-11-24 eki madde 4). Kişinin takipli
-  gönderimi her zaman toplu şerittedir; gönderen onun kişilerini rol
-  olmadan da okur ("Kim okur").
+  gönderimi her zaman toplu şerittedir; `/v1`'e erişen gönderen onun kişi
+  listesini rol olmadan da okur ("Kim okur").
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_SYSTEM=off` + yeniden dağıtım: yeni
   sistem postaları takipsiz. Bilinen sınır: kapatmadan önce kuyruğa girmiş
   (saniyeler içinde giden) sistem postası takipli gider, daha önce gitmiş
@@ -2014,9 +2029,12 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
 - **Kim okur (Yusuf, 2026-11-24; ADR-0074 2026-11-24 eki madde 3 ve 4):**
   `skynotify:mails:read` her gönderimin sayılarını ve kişi bazında raporunu
   (alıcının adı, adresi, açma ve tıklaması) okur; sistem postası da dahil,
-  gizlenen sayı yoktur. Gönderen (ekip postasının Leader'ı, Mail onayı
-  isteyeni ve Forms yanıtlayanlarına gönderen dahil) kendi gönderiminin
-  kişilerini rol olmadan da okur; sistem şeridindeki gönderimin gönderen
+  gizlenen sayı yoktur. `skynotify:mails:read` olmayan gönderen (Mail onayı
+  isteyeni, Forms yanıtlayanlarına gönderen) kendi gönderiminin yalnız kişi
+  listesini (`GET /v1/mail_tasks/{id}/tracking/recipients`) okur; sayılar,
+  kuyruk ve içerik yine `skynotify:mails:read` ister. Uç `/v1`'dedir:
+  `skynotify:access` taşımayan ekip postası Leader'ı oraya erişemez, kendi
+  gönderiminin kişilerini de göremez. Sistem şeridindeki gönderimin gönderen
   kişisi yoktur. `skynotify:mails:tracking:read` ve
   `SKYNOTIFY_SENDER_SEES_RECIPIENTS` bu sürümle kalktı (ortamda kalan
   anahtar okunmaz). Kuyruk (`GET /{id}/queue`) ve içerik uçları

@@ -4282,8 +4282,8 @@ paths:
         first: who, when, which queue row, and masked_by: none for mail opened as
         sent, variables or patterns for mail masked by an older release. Names no
         recipient. Takes skynotify:audit:read, which skynotify:mails:read does not
-        carry. An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS
-        are gone. Never cached.'
+        give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records
+        older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.'
       parameters:
       - description: Task ID
         in: path

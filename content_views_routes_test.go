@@ -10,8 +10,8 @@ import (
 // Who opened a sensitive mail (hub ticket skynotify-frontend-rewrite 32;
 // Yusuf, 2026-11-22): GET /v1/mail_tasks/{id}/content-views takes the audit
 // role alone. The role that opens the content, mails:read, and any other do
-// not read it: those audited do not read their own record (Purview's Audit
-// Reader, NIST SP 800-53 AU-9(4)).
+// not give it (Purview's Audit Reader, NIST SP 800-53 AU-9(4)); DK holds both
+// roles and reads it with the audit role.
 // (skynotify:access, /v1's own gate, is protectedAPI's: this world does not
 // mount it.)
 func TestContentViewsTakeTheAuditRoleAlone(t *testing.T) {

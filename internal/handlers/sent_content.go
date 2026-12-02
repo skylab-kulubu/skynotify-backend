@@ -230,10 +230,12 @@ func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 }
 
 // AuditReadRole reads who opened a sensitive mail's content: the record every
-// opening writes (sent_content_views). It is apart from the role that opens
-// the content, skynotify:mails:read, so those audited do not read their own
-// record (Yusuf, 2026-11-22: DK alone; Microsoft Purview's Audit Reader, NIST
-// SP 800-53 AU-9(4)).
+// opening writes (sent_content_views). It is a role of its own: the role that
+// opens the content, skynotify:mails:read, does not give it, so a reader who
+// is not an auditor (ADMIN, YK) does not read the record (Yusuf, 2026-11-22:
+// DK alone; Microsoft Purview's Audit Reader, NIST SP 800-53 AU-9(4)). The
+// split is by role, not by person: DK holds both, and so reads the record of
+// its own openings too.
 const AuditReadRole = "skynotify:audit:read"
 
 // ContentViewer is who opened a sensitive mail, as their token named them then.
@@ -260,7 +262,7 @@ type SentContentView struct {
 // ListContentViews godoc
 //
 //	@Summary		List who opened a send's sensitive content
-//	@Description	Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not carry. An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.
+//	@Description	Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id		path		string	true	"Task ID"

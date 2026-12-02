@@ -96,7 +96,7 @@ func (q sendListQuery) sorted(limit, offset int32) database.ListMailTaskSendsSor
 
 // parseSendListQuery reads status, q, from, to, kind, template_id, list_id,
 // sent_by, _sort and _order. Every invalid value is named in one validation
-// error; open_rate needs skynotify:mails:tracking:read.
+// error; open_rate needs no role beyond the route's skynotify:mails:read.
 func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 	var out sendListQuery
 	invalid := map[string]interface{}{}

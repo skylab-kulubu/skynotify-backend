@@ -5524,7 +5524,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/content-views": {
             "get": {
-                "description": "Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not carry. An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "description": "Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
                 "parameters": [
                     {
                         "description": "Task ID",

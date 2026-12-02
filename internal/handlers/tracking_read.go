@@ -203,9 +203,11 @@ func mayReadTrackingPeople(c fiber.Ctx, task database.TrackingTaskAccessRow) boo
 
 // trackingPeopleReadable is the rule (Yusuf, 2026-11-24; ADR-0074 addendum
 // 2026-11-24 items 3 and 4): skynotify:mails:read reads any send's people,
-// mail the system sends included. A send's own sender reads its people
-// without it, Team mail's Leader, a Mail onayı requester and a Forms
-// respondents' sender alike. A service is no sender here: the mail it sends
+// mail the system sends included. A send's own sender without it (a Mail
+// onayı requester, a Forms respondents' sender) reads the people of that send
+// alone: its counts, queue and content still take the role. The route is
+// under /v1, so a Team mail Leader without skynotify:access does not reach
+// it. A service is no sender here: the mail it sends
 // (SKYNOTIFY_TRACKING_SYSTEM) is read with the role only. Nor is the person a
 // system mail names as its sender (a Mail onayı notice's requester or
 // decider): mail the system sends has no person sending it, and is read with

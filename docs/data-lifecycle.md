@@ -241,7 +241,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   request expired.
 - `mail_tasks.body_variables` — the values of the send, which may name or
   address people; for Keycloak's mails, the person's reset or verification
-  link. Kept as the rendered mail is (below).
+  link. Kept as the rendered mail is (below); a sensitive send's, 30 days
+  (see [Recipients without an account](#recipients-without-an-account)).
 - `archived_by` on templates and mailing lists — who archived.
 - `template_versions.author_sub` with `author_name` — who wrote a version, and
   the name their token carried then.
@@ -325,6 +326,7 @@ run does:
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |
+| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` (ADR-0062: system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
 | `recipient_retention_runs` | without end: one row per run, counts and times only | — |
 
 Without an account means all three: the row names no subject
@@ -526,7 +528,9 @@ other. Being sensitive still means two things: its links are never counted
 (the pixel only, ADR-0074 decision 5), and every opening of its content is
 recorded (below). The send list and a send's page do not list its
 `body_variables`: its values (a code, a link) are opened one recipient's mail
-at a time, recorded. The Template seed's `sensitive_variables` are still kept
+at a time, recorded; the retention run empties them 30 days after the send
+(see [Recipients without an account](#recipients-without-an-account)), the
+rendered mail stays for the content period. The Template seed's `sensitive_variables` are still kept
 and mask nothing.
 
 **Masked by an older release.** Until masking stopped, the content sweep replaced a
@@ -555,14 +559,18 @@ recipient; Account erasure replaces the actor; it is deleted after
 `GET /v1/mail_tasks/{id}/content-views` reads it, newest first, paged with
 `X-Total-Count`, never the recipient, and only for holders of
 `skynotify:audit:read` (DK; Yusuf, 2026-11-22). The role that opens the
-content does not read the record of its openings.
+content, `skynotify:mails:read`, does not give it: ADMIN and YK do not read
+the record. The split is by role, not by person: DK holds both and reads the
+record of its own openings too.
 
 **Who sees it.** The route takes `skynotify:mails:read`, and that is the one
 rule: every send's content, whoever sent it, whatever its kind, sensitive or
 not (Yusuf, 2026-11-24). The same role reads every send's recipients
 (`GET /v1/mail_tasks/{id}/queue`) and its tracking, person by person
-included; a send's own sender reads its tracking people without it (README,
-"Kim okur").
+included. A send's own sender without it reads the person list of that send
+alone (`GET /v1/mail_tasks/{id}/tracking/recipients`), not its counts, queue
+or content; a Team mail Leader without `skynotify:access` does not reach
+`/v1` at all (README, "Kim okur").
 
 **How long.** The content sweep, every five minutes, takes the sends none of
 whose rows is still to go out and empties each `MAIL_CONTENT_RETENTION_DAYS`
