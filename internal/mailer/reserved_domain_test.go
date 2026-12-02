@@ -107,6 +107,7 @@ func TestARecipientInAReservedDomainIsFailedWhenQueued(t *testing.T) {
 			t.Errorf("the budget counted %d sends, want 2", n)
 		}
 	})
+	expectClass(t, db, `reserved\_domain:%`, "reserved")
 }
 
 // Without WithReservedDomainsRefused a reserved address is queued like any

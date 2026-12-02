@@ -105,6 +105,7 @@ func expectOneFailedRender(t *testing.T, db *database.Store, task uuid.UUID) {
 	if unnamed.status != "failed" || !strings.HasPrefix(unnamed.error, "render ") {
 		t.Errorf("unnamed recipient: %+v, want failed with the render error", unnamed)
 	}
+	expectClass(t, db, "render %", "render")
 	var status string
 	if err := db.Conn.QueryRow(context.Background(), `SELECT mail_task_status($1)`, task).Scan(&status); err != nil {
 		t.Fatal(err)
