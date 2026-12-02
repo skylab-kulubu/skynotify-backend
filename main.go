@@ -663,6 +663,9 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).
 	tasks.Post("/form-source", auth.RequireAnyPermission("skynotify:mails:write"), mail.SendFormSource)
+	// Who a send would not reach, before it goes: whoever may send it, or
+	// submit it for approval (the handler checks the audience's roles).
+	tasks.Post("/skip-count", auth.RequireAnyPermission("skynotify:mails:write", "skynotify:mails:send", "skynotify:templates:read"), mail.CountSkips)
 	tasks.Get("/", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTasks)
 	// Before /:id, which would otherwise take "summary" for a task id.
 	tasks.Get("/summary", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetSummary)

@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -41,6 +39,7 @@ type MailHandler interface {
 	PauseTask(c fiber.Ctx) error
 	ResumeTask(c fiber.Ctx) error
 	CancelTask(c fiber.Ctx) error
+	CountSkips(c fiber.Ctx) error
 }
 
 type mailHandlerImpl struct {
@@ -201,17 +200,7 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 			return fiber.ErrNotFound
 		}
 
-		recipients := make([]mailer.RecipientInfo, 0, len(members))
-		for _, m := range members {
-			if gocloak.PString(m.Email) == "" {
-				continue
-			}
-			name := strings.TrimSpace(gocloak.PString(m.FirstName) + " " + gocloak.PString(m.LastName))
-			if name == "" {
-				name = gocloak.PString(m.Username)
-			}
-			recipients = append(recipients, mailer.RecipientInfo{FullName: name, Email: gocloak.PString(m.Email), Sub: userSub(m)})
-		}
+		recipients := groupRecipients(members)
 
 		mailListID := params.MailListID
 		taskID, err := h.mailer.EnqueueWithRecipients(c.Context(), mailer.EnqueueWithRecipientsParams{

@@ -264,22 +264,13 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
-		switch {
-		// Before account mail: a promotional mail is held whatever its
-		// template, a System template's too.
-		case row.Promotional:
+		switch m.consentNeedOf(consentFacts{
+			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, purpose: row.Purpose,
+			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, selfTest: row.SelfTest, priority: Priority(row.Priority),
+		}) {
+		case consentPromotional:
 			promotional = append(promotional, gated)
-		case AccountMail(row.Key, row.System):
-		// A duyuru mail, or a list's queued before purposes, to an address
-		// the row knows no account for. A list's or a group's mail stated
-		// to be about the list's own event or work goes without the consent
-		// (s6 row 15, 5/2-c; the query counts the statement on no other
-		// send), in the duyuru stream still; a test mail goes to its own
-		// sender alone. A send without a purpose to no list (queued before
-		// purposes) is not read at all.
-		case m.consents.ListConsent && (row.ToList || isDuyuruPurpose(row.Purpose)) && row.RecipientSub == nil &&
-			!row.OwnEvent && !row.SelfTest &&
-			LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, Priority(row.Priority)) == LaneDuyuru:
+		case consentAnnouncement:
 			announcements = append(announcements, gated)
 		}
 	}
@@ -322,6 +313,58 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		kept = append(kept, row)
 	}
 	return kept, nil
+}
+
+// consentNeed is which contact consent a row's mail needs.
+type consentNeed int
+
+const (
+	consentNone consentNeed = iota
+	consentPromotional
+	consentAnnouncement
+)
+
+// consentFacts is what the rule reads of a row and its send
+// (GetConsentGateClaimedRows; a send counted before it is queued,
+// skip_count.go).
+type consentFacts struct {
+	// promotional: a duyuru send with commercial_content_absent false.
+	promotional bool
+	key         *string
+	system      bool
+	// toList: the send is to an internal list.
+	toList     bool
+	purpose    *string
+	hasAccount bool
+	// ownEvent: a list's or a group's send stated to be about the list's
+	// own event or work.
+	ownEvent bool
+	selfTest bool
+	priority Priority
+}
+
+// consentNeedOf is the rule the gate applies: which consent the mail needs,
+// if any.
+func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
+	switch {
+	// Before account mail: a promotional mail is held whatever its
+	// template, a System template's too.
+	case f.promotional:
+		return consentPromotional
+	case AccountMail(f.key, f.system):
+	// A duyuru mail, or a list's queued before purposes, to an address
+	// the row knows no account for. A list's or a group's mail stated
+	// to be about the list's own event or work goes without the consent
+	// (s6 row 15, 5/2-c; the query counts the statement on no other
+	// send), in the duyuru stream still; a test mail goes to its own
+	// sender alone. A send without a purpose to no list (queued before
+	// purposes) is not read at all.
+	case m.consents.ListConsent && (f.toList || isDuyuruPurpose(f.purpose)) && !f.hasAccount &&
+		!f.ownEvent && !f.selfTest &&
+		LaneOf(m.lanes.purposeOf(f.purpose), f.key, f.system, f.priority) == LaneDuyuru:
+		return consentAnnouncement
+	}
+	return consentNone
 }
 
 // isDuyuruPurpose says a send's purpose is duyuru.
@@ -494,10 +537,15 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 // fetch reads what needs names from core, within consentRoundTimeout, and
 // keeps it in the cache.
 func (m *mailerImpl) fetch(ctx context.Context, needs consentNeeds) error {
+	return m.fetchInto(ctx, m.consentCache, needs)
+}
+
+// fetchInto is fetch keeping the answers in c: the dispatcher's cache, or a
+// count's own (skip_count.go).
+func (m *mailerImpl) fetchInto(ctx context.Context, c *consentCache, needs consentNeeds) error {
 	if m.consents.Core == nil {
 		return errors.New("no core to ask (CORE_URL)")
 	}
-	c := m.consentCache
 	asking, cancel := context.WithTimeout(ctx, c.roundTimeout)
 	defer cancel()
 	if needs.promotional {
