@@ -3,7 +3,6 @@ package mailer
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -47,21 +46,14 @@ type SkipCountParams struct {
 	Purpose       SendPurpose
 }
 
-// The classes a count may hold (docs/delivery-failures.md).
-const (
-	skipSuppressed = "suppressed"
-	skipPreference = "preference"
-	skipReserved   = "reserved"
-	skipRender     = "render"
-)
-
 // SkipCount is a send's recipients who would get no mail, counted by class.
 type SkipCount struct {
 	// Recipients is how many rows the send would have.
 	Recipients int
 	// NotSent is how many of them would get no mail.
 	NotSent int
-	// Classes holds every class, 0 included.
+	// Classes holds the four classes queueing and the consent gate write
+	// (suppressed, preference, reserved, render), 0 included.
 	Classes map[string]int
 	// NoConsent is the part of Classes[preference] held for want of a
 	// contact consent.
@@ -71,21 +63,6 @@ type SkipCount struct {
 	Unknown []string
 }
 
-// skipClassOf is the class of a row queueing wrote failed with reason, as
-// the send's report reads it (failureClassOf, docs/delivery-failures.md).
-func skipClassOf(reason string) string {
-	switch {
-	case reason == unsubscribedError, reason == noPromotionalConsentError, reason == noAnnouncementConsentError,
-		strings.HasPrefix(reason, preferenceErrorPrefix):
-		return skipPreference
-	case strings.HasPrefix(reason, "reserved_domain:"):
-		return skipReserved
-	case strings.HasPrefix(reason, suppressedErrorPrefix):
-		return skipSuppressed
-	}
-	return skipRender
-}
-
 // errCounted rolls the count's transaction back once its rows are read.
 var errCounted = errors.New("skip count: rolled back")
 
@@ -93,7 +70,7 @@ var errCounted = errors.New("skip count: rolled back")
 const countLimit = 1_000_000
 
 func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCount, error) {
-	count := SkipCount{Classes: map[string]int{skipSuppressed: 0, skipPreference: 0, skipReserved: 0, skipRender: 0}}
+	count := SkipCount{Classes: map[string]int{FailureSuppressed: 0, FailurePreference: 0, FailureReserved: 0, FailureRender: 0}}
 	list := database.CreateMailTaskParams{
 		SentBy: p.SentBy, TemplateID: &p.TemplateID, MailListID: p.MailListID, BodyVariables: p.BodyVariables,
 		Purpose: p.Purpose.Purpose, Category: p.Purpose.Category, TransactionalStatement: p.Purpose.TransactionalStatement,
@@ -108,7 +85,7 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 	}
 	switch {
 	case errors.Is(err, ErrPreferenceUnavailable):
-		count.Unknown = append(count.Unknown, skipPreference)
+		count.Unknown = append(count.Unknown, FailurePreference)
 	case err != nil:
 		return SkipCount{}, err
 	}
@@ -168,7 +145,11 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 			if row.Error != nil {
 				reason = *row.Error
 			}
-			class := skipClassOf(reason)
+			// The class the row was written with (failure_class), as the send's report reads it.
+			class := row.FailureClass
+			if class == "" {
+				class = failureClassOf(reason)
+			}
 			count.Classes[class]++
 			if reason == noPromotionalConsentError || reason == noAnnouncementConsentError {
 				count.NoConsent++
@@ -201,6 +182,6 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 	held := len(v.held)
 	count.NotSent += held
 	count.NoConsent += held
-	count.Classes[skipPreference] += held
+	count.Classes[FailurePreference] += held
 	return count, nil
 }

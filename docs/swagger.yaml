@@ -5234,7 +5234,8 @@ paths:
         (as submitting it for approval does); people take skynotify:mails:send or
         skynotify:mails:write (who sends to them sees the outcome anyway). Core not
         answering never fails the count: what it did not say is left out and named
-        in unknown.'
+        in unknown. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back
+        queueing); past that it is cancelled and answered as an error.'
       requestBody:
         content:
           application/json:

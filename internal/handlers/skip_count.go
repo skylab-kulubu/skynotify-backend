@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
@@ -35,6 +36,13 @@ const (
 	mailsSendRole  = "skynotify:mails:send"
 )
 
+// skipCountTimeout bounds a count: the group's members, core's answers and
+// the rolled-back queueing together. A count past it is cancelled (its
+// transaction rolled back) and answered as an error; the form then leaves
+// the line out. A 10 000-member group counts in about a quarter of a second
+// of database work (2026-12-02, local), so this is room for Keycloak and core.
+const skipCountTimeout = 20 * time.Second
+
 // errSkipCountUnavailable: this mailer cannot count (a test double).
 var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 	"The send's recipients cannot be counted here.", fiber.StatusNotImplemented)
@@ -42,7 +50,7 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 // CountSkips godoc
 //
 //	@Summary		Count who a send would not reach
-//	@Description	Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown.
+//	@Description	Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.
 //	@Tags			Mail
 //	@Accept			json
 //	@Produce		json
@@ -79,7 +87,9 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 	if sentBy == "" {
 		return apperrors.ErrForbidden
 	}
-	if _, err := h.db.GetTemplateById(c.Context(), params.TemplateID); err != nil {
+	ctx, cancel := context.WithTimeout(c.Context(), skipCountTimeout)
+	defer cancel()
+	if _, err := h.db.GetTemplateById(ctx, params.TemplateID); err != nil {
 		return err
 	}
 
@@ -106,7 +116,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 			send.Recipients = append(send.Recipients, mailer.RecipientInfo{FullName: strings.TrimSpace(r.FullName), Email: strings.TrimSpace(r.Email)})
 		}
 	default:
-		_, err := h.db.GetMailingListById(c.Context(), *params.MailListID)
+		_, err := h.db.GetMailingListById(ctx, *params.MailListID)
 		if err == nil {
 			send.List = true
 			break
@@ -114,10 +124,10 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 		if !isNotFound(err) {
 			return err
 		}
-		if err := rejectArchivedInternalList(c.Context(), h.db, *params.MailListID); err != nil {
+		if err := rejectArchivedInternalList(ctx, h.db, *params.MailListID); err != nil {
 			return err
 		}
-		members, err := h.kc.GetGroupMembers(c.Context(), params.MailListID.String())
+		members, err := h.kc.GetGroupMembers(ctx, params.MailListID.String())
 		if errors.Is(err, keycloak.ErrGroupNotFound) {
 			return errMailAudienceUnavailable
 		}
@@ -127,7 +137,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 		send.Recipients = groupRecipients(members)
 	}
 
-	count, err := counter.CountSkips(c.Context(), send)
+	count, err := counter.CountSkips(ctx, send)
 	if err != nil {
 		return err
 	}
