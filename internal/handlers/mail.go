@@ -32,6 +32,8 @@ type MailHandler interface {
 	GetTaskQueueItems(c fiber.Ctx) error
 	GetQueueItemContent(c fiber.Ctx) error
 	ListContentViews(c fiber.Ctx) error
+	GetRecipientHistory(c fiber.Ctx) error
+	ListTaskEvents(c fiber.Ctx) error
 	GetSummary(c fiber.Ctx) error
 	GetTrackingMode(c fiber.Ctx) error
 	GetTracking(c fiber.Ctx) error

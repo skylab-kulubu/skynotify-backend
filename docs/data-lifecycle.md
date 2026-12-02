@@ -249,6 +249,19 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   whether a template's sends show their content.
 - `sent_content_views.actor_sub` with `actor_name` — who opened a sensitive
   send's content (see [Sent mail content](#sent-mail-content)).
+- `mail_task_events.actor_sub` with `actor_name` — who paused, resumed or
+  cancelled a send, and the name their token carried; SkyNotify's own events (a
+  pause by the failure rate, retries) have none. `mail_tasks.paused_by` and
+  `cancelled_by` hold the subject of the current pause and the cancel. Kept
+  with the send.
+- `recipient_history_views` — who read an address's mail history (GET
+  `/v1/recipients/history`): `actor_sub` with `actor_name`, when, how many
+  rows the answer counted, and the address as `address_sha256` (SHA-256 of it
+  trimmed and lower-cased; no address is kept). Written before the history is
+  answered; deleted after `SENT_CONTENT_VIEWS_RETENTION_DAYS` by the content
+  sweep, and sooner with the address: by Account erasure, and by the recipient
+  retention run when it empties the address of someone without an account
+  (see [Recipients without an account](#recipients-without-an-account)).
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -308,6 +321,7 @@ run does:
 |---|---|---|
 | `mailing_list_recipients` of a person without an account on a manual list archived ≥ 1 year ago, and their `recipients` row when no other list holds it | one year from `mailing_lists.archived_at` | deleted; a person with an account, or one Keycloak did not answer for, stays on the list |
 | `mail_queue.recipient_email`, `recipient_full_name` of a recipient without an account | while the send's content is kept (`MAIL_CONTENT_RETENTION_DAYS`) | emptied once the content sweep emptied the send (`content_cleared_at`); an address in `error` is masked, its codes stay; the row and the send's counts stay. A News send's row keeps its address: it is the record's "bir kez" guard (`idx_mail_queue_news_once`), and core's audience is accounts |
+| `recipient_history_views` of such an address (by its `address_sha256`) | as the queue rows | deleted in the same transaction as the send's rows are emptied (`history_views_deleted`), as Account erasure deletes a person's; not under the brake |
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |
@@ -689,7 +703,8 @@ person is cleared whole, never masked.
 | `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `recipient_sub`, `list_unsubscribe_url` NULL; the row stays for the counts |
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
-| `mail_tasks` | `sent_by` = S | Silinmiş kullanıcı |
+| `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
+| `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_tasks.body_variables` | names E or N, or every row of the send is to E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
 | `mail_approvals.body_variables` | names E or N | `{}` |
@@ -707,6 +722,8 @@ person is cleared whole, never masked.
 | `mail_bounces` | of a `mail_queue` row to the person | kept with the cleared row: it holds no address, codes only |
 | `mail_suppression_removals` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribes` | `address` in E | deleted |
+| `recipient_history_views` | `address_sha256` of an address in E | deleted (`history_views_deleted`) |
+| `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
@@ -751,7 +768,7 @@ bastırma listesi").
   `tracking_events_deleted`, `tracking_links_cleared`,
   `suppressions_deleted`, `inbox_items_deleted`,
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
-  `attachments_deleted`. The counts
+  `attachments_deleted`, `history_views_deleted`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),

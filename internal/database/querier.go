@@ -102,6 +102,8 @@ type Querier interface {
 	// test (POST /v1/news_sends/test) is a send of club.news to its sender
 	// without a source, at most 3 a minute.
 	CountRecentNewsTests(ctx context.Context, arg CountRecentNewsTestsParams) (int, error)
+	// How many queue rows went to the address (X-Total-Count).
+	CountRecipientHistory(ctx context.Context, email string) (int64, error)
 	CountRecipients(ctx context.Context) (int64, error)
 	CountRecipientsByMailingListId(ctx context.Context, mailListID uuid.UUID) (int64, error)
 	// After a restore from backup (docs/data-lifecycle.md, Backup and restore),
@@ -201,6 +203,9 @@ type Querier interface {
 	// Deletes up to batch_size of the keys older than retention_hours: the
 	// content sweep's step.
 	DeleteOldMailTaskIdempotencyKeys(ctx context.Context, arg DeleteOldMailTaskIdempotencyKeysParams) (int64, error)
+	// Deletes up to batch_size records of who read a history, older than
+	// retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+	DeleteOldRecipientHistoryViews(ctx context.Context, arg DeleteOldRecipientHistoryViewsParams) (int64, error)
 	// Deletes up to batch_size of the oldest records of who opened a sensitive
 	// mail that are older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 	DeleteOldSentContentViews(ctx context.Context, arg DeleteOldSentContentViewsParams) (int64, error)
@@ -288,11 +293,25 @@ type Querier interface {
 	// undelivered: a report said the address does not exist (a hard bounce of
 	// the row's own address) after the relay took the mail.
 	GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueueItemsByTaskIdParams) ([]GetMailQueueItemsByTaskIdRow, error)
+	// The Mail onayı request a send was queued from, and its submitter as the
+	// request names them (Silinmiş kullanıcı once erased). No row: a direct send.
+	GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUID) (GetMailTaskApprovalSourceRow, error)
 	GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTaskByIdRow, error)
 	// What the task controls (pause, resume, cancel) need to know about a send:
 	// whether it is one (bulk: its rows are in the bulk lane), who sent it, and
 	// whether any of its rows are still to be sent.
 	GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMailTaskControlRow, error)
+	// What GET /mail_tasks/{id}/events reads from the send's own rows: who
+	// queued it and when, its recipients by outcome, when the last of them was
+	// answered, the permanent failures reported after sending (a hard bounce
+	// naming the row's own address). With no row, the times are the send's.
+	// skipped is what mail_task_status() does not count as a failure (a reserved
+	// domain, a suppressed address, core's no), cancelled apart; failed is the
+	// rest of the failed rows. retried counts the recipients tried more than
+	// once. last_outcome_at is the latest of a row's sending, claim (a failed
+	// row keeps the claim that failed it) and queueing: once no row is pending
+	// or processing, about when the send finished.
+	GetMailTaskEventFacts(ctx context.Context, id uuid.UUID) (GetMailTaskEventFactsRow, error)
 	GetMailTaskIdempotencyKey(ctx context.Context, arg GetMailTaskIdempotencyKeyParams) (GetMailTaskIdempotencyKeyRow, error)
 	// The key of a send's template and whether it is a system template, which
 	// together say whether it is account mail (mailer.AccountMail), and the
@@ -439,6 +458,8 @@ type Querier interface {
 	// mailer's own rule (mailer.HasRecipientName), not SQL's idea of white space.
 	ListMailFormSourceRecipientNames(ctx context.Context, sourceID uuid.UUID) ([]string, error)
 	ListMailFormSourceRecipients(ctx context.Context, sourceID uuid.UUID) ([]MailFormSourceRecipient, error)
+	// A send's own events, oldest first (GET /mail_tasks/{id}/events).
+	ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error)
 	// The links a tracked row's mail gets its click addresses for when it goes
 	// out: the send's links whose address is still kept.
 	ListMailTaskLinkTargets(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskLinkTargetsRow, error)
@@ -484,6 +505,17 @@ type Querier interface {
 	// The Authoring mode of each template's Main source as it is sent: its
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
+	// A person's mail history (GET /recipients/history): every queue row to the
+	// address, compared whole and case-insensitively, newest first with the row
+	// id breaking ties, down idx_mail_queue_recipient_address. Each row with its
+	// send, its delivery (skipped: not sent on purpose, as mail_task_status()
+	// reads it; undelivered: a report said the address does not exist after it
+	// was sent) and its openings and clicks within the recipient's 90-day window
+	// (tracking.EventRetentionDays), as ListTrackingRecipients counts them.
+	// content_gone: the send's content was emptied (retention, a sensitive send
+	// not kept) or the row's own body was (account erasure of what named
+	// someone). No tracking token, unsubscribe link or body is selected.
+	ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error)
 	// The openings of a send's sensitive content, newest first: who, which queue
 	// row, how it was masked (none: as sent). No recipient
 	// (idx_sent_content_views_task).
@@ -631,6 +663,14 @@ type Querier interface {
 	RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
+	// Writes one of a send's own events (mail_task_events): a pause, a resume or
+	// a cancel, with who did it (null for SkyNotify: a send its failure rate
+	// paused). count is a cancel's skipped recipients.
+	RecordMailTaskEvent(ctx context.Context, arg RecordMailTaskEventParams) error
+	// Records that someone read an address's mail history, before it is answered:
+	// the address as the SHA-256 of it trimmed and lower-cased, as account
+	// erasure hashes the person's addresses to find these records.
+	RecordRecipientHistoryView(ctx context.Context, arg RecordRecipientHistoryViewParams) error
 	// Keeps on a template that a Template seed was refused, and why. Refusing the
 	// content refused last time again keeps when it was first refused; other
 	// content starts over. Nothing that is sent changes, so updated_at stays.
@@ -688,6 +728,9 @@ type Querier interface {
 	// set, and the caller sees it in the contract set it returns.
 	RemoveOperatorRequiredVariable(ctx context.Context, arg RemoveOperatorRequiredVariableParams) (Template, error)
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
+	// Puts a row back to pending for another attempt, and counts the retry in
+	// its send's retried event of the hour (mail_task_events): one row a send
+	// and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
 	RescheduleMailQueueItem(ctx context.Context, arg RescheduleMailQueueItemParams) (int, error)
 	// Puts back to pending the processing rows whose lease has run out: the
 	// process that took them is gone, or a restored dump holds them so. A row

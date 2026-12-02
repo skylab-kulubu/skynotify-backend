@@ -1396,6 +1396,62 @@ birlikte sayılanların en az `SKYNOTIFY_FAILURE_PAUSE_PERCENT`'i olursa gönder
 `paused_reason = failure_rate` ile duraklar. Log: `event=send_paused_failure_rate`.
 Atlananlar (tercih, bastırma, rıza, ayrılmış alan adı, iptal) sayılmaz.
 
+**Gönderim olayları (B3).** `GET /v1/mail_tasks/{id}/events`
+(`skynotify:mails:read`; her okuyan her gönderimin olaylarını görür) gönderimin
+geçmişini eskiden yeniye verir:
+
+| `kind` | Ne zaman | Ek alanlar |
+|---|---|---|
+| `approval_*` | gönderimin geldiği Mail onayı isteğinin olayları (`submitted`, `approved`, `rejected`…) | `actor`, `note`, `approval_id` |
+| `created` | gönderim oluşturuldu | `actor` (`person`, `service` ya da `system` = SkyNotify; adı `Notify`) |
+| `queued` | ilk kuyruk satırı | `counts.recipients` |
+| `paused` | duraklatıldı | `actor` (hata oranında yok), `reason` `operator`/`failure_rate` |
+| `resumed` | sürdürüldü | `actor` |
+| `retried` | saat başına bir satır: o saatte planlanan yeniden denemeler | `at` ilk, `until` son deneme, `counts.retries` |
+| `cancelled` | iptal edildi | `actor`, `counts.cancelled` (atlanan bekleyenler) |
+| `finished` | bekleyen ya da gönderilmekte olan alıcı kalmadığında; son alıcının yanıt anı (iptalde iptal anı) | `counts.sent`, `failed`, `skipped`, `cancelled`, `retries` |
+| `bounced` | gönderildikten sonra "adres yok" raporu (kalıcı ret) | `at` son rapor, `counts.bounced` |
+
+- Aynı andaki olaylar tablodaki sırayla gelir. Hata gövdesi problem+json:
+  bilinmeyen gönderim 404, bozuk kimlik 400.
+- Duraklatma, sürdürme, iptal ve yeniden denemeler `mail_task_events`'e
+  (göç `20261202150000`) yazılır; öbürleri gönderimin kendi satırlarından
+  okunur. Göçten önceki duraklatma ve iptal yalnız gönderimin bugünkü
+  sütunlarından (`paused_by`, `cancelled_by`) görünür; o zamanki sürdürme ve
+  yeniden denemeler kaydedilmedi.
+- Kişi adı: olay kaydındaki ad; kayıtta ad yoksa (gönderen) Keycloak'tan 2 sn
+  içinde okunur, yetişmezse `null`. Silinmiş hesap ya da Keycloak'ta olmayan
+  hesap `Silinmiş kullanıcı` (`deleted: true`). Hesap silme `mail_task_events`
+  aktörünü ve gönderimin `paused_by`/`cancelled_by`'ını da değiştirir.
+- `erase_after_send` gönderiminde satırlar yanıt yazılınca silindiği için
+  `queued`/`finished` yoktur.
+
+**Kişi geçmişi (B2).** `GET /v1/recipients/history?email=` (`skynotify:mails:read`;
+okuyan her adresin geçmişini görür) o adrese kuyruğa alınmış her postayı en
+yeniden eskiye döner (sayfalı `_start`/`_end`, `X-Total-Count`,
+`Cache-Control: no-store`). Adres bütün olarak ve büyük-küçük harf farkı
+gözetmeden karşılaştırılır (`lower()`, indeks
+`idx_mail_queue_recipient_address`, göç `20261202160100`).
+
+- Her satır: kuyruk satırı (`status`, `error`, `skipped`, `undelivered`,
+  `queued_at`, `sent_at`, `subject`), `content` (`available` ya da
+  `deleted`: içerik süpürmesi gönderimin içeriğini ya da hesap silme postanın
+  gövdesini boşaltmış), `tracking` (`tracked`, `first_open_at`,
+  `first_likely_human_open_at`, `opens`, `clicks`, `last_clicked_at`; alıcının
+  90 günlük penceresi içinde) ve `send` (`kind`, şablon, liste, gönderen,
+  oluşturulma). İçerik `GET /v1/mail_tasks/{task_id}/queue/{id}/content` ile açılır.
+- Her okuma yanıt verilmeden önce `recipient_history_views`'a yazılır: kim
+  (sub, token adı), ne zaman, kaç satır ve adresin SHA-256'sı (adres
+  saklanmaz). `SENT_CONTENT_VIEWS_RETENTION_DAYS` sonra içerik süpürmesi siler.
+  Hesap silme kişinin adreslerinin okumalarını siler (`history_views_deleted`)
+  ve okuyanı `Silinmiş kullanıcı` yapar. Hesapsız alıcı saklaması bir adresi
+  kuyruk satırlarından boşaltırken o adresin okumalarını da aynı işlemde siler.
+- Hesap silme ya da hesapsız alıcı saklaması adresi boşalttığı satır ve
+  `erase_after_send` gönderimi bulunmaz.
+- `email` geçerli bir adres olmalı (tek `@`, sekme/satır sonu/NUL yok, en çok
+  320 bayt); değilse `400 validation.error`. Kodlanmamış `+` boşluk gelir, `+`
+  diye okunur.
+
 **Görev düzeyinde işlemler (G4).**
 
 | Uç | Ne yapar |
@@ -1413,6 +1469,9 @@ Atlananlar (tercih, bastırma, rıza, ayrılmış alan adı, iptal) sayılmaz.
   duraklatılamaz ya da iptal edilemez (`409 mail_task.finished`).
 - Kim: `skynotify:announcements:send` her gönderimi; `skynotify:mails:write` yalnız
   kendi gönderdiğini (`sent_by`). Ötekine 403.
+- Her duraklatma, sürdürme ve iptal kimin yaptığıyla (`actor_sub`, token'daki
+  ad) `mail_task_events`'e yazılır; hata oranıyla duraklama SkyNotify adına
+  (aktörsüz). Bir şey değiştirmeyen çağrı olay yazmaz.
 - İptal edilen satır atlanmış sayılır: gönderimi `failed` okutmaz
   (`mail_task_status()`). Bir alıcısı gitmiş, kalanı iptal edilmiş gönderim
   `sent` okunur, `cancelled_at` ile gösterilir.
@@ -1529,7 +1588,10 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
      boşalır; `error`'daki adres `••••••` olur, kodlar kalır. Satır kalır,
      gönderimin sayıları değişmez. Gönderim bir Forms anlık görüntüsünden
      yapıldıysa hesapsız yanıtlayanlar (`mail_form_source_recipients`) da
-     yerinde boşalır (`cleared_at`). Haberden gönderimin satırı
+     yerinde boşalır (`cleared_at`). Boşalan adresin kişi geçmişi okuma
+     kayıtları (`recipient_history_views`, adresin SHA-256'sı) aynı işlemde
+     silinir (`history_views_deleted`; frene girmez), hesap silmedeki gibi.
+     Haberden gönderimin satırı
      (`source_ref`) adresini korur: kaydın "bir kez" indeksi
      (`idx_mail_queue_news_once`) ona dayanır; core'un kitlesi zaten
      hesaplardır.
@@ -1576,8 +1638,8 @@ Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
   sayılar yazar: `lists`, `list_memberships_deleted`, `recipients_deleted`,
   `sends`, `queue_rows_cleared`, `sends_decided`, `approvals`,
   `approval_recipients_cleared`, `approval_json_masked`,
-  `approvals_decided`, `form_recipients_cleared`, `account_rows_marked`,
-  `addresses`,
+  `approvals_decided`, `form_recipients_cleared`, `history_views_deleted`,
+  `account_rows_marked`, `addresses`,
   `addresses_club`, `addresses_tied`, `addresses_with_account`,
   `addresses_without_account`,
   `addresses_unknown`, `addresses_deferred`, `failed`. Kişi, adres ya da ad

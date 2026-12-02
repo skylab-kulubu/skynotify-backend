@@ -980,6 +980,20 @@ func (q *Queries) CountRecentNewsTests(ctx context.Context, arg CountRecentNewsT
 	return column_1, err
 }
 
+const countRecipientHistory = `-- name: CountRecipientHistory :one
+SELECT count(*)
+FROM mail_queue q
+WHERE lower(q.recipient_email) = lower($1::text)
+`
+
+// How many queue rows went to the address (X-Total-Count).
+func (q *Queries) CountRecipientHistory(ctx context.Context, email string) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecipientHistory, email)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRecipients = `-- name: CountRecipients :one
 SELECT count(*)
 FROM recipients
@@ -1945,6 +1959,31 @@ type DeleteOldMailTaskIdempotencyKeysParams struct {
 // content sweep's step.
 func (q *Queries) DeleteOldMailTaskIdempotencyKeys(ctx context.Context, arg DeleteOldMailTaskIdempotencyKeysParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldMailTaskIdempotencyKeys, arg.RetentionHours, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldRecipientHistoryViews = `-- name: DeleteOldRecipientHistoryViews :execrows
+DELETE
+FROM recipient_history_views
+WHERE id IN (SELECT v.id
+             FROM recipient_history_views v
+             WHERE v.created_at < now() - make_interval(days => $1::int)
+             ORDER BY v.created_at
+             LIMIT $2::int FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldRecipientHistoryViewsParams struct {
+	RetentionDays int `json:"retention_days"`
+	BatchSize     int `json:"batch_size"`
+}
+
+// Deletes up to batch_size records of who read a history, older than
+// retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+func (q *Queries) DeleteOldRecipientHistoryViews(ctx context.Context, arg DeleteOldRecipientHistoryViewsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldRecipientHistoryViews, arg.RetentionDays, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
@@ -2933,6 +2972,28 @@ func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueu
 	return items, nil
 }
 
+const getMailTaskApprovalSource = `-- name: GetMailTaskApprovalSource :one
+SELECT a.id, a.submitter_sub, a.submitter_name
+FROM mail_approval_tasks mat
+         JOIN mail_approvals a ON a.id = mat.approval_id
+WHERE mat.task_id = $1
+`
+
+type GetMailTaskApprovalSourceRow struct {
+	ID            uuid.UUID `json:"id"`
+	SubmitterSub  string    `json:"submitter_sub"`
+	SubmitterName *string   `json:"submitter_name"`
+}
+
+// The Mail onayı request a send was queued from, and its submitter as the
+// request names them (Silinmiş kullanıcı once erased). No row: a direct send.
+func (q *Queries) GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUID) (GetMailTaskApprovalSourceRow, error) {
+	row := q.db.QueryRow(ctx, getMailTaskApprovalSource, taskID)
+	var i GetMailTaskApprovalSourceRow
+	err := row.Scan(&i.ID, &i.SubmitterSub, &i.SubmitterName)
+	return i, err
+}
+
 const getMailTaskById = `-- name: GetMailTaskById :one
 SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service,
        t.name  AS template_name,
@@ -3077,6 +3138,123 @@ func (q *Queries) GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMail
 		&i.CancelledAt,
 		&i.Bulk,
 		&i.Unfinished,
+	)
+	return i, err
+}
+
+const getMailTaskEventFacts = `-- name: GetMailTaskEventFacts :one
+SELECT mt.id,
+       mt.sent_by,
+       mt.sent_by_service,
+       mt.created_at,
+       mt.erase_after_send,
+       mt.paused_at,
+       mt.paused_reason,
+       mt.paused_by,
+       mt.cancelled_at,
+       mt.cancelled_by,
+       rc.recipients,
+       rc.first_queued_at,
+       rc.unfinished,
+       rc.sent,
+       rc.failed,
+       rc.skipped,
+       rc.cancelled,
+       rc.retried,
+       rc.last_outcome_at,
+       hard.bounced,
+       hard.last_bounced_at
+FROM mail_tasks mt
+         CROSS JOIN LATERAL (SELECT count(*)                                                       AS recipients,
+                                    COALESCE(min(q.created_at), mt.created_at)::timestamptz        AS first_queued_at,
+                                    count(*) FILTER (WHERE q.status IN ('pending', 'processing'))  AS unfinished,
+                                    count(*) FILTER (WHERE q.status = 'sent')                      AS sent,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND NOT (
+                                        COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                            OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                            OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive',
+                                                                         'preference: ambiguous', 'cancelled'))) AS failed,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND (
+                                        COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                            OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                            OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive',
+                                                                         'preference: ambiguous')))  AS skipped,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
+                                    count(*) FILTER (WHERE q.attempts > 1
+                                        OR (q.attempts = 1 AND q.status <> 'failed'))               AS retried,
+                                    COALESCE(max(GREATEST(q.sent_at, q.claimed_at, q.created_at)),
+                                             mt.created_at)::timestamptz                           AS last_outcome_at
+                             FROM mail_queue q
+                             WHERE q.task_id = mt.id) rc
+         CROSS JOIN LATERAL (SELECT count(DISTINCT b.queue_id)   AS bounced,
+                                    COALESCE(max(b.received_at), mt.created_at)::timestamptz AS last_bounced_at
+                             FROM mail_queue q
+                                      JOIN mail_bounces b ON b.queue_id = q.id
+                             WHERE q.task_id = mt.id
+                               AND b.kind = 'hard'
+                               AND b.recipient_matched) hard
+WHERE mt.id = $1
+`
+
+type GetMailTaskEventFactsRow struct {
+	ID             uuid.UUID  `json:"id"`
+	SentBy         string     `json:"sent_by"`
+	SentByService  *bool      `json:"sent_by_service"`
+	CreatedAt      time.Time  `json:"created_at"`
+	EraseAfterSend bool       `json:"erase_after_send"`
+	PausedAt       *time.Time `json:"paused_at"`
+	PausedReason   *string    `json:"paused_reason"`
+	PausedBy       *string    `json:"paused_by"`
+	CancelledAt    *time.Time `json:"cancelled_at"`
+	CancelledBy    *string    `json:"cancelled_by"`
+	Recipients     int64      `json:"recipients"`
+	FirstQueuedAt  time.Time  `json:"first_queued_at"`
+	Unfinished     int64      `json:"unfinished"`
+	Sent           int64      `json:"sent"`
+	Failed         int64      `json:"failed"`
+	Skipped        int64      `json:"skipped"`
+	Cancelled      int64      `json:"cancelled"`
+	Retried        int64      `json:"retried"`
+	LastOutcomeAt  time.Time  `json:"last_outcome_at"`
+	Bounced        int64      `json:"bounced"`
+	LastBouncedAt  time.Time  `json:"last_bounced_at"`
+}
+
+// What GET /mail_tasks/{id}/events reads from the send's own rows: who
+// queued it and when, its recipients by outcome, when the last of them was
+// answered, the permanent failures reported after sending (a hard bounce
+// naming the row's own address). With no row, the times are the send's.
+// skipped is what mail_task_status() does not count as a failure (a reserved
+// domain, a suppressed address, core's no), cancelled apart; failed is the
+// rest of the failed rows. retried counts the recipients tried more than
+// once. last_outcome_at is the latest of a row's sending, claim (a failed
+// row keeps the claim that failed it) and queueing: once no row is pending
+// or processing, about when the send finished.
+func (q *Queries) GetMailTaskEventFacts(ctx context.Context, id uuid.UUID) (GetMailTaskEventFactsRow, error) {
+	row := q.db.QueryRow(ctx, getMailTaskEventFacts, id)
+	var i GetMailTaskEventFactsRow
+	err := row.Scan(
+		&i.ID,
+		&i.SentBy,
+		&i.SentByService,
+		&i.CreatedAt,
+		&i.EraseAfterSend,
+		&i.PausedAt,
+		&i.PausedReason,
+		&i.PausedBy,
+		&i.CancelledAt,
+		&i.CancelledBy,
+		&i.Recipients,
+		&i.FirstQueuedAt,
+		&i.Unfinished,
+		&i.Sent,
+		&i.Failed,
+		&i.Skipped,
+		&i.Cancelled,
+		&i.Retried,
+		&i.LastOutcomeAt,
+		&i.Bounced,
+		&i.LastBouncedAt,
 	)
 	return i, err
 }
@@ -5030,6 +5208,54 @@ func (q *Queries) ListMailFormSourceRecipients(ctx context.Context, sourceID uui
 	return items, nil
 }
 
+const listMailTaskEvents = `-- name: ListMailTaskEvents :many
+SELECT id, kind, reason, actor_sub, actor_name, count, created_at, last_at
+FROM mail_task_events
+WHERE task_id = $1
+ORDER BY created_at, id
+`
+
+type ListMailTaskEventsRow struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	Reason    *string   `json:"reason"`
+	ActorSub  *string   `json:"actor_sub"`
+	ActorName *string   `json:"actor_name"`
+	Count     *int      `json:"count"`
+	CreatedAt time.Time `json:"created_at"`
+	LastAt    time.Time `json:"last_at"`
+}
+
+// A send's own events, oldest first (GET /mail_tasks/{id}/events).
+func (q *Queries) ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error) {
+	rows, err := q.db.Query(ctx, listMailTaskEvents, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailTaskEventsRow
+	for rows.Next() {
+		var i ListMailTaskEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Reason,
+			&i.ActorSub,
+			&i.ActorName,
+			&i.Count,
+			&i.CreatedAt,
+			&i.LastAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMailTaskLinkTargets = `-- name: ListMailTaskLinkTargets :many
 SELECT link_token, url::text AS url
 FROM mail_task_links
@@ -5851,6 +6077,168 @@ func (q *Queries) ListPublishedMainModes(ctx context.Context, templateIds []uuid
 	for rows.Next() {
 		var i ListPublishedMainModesRow
 		if err := rows.Scan(&i.TemplateID, &i.MainMode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecipientHistory = `-- name: ListRecipientHistory :many
+SELECT q.id,
+       q.task_id,
+       q.recipient_email,
+       q.recipient_full_name,
+       q.recipient_sub,
+       q.status,
+       q.error,
+       q.attempts,
+       q.created_at,
+       q.sent_at,
+       q.subject,
+       q.suppressed_but_sent,
+       (q.status = 'failed'
+           AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+               OR COALESCE(q.error, '') LIKE 'suppressed:%'
+               OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous',
+                                            'cancelled')))::boolean AS skipped,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean               AS undelivered,
+       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
+       q.tracking_skip_reason,
+       ev.first_open_at,
+       ev.first_likely_human_open_at,
+       ev.open_count,
+       ev.click_count,
+       ev.last_clicked_at,
+       (mt.content_cleared_at IS NOT NULL OR (q.body = '' AND q.body_html IS NULL))::boolean AS content_gone,
+       mt.created_at                                             AS send_created_at,
+       mt.sent_by,
+       mail_task_kind(mt.id)                                     AS kind,
+       mt.purpose,
+       mt.category,
+       mt.template_id,
+       t.name                                                    AS template_name,
+       t.key                                                     AS template_key,
+       mt.mail_list_id,
+       ml.name                                                   AS mail_list_name
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+         LEFT JOIN templates t ON t.id = mt.template_id
+         LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
+         CROSS JOIN LATERAL (SELECT min(e.occurred_at) FILTER (WHERE e.kind = 'open') AS first_open_at,
+                                    min(e.occurred_at) FILTER (WHERE NOT e.automated_likely) AS first_likely_human_open_at,
+                                    count(e.id) FILTER (WHERE e.kind = 'open')::int AS open_count,
+                                    count(e.id) FILTER (WHERE e.kind = 'click')::int AS click_count,
+                                    max(e.occurred_at) FILTER (WHERE e.kind = 'click') AS last_clicked_at
+                             FROM mail_tracking_events e
+                             WHERE e.queue_id = q.id
+                               AND q.sent_at > now() - interval '90 days') ev
+WHERE lower(q.recipient_email) = lower($1::text)
+ORDER BY q.created_at DESC, q.id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListRecipientHistoryParams struct {
+	Email     string `json:"email"`
+	RowOffset int32  `json:"row_offset"`
+	RowLimit  int32  `json:"row_limit"`
+}
+
+type ListRecipientHistoryRow struct {
+	ID                     uuid.UUID           `json:"id"`
+	TaskID                 uuid.UUID           `json:"task_id"`
+	RecipientEmail         string              `json:"recipient_email"`
+	RecipientFullName      string              `json:"recipient_full_name"`
+	RecipientSub           *uuid.UUID          `json:"recipient_sub"`
+	Status                 NullMailQueueStatus `json:"status"`
+	Error                  *string             `json:"error"`
+	Attempts               int                 `json:"attempts"`
+	CreatedAt              *time.Time          `json:"created_at"`
+	SentAt                 *time.Time          `json:"sent_at"`
+	Subject                string              `json:"subject"`
+	SuppressedButSent      bool                `json:"suppressed_but_sent"`
+	Skipped                bool                `json:"skipped"`
+	Undelivered            bool                `json:"undelivered"`
+	Tracked                bool                `json:"tracked"`
+	TrackingSkipReason     *string             `json:"tracking_skip_reason"`
+	FirstOpenAt            interface{}         `json:"first_open_at"`
+	FirstLikelyHumanOpenAt interface{}         `json:"first_likely_human_open_at"`
+	OpenCount              int                 `json:"open_count"`
+	ClickCount             int                 `json:"click_count"`
+	LastClickedAt          interface{}         `json:"last_clicked_at"`
+	ContentGone            bool                `json:"content_gone"`
+	SendCreatedAt          time.Time           `json:"send_created_at"`
+	SentBy                 string              `json:"sent_by"`
+	Kind                   string              `json:"kind"`
+	Purpose                *string             `json:"purpose"`
+	Category               *string             `json:"category"`
+	TemplateID             *uuid.UUID          `json:"template_id"`
+	TemplateName           *string             `json:"template_name"`
+	TemplateKey            *string             `json:"template_key"`
+	MailListID             *uuid.UUID          `json:"mail_list_id"`
+	MailListName           *string             `json:"mail_list_name"`
+}
+
+// A person's mail history (GET /recipients/history): every queue row to the
+// address, compared whole and case-insensitively, newest first with the row
+// id breaking ties, down idx_mail_queue_recipient_address. Each row with its
+// send, its delivery (skipped: not sent on purpose, as mail_task_status()
+// reads it; undelivered: a report said the address does not exist after it
+// was sent) and its openings and clicks within the recipient's 90-day window
+// (tracking.EventRetentionDays), as ListTrackingRecipients counts them.
+// content_gone: the send's content was emptied (retention, a sensitive send
+// not kept) or the row's own body was (account erasure of what named
+// someone). No tracking token, unsubscribe link or body is selected.
+func (q *Queries) ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listRecipientHistory, arg.Email, arg.RowOffset, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecipientHistoryRow
+	for rows.Next() {
+		var i ListRecipientHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.RecipientEmail,
+			&i.RecipientFullName,
+			&i.RecipientSub,
+			&i.Status,
+			&i.Error,
+			&i.Attempts,
+			&i.CreatedAt,
+			&i.SentAt,
+			&i.Subject,
+			&i.SuppressedButSent,
+			&i.Skipped,
+			&i.Undelivered,
+			&i.Tracked,
+			&i.TrackingSkipReason,
+			&i.FirstOpenAt,
+			&i.FirstLikelyHumanOpenAt,
+			&i.OpenCount,
+			&i.ClickCount,
+			&i.LastClickedAt,
+			&i.ContentGone,
+			&i.SendCreatedAt,
+			&i.SentBy,
+			&i.Kind,
+			&i.Purpose,
+			&i.Category,
+			&i.TemplateID,
+			&i.TemplateName,
+			&i.TemplateKey,
+			&i.MailListID,
+			&i.MailListName,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -7283,6 +7671,62 @@ func (q *Queries) RecordMailApprovalEvent(ctx context.Context, arg RecordMailApp
 	return i, err
 }
 
+const recordMailTaskEvent = `-- name: RecordMailTaskEvent :exec
+INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count)
+VALUES ($1, $2::text, $3::text, $4::text,
+        $5::text, $6::int)
+`
+
+type RecordMailTaskEventParams struct {
+	TaskID    uuid.UUID `json:"task_id"`
+	Kind      string    `json:"kind"`
+	Reason    *string   `json:"reason"`
+	ActorSub  *string   `json:"actor_sub"`
+	ActorName *string   `json:"actor_name"`
+	Count     *int      `json:"count"`
+}
+
+// Writes one of a send's own events (mail_task_events): a pause, a resume or
+// a cancel, with who did it (null for SkyNotify: a send its failure rate
+// paused). count is a cancel's skipped recipients.
+func (q *Queries) RecordMailTaskEvent(ctx context.Context, arg RecordMailTaskEventParams) error {
+	_, err := q.db.Exec(ctx, recordMailTaskEvent,
+		arg.TaskID,
+		arg.Kind,
+		arg.Reason,
+		arg.ActorSub,
+		arg.ActorName,
+		arg.Count,
+	)
+	return err
+}
+
+const recordRecipientHistoryView = `-- name: RecordRecipientHistoryView :exec
+INSERT INTO recipient_history_views (address_sha256, actor_sub, actor_name, results)
+VALUES (encode(sha256(convert_to(lower(btrim($1::text)), 'UTF8')), 'hex'), $2::text,
+        $3::text, $4::int)
+`
+
+type RecordRecipientHistoryViewParams struct {
+	Email     string  `json:"email"`
+	ActorSub  *string `json:"actor_sub"`
+	ActorName *string `json:"actor_name"`
+	Results   int     `json:"results"`
+}
+
+// Records that someone read an address's mail history, before it is answered:
+// the address as the SHA-256 of it trimmed and lower-cased, as account
+// erasure hashes the person's addresses to find these records.
+func (q *Queries) RecordRecipientHistoryView(ctx context.Context, arg RecordRecipientHistoryViewParams) error {
+	_, err := q.db.Exec(ctx, recordRecipientHistoryView,
+		arg.Email,
+		arg.ActorSub,
+		arg.ActorName,
+		arg.Results,
+	)
+	return err
+}
+
 const recordSeedRefusal = `-- name: RecordSeedRefusal :exec
 UPDATE templates
 SET seed_refused_at             = CASE
@@ -7663,18 +8107,28 @@ func (q *Queries) RemoveRecipientFromMailingListByID(ctx context.Context, arg Re
 }
 
 const rescheduleMailQueueItem = `-- name: RescheduleMailQueueItem :one
-UPDATE mail_queue
-SET status          = 'pending',
-    attempts        = attempts + 1,
-    error           = $1::text,
-    next_attempt_at = NOW() + ($2::int * INTERVAL '1 second'),
-    claimed_at      = NULL,
-    claimed_by      = NULL
-WHERE id = $3
-  AND status = 'processing'
-  AND claimed_by = $4::text
-  AND claimed_at = $5::timestamptz
-RETURNING attempts
+WITH retried AS (
+    UPDATE mail_queue q
+        SET status = 'pending',
+            attempts = q.attempts + 1,
+            error = $1::text,
+            next_attempt_at = NOW() + ($2::int * INTERVAL '1 second'),
+            claimed_at = NULL,
+            claimed_by = NULL
+        WHERE q.id = $3
+            AND q.status = 'processing'
+            AND q.claimed_by = $4::text
+            AND q.claimed_at = $5::timestamptz
+        RETURNING q.task_id, q.attempts),
+     counted AS (
+         INSERT INTO mail_task_events (task_id, kind, count, hour)
+             SELECT task_id, 'retried', 1, date_trunc('hour', now(), 'UTC')
+             FROM retried
+             ON CONFLICT (task_id, hour) WHERE kind = 'retried'
+                 DO UPDATE SET count = mail_task_events.count + 1,
+                     last_at = now())
+SELECT attempts
+FROM retried
 `
 
 type RescheduleMailQueueItemParams struct {
@@ -7685,6 +8139,9 @@ type RescheduleMailQueueItemParams struct {
 	ClaimedAt    time.Time `json:"claimed_at"`
 }
 
+// Puts a row back to pending for another attempt, and counts the retry in
+// its send's retried event of the hour (mail_task_events): one row a send
+// and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
 func (q *Queries) RescheduleMailQueueItem(ctx context.Context, arg RescheduleMailQueueItemParams) (int, error) {
 	row := q.db.QueryRow(ctx, rescheduleMailQueueItem,
 		arg.Error,

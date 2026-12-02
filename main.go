@@ -674,6 +674,7 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// (the handler, handlers.MailsReadRole).
 	tasks.Get("/:id/tracking/recipients", mail.GetTrackingRecipients)
 	tasks.Get("/:id/queue", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTaskQueueItems)
+	tasks.Get("/:id/events", auth.RequireAnyPermission("skynotify:mails:read"), mail.ListTaskEvents)
 	// A send's controls (duyuru-haber 05 G4): the handler lets a
 	// skynotify:mails:write caller control only their own sends.
 	control := auth.RequireAnyPermission("skynotify:mails:write", handlers.AnnouncementsSendRole)
@@ -686,6 +687,10 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// Who opened a sensitive mail: the audit role alone (handlers.AuditReadRole),
 	// not the role that opens the content, mails:read.
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.AuditReadRole), mail.ListContentViews)
+
+	// A person's mail history by address (B2): every reader is recorded.
+	recipients := api.Group("/recipients")
+	recipients.Get("/history", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetRecipientHistory)
 }
 
 // contentSweepInterval is how often the content sweep runs: a send's content
@@ -707,7 +712,8 @@ const viewSweepBatch = 500
 // at startup and every interval after (docs/data-lifecycle.md, sent mail
 // content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
 // 2026-11-24). It runs while the sender is paused too: it touches no row still
-// to go out. Then it deletes the records of who opened a sensitive mail older
+// to go out. Then it deletes the records of who opened a sensitive mail and of
+// who read a mail history (recipient_history_views) older
 // than viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
@@ -741,6 +747,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if views > 0 {
 			log.Info().Int64("views", views).Msg("deleted the records of sensitive mail openings past retention")
+		}
+		reads, err := db.DeleteRecipientHistoryViews(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("recipient history reads sweep failed")
+		}
+		if reads > 0 {
+			log.Info().Int64("reads", reads).Msg("deleted the records of mail history reads past retention")
 		}
 		bounces, err := db.DeleteMailBounces(ctx, bounce.RetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {
