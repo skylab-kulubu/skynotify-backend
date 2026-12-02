@@ -727,6 +727,9 @@ type Querier interface {
 	// sets never share a name, so a contract name is simply not in the operators'
 	// set, and the caller sees it in the contract set it returns.
 	RemoveOperatorRequiredVariable(ctx context.Context, arg RemoveOperatorRequiredVariableParams) (Template, error)
+	// Removes an operator's label, so the seed's (if any) shows again. A name
+	// with no operator's label changes nothing.
+	RemoveOperatorVariableLabel(ctx context.Context, arg RemoveOperatorVariableLabelParams) (Template, error)
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
 	// Puts a row back to pending for another attempt, and counts the retry in
 	// its send's retried event of the hour (mail_task_events): one row a send
@@ -778,6 +781,10 @@ type Querier interface {
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	SetNotificationResult(ctx context.Context, arg SetNotificationResultParams) error
+	// Writes an operator's label for a variable of a template in use, replacing
+	// the one they wrote before; the set stays sorted by name, byte by byte. Like
+	// a Required variable, a setting of the row: no version, and updated_at stays.
+	SetOperatorVariableLabel(ctx context.Context, arg SetOperatorVariableLabelParams) (Template, error)
 	// Required variable sets are sorted byte by byte (COLLATE "C"), the order the
 	// handler sorts a contract set in and a missing list comes in, whatever the
 	// database's collation.

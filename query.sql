@@ -11,7 +11,7 @@ WHERE key = $1
 
 -- name: UpsertTemplateByKey :one
 INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, system,
-                       contract_required_variables, content_sensitive, sensitive_variables)
+                       contract_required_variables, content_sensitive, sensitive_variables, seed_variable_labels)
 VALUES (sqlc.arg(key)::text,
         sqlc.arg(name)::text,
         sqlc.arg(subject)::text,
@@ -21,7 +21,8 @@ VALUES (sqlc.arg(key)::text,
         sqlc.arg(system)::boolean,
         COALESCE(sqlc.narg(contract_required_variables)::jsonb, '[]'),
         sqlc.narg(content_sensitive)::boolean,
-        sqlc.narg(sensitive_variables)::text[])
+        sqlc.narg(sensitive_variables)::text[],
+        COALESCE(sqlc.narg(seed_variable_labels)::jsonb, '[]'))
 -- The seed writes everything it sends, the subject included. It is the
 -- caller that keeps an operator's change — the subject too — from being
 -- overwritten: it refuses the seed before it gets here unless it is forced
@@ -55,6 +56,11 @@ ON CONFLICT (key) DO UPDATE
                                                     COALESCE(sqlc.narg(contract_required_variables)::jsonb,
                                                              templates.contract_required_variables)))
                                             ORDER BY name COLLATE "C"),
+        -- So are the repo's variable labels: a seed that sends them (sorted,
+        -- each name once, by the caller) replaces the seed's set, a seed that
+        -- sends none (NULL) leaves it. The operators' labels are theirs and
+        -- stay: one wins over the seed's of the same name when served.
+        seed_variable_labels = COALESCE(sqlc.narg(seed_variable_labels)::jsonb, templates.seed_variable_labels),
         archived_at         = NULL,
         archived_by         = NULL,
         -- A seed that goes through settles any seed refused before it.
@@ -223,6 +229,34 @@ RETURNING *;
 -- name: RemoveOperatorRequiredVariable :one
 UPDATE templates
 SET operator_required_variables = array_remove(operator_required_variables, sqlc.arg(name)::text)
+WHERE id = sqlc.arg(id)
+  AND archived_at IS NULL
+RETURNING *;
+
+-- Writes an operator's label for a variable of a template in use, replacing
+-- the one they wrote before; the set stays sorted by name, byte by byte. Like
+-- a Required variable, a setting of the row: no version, and updated_at stays.
+-- name: SetOperatorVariableLabel :one
+UPDATE templates
+SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')
+                                FROM (SELECT entry
+                                      FROM jsonb_array_elements(templates.operator_variable_labels) AS entry
+                                      WHERE entry ->> 'name' <> sqlc.arg(name)::text
+                                      UNION ALL
+                                      SELECT jsonb_build_object('name', sqlc.arg(name)::text,
+                                                                'label', sqlc.arg(label)::text,
+                                                                'description', sqlc.narg(description)::text)) AS entries)
+WHERE id = sqlc.arg(id)
+  AND archived_at IS NULL
+RETURNING *;
+
+-- Removes an operator's label, so the seed's (if any) shows again. A name
+-- with no operator's label changes nothing.
+-- name: RemoveOperatorVariableLabel :one
+UPDATE templates
+SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')
+                                FROM jsonb_array_elements(templates.operator_variable_labels) AS entry
+                                WHERE entry ->> 'name' <> sqlc.arg(name)::text)
 WHERE id = sqlc.arg(id)
   AND archived_at IS NULL
 RETURNING *;

@@ -1946,6 +1946,14 @@
                     },
                     "updated_at": {
                         "type": "string"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.VariableLabel"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -2408,6 +2416,14 @@
                     },
                     "updated_at": {
                         "type": "string"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.VariableLabel"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -2795,6 +2811,31 @@
                     "since": {
                         "description": "When the address was first suppressed (UTC).",
                         "example": "2026-10-21T09:00:00Z",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.VariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; null for none.",
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for it, in place of its name.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The variable, as the body reaches it with .Name.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "description": "Who wrote it: seed (the repo, through the Template seed) or operator (the panel). An operator's label wins over the seed's of the same name; removing it brings the seed's back.",
+                        "enum": [
+                            "seed",
+                            "operator"
+                        ],
                         "type": "string"
                     }
                 },
@@ -3542,6 +3583,26 @@
                 ],
                 "type": "object"
             },
+            "requests.SetVariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; left out or null for none.",
+                        "example": "Etkinliğin sitedeki sayfası.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for the variable, in place of its name.",
+                        "example": "Etkinlik bağlantısı",
+                        "maxLength": 80,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "label"
+                ],
+                "type": "object"
+            },
             "requests.SubmitMailApproval": {
                 "properties": {
                     "body_variables": {
@@ -3700,6 +3761,15 @@
                     "system": {
                         "description": "Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system (the Template seed's service account); without it, send what the template has.",
                         "type": "boolean"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables in the panel, from the repo: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.",
+                        "items": {
+                            "$ref": "#/components/schemas/requests.VariableLabel"
+                        },
+                        "maxItems": 100,
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "required": [
@@ -3708,6 +3778,32 @@
                     "plain_text_content",
                     "react_email_content",
                     "subject"
+                ],
+                "type": "object"
+            },
+            "requests.VariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; left out or null for none.",
+                        "example": "Etkinliğin sitedeki sayfası.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for it, in place of its name.",
+                        "example": "Etkinlik bağlantısı",
+                        "maxLength": 80,
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The variable, as the body reaches it with .Name.",
+                        "example": "EventUrl",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "label",
+                    "name"
                 ],
                 "type": "object"
             },
@@ -8748,7 +8844,7 @@
                 ]
             },
             "put": {
-                "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
+                "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
                 "parameters": [
                     {
                         "description": "Template key",
@@ -9604,6 +9700,186 @@
                     }
                 },
                 "summary": "Restore an archived email template",
+                "tags": [
+                    "Templates"
+                ]
+            }
+        },
+        "/templates/{id}/variable-labels/{name}": {
+            "delete": {
+                "description": "Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.",
+                "parameters": [
+                    {
+                        "description": "Template ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Variable name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Template"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "The name is not a variable name (template.invalid_variable_name)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "No such template in use: unknown or archived"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "Remove an operator's label of a variable",
+                "tags": [
+                    "Templates"
+                ]
+            },
+            "put": {
+                "description": "Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.",
+                "parameters": [
+                    {
+                        "description": "Template ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Variable name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/requests.SetVariableLabel",
+                                        "summary": "label",
+                                        "description": "The label"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "The label",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Template"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "The name is not a variable name (template.invalid_variable_name), or the label is blank or too long (validation.error)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "No such template in use: unknown or archived"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "Label a variable of a template",
                 "tags": [
                     "Templates"
                 ]
