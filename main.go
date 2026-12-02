@@ -641,6 +641,8 @@ func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, t
 	templates.Get("/:id/versions/:versionId", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplateVersion)
 	templates.Post("/:id/required-variables", auth.RequireAnyPermission("skynotify:templates:write"), template.AddRequiredVariable)
 	templates.Delete("/:id/required-variables/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.RemoveRequiredVariable)
+	templates.Put("/:id/variable-labels/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.SetVariableLabel)
+	templates.Delete("/:id/variable-labels/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.RemoveVariableLabel)
 	templates.Post("/:id/drafts", auth.RequireAnyPermission("skynotify:templates:write"), template.SaveTemplateDraft)
 	templates.Post("/:id/versions/:versionId/publish", auth.RequireAnyPermission("skynotify:templates:write"), template.PublishTemplateVersion)
 	templates.Post("/:id/versions/:versionId/restore", auth.RequireAnyPermission("skynotify:templates:write"), template.RestoreTemplateVersion)

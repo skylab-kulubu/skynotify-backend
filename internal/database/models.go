@@ -752,6 +752,10 @@ type Template struct {
 	SensitiveVariables []string `json:"sensitive_variables"`
 	// The channel variant the template is: email (subject, HTML, plain text). Other channels' variants come with their channel.
 	Channel string `json:"channel"`
+	// Variable labels from the repo, sorted by name: [{name, label, description}]. Written only by the Template seed.
+	SeedVariableLabels VariableLabels `json:"-"`
+	// Variable labels operators wrote in the panel, sorted by name: [{name, label, description}]. One wins over the seed's label of the same name.
+	OperatorVariableLabels VariableLabels `json:"-"`
 }
 
 type TemplateContentSensitiveEvent struct {

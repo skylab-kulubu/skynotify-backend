@@ -76,7 +76,7 @@ SET operator_required_variables = CASE
     END
 WHERE id = $2
   AND archived_at IS NULL
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type AddOperatorRequiredVariableParams struct {
@@ -109,6 +109,8 @@ func (q *Queries) AddOperatorRequiredVariable(ctx context.Context, arg AddOperat
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -201,7 +203,7 @@ SET archived_by = CASE
     updated_at = CASE WHEN archived_at IS NULL THEN NOW() ELSE updated_at END
 WHERE id = $2
   AND system = false
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type ArchiveTemplateParams struct {
@@ -234,6 +236,8 @@ func (q *Queries) ArchiveTemplate(ctx context.Context, arg ArchiveTemplateParams
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -1748,7 +1752,7 @@ func (q *Queries) CreateSingleMailTask(ctx context.Context, arg CreateSingleMail
 const createTemplate = `-- name: CreateTemplate :one
 INSERT INTO templates (name, subject, html_content, plain_text_content, react_email_content, key)
 VALUES ($1, $2, $3, $4, $5, $6::text)
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type CreateTemplateParams struct {
@@ -1792,6 +1796,8 @@ func (q *Queries) CreateTemplate(ctx context.Context, arg CreateTemplateParams) 
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -2298,7 +2304,7 @@ func (q *Queries) GetAllMailingListsIncludingArchived(ctx context.Context, arg G
 }
 
 const getAllTemplates = `-- name: GetAllTemplates :many
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE archived_at IS NULL
   AND ($3::text IS NULL OR strpos(skynotify_search_fold(name), skynotify_search_fold($3::text)) > 0
@@ -2347,6 +2353,8 @@ func (q *Queries) GetAllTemplates(ctx context.Context, arg GetAllTemplatesParams
 			&i.ContentSensitive,
 			&i.SensitiveVariables,
 			&i.Channel,
+			&i.SeedVariableLabels,
+			&i.OperatorVariableLabels,
 		); err != nil {
 			return nil, err
 		}
@@ -2359,7 +2367,7 @@ func (q *Queries) GetAllTemplates(ctx context.Context, arg GetAllTemplatesParams
 }
 
 const getAllTemplatesIncludingArchived = `-- name: GetAllTemplatesIncludingArchived :many
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE ($3::text IS NULL OR strpos(skynotify_search_fold(name), skynotify_search_fold($3::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(key, '')), skynotify_search_fold($3::text)) > 0
@@ -2405,6 +2413,8 @@ func (q *Queries) GetAllTemplatesIncludingArchived(ctx context.Context, arg GetA
 			&i.ContentSensitive,
 			&i.SensitiveVariables,
 			&i.Channel,
+			&i.SeedVariableLabels,
+			&i.OperatorVariableLabels,
 		); err != nil {
 			return nil, err
 		}
@@ -2461,7 +2471,7 @@ func (q *Queries) GetArchivedMailingLists(ctx context.Context, arg GetArchivedMa
 }
 
 const getArchivedTemplates = `-- name: GetArchivedTemplates :many
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE archived_at IS NOT NULL
   AND ($3::text IS NULL OR strpos(skynotify_search_fold(name), skynotify_search_fold($3::text)) > 0
@@ -2508,6 +2518,8 @@ func (q *Queries) GetArchivedTemplates(ctx context.Context, arg GetArchivedTempl
 			&i.ContentSensitive,
 			&i.SensitiveVariables,
 			&i.Channel,
+			&i.SeedVariableLabels,
+			&i.OperatorVariableLabels,
 		); err != nil {
 			return nil, err
 		}
@@ -3858,7 +3870,7 @@ func (q *Queries) GetSuppressionID(ctx context.Context, id uuid.UUID) (uuid.UUID
 }
 
 const getTemplateById = `-- name: GetTemplateById :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE id = $1
   AND archived_at IS NULL
@@ -3889,12 +3901,14 @@ func (q *Queries) GetTemplateById(ctx context.Context, id uuid.UUID) (Template, 
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
 
 const getTemplateByIdIncludingArchived = `-- name: GetTemplateByIdIncludingArchived :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE id = $1
 `
@@ -3924,12 +3938,14 @@ func (q *Queries) GetTemplateByIdIncludingArchived(ctx context.Context, id uuid.
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
 
 const getTemplateByKey = `-- name: GetTemplateByKey :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE key = $1
   AND archived_at IS NULL
@@ -3960,6 +3976,8 @@ func (q *Queries) GetTemplateByKey(ctx context.Context, key *string) (Template, 
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -7040,7 +7058,7 @@ func (q *Queries) LockSendBudget(ctx context.Context) (bool, error) {
 }
 
 const lockTemplate = `-- name: LockTemplate :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE id = $1
   AND archived_at IS NULL
@@ -7078,12 +7096,14 @@ func (q *Queries) LockTemplate(ctx context.Context, id uuid.UUID) (Template, err
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
 
 const lockTemplateByKey = `-- name: LockTemplateByKey :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE key = $1
     FOR UPDATE
@@ -7117,6 +7137,8 @@ func (q *Queries) LockTemplateByKey(ctx context.Context, key *string) (Template,
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -7560,7 +7582,7 @@ SET name                 = p.name,
     updated_at           = NOW()
 FROM published p
 WHERE t.id = p.template_id
-RETURNING t.id, t.name, t.html_content, t.plain_text_content, t.react_email_content, t.created_at, t.updated_at, t.subject, t.archived_at, t.archived_by, t.key, t.system, t.published_version_id, t.contract_required_variables, t.operator_required_variables, t.seed_refused_at, t.seed_refused_rules, t.seed_refused_payload_sha256, t.content_sensitive, t.sensitive_variables, t.channel
+RETURNING t.id, t.name, t.html_content, t.plain_text_content, t.react_email_content, t.created_at, t.updated_at, t.subject, t.archived_at, t.archived_by, t.key, t.system, t.published_version_id, t.contract_required_variables, t.operator_required_variables, t.seed_refused_at, t.seed_refused_rules, t.seed_refused_payload_sha256, t.content_sensitive, t.sensitive_variables, t.channel, t.seed_variable_labels, t.operator_variable_labels
 `
 
 type PublishTemplateDraftParams struct {
@@ -7604,6 +7626,8 @@ func (q *Queries) PublishTemplateDraft(ctx context.Context, arg PublishTemplateD
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -8113,7 +8137,7 @@ UPDATE templates
 SET operator_required_variables = array_remove(operator_required_variables, $1::text)
 WHERE id = $2
   AND archived_at IS NULL
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type RemoveOperatorRequiredVariableParams struct {
@@ -8149,6 +8173,56 @@ func (q *Queries) RemoveOperatorRequiredVariable(ctx context.Context, arg Remove
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
+	)
+	return i, err
+}
+
+const removeOperatorVariableLabel = `-- name: RemoveOperatorVariableLabel :one
+UPDATE templates
+SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')
+                                FROM jsonb_array_elements(templates.operator_variable_labels) AS entry
+                                WHERE entry ->> 'name' <> $1::text)
+WHERE id = $2
+  AND archived_at IS NULL
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
+`
+
+type RemoveOperatorVariableLabelParams struct {
+	Name string    `json:"name"`
+	ID   uuid.UUID `json:"id"`
+}
+
+// Removes an operator's label, so the seed's (if any) shows again. A name
+// with no operator's label changes nothing.
+func (q *Queries) RemoveOperatorVariableLabel(ctx context.Context, arg RemoveOperatorVariableLabelParams) (Template, error) {
+	row := q.db.QueryRow(ctx, removeOperatorVariableLabel, arg.Name, arg.ID)
+	var i Template
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.HtmlContent,
+		&i.PlainTextContent,
+		&i.ReactEmailContent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Subject,
+		&i.ArchivedAt,
+		&i.ArchivedBy,
+		&i.Key,
+		&i.System,
+		&i.PublishedVersionID,
+		&i.ContractRequiredVariables,
+		&i.OperatorRequiredVariables,
+		&i.SeedRefusedAt,
+		&i.SeedRefusedRules,
+		&i.SeedRefusedPayloadSha256,
+		&i.ContentSensitive,
+		&i.SensitiveVariables,
+		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -8321,7 +8395,7 @@ SET archived_at = NULL,
     archived_by = NULL,
     updated_at = CASE WHEN archived_at IS NULL THEN updated_at ELSE NOW() END
 WHERE id = $1
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 func (q *Queries) RestoreTemplate(ctx context.Context, id uuid.UUID) (Template, error) {
@@ -8349,6 +8423,8 @@ func (q *Queries) RestoreTemplate(ctx context.Context, id uuid.UUID) (Template, 
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -8850,12 +8926,73 @@ func (q *Queries) SetNotificationResult(ctx context.Context, arg SetNotification
 	return err
 }
 
+const setOperatorVariableLabel = `-- name: SetOperatorVariableLabel :one
+UPDATE templates
+SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')
+                                FROM (SELECT entry
+                                      FROM jsonb_array_elements(templates.operator_variable_labels) AS entry
+                                      WHERE entry ->> 'name' <> $1::text
+                                      UNION ALL
+                                      SELECT jsonb_build_object('name', $1::text,
+                                                                'label', $2::text,
+                                                                'description', $3::text)) AS entries)
+WHERE id = $4
+  AND archived_at IS NULL
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
+`
+
+type SetOperatorVariableLabelParams struct {
+	Name        string    `json:"name"`
+	Label       string    `json:"label"`
+	Description *string   `json:"description"`
+	ID          uuid.UUID `json:"id"`
+}
+
+// Writes an operator's label for a variable of a template in use, replacing
+// the one they wrote before; the set stays sorted by name, byte by byte. Like
+// a Required variable, a setting of the row: no version, and updated_at stays.
+func (q *Queries) SetOperatorVariableLabel(ctx context.Context, arg SetOperatorVariableLabelParams) (Template, error) {
+	row := q.db.QueryRow(ctx, setOperatorVariableLabel,
+		arg.Name,
+		arg.Label,
+		arg.Description,
+		arg.ID,
+	)
+	var i Template
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.HtmlContent,
+		&i.PlainTextContent,
+		&i.ReactEmailContent,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Subject,
+		&i.ArchivedAt,
+		&i.ArchivedBy,
+		&i.Key,
+		&i.System,
+		&i.PublishedVersionID,
+		&i.ContractRequiredVariables,
+		&i.OperatorRequiredVariables,
+		&i.SeedRefusedAt,
+		&i.SeedRefusedRules,
+		&i.SeedRefusedPayloadSha256,
+		&i.ContentSensitive,
+		&i.SensitiveVariables,
+		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
+	)
+	return i, err
+}
+
 const setTemplateContentSensitive = `-- name: SetTemplateContentSensitive :one
 UPDATE templates
 SET content_sensitive = $1::boolean
 WHERE id = $2
   AND archived_at IS NULL
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type SetTemplateContentSensitiveParams struct {
@@ -8899,6 +9036,8 @@ func (q *Queries) SetTemplateContentSensitive(ctx context.Context, arg SetTempla
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -8928,7 +9067,7 @@ func (q *Queries) ShareLockMailingList(ctx context.Context, id uuid.UUID) (Maili
 }
 
 const shareLockTemplate = `-- name: ShareLockTemplate :one
-SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+SELECT id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 FROM templates
 WHERE id = $1
     FOR SHARE
@@ -8961,6 +9100,8 @@ func (q *Queries) ShareLockTemplate(ctx context.Context, id uuid.UUID) (Template
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -9279,7 +9420,7 @@ SET name                = $2,
     updated_at          = NOW()
 WHERE id = $1
   AND archived_at IS NULL
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type UpdateTemplateParams struct {
@@ -9325,6 +9466,8 @@ func (q *Queries) UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) 
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }
@@ -9419,7 +9562,7 @@ func (q *Queries) UpsertNotificationVariant(ctx context.Context, arg UpsertNotif
 
 const upsertTemplateByKey = `-- name: UpsertTemplateByKey :one
 INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, system,
-                       contract_required_variables, content_sensitive, sensitive_variables)
+                       contract_required_variables, content_sensitive, sensitive_variables, seed_variable_labels)
 VALUES ($1::text,
         $2::text,
         $3::text,
@@ -9429,7 +9572,8 @@ VALUES ($1::text,
         $7::boolean,
         COALESCE($8::jsonb, '[]'),
         $9::boolean,
-        $10::text[])
+        $10::text[],
+        COALESCE($11::jsonb, '[]'))
 ON CONFLICT (key) DO UPDATE
     SET name                = EXCLUDED.name,
         subject             = EXCLUDED.subject,
@@ -9459,6 +9603,11 @@ ON CONFLICT (key) DO UPDATE
                                                     COALESCE($8::jsonb,
                                                              templates.contract_required_variables)))
                                             ORDER BY name COLLATE "C"),
+        -- So are the repo's variable labels: a seed that sends them (sorted,
+        -- each name once, by the caller) replaces the seed's set, a seed that
+        -- sends none (NULL) leaves it. The operators' labels are theirs and
+        -- stay: one wins over the seed's of the same name when served.
+        seed_variable_labels = COALESCE($11::jsonb, templates.seed_variable_labels),
         archived_at         = NULL,
         archived_by         = NULL,
         -- A seed that goes through settles any seed refused before it.
@@ -9466,7 +9615,7 @@ ON CONFLICT (key) DO UPDATE
         seed_refused_rules          = NULL,
         seed_refused_payload_sha256 = NULL,
         updated_at          = NOW()
-RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel
+RETURNING id, name, html_content, plain_text_content, react_email_content, created_at, updated_at, subject, archived_at, archived_by, key, system, published_version_id, contract_required_variables, operator_required_variables, seed_refused_at, seed_refused_rules, seed_refused_payload_sha256, content_sensitive, sensitive_variables, channel, seed_variable_labels, operator_variable_labels
 `
 
 type UpsertTemplateByKeyParams struct {
@@ -9480,6 +9629,7 @@ type UpsertTemplateByKeyParams struct {
 	ContractRequiredVariables []byte   `json:"contract_required_variables"`
 	ContentSensitive          *bool    `json:"content_sensitive"`
 	SensitiveVariables        []string `json:"sensitive_variables"`
+	SeedVariableLabels        []byte   `json:"seed_variable_labels"`
 }
 
 // The seed writes everything it sends, the subject included. It is the
@@ -9498,6 +9648,7 @@ func (q *Queries) UpsertTemplateByKey(ctx context.Context, arg UpsertTemplateByK
 		arg.ContractRequiredVariables,
 		arg.ContentSensitive,
 		arg.SensitiveVariables,
+		arg.SeedVariableLabels,
 	)
 	var i Template
 	err := row.Scan(
@@ -9522,6 +9673,8 @@ func (q *Queries) UpsertTemplateByKey(ctx context.Context, arg UpsertTemplateByK
 		&i.ContentSensitive,
 		&i.SensitiveVariables,
 		&i.Channel,
+		&i.SeedVariableLabels,
+		&i.OperatorVariableLabels,
 	)
 	return i, err
 }

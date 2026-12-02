@@ -91,6 +91,8 @@ type Template struct {
 	SeedRefusal *SeedRefusal `json:"seed_refusal"`
 	// The template's mail carries a credential (a code, a one-time or account link, a ticket's code): it stays sensitive, and content_sensitive cannot be set to false.
 	ContentSensitiveLocked bool `json:"content_sensitive_locked"`
+	// The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.
+	VariableLabels []VariableLabel `json:"variable_labels"`
 }
 
 type TemplateHandler interface {
@@ -106,6 +108,8 @@ type TemplateHandler interface {
 	GetTemplateVersion(c fiber.Ctx) error
 	AddRequiredVariable(c fiber.Ctx) error
 	RemoveRequiredVariable(c fiber.Ctx) error
+	SetVariableLabel(c fiber.Ctx) error
+	RemoveVariableLabel(c fiber.Ctx) error
 	SaveTemplateDraft(c fiber.Ctx) error
 	PublishTemplateVersion(c fiber.Ctx) error
 	RestoreTemplateVersion(c fiber.Ctx) error
@@ -424,7 +428,7 @@ func (h *templateHandlerImpl) served(ctx context.Context, rows []database.Templa
 	}
 	served := make([]Template, 0, len(rows))
 	for _, row := range rows {
-		template := Template{Template: row, Drafts: inProgress[row.ID], SeedRefusal: seedRefusal(row), ContentSensitiveLocked: ContentSensitiveLocked(row.Key)}
+		template := Template{Template: row, Drafts: inProgress[row.ID], SeedRefusal: seedRefusal(row), ContentSensitiveLocked: ContentSensitiveLocked(row.Key), VariableLabels: variableLabels(row)}
 		if mode, ok := mainModes[row.ID]; ok {
 			template.MainMode = &mode
 		}
@@ -533,7 +537,7 @@ func (h *templateHandlerImpl) GetTemplateByKey(c fiber.Ctx) error {
 // UpsertTemplateByKey godoc
 //
 //	@Summary		Create or replace a template addressed by key
-//	@Description	The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.
+//	@Description	The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.
 //	@Description
 //	@Description	Whether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles ["skynotify:templates:system"], params.field "system", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.
 //	@Description
@@ -571,6 +575,10 @@ func (h *templateHandlerImpl) UpsertTemplateByKey(c fiber.Ctx) error {
 	}
 
 	contract, err := contractSet(params.ContractRequiredVariables)
+	if err != nil {
+		return err
+	}
+	labels, err := labelSet(params.VariableLabels)
 	if err != nil {
 		return err
 	}
@@ -624,6 +632,7 @@ func (h *templateHandlerImpl) UpsertTemplateByKey(c fiber.Ctx) error {
 			ContractRequiredVariables: contract,
 			ContentSensitive:          sensitive,
 			SensitiveVariables:        sensitiveVariables(params.SensitiveVariables),
+			SeedVariableLabels:        labels,
 		})
 		if err != nil {
 			return written, err
