@@ -7756,8 +7756,9 @@ paths:
       description: 'Writes an operator''s label for a variable: the name the panel
         shows in its place, and optionally a sentence on what goes in it. It replaces
         the operator''s label written before and wins over the Template seed''s of
-        the same name. The variable need not be referenced by the body. Changes no
-        version, so a request waiting on approval is not republished.'
+        the same name. A template holds at most 100 operators'' labels. The variable
+        need not be referenced by the body. Changes no version, so a request waiting
+        on approval is not republished.'
       parameters:
       - description: Template ID
         in: path
@@ -7795,7 +7796,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/apperrors.Problem'
           description: The name is not a variable name (template.invalid_variable_name),
-            or the label is blank or too long (validation.error)
+            the label is blank or too long, or the template would hold more than 100
+            operators' labels (validation.error)
         "403":
           content:
             application/json:
