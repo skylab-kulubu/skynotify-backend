@@ -31,3 +31,19 @@ func (c ContractVariables) Find(name string) (ContractVariable, bool) {
 	}
 	return ContractVariable{}, false
 }
+
+// VariableLabel is the name a person reads for a variable of a template, in
+// place of the name the body reaches it by.
+type VariableLabel struct {
+	// The variable, as the body reaches it with .Name.
+	Name string `json:"name"`
+	// What the panel shows for it.
+	Label string `json:"label"`
+	// A sentence on what goes in it; null for none.
+	Description *string `json:"description"`
+}
+
+// VariableLabels is a template's labels of one writer — the seed's or the
+// operators' — sorted by name byte by byte, each name once. The database
+// keeps it as a JSON array.
+type VariableLabels []VariableLabel

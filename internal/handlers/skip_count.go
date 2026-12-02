@@ -77,7 +77,7 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 //	@Produce		json
 //	@Param			send	body		requests.SkipCount	true	"The send as it would go"
 //	@Success		200		{object}	handlers.SkipCount
-//	@Failure		400		{object}	apperrors.Problem	"validation.error: no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people; a malformed address. The purpose's own refusals, as POST /mail_tasks and POST /mail_tasks/single give them."
+//	@Failure		400		{object}	apperrors.Problem	"validation.error: no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people; a malformed address. The purpose's own refusals and mail_task.promotional_account_template, as POST /mail_tasks and POST /mail_tasks/single give them."
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: params.missing_roles names what the caller lacks for this audience"
 //	@Failure		404		{object}	apperrors.Problem	"The template or the list does not exist, or the list is archived"
 //	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
