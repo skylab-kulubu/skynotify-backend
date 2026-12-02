@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
@@ -94,6 +95,23 @@ func userSub(u *gocloak.User) *uuid.UUID {
 		return nil
 	}
 	return &sub
+}
+
+// groupRecipients are a Keycloak group's members a send goes to: those with
+// an address, by name (their username without one), with their subject.
+func groupRecipients(members []*gocloak.User) []mailer.RecipientInfo {
+	recipients := make([]mailer.RecipientInfo, 0, len(members))
+	for _, m := range members {
+		if gocloak.PString(m.Email) == "" {
+			continue
+		}
+		name := strings.TrimSpace(gocloak.PString(m.FirstName) + " " + gocloak.PString(m.LastName))
+		if name == "" {
+			name = gocloak.PString(m.Username)
+		}
+		recipients = append(recipients, mailer.RecipientInfo{FullName: name, Email: gocloak.PString(m.Email), Sub: userSub(m)})
+	}
+	return recipients
 }
 
 func userFullName(u *gocloak.User) string {

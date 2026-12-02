@@ -295,6 +295,9 @@ type Transactional interface {
 	// transaction a Queue wrote in commits; the dispatcher's tick finds the
 	// rows anyway, only later.
 	Wake()
+	// CountSkips is how many recipients of a send would get no mail, and
+	// why, before it is sent (skip_count.go): counts only, nothing queued.
+	CountSkips(ctx context.Context, params SkipCountParams) (SkipCount, error)
 	// Stop stops sending for shutdown (docs/health-and-shutdown.md): the
 	// dispatcher takes no more rows; the rows it took that no worker has
 	// begun go back to pending at once, so another process sends them
@@ -359,6 +362,10 @@ type mailerImpl struct {
 	// consentFetches the fetches under way.
 	consentCache   *consentCache
 	consentFetches sync.WaitGroup
+	// countConsents is what core said about consents to the counts of who
+	// a send would not reach (skip_count.go): kept apart from the
+	// dispatcher's, shared by the counts for consentCacheTTL.
+	countConsents *consentCache
 	// preferences is the bulk preference check (WithPreferenceGate;
 	// preference_gate.go), preferenceCache what core said in the
 	// dispatcher's turns and preferenceFetches the fetches under way.
@@ -430,6 +437,7 @@ func NewMailer(db *database.Store, smtpConfig SMTPConfig, sender Sender, opts ..
 	m.templateKey = m.databaseTemplateKey
 	m.attachments = m.databaseAttachments
 	m.consentCache = newConsentCache()
+	m.countConsents = newConsentCache()
 	m.preferenceCache = newPreferenceCache()
 	m.channels = map[string]newChannelSender{ChannelEmail: m.newEmailSender}
 	for _, opt := range opts {
@@ -780,26 +788,32 @@ func (m *mailerImpl) pooledWith(ctx context.Context, priority Priority, verdicts
 }
 
 func (m *mailerImpl) Enqueue(ctx context.Context, arg database.CreateMailTaskParams) (uuid.UUID, error) {
-	// A list's addresses are read, and core asked, before the transaction:
-	// the send's insert reads the list again.
-	var verdicts *PreferenceVerdicts
-	if m.gatedPurpose(arg.Purpose) && arg.MailListID != nil {
-		addresses, err := m.db.GetMailingListAddresses(ctx, *arg.MailListID)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		recipients := make([]RecipientInfo, len(addresses))
-		for i, address := range addresses {
-			recipients[i] = RecipientInfo{Email: address}
-		}
-		if verdicts, err = m.ResolvePreferences(ctx, SendPurpose{Purpose: arg.Purpose, Category: arg.Category}, recipients); err != nil {
-			return uuid.Nil, err
-		}
+	verdicts, err := m.listVerdicts(ctx, arg)
+	if err != nil {
+		return uuid.Nil, err
 	}
 	return m.pooledWith(ctx, PriorityBulk, verdicts, func(q *queue) (uuid.UUID, queueResult, error) {
 		id, queued, err := q.enqueue(ctx, arg)
 		return id, queueResult{queued: queued}, err
 	})
+}
+
+// listVerdicts is what core says about an internal list's send's
+// recipients (ResolvePreferences): a list's addresses are read, and core
+// asked, before the transaction; the send's insert reads the list again.
+func (m *mailerImpl) listVerdicts(ctx context.Context, arg database.CreateMailTaskParams) (*PreferenceVerdicts, error) {
+	if !m.gatedPurpose(arg.Purpose) || arg.MailListID == nil {
+		return nil, nil
+	}
+	addresses, err := m.db.GetMailingListAddresses(ctx, *arg.MailListID)
+	if err != nil {
+		return nil, err
+	}
+	recipients := make([]RecipientInfo, len(addresses))
+	for i, address := range addresses {
+		recipients[i] = RecipientInfo{Email: address}
+	}
+	return m.ResolvePreferences(ctx, SendPurpose{Purpose: arg.Purpose, Category: arg.Category}, recipients)
 }
 
 func (m *mailerImpl) EnqueueSingle(ctx context.Context, arg database.CreateSingleMailTaskParams) (uuid.UUID, error) {
