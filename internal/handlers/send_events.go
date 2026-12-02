@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
-	"github.com/skylab-kulubu/skymail-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
 // A send's events (hub ticket skymail-yeni-tasarim B3): GET
@@ -61,11 +61,12 @@ const (
 
 // sendActorNameBudget is how long GET /mail_tasks/{id}/events waits for
 // Keycloak to name the people whose names no row keeps (a send's sender, a
-// pause written before 20261125150000); past it their names are null.
+// pause written before 20261202150000); past it their names are null.
 const sendActorNameBudget = 2 * time.Second
 
-// skymailName is how SkyMail names itself as a send's sender.
-const skymailName = "SkyMail"
+// skynotifyName is how SkyNotify names itself to people as a send's sender
+// (Notify, as its notices do).
+const skynotifyName = "Notify"
 
 // MailTaskEvent is one event of a send.
 type MailTaskEvent struct {
@@ -75,9 +76,9 @@ type MailTaskEvent struct {
 	At time.Time `json:"at"`
 	// retried: the last retry of the hour; null otherwise.
 	Until *time.Time `json:"until"`
-	// Who did it; null for what SkyMail did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).
+	// Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).
 	Actor *MailTaskEventActor `json:"actor"`
-	// paused: operator (by hand) or failure_rate (its recipients failed past SKYMAIL_FAILURE_PAUSE_COUNT and SKYMAIL_FAILURE_PAUSE_PERCENT); null otherwise.
+	// paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null otherwise.
 	Reason *string `json:"reason" enums:"operator,failure_rate"`
 	// An approval event's note: a rejection's reason, or the note an approver or submitter left; null otherwise.
 	Note *string `json:"note"`
@@ -89,9 +90,9 @@ type MailTaskEvent struct {
 
 // MailTaskEventActor is who did a send's event.
 type MailTaskEventActor struct {
-	// person, service (a service account's token: a login code, a Forms confirmation) or system (SkyMail itself, as the sender of its own notices).
+	// person, service (a service account's token: a login code, a Forms confirmation) or system (SkyNotify itself, as the sender of its own notices).
 	Kind string `json:"kind" enums:"person,service,system"`
-	// The Keycloak subject; null for SkyMail.
+	// The Keycloak subject; null for SkyNotify.
 	Sub *string `json:"sub"`
 	// The name: as the event's record keeps it, or as Keycloak names the account now. "Silinmiş kullanıcı" for an erased account or one Keycloak no longer has; null when Keycloak did not answer in time.
 	Name *string `json:"name"`
@@ -121,7 +122,7 @@ type MailTaskEventCounts struct {
 // ListTaskEvents godoc
 //
 //	@Summary		List a send's events
-//	@Description	The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyMail), queued (how many recipients), every pause (by hand or by the failure rate), resume and cancel with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261125150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skymail:mails:read reads every send's events. Never cached.
+//	@Description	The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume and cancel with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -278,12 +279,12 @@ func (n *actorNames) stored(sub string, name *string) *MailTaskEventActor {
 	return &MailTaskEventActor{Kind: SendActorPerson, Sub: &s, Name: &shown}
 }
 
-// sender is who queued the send: SkyMail itself, an approved request's
+// sender is who queued the send: SkyNotify itself, an approved request's
 // submitter as the request names them, or an account Keycloak names.
 func (n *actorNames) sender(sentBy string, service *bool) *MailTaskEventActor {
 	switch {
-	case sentBy == skymailSender:
-		name := skymailName
+	case sentBy == skynotifySender:
+		name := skynotifyName
 		return &MailTaskEventActor{Kind: SendActorSystem, Name: &name}
 	case sentBy == database.DeletedUserSubject:
 		return deletedActor()

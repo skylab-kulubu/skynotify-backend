@@ -3,14 +3,15 @@ package handlers
 import (
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
-	"github.com/skylab-kulubu/skymail-backend/internal/apperrors"
-	"github.com/skylab-kulubu/skymail-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
 func TestSearchInstantTakesDaysInIstanbulAndTimes(t *testing.T) {
@@ -132,18 +133,45 @@ func TestSendListQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := query.filter
-	if *f.Search != "bahar" || *f.Kind != SendKindSystem || f.TemplateID.String() != "61000000-0000-4000-8000-000000000001" ||
+	if *f.Search != "bahar" || !slices.Equal(f.Kinds, []string{SendKindSystem}) || f.TemplateID.String() != "61000000-0000-4000-8000-000000000001" ||
 		*f.SentBy != "abc" || *f.Status != "sent" || f.ListID != nil || !query.ascending || query.sort != "" ||
 		f.CreatedBefore.Sub(*f.CreatedFrom) != 48*time.Hour {
 		t.Errorf("parsed %+v", query)
 	}
 	list := query.list(10, 20)
-	if list.Limit != 10 || list.Offset != 20 || list.Search != f.Search || list.Kind != f.Kind || list.TaskID != nil {
+	if list.Limit != 10 || list.Offset != 20 || list.Search != f.Search || !slices.Equal(list.Kinds, f.Kinds) || list.TaskID != nil {
 		t.Errorf("list params %+v", list)
 	}
 	sorted := query.sorted(10, 20)
-	if sorted.Limit != 10 || sorted.Offset != 20 || sorted.Search != f.Search || !sorted.Ascending || sorted.Sort != "" || sorted.SentBy != f.SentBy {
+	if sorted.Limit != 10 || sorted.Offset != 20 || sorted.Search != f.Search || !sorted.Ascending || sorted.Sort != "" || sorted.SentBy != f.SentBy ||
+		!slices.Equal(sorted.Kinds, f.Kinds) {
 		t.Errorf("sorted params %+v", sorted)
+	}
+
+	// kind takes several kinds, comma separated, repeated or both; each once.
+	for target, want := range map[string][]string{
+		"/":                              nil,
+		"/?kind=":                        nil,
+		"/?kind=+,+":                     nil,
+		"/?kind=bulk":                    {SendKindBulk},
+		"/?kind=bulk,SINGLE":             {SendKindBulk, SendKindSingle},
+		"/?kind=bulk%2C+single":          {SendKindBulk, SendKindSingle},
+		"/?kind=single&kind=bulk":        {SendKindSingle, SendKindBulk},
+		"/?kind=bulk,single&kind=bulk":   {SendKindBulk, SendKindSingle},
+		"/?kind=bulk&kind=&kind=system,": {SendKindBulk, SendKindSystem},
+		"/?kind=bulk,single,system,bulk": {SendKindBulk, SendKindSingle, SendKindSystem},
+	} {
+		query, err := read(target)
+		if err != nil || !slices.Equal(query.filter.Kinds, want) {
+			t.Errorf("%s: kinds %q, %v; want %q", target, query.filter.Kinds, err, want)
+		}
+	}
+	for _, target := range []string{"/?kind=list", "/?kind=bulk,list", "/?kind=bulk&kind=x", "/?kind=bulk;single"} {
+		_, err := read(target)
+		var appErr *apperrors.AppError
+		if !errors.As(err, &appErr) || appErr.Code != "validation.error" || appErr.Params["kind"] != sendKindsRule {
+			t.Errorf("%s: %v; want a validation error naming kind", target, err)
+		}
 	}
 
 	// Every invalid value is named at once.
@@ -162,14 +190,14 @@ func TestSendListQuery(t *testing.T) {
 	}
 
 	// open_rate needs the tracking role.
-	if _, err := read("/?_sort=open_rate", "skymail:mails:read"); !errors.Is(err, errOpenRateSortForbidden) {
+	if _, err := read("/?_sort=open_rate", "skynotify:mails:read"); !errors.Is(err, errOpenRateSortForbidden) {
 		t.Errorf("open_rate without the role: %v", err)
 	}
-	if query, err := read("/?_sort=open_rate", "skymail:mails:read", TrackingReadRole); err != nil || query.sort != sendSortOpenRate {
+	if query, err := read("/?_sort=open_rate", "skynotify:mails:read", TrackingReadRole); err != nil || query.sort != sendSortOpenRate {
 		t.Errorf("open_rate with the role: %+v %v", query, err)
 	}
 	// A validation error comes before the role's refusal.
-	if _, err := read("/?_sort=open_rate&kind=x", "skymail:mails:read"); errors.Is(err, errOpenRateSortForbidden) {
+	if _, err := read("/?_sort=open_rate&kind=x", "skynotify:mails:read"); errors.Is(err, errOpenRateSortForbidden) {
 		t.Error("forbidden before validation")
 	}
 }

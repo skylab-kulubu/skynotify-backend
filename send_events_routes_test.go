@@ -11,11 +11,11 @@ import (
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
-	"github.com/skylab-kulubu/skymail-backend/internal/database"
-	"github.com/skylab-kulubu/skymail-backend/internal/handlers"
-	"github.com/skylab-kulubu/skymail-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skymail-backend/internal/migrations"
-	"github.com/skylab-kulubu/skymail-backend/internal/testpostgres"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
+	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
 // A send's events (skymail-yeni-tasarim B3): GET /v1/mail_tasks/{id}/events,
@@ -77,7 +77,7 @@ func eventOf(events []sendEvent, kind string) *sendEvent {
 // (X-Test-Sub, X-Test-Name, X-Test-Roles), on a database holding a list send
 // by eventsSender — two pending rows, one sent after a retry, one skipped
 // for a suppressed address — a send by an account Keycloak no longer has and
-// a notice SkyMail sent.
+// a notice SkyNotify sent.
 func eventsApp(t *testing.T) (*fiber.App, *database.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -92,7 +92,7 @@ func eventsApp(t *testing.T) (*fiber.App, *database.Store) {
 		INSERT INTO mail_tasks (id, sent_by, template_id, mail_list_id, body_variables, created_at) VALUES
 		    ('`+eventsSend+`', '`+eventsSender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', now() - interval '1 hour'),
 		    ('`+eventsByGone+`', '`+eventsGone+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', now()),
-		    ('`+eventsBySelf+`', 'skymail', '10000000-0000-4000-8000-000000000001', NULL, '{}', now());
+		    ('`+eventsBySelf+`', 'skynotify', '10000000-0000-4000-8000-000000000001', NULL, '{}', now());
 		INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, status, priority, error, attempts, sent_at, created_at) VALUES
 		    ('50000000-0000-4000-8000-0000000000a1', '`+eventsSend+`', 'A', 'a@example.com', 'Duyuru', 'x', 'pending', 0, NULL, 0, NULL, now() - interval '59 minutes'),
 		    ('50000000-0000-4000-8000-0000000000a2', '`+eventsSend+`', 'B', 'b@example.com', 'Duyuru', 'x', 'pending', 0, NULL, 0, NULL, now() - interval '59 minutes'),
@@ -109,7 +109,7 @@ func eventsApp(t *testing.T) (*fiber.App, *database.Store) {
 		c.Locals("roles", strings.Split(c.Get("X-Test-Roles"), ","))
 		return c.Next()
 	})
-	auth := middlewares.NewAuthMiddleware("skymail", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
+	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
 	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, idleMailer{}, namedPeople{}))
 	return app, store
 }
@@ -136,7 +136,7 @@ func eventsCall(t *testing.T, app *fiber.App, method, path, roles string, out an
 	return response.StatusCode, string(raw)
 }
 
-const eventsReader = "skymail:access,skymail:mails:read"
+const eventsReader = "skynotify:access,skynotify:mails:read"
 
 // The send's life on one line: created by its sender as Keycloak names
 // them, queued to four; then paused, resumed and cancelled by hand, each
@@ -162,7 +162,7 @@ func TestASendsEventsTellItsLife(t *testing.T) {
 		t.Errorf("queued = %+v", queued)
 	}
 
-	controller := "skymail:access,skymail:mails:write"
+	controller := "skynotify:access,skynotify:mails:write"
 	for _, action := range []string{"pause", "pause", "resume", "cancel", "cancel"} {
 		if status, raw := eventsCall(t, app, fiber.MethodPost, "/v1/mail_tasks/"+eventsSend+"/"+action, controller, nil); status != 200 {
 			t.Fatalf("%s: %d %s", action, status, raw)
@@ -212,7 +212,7 @@ func TestASendsEventsTellItsLife(t *testing.T) {
 }
 
 // Who queued a send: an account Keycloak no longer has, or one erased, reads
-// as Silinmiş kullanıcı; SkyMail's own notice names SkyMail; a pause written
+// as Silinmiş kullanıcı; SkyNotify's own notice names Notify; a pause written
 // before the events were (the send's own columns) still tells who.
 func TestASendsEventsNameEveryActor(t *testing.T) {
 	app, store := eventsApp(t)
@@ -234,8 +234,8 @@ func TestASendsEventsNameEveryActor(t *testing.T) {
 	if status, raw := eventsCall(t, app, fiber.MethodGet, "/v1/mail_tasks/"+eventsBySelf+"/events", eventsReader, &events); status != 200 {
 		t.Fatalf("events: %d %s", status, raw)
 	}
-	if a := events[0].Actor; a == nil || a.Kind != "system" || a.Sub != nil || a.Name == nil || *a.Name != "SkyMail" {
-		t.Errorf("SkyMail's own send = %+v", a)
+	if a := events[0].Actor; a == nil || a.Kind != "system" || a.Sub != nil || a.Name == nil || *a.Name != "Notify" {
+		t.Errorf("SkyNotify's own send = %+v", a)
 	}
 
 	if _, err := store.Conn.Exec(ctx, `
@@ -256,12 +256,12 @@ func TestASendsEventsNameEveryActor(t *testing.T) {
 	}
 }
 
-// skymail:mails:read reads any send's events; nothing less does. An unknown
+// skynotify:mails:read reads any send's events; nothing less does. An unknown
 // send is 404 and a malformed id 400, both problems whose status is the
 // number.
 func TestASendsEventsTakeMailsRead(t *testing.T) {
 	app, _ := eventsApp(t)
-	if status, raw := eventsCall(t, app, fiber.MethodGet, "/v1/mail_tasks/"+eventsSend+"/events", "skymail:access,skymail:mails:write", nil); status != 403 {
+	if status, raw := eventsCall(t, app, fiber.MethodGet, "/v1/mail_tasks/"+eventsSend+"/events", "skynotify:access,skynotify:mails:write", nil); status != 403 {
 		t.Errorf("without mails:read: %d %s", status, raw)
 	}
 	for path, want := range map[string]int{

@@ -53,7 +53,7 @@ func TestRetriesAreCountedInOneEventAnHour(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Kind != "retried" || events[0].Count == nil || *events[0].Count != 3 ||
 		events[0].ActorSub != nil || events[0].LastAt.Before(events[0].CreatedAt) {
-		t.Fatalf("the send's events = %+v, want one retried event counting 3, by SkyMail", events)
+		t.Fatalf("the send's events = %+v, want one retried event counting 3, by SkyNotify", events)
 	}
 	other, err := store.ListMailTaskEvents(ctx, uuid.MustParse("40000000-0000-4000-8000-0000000000e2"))
 	if err != nil {
@@ -80,7 +80,7 @@ func TestRetriesAreCountedInOneEventAnHour(t *testing.T) {
 
 // Account erasure replaces who paused, resumed or cancelled a send, in its
 // events and on the send itself (paused_by, cancelled_by), with Silinmiş
-// kullanıcı. Another person's stays, and SkyMail's own events are left be.
+// kullanıcı. Another person's stays, and SkyNotify's own events are left be.
 func TestEraseAccountReplacesWhoControlledASend(t *testing.T) {
 	store := erasureStore(t)
 	ctx := context.Background()

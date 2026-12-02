@@ -2,13 +2,13 @@
 -- /v1/mail_tasks/{id}/events): what mail_tasks keeps only as its current
 -- state. A pause, a resume and a cancel are written by whoever did them; a
 -- send that paused itself (failure_rate) and the mailer's retries are written
--- by SkyMail (no actor). Everything else the endpoint tells — created, the
+-- by SkyNotify (no actor). Everything else the endpoint tells — created, the
 -- Mail onayı events, queued, finished, permanent failures — is read from the
 -- rows that already hold it.
 --
 --   kind       paused, resumed, cancelled or retried.
 --   reason     a pause's: operator or failure_rate; null otherwise.
---   actor_sub  who did it, as their token named them; null for SkyMail.
+--   actor_sub  who did it, as their token named them; null for SkyNotify.
 --   actor_name the name their token carried then.
 --   count      cancelled: the pending recipients the cancel skipped;
 --              retried: the retries scheduled in the hour; null otherwise.
