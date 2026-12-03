@@ -1531,7 +1531,10 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   `nothing_to_retry` alır. Tur `retry_rounds + 1`, hata oranı sıfırlanır
   (`send_failures = 0`, sürdürme gibi), `mail_task_events`'e `retry_requested`.
 - `GET /v1/mail_tasks/{id}`: `retryable` (şu an dönecek satır sayısı,
-  belirsizler hariç) ve `retry_rounds`. `/queue` satırında `last_failure` ve
+  belirsizler hariç), `retryable_uncertain` (`include_uncertain` ile aynı
+  kurallarla eklenecek belirsiz satır sayısı; yalnız belirsizi kalan
+  gönderimde onaycı düğmeyi bununla görür) ve `retry_rounds`. Reddedilecek
+  gönderimde ikisi de 0. `/queue` satırında `last_failure` ve
   `manual_retries`. Göç `20261203120000` (yalnız ekleme).
 
 ## Gönderilen içerik (`MAIL_CONTENT_RETENTION_DAYS`)

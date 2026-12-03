@@ -166,8 +166,10 @@ engine's own event (`mail_engine_events`, `retry_requested`) comes with motor
 ticket 10.
 
 **Reading it.** `GET /v1/mail_tasks/{id}` adds `retryable` (the rows a retry
-would put back now, uncertain ones not counted; 0 when the send would be
-refused) and `retry_rounds`. `GET /v1/mail_tasks/{id}/queue` adds each row's
+would put back now, uncertain ones not counted), `retryable_uncertain` (the
+uncertain rows `include_uncertain` would add, by the same rules: so a send
+left with uncertain rows alone still shows the approver something to retry)
+and `retry_rounds`. Both counts are 0 when the send would be refused. `GET /v1/mail_tasks/{id}/queue` adds each row's
 `last_failure` and `manual_retries`.
 
 Migration `20261203120000` (expand only): `mail_queue.manual_retries`,
