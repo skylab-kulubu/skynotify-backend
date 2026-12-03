@@ -121,11 +121,13 @@ claim): what it sends is the second copy MK5 accepted.
   (`mail_queue_drop_attachment_content`, every failed row, transient and
   uncertain included), so it would go without it: `left.attachment_gone`. The
   trigger is unchanged; such a mail is the service's to send again;
-- whose address was suppressed since it failed: the retry writes it
-  `suppressed` (`error` the suppression's, as queueing writes it,
-  `last_failure` the one before) and counts it in `left.suppressed`. The
-  dispatcher does not read the suppression list; queueing and this are where
-  it applies.
+- whose address was suppressed since it failed. A transient one is counted
+  in `left.suppressed`, and written `suppressed` (`error` the suppression's,
+  as queueing writes it, `last_failure` the one before) only by a retry that
+  put other rows back. An uncertain one is never rewritten: its first send
+  may still answer on its claim (a late sent or refusal), so it stays
+  `uncertain` and is counted in `left.uncertain`. The dispatcher does not
+  read the suppression list; queueing and this are where it applies.
 
 A row put back goes through the dispatcher's checks again as it is taken:
 the bulk preference check, contact consents and unsubscribes (SKYNOTIFY_BULK_PREFERENCE,
@@ -146,7 +148,7 @@ for. `round` is `mail_tasks.retry_rounds`. Refusals (problem+json):
 | 409 | `mail_task.cancelled` | The send was cancelled |
 | 409 | `mail_task.content_cleared` | The content sweep emptied (or once masked) the send's content |
 | 409 | `mail_task.retry_window_passed` | Queued more than 7 days ago |
-| 409 | `mail_task.nothing_to_retry` | No row could go back; `params.left` says why. Rows found suppressed are still written |
+| 409 | `mail_task.nothing_to_retry` | No row could go back; `params.left` says why. Nothing is written |
 
 **Once a send.** The handler locks the send's row (`FOR UPDATE`) for its
 whole transaction. A second retry at the same time waits, then finds the rows

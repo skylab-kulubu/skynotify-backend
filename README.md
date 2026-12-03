@@ -1515,7 +1515,9 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   (`manual_retries`); 4.'sü `left.exhausted`. Posta eki taşıyan satır dönmez
   (dosyası satır `failed` olunca silinir, eksiz giderdi): `left.attachment_gone`.
   Hesap silmenin boşalttığı satır `left.content_gone`. Arada bastırılan adres
-  `suppressed` yazılır, gitmez.
+  gitmez: geçici satır `left.suppressed` sayılır (başka satır döndüyse
+  `suppressed` yazılır), belirsiz satır `uncertain` kalır. Hiçbir satır
+  dönmeyen istek hiçbir şey yazmaz.
 - Dönen satır alma turunda tercih, rıza ve çıkış denetiminden yeniden geçer.
   Duraklatılmış gönderimde satır park edilir, sürdürünce gider (`paused: true`).
 - Yanıt `200 {requeued, left, round, paused}`. `409`: `mail_task.not_bulk`,

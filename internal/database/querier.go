@@ -122,7 +122,10 @@ type Querier interface {
 	// The failed rows a retry left, each counted once: by class, except the rows
 	// of a retried class (transient, and uncertain when asked) that it could not
 	// put back, counted by why (content_gone, attachment_gone, exhausted, in that
-	// order). uncertain counts the uncertain rows not asked for.
+	// order; then an address suppressed since: suppressed for a transient row,
+	// written so only when the retry put something back; uncertain for an
+	// uncertain one, never rewritten). uncertain counts the uncertain rows not
+	// asked for too.
 	CountRetryLeft(ctx context.Context, arg CountRetryLeftParams) (CountRetryLeftRow, error)
 	// Counts taken rows of one lane in the minute starting at minute_start and
 	// the hour starting at hour_start.
@@ -767,10 +770,11 @@ type Querier interface {
 	// reserved, unrendered or cancelled. Not a row put back max_manual_retries
 	// times already, nor one whose mail is gone (Account erasure emptied its
 	// address or its body) or whose Mail attachment is (its file is emptied when
-	// it fails: it would go without it). Each starts its automatic attempts
-	// afresh, due now or, its send paused, parked until it is resumed; the claim
-	// and the send start of the attempt that failed it go, its error is kept in
-	// last_failure.
+	// it fails: it would go without it), nor one to an address suppressed since
+	// it failed (SuppressRetryRows writes it so, once a retry put something
+	// back). Each starts its automatic attempts afresh, due now or, its send
+	// paused, parked until it is resumed; the claim and the send start of the
+	// attempt that failed it go, its error is kept in last_failure.
 	RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error)
 	// Puts a row back to pending for another attempt, and counts the retry in
 	// its send's retried event of the hour (mail_task_events): one row a send
@@ -879,9 +883,12 @@ type Querier interface {
 	// clearing is waited for and then found empty, and nothing is written). A
 	// suppressed address is counted again and keeps its first_seen.
 	SuppressQueueRowAddress(ctx context.Context, arg SuppressQueueRowAddressParams) (int64, error)
-	// Writes suppressed the failed bulk rows a retry would put back whose address
-	// was suppressed since (a hard bounce, a refusal for good): they are not sent
-	// (README, "Geri dönen posta ve bastırma listesi"). Their error becomes the
+	// Writes suppressed the transient rows a retry left only because their
+	// address was suppressed since they failed (a hard bounce, a refusal for
+	// good): rows RequeueFailedRows would otherwise have put back. Run only after
+	// a retry put something back. Never an uncertain row: its first send may
+	// still answer (a late sent or refusal lands on its claim), and it would read
+	// suppressed for a mail that may have gone. The error becomes the
 	// suppression's, as queueing writes it; last_failure keeps the one before.
 	SuppressRetryRows(ctx context.Context, arg SuppressRetryRowsParams) (int64, error)
 	TrackingHasOpen(ctx context.Context, queueID uuid.UUID) (bool, error)

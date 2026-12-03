@@ -91,7 +91,7 @@ type RetryLeft struct {
 // RetryFailed godoc
 //
 //	@Summary		Retry a send's failures
-//	@Description	Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe); one whose address was suppressed since is written suppressed and not sent. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or, in transition, skynotify:announcements:send).
+//	@Description	Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or, in transition, skynotify:announcements:send).
 //	@Tags			Mail
 //	@Accept			json
 //	@Produce		json
@@ -148,15 +148,20 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 		}
 		result.Paused = task.PausedAt != nil
 
-		if _, err := q.SuppressRetryRows(ctx, database.SuppressRetryRowsParams{
-			TaskID: id, IncludeUncertain: params.IncludeUncertain,
-		}); err != nil {
-			return err
-		}
 		if result.Requeued, err = q.RequeueFailedRows(ctx, database.RequeueFailedRowsParams{
 			Paused: result.Paused, TaskID: id, IncludeUncertain: params.IncludeUncertain, MaxManualRetries: maxManualRetries,
 		}); err != nil {
 			return err
+		}
+		// A retry that put nothing back writes nothing: a transient row to
+		// an address suppressed since is counted suppressed, and written so
+		// only by a retry that did put something back.
+		if result.Requeued > 0 {
+			if _, err := q.SuppressRetryRows(ctx, database.SuppressRetryRowsParams{
+				TaskID: id, MaxManualRetries: maxManualRetries,
+			}); err != nil {
+				return err
+			}
 		}
 		left, err := q.CountRetryLeft(ctx, database.CountRetryLeftParams{
 			MaxManualRetries: maxManualRetries, TaskID: id, IncludeUncertain: params.IncludeUncertain,
@@ -165,8 +170,7 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 			return err
 		}
 		result.Left = RetryLeft(left)
-		// Nothing put back: no round and no event. What was suppressed
-		// meanwhile is still written (the transaction commits).
+		// Nothing put back: no round, no event, nothing written.
 		if result.Requeued == 0 {
 			return nil
 		}

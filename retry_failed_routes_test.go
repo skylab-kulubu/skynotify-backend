@@ -32,10 +32,12 @@ const (
 	retryOld       = "50000000-0000-4000-8000-000000000006"
 	retryPaused    = "50000000-0000-4000-8000-000000000007"
 	retryDone      = "50000000-0000-4000-8000-000000000008"
+	retrySuppress  = "50000000-0000-4000-8000-000000000009" // rows to addresses suppressed since they failed
 
-	retryUncertainRow  = "5f000000-0000-4000-8000-000000000001"
-	retrySuppressedRow = "5f000000-0000-4000-8000-000000000002"
-	retryAttachmentRow = "5f000000-0000-4000-8000-000000000003"
+	retryUncertainRow   = "5f000000-0000-4000-8000-000000000001"
+	retrySuppressedRow  = "5f000000-0000-4000-8000-000000000002"
+	retryAttachmentRow  = "5f000000-0000-4000-8000-000000000003"
+	retrySuppressAttRow = "5f000000-0000-4000-8000-000000000004"
 )
 
 // retryFixture is a database holding the sends above, all by retrySender.
@@ -57,7 +59,8 @@ func retryFixture(t *testing.T) *database.Store {
 		    ('`+retryCleared+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0),
 		    ('`+retryOld+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0),
 		    ('`+retryPaused+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0),
-		    ('`+retryDone+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0);
+		    ('`+retryDone+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0),
+		    ('`+retrySuppress+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '{}', 0);
 		INSERT INTO mail_tasks (id, sent_by, template_id, body_variables) VALUES
 		    ('`+retrySingle+`', '`+retrySender+`', '10000000-0000-4000-8000-000000000001', '{}');
 		UPDATE mail_tasks SET cancelled_at = now(), cancelled_by = '`+retrySender+`' WHERE id = '`+retryCancelled+`';
@@ -97,7 +100,19 @@ func retryFixture(t *testing.T) *database.Store {
 		    ('`+retryAttachmentRow+`', '`+retryClasses+`', 'V', 'v@example.com', 'Bilet', 'x', 'failed', 0, 5, 'send failed: connection reset', 'transient', NULL, NULL, NULL);
 		INSERT INTO mail_attachments (queue_id, position, filename, content_type, size_bytes, content)
 		VALUES ('`+retryAttachmentRow+`', 1, 'bilet.pdf', 'application/pdf', 10, NULL);
-		INSERT INTO mail_suppressions (address, source, reason_code) VALUES ('o@example.com', 'dsn', '5.1.1');`); err != nil {
+		INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, status, priority, attempts,
+		                        error, failure_class, claimed_at, claimed_by, send_started_at, manual_retries) VALUES
+		    ('`+retrySuppressAttRow+`', '`+retrySuppress+`', 'S3', 's3@example.com', 'Bilet', 'x', 'failed', 0, 5, 'send failed: connection reset', 'transient', NULL, NULL, NULL, 0);
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, priority, attempts,
+		                        error, failure_class, claimed_at, claimed_by, send_started_at, manual_retries) VALUES
+		    ('`+retrySuppress+`', 'S1', 's1@example.com', 'Duyuru', 'x', 'failed', 0, 1, 'uncertain: lease_expired', 'uncertain', now(), 'gone-replica', now(), 0),
+		    ('`+retrySuppress+`', 'S2', 's2@example.com', 'Duyuru', 'x', 'failed', 0, 5, 'send failed: connection reset', 'transient', NULL, NULL, NULL, 3),
+		    ('`+retrySuppress+`', 'S4', 's4@example.com', 'Duyuru', 'x', 'failed', 0, 5, 'send failed: connection reset', 'transient', NULL, NULL, NULL, 0);
+		INSERT INTO mail_attachments (queue_id, position, filename, content_type, size_bytes, content)
+		VALUES ('`+retrySuppressAttRow+`', 1, 'bilet.pdf', 'application/pdf', 10, NULL);
+		INSERT INTO mail_suppressions (address, source, reason_code) VALUES
+		    ('o@example.com', 'dsn', '5.1.1'), ('s1@example.com', 'smtp', '5.1.1'), ('s2@example.com', 'smtp', '5.1.1'),
+		    ('s3@example.com', 'smtp', '5.1.1'), ('s4@example.com', 'smtp', '5.1.1');`); err != nil {
 		t.Fatal(err)
 	}
 	return database.NewStore(postgres.Pool)
@@ -467,5 +482,62 @@ func TestTwoRetriesAtOnceMakeOneRound(t *testing.T) {
 		       (SELECT max(manual_retries) FROM mail_queue WHERE task_id = $1)`, retryMain).Scan(&rounds, &events, &manual); err != nil ||
 		rounds != 1 || events != 1 || manual != 1 {
 		t.Fatalf("after two retries at once: rounds %d, events %d, most manual retries %d, %v; want 1, 1, 1", rounds, events, manual, err)
+	}
+}
+
+// An address suppressed since its row failed: the row is not sent. A retry
+// that puts nothing back writes nothing; one that does writes suppressed only
+// the transient rows it would otherwise have put back — never an uncertain
+// row (its first send may still answer), an exhausted one or one that
+// carried an attachment.
+func TestRetryWritesSuppressedOnlyTheRowsItWouldHavePutBack(t *testing.T) {
+	store := retryFixture(t)
+	ctx := context.Background()
+	app := retryApp(store, retryOther, "skynotify:access", handlers.MailApproverRole)
+	rowsAsTheyWere := func(when string) {
+		t.Helper()
+		var changed int
+		if err := store.Conn.QueryRow(ctx, `
+			SELECT count(*) FROM mail_queue
+			WHERE task_id = $1 AND recipient_email IN ('s1@example.com', 's2@example.com', 's3@example.com')
+			  AND (status <> 'failed' OR last_failure IS NOT NULL OR failure_class NOT IN ('transient', 'uncertain'))`, retrySuppress).Scan(&changed); err != nil {
+			t.Fatal(err)
+		}
+		if changed != 0 {
+			t.Fatalf("%s: %d of the uncertain, exhausted and attached rows were written", when, changed)
+		}
+	}
+	want := handlers.RetryLeft{Suppressed: 1, Uncertain: 1, AttachmentGone: 1, Exhausted: 1}
+
+	got := retry(t, app, retrySuppress, `{"include_uncertain": true}`)
+	if got.Status != fiber.StatusConflict || got.Code != "mail_task.nothing_to_retry" || got.Left != want {
+		t.Fatalf("retry with only suppressed addresses answered %+v, want 409 nothing_to_retry, left %+v", got, want)
+	}
+	rowsAsTheyWere("after the refused retry")
+	var class string
+	if err := store.Conn.QueryRow(ctx, `SELECT failure_class FROM mail_queue WHERE recipient_email = 's4@example.com'`).Scan(&class); err != nil || class != "transient" {
+		t.Fatalf("a retry that put nothing back wrote the transient row %q, %v; want it left transient", class, err)
+	}
+
+	// One row to an address still allowed: this retry puts it back, and
+	// writes suppressed the transient row it would have put back.
+	if _, err := store.Conn.Exec(ctx, `
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, priority, attempts, error, failure_class)
+		VALUES ($1, 'S5', 's5@example.com', 'Duyuru', 'x', 'failed', 0, 5, 'send failed: connection reset', 'transient')`, retrySuppress); err != nil {
+		t.Fatal(err)
+	}
+	got = retry(t, app, retrySuppress, `{"include_uncertain": true}`)
+	if got.Status != fiber.StatusOK || got.Requeued != 1 || got.Left != want {
+		t.Fatalf("retry answered %+v, want 1 put back, left %+v", got, want)
+	}
+	var errorText, last string
+	if err := store.Conn.QueryRow(ctx, `SELECT failure_class, error, last_failure FROM mail_queue WHERE recipient_email = 's4@example.com'`).Scan(&class, &errorText, &last); err != nil ||
+		class != "suppressed" || errorText != "suppressed: smtp 5.1.1" || last != "send failed: connection reset" {
+		t.Fatalf("the transient row suppressed since: class %q error %q last %q, %v", class, errorText, last, err)
+	}
+	rowsAsTheyWere("after the retry that put a row back")
+	var claimKept bool
+	if err := store.Conn.QueryRow(ctx, `SELECT claimed_by = 'gone-replica' FROM mail_queue WHERE recipient_email = 's1@example.com'`).Scan(&claimKept); err != nil || !claimKept {
+		t.Fatalf("the uncertain row lost the claim its late outcome lands on: %v, %v", claimKept, err)
 	}
 }
