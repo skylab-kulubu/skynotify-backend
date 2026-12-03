@@ -4234,7 +4234,6 @@ const docTemplate = `{
                         "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
                     }
                 },
-                "in": "header",
                 "type": "oauth2"
             }
         }

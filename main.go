@@ -64,8 +64,8 @@ var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
 
 //	@securityDefinitions.oauth2.application	OAuth2Application
 //	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
-//	@in										header
-//	@name									Authorization
+//	@in
+//	@name
 //	@scope.skynotify:account:erase
 //	@scope.skynotify:tracking:withdraw
 //	@description	Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.
