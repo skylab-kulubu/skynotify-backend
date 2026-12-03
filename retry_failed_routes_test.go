@@ -541,3 +541,69 @@ func TestRetryWritesSuppressedOnlyTheRowsItWouldHavePutBack(t *testing.T) {
 		t.Fatalf("the uncertain row lost the claim its late outcome lands on: %v, %v", claimKept, err)
 	}
 }
+
+// GET /v1/mail_tasks/{id} counts what a retry would put back now: retryable
+// without the uncertain rows, retryable_uncertain the uncertain ones
+// include_uncertain would add, by the same rules (no attachment, mail kept,
+// put back fewer than 3 times, address not suppressed). A send left with
+// uncertain rows alone still shows the approver one to retry; a send a retry
+// would refuse shows none.
+func TestTheDetailCountsWhatARetryWouldPutBack(t *testing.T) {
+	store := retryFixture(t)
+	ctx := context.Background()
+	app := retryApp(store, retryOther, "skynotify:access", "skynotify:mails:read", handlers.MailApproverRole)
+	detail := func(task string) (int64, int64) {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/v1/mail_tasks/"+task, nil), fiber.TestConfig{Timeout: 30 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Retryable          *int64 `json:"retryable"`
+			RetryableUncertain *int64 `json:"retryable_uncertain"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&d); err != nil || d.Retryable == nil || d.RetryableUncertain == nil {
+			t.Fatalf("detail of %s: %+v, %v; want retryable and retryable_uncertain", task, d, err)
+		}
+		return *d.Retryable, *d.RetryableUncertain
+	}
+
+	// M is transient, N uncertain; O's address is suppressed, V carried an
+	// attachment, one row was erased.
+	if transient, uncertain := detail(retryClasses); transient != 1 || uncertain != 1 {
+		t.Fatalf("retryable %d, retryable_uncertain %d; want 1 and 1", transient, uncertain)
+	}
+	// The uncertain row alone left: the approver still has one to retry.
+	if _, err := store.Conn.Exec(ctx, `UPDATE mail_queue SET failure_class = 'permanent', error = 'smtp_rejected: x' WHERE task_id = $1 AND recipient_full_name = 'M'`, retryClasses); err != nil {
+		t.Fatal(err)
+	}
+	if transient, uncertain := detail(retryClasses); transient != 0 || uncertain != 1 {
+		t.Fatalf("uncertain alone: retryable %d, retryable_uncertain %d; want 0 and 1", transient, uncertain)
+	}
+	// It is what a retry with include_uncertain puts back.
+	if got := retry(t, app, retryClasses, `{"include_uncertain": true}`); got.Status != fiber.StatusOK || got.Requeued != 1 {
+		t.Fatalf("retry answered %+v, want the uncertain row put back", got)
+	}
+	if transient, uncertain := detail(retryClasses); transient != 0 || uncertain != 0 {
+		t.Fatalf("after the retry: retryable %d, retryable_uncertain %d; want 0 and 0", transient, uncertain)
+	}
+	// An uncertain row to a suppressed address is not counted.
+	if transient, uncertain := detail(retrySuppress); transient != 0 || uncertain != 0 {
+		t.Fatalf("suppressed addresses: retryable %d, retryable_uncertain %d; want 0 and 0", transient, uncertain)
+	}
+	// Put back 3 times already, or a send a retry refuses: none.
+	if _, err := store.Conn.Exec(ctx, `
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, priority, attempts, error, failure_class, manual_retries)
+		VALUES ($1, 'W', 'w@example.com', 'Duyuru', 'x', 'failed', 0, 1, 'uncertain: lease_expired', 'uncertain', 3),
+		       ($2, 'X', 'x@example.com', 'Duyuru', 'x', 'failed', 0, 1, 'uncertain: lease_expired', 'uncertain', 0),
+		       ($3, 'Y', 'y@example.com', 'Duyuru', 'x', 'failed', 0, 1, 'uncertain: lease_expired', 'uncertain', 0),
+		       ($4, 'Z', 'z@example.com', 'Kod', 'x', 'failed', 1, 1, 'uncertain: lease_expired', 'uncertain', 0)`,
+		retryDone, retryOld, retryCancelled, retrySingle); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{retryDone, retryOld, retryCancelled, retrySingle} {
+		if transient, uncertain := detail(task); transient != 0 || uncertain != 0 {
+			t.Fatalf("%s: retryable %d, retryable_uncertain %d; want 0 and 0", task, transient, uncertain)
+		}
+	}
+}

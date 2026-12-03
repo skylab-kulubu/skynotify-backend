@@ -1146,6 +1146,10 @@ const docTemplate = `{
                         "description": "The recipients a retry of the send's failures (POST /mail_tasks/{id}/retry-failed) would put back now, the uncertain ones not counted: transient failures of a bulk send not put back 3 times, whose mail is kept, without a Mail attachment, to an address not suppressed. 0 when the send cannot be retried (a single mail, cancelled, its content gone, queued more than 7 days ago).",
                         "type": "integer"
                     },
+                    "retryable_uncertain": {
+                        "description": "The uncertain recipients a retry with include_uncertain would add now (skynotify:mails:approve; they may get the mail twice): by the same rules as retryable. 0 when the send cannot be retried.",
+                        "type": "integer"
+                    },
                     "sent_by": {
                         "type": "string"
                     },
@@ -5929,7 +5933,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "parameters": [
                     {
                         "description": "Task ID",

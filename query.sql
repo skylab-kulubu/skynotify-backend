@@ -1220,30 +1220,33 @@ WHERE id = sqlc.arg(id)
 RETURNING retry_rounds;
 
 -- What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
--- recipients a retry would put back now without the uncertain ones (0 when
--- the send refuses a retry: cancelled, its content gone, queued more than
--- window_days ago).
+-- recipients a retry would put back now: retryable without the uncertain
+-- ones, retryable_uncertain the uncertain ones include_uncertain would add.
+-- Both 0 when the send refuses a retry (cancelled, its content gone, queued
+-- more than window_days ago; a single mail has no bulk row). The rows are
+-- those RequeueFailedRows takes.
 -- name: GetMailTaskRetryState :one
 SELECT mt.retry_rounds,
-       (CASE
-            WHEN mt.cancelled_at IS NOT NULL
-                OR mt.content_cleared_at IS NOT NULL
-                OR mt.content_masked_at IS NOT NULL
-                OR mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int) THEN 0
-            ELSE (SELECT count(*)
-                  FROM mail_queue q
-                  WHERE q.task_id = mt.id
-                    AND q.status = 'failed'
-                    AND q.priority <= 0
-                    AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
-                    AND q.manual_retries < sqlc.arg(max_manual_retries)::int
-                    AND q.recipient_email <> ''
-                    AND q.subject <> ''
-                    AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
-                    AND NOT EXISTS (SELECT 1
-                                    FROM mail_suppressions s
-                                    WHERE s.address = lower(btrim(q.recipient_email)))) END)::bigint AS retryable
+       (CASE WHEN refused.now THEN 0 ELSE eligible.transient END)::bigint AS retryable,
+       (CASE WHEN refused.now THEN 0 ELSE eligible.uncertain END)::bigint AS retryable_uncertain
 FROM mail_tasks mt
+         CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
+             OR mt.content_cleared_at IS NOT NULL
+             OR mt.content_masked_at IS NOT NULL
+             OR mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
+                                    count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
+                             FROM mail_queue q
+                             WHERE q.task_id = mt.id
+                               AND q.status = 'failed'
+                               AND q.priority <= 0
+                               AND q.manual_retries < sqlc.arg(max_manual_retries)::int
+                               AND q.recipient_email <> ''
+                               AND q.subject <> ''
+                               AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+                               AND NOT EXISTS (SELECT 1
+                                               FROM mail_suppressions s
+                                               WHERE s.address = lower(btrim(q.recipient_email)))) eligible
 WHERE mt.id = sqlc.arg(id);
 
 -- The database's clock: the one clock every process's send budget reads, so

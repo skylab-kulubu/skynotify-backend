@@ -337,9 +337,11 @@ type Querier interface {
 	// window_passed: queued more than window_days ago.
 	GetMailTaskRetryControl(ctx context.Context, arg GetMailTaskRetryControlParams) (GetMailTaskRetryControlRow, error)
 	// What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
-	// recipients a retry would put back now without the uncertain ones (0 when
-	// the send refuses a retry: cancelled, its content gone, queued more than
-	// window_days ago).
+	// recipients a retry would put back now: retryable without the uncertain
+	// ones, retryable_uncertain the uncertain ones include_uncertain would add.
+	// Both 0 when the send refuses a retry (cancelled, its content gone, queued
+	// more than window_days ago; a single mail has no bulk row). The rows are
+	// those RequeueFailedRows takes.
 	GetMailTaskRetryState(ctx context.Context, arg GetMailTaskRetryStateParams) (GetMailTaskRetryStateRow, error)
 	// The key of a send's template and whether it is a system template, which
 	// together say whether it is account mail (mailer.AccountMail), and the
