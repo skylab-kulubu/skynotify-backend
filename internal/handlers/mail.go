@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -41,6 +39,7 @@ type MailHandler interface {
 	PauseTask(c fiber.Ctx) error
 	ResumeTask(c fiber.Ctx) error
 	CancelTask(c fiber.Ctx) error
+	CountSkips(c fiber.Ctx) error
 }
 
 type mailHandlerImpl struct {
@@ -201,17 +200,7 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 			return fiber.ErrNotFound
 		}
 
-		recipients := make([]mailer.RecipientInfo, 0, len(members))
-		for _, m := range members {
-			if gocloak.PString(m.Email) == "" {
-				continue
-			}
-			name := strings.TrimSpace(gocloak.PString(m.FirstName) + " " + gocloak.PString(m.LastName))
-			if name == "" {
-				name = gocloak.PString(m.Username)
-			}
-			recipients = append(recipients, mailer.RecipientInfo{FullName: name, Email: gocloak.PString(m.Email), Sub: userSub(m)})
-		}
+		recipients := groupRecipients(members)
 
 		mailListID := params.MailListID
 		taskID, err := h.mailer.EnqueueWithRecipients(c.Context(), mailer.EnqueueWithRecipientsParams{
@@ -526,11 +515,11 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 // GetTask godoc
 //
 //	@Summary		Get a mail task by ID
-//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it.
+//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
-//	@Success		200	{object}	handlers.MailTaskItem
+//	@Success		200	{object}	handlers.MailTaskDetail
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
@@ -552,8 +541,73 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 	if len(sends) == 0 {
 		return pgx.ErrNoRows
 	}
+	classes, err := h.db.CountMailTaskFailureClasses(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	failures := failureCountsOf(classes)
 
-	return c.JSON(h.mailTaskItems(c.Context(), sends)[0])
+	return c.JSON(MailTaskDetail{
+		MailTaskItem: h.mailTaskItems(c.Context(), sends)[0],
+		Failures:     failures,
+		Uncertain:    failures.Uncertain,
+	})
+}
+
+// MailTaskDetail is a send as GET /mail_tasks/{id} returns it: the send as
+// the list shows it, and its failed recipients by class.
+type MailTaskDetail struct {
+	MailTaskItem
+	// The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included.
+	Failures FailureCounts `json:"failures"`
+	// Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).
+	Uncertain int64 `json:"uncertain"`
+}
+
+// FailureCounts counts a send's failed recipients by class
+// (mail_queue.failure_class, docs/delivery-failures.md).
+type FailureCounts struct {
+	// The automatic attempts ran out on a failure worth trying again (a relay's 4xx, a dropped connection, throttling, core not answering).
+	Transient int64 `json:"transient"`
+	// The same mail would be refused again (the relay's or Graph's refusal of the address, an address that cannot be parsed, a mail too large), or a reason no rule knows.
+	Permanent int64 `json:"permanent"`
+	// The address is suppressed (a hard bounce, a complaint, an operator's entry); never sent.
+	Suppressed int64 `json:"suppressed"`
+	// The person said no: a category turned off, an inactive or ambiguous account, the address left the duyuru stream, no contact consent; never sent.
+	Preference int64 `json:"preference"`
+	// An address in a domain reserved for examples and tests; never sent.
+	Reserved int64 `json:"reserved"`
+	// The recipient's mail did not render; never sent.
+	Render int64 `json:"render"`
+	// The send was cancelled while the recipient was pending.
+	Cancelled int64 `json:"cancelled"`
+	// The mail may have gone out (uncertain).
+	Uncertain int64 `json:"uncertain"`
+}
+
+func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCounts {
+	var counts FailureCounts
+	for _, row := range rows {
+		switch row.FailureClass {
+		case "transient":
+			counts.Transient += row.Count
+		case "permanent":
+			counts.Permanent += row.Count
+		case "suppressed":
+			counts.Suppressed += row.Count
+		case "preference":
+			counts.Preference += row.Count
+		case "reserved":
+			counts.Reserved += row.Count
+		case "render":
+			counts.Render += row.Count
+		case "cancelled":
+			counts.Cancelled += row.Count
+		case "uncertain":
+			counts.Uncertain += row.Count
+		}
+	}
+	return counts
 }
 
 // GetTaskQueueItems godoc
@@ -626,6 +680,8 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 // not kept past the send.
 type QueueItem struct {
 	database.GetMailQueueItemsByTaskIdRow
+	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
+	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`
 }
@@ -639,6 +695,10 @@ func queueItemsOf(ctx context.Context, db *database.Store, items []database.GetM
 	ids := make([]uuid.UUID, len(items))
 	for i, item := range items {
 		out[i].GetMailQueueItemsByTaskIdRow = item
+		if item.FailureClass != "" {
+			class := item.FailureClass
+			out[i].FailureClass = &class
+		}
 		ids[i] = item.ID
 	}
 	files, err := db.ListMailAttachmentInfo(ctx, ids)

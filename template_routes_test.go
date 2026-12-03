@@ -300,6 +300,29 @@ func TestRequiredVariableRoutesRequireTemplatesWrite(t *testing.T) {
 	}
 }
 
+// An operator's variable labels are written with the role every other
+// template write needs.
+func TestVariableLabelRoutesRequireTemplatesWrite(t *testing.T) {
+	for _, tc := range []struct {
+		roles []string
+		want  int
+	}{
+		{[]string{"skynotify:access"}, fiber.StatusForbidden},
+		{[]string{"skynotify:access", "skynotify:templates:read", "skynotify:mails:write", "skynotify:mails:send", "skynotify:lists:write"}, fiber.StatusForbidden},
+		{[]string{"skynotify:access", "skynotify:templates:write"}, fiber.StatusOK},
+	} {
+		app, template := templateRoutesApp(t, tc.roles...)
+		path := "/v1/templates/" + template.ID.String() + "/variable-labels/FullName"
+
+		if status, body := sendJSON(t, app, fiber.MethodPut, path, map[string]any{"label": "Ad soyad"}); status != tc.want {
+			t.Errorf("roles %v: PUT = %d %s, want %d", tc.roles, status, body, tc.want)
+		}
+		if status, body := sendJSON(t, app, fiber.MethodDelete, path, nil); status != tc.want {
+			t.Errorf("roles %v: DELETE = %d %s, want %d", tc.roles, status, body, tc.want)
+		}
+	}
+}
+
 // A name that is not one a body could reach is the caller's mistake: a 400 in
 // the API's error shape, from the body's validation or from the path.
 func TestMalformedRequiredVariableNamesAreRefused(t *testing.T) {

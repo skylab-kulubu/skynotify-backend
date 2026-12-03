@@ -231,3 +231,9 @@ func SkipHeldTasks(ctx context.Context, m Transactional, q *database.Queries, ro
 // MaxRowThrottles is how many throttling replies a bulk row may have with no
 // attempt counted.
 const MaxRowThrottles = maxRowThrottles
+
+// SendFailureClass is the class a send that failed for good is written with.
+var SendFailureClass = sendFailureClass
+
+// FailureClassOf is the class a row failed with a reason reads as.
+var FailureClassOf = failureClassOf

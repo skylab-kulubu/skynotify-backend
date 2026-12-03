@@ -1,0 +1,94 @@
+# Delivery failures: classes and uncertain rows
+
+Motor ticket 04 (SPEC §1.1 M3/M4, §6). A failed queue row (`mail_queue.status =
+'failed'`) says why it did not go out in `mail_queue.failure_class`, so that a
+send's report can tell a refused address from a failure worth trying again, and
+both from a mail that may have gone out.
+
+## Classes
+
+| Class | What happened | Written by | Retryable (ticket 05) |
+|---|---|---|---|
+| `transient` | The relay, Graph or core did not take the mail now and the five automatic attempts ran out: a 4xx, a 5xx about the sender, the account or the relay's policy (`smtp_deferred:`), a Graph refusal other than the two below (`graph_deferred:`, 429/503 included), a dropped connection (`send failed:`, `dial failed:`), core never answering about a preference or a consent (`preference: unavailable`, `consent: unavailable`). | `recordSendFailure`; the bulk preference and consent checks | **Yes** |
+| `permanent` | The same mail would be refused again: the relay's 5xx about the recipient's address (`smtp_rejected:`, `smtpReply.permanent`), Graph's `400 ErrorInvalidRecipients` or `413` (`graph_rejected:`), an address that cannot be parsed (`invalid_recipient:`), a channel this image cannot send, a team category that is gone, a duyuru mail without an unsubscribe link, a row a restore closed (`restore: gönderilmedi`). Also any reason no rule knows. | `recordSendFailure` (`permanentError`); the checks; `queue-close-restored` | No |
+| `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`) | No |
+| `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
+| `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
+| `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
+| `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
+| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome: the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`) | Only by hand, with `include_uncertain` and the role that oversees every send (MK5) |
+
+Which SMTP replies and Graph statuses are permanent is decided in one place
+each: `smtpReply.permanent` (`internal/mailer/smtp_refusal.go`) and
+`graphFailure` (`internal/mailer/graph.go`). A refusal they call permanent comes
+back as `permanentError` and is written `permanent` at once; anything else is
+tried again and written `transient` when the attempts run out. A throttling
+reply holds the bulk lane and costs the row no attempt (`bulk_guard.go`); a row
+throttled past `maxRowThrottles` is retried like any failure, so it too ends
+`transient`.
+
+Cancelled, suppressed, preference and reserved rows are skipped, not failed:
+they never make a send read failed (`mail_task_status()`, unchanged). An
+`uncertain` row does, as its error (`uncertain: lease_expired`) is none of the
+skipped reasons: the sender sees the send needs a look.
+
+### Rows failed before the column
+
+A row failed by an image from before 20261202190000 has no class. Reports read
+it with `mail_failure_class(error)`, an `IMMUTABLE` SQL function that maps the
+error's fixed reasons and prefixes as the table above does. A reason it does not
+know is `permanent`: what nobody understood is never tried again. There is no
+backfill. `failureClassOf` in `internal/mailer/failure_class.go` reads reasons
+the same way, and a test holds the two together.
+
+## Uncertain rows
+
+A row whose process went away goes back to `pending` when its lease runs out
+(`MAIL_QUEUE_LEASE`, 10 minutes) and is sent again. For a login code that is
+right. For a bulk send (a list, a news send) a second copy to hundreds of
+people is worse than a missing one, so a bulk row whose send began is not sent
+again on its own when its lease runs out. That is all this promises: a manual
+retry of uncertain rows (ticket 05) can still send a mail twice.
+
+- Each claim of a bulk row starts with no send start: taking it clears
+  `send_started_at` (`ProcessBulkQueueItems`), so a stamp left by an earlier
+  claim or another image never makes a row uncertain before its own send
+  begins.
+
+- Right before the relay is dialled (SMTP, XOAUTH2) or Graph is asked, the
+  worker stamps `send_started_at` on the row, fenced by its claim (one
+  `UPDATE`, `StampMailQueueSendStarted`). If the claim is gone, nothing is sent.
+- When a bulk row's lease runs out with `send_started_at` set, the reaper writes
+  it `failed`, `failure_class = 'uncertain'`, `error = 'uncertain:
+  lease_expired'`, and leaves it there. A bulk row without the stamp (taken, but
+  its send never began) goes back to `pending` as before. The system lane is
+  unchanged.
+- A retry (`RescheduleMailQueueItem`) and a throttled put-back clear the stamp:
+  the relay refused the mail, so nothing went out.
+- The uncertain row keeps the claim that began its send. If that process was
+  only slow, its late `sent` still lands (`SetMailQueueItemSent`) and the row is
+  sent; its late refusal for good lands too (`SetMailQueueItemFailed`), with its
+  class (a 5xx about the address: `permanent`, and the address is suppressed as
+  for any such refusal). A late reply worth a retry does not: the row stays
+  uncertain.
+- A send cut off by a shutdown before the relay took the connection (the dial,
+  STARTTLS or AUTH: not even `MAIL FROM` went out) is given back at once,
+  pending, its stamp cleared (`ReleaseMailQueueItem`). Cut off later, it is
+  uncertain ([`health-and-shutdown.md`](health-and-shutdown.md)).
+
+During a start-first deploy the previous image's reaper does not know the stamp
+and may still put such a row back to `pending`; that is the behaviour of before,
+for the minutes the two images overlap.
+
+## API
+
+- `GET /v1/mail_tasks/{id}` adds `failures` (one count per class, every class
+  present) and `uncertain` (the same as `failures.uncertain`). Counts only;
+  `skynotify:mails:read`.
+- `GET /v1/mail_tasks/{id}/queue` adds `failure_class` to each row: the row's
+  class when it is failed, `null` otherwise. Who may read the rows is unchanged
+  (`skynotify:mails:read`, ADR-0074 addendum).
+
+The log line of a row given up on carries `failure_class`; the reaper logs the
+rows it made uncertain with `event=mail_rows_uncertain` and their count.
+Prometheus counters are motor ticket 10.

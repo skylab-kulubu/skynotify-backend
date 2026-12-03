@@ -41,6 +41,26 @@ type UpsertTemplateByKey struct {
 	ContractRequiredVariables *[]ContractVariable `json:"contract_required_variables" validate:"omitempty,max=50,dive"`
 	// The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. Kept for the seed's contract; since masking stopped nothing is masked by it. Leave it out (or null) to keep the list the template has; send [] to clear it.
 	SensitiveVariables *[]string `json:"sensitive_variables" validate:"omitempty,max=50,dive,variablename" example:"code,link"`
+	// The names a person reads for the template's variables in the panel, from the repo: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.
+	VariableLabels *[]VariableLabel `json:"variable_labels" validate:"omitempty,max=100,dive"`
+}
+
+// VariableLabel is the name a person reads for one variable of a template.
+type VariableLabel struct {
+	// The variable, as the body reaches it with .Name.
+	Name string `json:"name" validate:"required,variablename" example:"EventUrl"`
+	// What the panel shows for it, in place of its name.
+	Label string `json:"label" validate:"required,max=80" example:"Etkinlik bağlantısı"`
+	// A sentence on what goes in it; left out or null for none.
+	Description *string `json:"description" validate:"omitempty,max=300" example:"Etkinliğin sitedeki sayfası."`
+}
+
+// SetVariableLabel is an operator's label for one variable of a template.
+type SetVariableLabel struct {
+	// What the panel shows for the variable, in place of its name.
+	Label string `json:"label" validate:"required,max=80" example:"Etkinlik bağlantısı"`
+	// A sentence on what goes in it; left out or null for none.
+	Description *string `json:"description" validate:"omitempty,max=300" example:"Etkinliğin sitedeki sayfası."`
 }
 
 // ContractVariable is one contract Required variable the Template seed sends:
