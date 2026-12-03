@@ -35,8 +35,8 @@ correlation ID and `allowed`, `blocked`, or `unavailable`.
 
 ## Account erasure
 
-The erase route, `PUT /internal/v1/account-erasures/{request_id}`, is outside
-`/v1` and does not use `userinfo`, but it reads the same Redis through the same
+The erase route, `PUT /v1/account-erasures/{request_id}`, is registered
+before `/v1`'s `skynotify:access` chain and does not use `userinfo`, but it reads the same Redis through the same
 reader twice: the caller's own marker (`core-erasure`'s service account, never
 blocked: `401` if it is, `503 access_gate_unavailable` on failure), and the
 marker of the subject to erase, which must be there (`409

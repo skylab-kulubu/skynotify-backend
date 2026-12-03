@@ -117,6 +117,37 @@ components:
             versions were kept.'
           type: string
       type: object
+    handlers.AccountErasureCommand:
+      properties:
+        emails:
+          description: 0 to 3 of the person's addresses, searched for in mail text.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        request_id:
+          description: 'The command''s id: the same as the path''s.'
+          format: uuid
+          type: string
+        subject_id:
+          description: The person's Keycloak subject, a lower-case UUID.
+          format: uuid
+          type: string
+      type: object
+    handlers.AccountErasureReceipt:
+      properties:
+        completed_at:
+          type: string
+        counts:
+          additionalProperties:
+            type: integer
+          type: object
+        request_id:
+          type: string
+        status:
+          example: completed
+          type: string
+      type: object
     handlers.AttachmentInfo:
       properties:
         content_type:
@@ -3671,6 +3702,19 @@ components:
         tr:
           type: string
       type: object
+  securitySchemes:
+    OAuth2Application:
+      description: 'Keycloak client credentials. The "scopes" are client roles of
+        skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase
+        is core-erasure''s, skynotify:tracking:withdraw core''s. The token must be
+        a service account''s (client_id = azp); a person''s token is refused.'
+      flows:
+        clientCredentials:
+          scopes:
+            skynotify:account:erase: ""
+            skynotify:tracking:withdraw: ""
+          tokenUrl: https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
+      type: oauth2
 externalDocs:
   description: ""
   url: ""
@@ -3684,6 +3728,92 @@ info:
   version: "1.0"
 openapi: 3.1.0
 paths:
+  /account-erasures/{request_id}:
+    put:
+      description: 'Application permission: only core-erasure''s service account token
+        (client credentials; client_id = azp = core-erasure) with SkyNotify''s role
+        skynotify:account:erase, issued for skynotify, may call it. A person''s token
+        is refused with 403 whatever roles it holds. The person must already be blocked
+        (account access gate), or nothing is erased. Idempotent on request_id: a repeat
+        answers the stored 200. Each caller has a budget of 60 calls a minute (429
+        with Retry-After). Errors are RFC 7807 problems with a fixed code and never
+        echo the body.'
+      parameters:
+      - description: The command's id (UUID)
+        in: path
+        name: request_id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - $ref: '#/components/schemas/handlers.AccountErasureCommand'
+                description: The command
+                summary: command
+        description: The command
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.AccountErasureReceipt'
+          description: OK
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.AccountErasureReceipt'
+          description: 'status in_progress: mail in flight; try again after Retry-After'
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: invalid_erasure_command
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: 'erasure_unauthorized: no token, one not proven, or a blocked
+            caller'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: 'erasure_forbidden: not core-erasure''s service account, not
+            for skynotify, or without skynotify:account:erase (a person''s token included)'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: subject_not_blocked
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: erasure_rate_limited
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable,
+            erasure_store_unavailable (with Retry-After)
+      security:
+      - OAuth2Application:
+        - skynotify:account:erase
+      summary: Erase a person's data (core's account erasure command)
+      tags:
+      - Service
   /form_mail_sources:
     post:
       description: Only the configured Forms service account may create this source,
@@ -8414,6 +8544,62 @@ paths:
       summary: Create or replace a template addressed by key
       tags:
       - Templates
+  /tracking-withdrawals/{sub}:
+    put:
+      description: 'Application permission: only core''s service account token (client
+        credentials; client_id = azp = core) with SkyNotify''s role skynotify:tracking:withdraw,
+        issued for skynotify, may call it. A person''s token is refused with 403 whatever
+        roles it holds. Since B9 every mail is tracked: the route checks the caller
+        and the subject, answers 204 and changes nothing. Each caller has a budget
+        of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems
+        with a fixed code and never echo the subject.'
+      parameters:
+      - description: The person's Keycloak subject (lower-case UUID)
+        in: path
+        name: sub
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: invalid_withdrawal_subject
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: withdrawal_unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: 'withdrawal_forbidden: not core''s service account, not for
+            skynotify, or without skynotify:tracking:withdraw (a person''s token included)'
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: withdrawal_rate_limited
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apperrors.Problem'
+          description: token_keys_unavailable, access_gate_unavailable (with Retry-After)
+      security:
+      - OAuth2Application:
+        - skynotify:tracking:withdraw
+      summary: 'Tracking withdrawal (core): answered, nothing changes'
+      tags:
+      - Service
 servers:
 - url: api.yildizskylab.com/api/skynotify/v1
 tags:
@@ -8424,6 +8610,10 @@ tags:
 - description: 'Mail onayı: sends submitted by members without send permission, held
     until an approver decides them'
   name: Mail approval
+- description: 'Application permission: routes another SkyLab service calls with its
+    own service account token (client credentials) and a SkyNotify role; a person''s
+    token is refused whatever roles it holds'
+  name: Service
 - description: 'Ekip postası: a Leader''s announcement to Teams core says they lead,
     through Mail onayı (SKYNOTIFY_TEAM_SEND)'
   name: Team mail

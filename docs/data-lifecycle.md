@@ -417,7 +417,8 @@ Off unless `SKYNOTIFY_TRACKING=on` (hub ticket iletisim-servisi 14; design note
 | `mail_task_links.url` | one year from the link's `created_at` (T3) | emptied by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out (review D7) and Account erasure of a person it names: emptied (`erased`) |
 | `tracking_retention_runs` | without end: one row per run, counts and times only | — |
 
-**Withdrawal** (`PUT /internal/v1/tracking-withdrawals/{sub}`): since B9
+**Withdrawal** (`PUT /v1/tracking-withdrawals/{sub}`, until 2026-12
+`/internal/v1/tracking-withdrawals/{sub}`): since B9
 (ADR-0074 addendum of 2026-11-24, every mail is tracked) the route answers
 `204` for one release and changes nothing. Before B9, core called it when
 the person turned tracking off on my.: every token of mail to the subject
@@ -673,20 +674,28 @@ it names; it holds no content.
 
 ## Account erasure
 
-`PUT /internal/v1/account-erasures/{request_id}` is core's Erasure command for
+`PUT /v1/account-erasures/{request_id}` is core's Erasure command for
 SkyNotify (ADR-0051). Core's `docs/account-erasure-command.md` holds the
 contract; this section is SkyNotify's part of it.
 
-- **Reach.** Internal Docker network only (ADR-0016). A request carrying a
-  forwarding header Traefik adds (`X-Forwarded-*`, `Forwarded`, `X-Real-Ip`)
-  gets a bare `404`, so the caller must not set one. The route is outside
-  `/v1` and does not go through `userinfo`.
+- **Reach.** A public route with an application permission (Microsoft
+  Graph's model): `api.yildizskylab.com/api/skynotify/v1/account-erasures/…`,
+  in the API document under "Service". Core still calls it over the Docker
+  network (ADR-0016). Until 2026-12 it was
+  `/internal/v1/account-erasures/{request_id}`, reachable on the Docker
+  network only; that path is gone (`404`). The route is registered before
+  `/v1`'s `skynotify:access` chain and does not go through `userinfo`.
 - **Token.** Checked locally against the realm's JWKS: signature (RS, PS or
   ES; never HMAC or unsigned), `iss` exactly `KEYCLOAK_REALM_URL`, `exp`
-  required. Then `azp` = `core-erasure`, `aud` ∋ `skynotify`, and the role
-  `skynotify:account:erase` under `resource_access.skynotify.roles` — roles on any
-  other client do not count. The caller's own access marker is checked as on
-  every route.
+  required. Then `azp` = `core-erasure`, `client_id` = `azp` (a service
+  account's token: a person's carries no `client_id` and gets `403
+  erasure_forbidden` whatever roles it holds), `aud` ∋ `skynotify`, and the
+  role `skynotify:account:erase` under `resource_access.skynotify.roles` —
+  roles on any other client do not count. The caller's own access marker is
+  checked as on every route.
+- **Budget.** 60 calls a minute per calling client (`azp`), counted after the
+  token is proven: past it `429 erasure_rate_limited` with `Retry-After: 60`,
+  which core retries.
 - **Subject must be blocked.** The subject's marker must already be in
   account-access Redis, read with the same `skynotify-reader` ACL as the gate.
   Missing: `409 subject_not_blocked`. Redis unreachable: `503

@@ -36,7 +36,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// PUT /internal/v1/account-erasures/{request_id}: core's Erasure command for
+// PUT /v1/account-erasures/{request_id}: core's Erasure command for
 // SkyNotify (ADR-0051; account erasure spec §2).
 
 const (
@@ -115,12 +115,13 @@ func newErasureKeycloak(t *testing.T) *erasureKeycloak {
 
 func (k *erasureKeycloak) claims() jwt.MapClaims {
 	return jwt.MapClaims{
-		"iss": erasureIssuer,
-		"sub": erasureCaller,
-		"azp": "core-erasure",
-		"aud": []any{"skynotify"},
-		"exp": time.Now().Add(5 * time.Minute).Unix(),
-		"iat": time.Now().Unix(),
+		"iss":       erasureIssuer,
+		"sub":       erasureCaller,
+		"azp":       "core-erasure",
+		"client_id": "core-erasure",
+		"aud":       []any{"skynotify"},
+		"exp":       time.Now().Add(5 * time.Minute).Unix(),
+		"iat":       time.Now().Unix(),
 		"resource_access": map[string]any{
 			"skynotify": map[string]any{"roles": []any{"skynotify:account:erase"}},
 		},
@@ -188,7 +189,7 @@ func newErasureRoute(t *testing.T, store handlers.AccountErasureStore, gate acce
 		ResourceClient: "skynotify",
 	})
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
-	registerInternalRoutes(app, handlers.NewAccountErasureHandler(store, verifier, gate), handlers.TrackingWithdrawalHandler{})
+	registerServiceRoutes(app, handlers.NewAccountErasureHandler(store, verifier, gate), handlers.TrackingWithdrawalHandler{})
 	return &erasureRoute{app: app, keycloak: keycloak}
 }
 
@@ -238,7 +239,7 @@ func erasureCommandBody(requestID uuid.UUID, subject string, emails ...string) [
 // command sends a well-formed command with core-erasure's token.
 func (r *erasureRoute) command(t *testing.T, requestID uuid.UUID) erasureAnswer {
 	t.Helper()
-	return r.put(t, "/internal/v1/account-erasures/"+requestID.String(), r.keycloak.token(t, r.keycloak.claims()),
+	return r.put(t, "/v1/account-erasures/"+requestID.String(), r.keycloak.token(t, r.keycloak.claims()),
 		fiber.MIMEApplicationJSON, erasureCommandBody(requestID, erasureSubject, erasureSchool, erasurePersonal), nil)
 }
 
@@ -268,7 +269,7 @@ func TestErasureRouteRefusesWhoeverIsNotCoreErasure(t *testing.T) {
 	route := newErasureRoute(t, store, gate)
 	k := route.keycloak
 	requestID := uuid.New()
-	path := "/internal/v1/account-erasures/" + requestID.String()
+	path := "/v1/account-erasures/" + requestID.String()
 	body := erasureCommandBody(requestID, erasureSubject, erasureSchool, erasurePersonal)
 
 	t.Run("no token is 401", func(t *testing.T) {
@@ -297,6 +298,10 @@ func TestErasureRouteRefusesWhoeverIsNotCoreErasure(t *testing.T) {
 			c["resource_access"] = map[string]any{"skycms": map[string]any{"roles": []any{"cms:account:erase"}}}
 		},
 		"right role, another caller azp": func(c jwt.MapClaims) { c["azp"] = "forms" },
+		// A person's token is refused whatever roles it holds: it carries no
+		// client_id (application permission, as POST /v1/notifications).
+		"a person's token with the erase role": func(c jwt.MapClaims) { delete(c, "client_id") },
+		"client_id of another client":          func(c jwt.MapClaims) { c["client_id"] = "core" },
 	} {
 		t.Run(name+" is 403", func(t *testing.T) {
 			claims := k.claims()
@@ -305,6 +310,8 @@ func TestErasureRouteRefusesWhoeverIsNotCoreErasure(t *testing.T) {
 				fiber.StatusForbidden, "erasure_forbidden")
 		})
 	}
+	// The route is public now (api.…/api/skynotify/v1/account-erasures):
+	// coming through the ingress changes nothing, the token decides.
 	for _, header := range [][2]string{
 		{"X-Forwarded-For", "203.0.113.7"},
 		{"X-Forwarded-Proto", "https"},
@@ -312,17 +319,15 @@ func TestErasureRouteRefusesWhoeverIsNotCoreErasure(t *testing.T) {
 		{"X-Real-Ip", "203.0.113.7"},
 		{"Forwarded", "for=203.0.113.7;proto=https"},
 	} {
-		t.Run("through the ingress ("+header[0]+") is 404", func(t *testing.T) {
-			answer := route.put(t, path, k.token(t, k.claims()), fiber.MIMEApplicationJSON, body, map[string]string{header[0]: header[1]})
-			if answer.status != fiber.StatusNotFound || len(answer.body) != 0 {
-				t.Fatalf("answer = %d %q, want a bare 404", answer.status, answer.body)
-			}
+		t.Run("through the ingress ("+header[0]+") without a token is 401", func(t *testing.T) {
+			answer := route.put(t, path, "", fiber.MIMEApplicationJSON, body, map[string]string{header[0]: header[1]})
+			assertErasureProblem(t, answer, fiber.StatusUnauthorized, "erasure_unauthorized")
 		})
 	}
-	t.Run("the /v1 API is not reached through this path", func(t *testing.T) {
-		answer := route.put(t, "/internal/v1/mail_tasks", k.token(t, k.claims()), fiber.MIMEApplicationJSON, body, nil)
+	t.Run("the old /internal path is gone", func(t *testing.T) {
+		answer := route.put(t, "/internal/v1/account-erasures/"+requestID.String(), k.token(t, k.claims()), fiber.MIMEApplicationJSON, body, nil)
 		if answer.status != fiber.StatusNotFound {
-			t.Fatalf("status = %d", answer.status)
+			t.Fatalf("status = %d %s", answer.status, answer.body)
 		}
 	})
 
@@ -450,22 +455,22 @@ func TestErasureRouteRefusesAMalformedCommandWithoutEchoingIt(t *testing.T) {
 		"body over 4 KB":                   `{"request_id":"` + rid + `","subject_id":"` + erasureSubject + `","emails":[]` + strings.Repeat(" ", 4096) + `}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			answer := route.put(t, "/internal/v1/account-erasures/"+rid, token, fiber.MIMEApplicationJSON, []byte(raw), nil)
+			answer := route.put(t, "/v1/account-erasures/"+rid, token, fiber.MIMEApplicationJSON, []byte(raw), nil)
 			assertErasureProblem(t, answer, fiber.StatusBadRequest, "invalid_erasure_command")
 		})
 	}
 	t.Run("not JSON", func(t *testing.T) {
-		answer := route.put(t, "/internal/v1/account-erasures/"+rid, token, fiber.MIMETextPlain,
+		answer := route.put(t, "/v1/account-erasures/"+rid, token, fiber.MIMETextPlain,
 			erasureCommandBody(requestID, erasureSubject, erasurePersonal), nil)
 		assertErasureProblem(t, answer, fiber.StatusBadRequest, "invalid_erasure_command")
 	})
 	t.Run("request id in the path not a UUID", func(t *testing.T) {
-		answer := route.put(t, "/internal/v1/account-erasures/"+erasurePersonal, token, fiber.MIMEApplicationJSON,
+		answer := route.put(t, "/v1/account-erasures/"+erasurePersonal, token, fiber.MIMEApplicationJSON,
 			erasureCommandBody(requestID, erasureSubject, erasurePersonal), nil)
 		assertErasureProblem(t, answer, fiber.StatusBadRequest, "invalid_erasure_command")
 	})
 	t.Run("no addresses is a valid command", func(t *testing.T) {
-		answer := route.put(t, "/internal/v1/account-erasures/"+rid, token, fiber.MIMEApplicationJSON,
+		answer := route.put(t, "/v1/account-erasures/"+rid, token, fiber.MIMEApplicationJSON,
 			erasureCommandBody(requestID, erasureSubject), nil)
 		if answer.status != fiber.StatusOK {
 			t.Fatalf("status = %d %s", answer.status, answer.body)
