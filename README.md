@@ -1407,6 +1407,7 @@ geçmişini eskiden yeniye verir:
 | `queued` | ilk kuyruk satırı | `counts.recipients` |
 | `paused` | duraklatıldı | `actor` (hata oranında yok), `reason` `operator`/`failure_rate` |
 | `resumed` | sürdürüldü | `actor` |
+| `retry_requested` | başarısızlar yeniden denendi (aşağıda) | `actor`, `reason` `with_uncertain` (belirsizler de istendiyse), `counts.requeued` |
 | `retried` | saat başına bir satır: o saatte planlanan yeniden denemeler | `at` ilk, `until` son deneme, `counts.retries` |
 | `cancelled` | iptal edildi | `actor`, `counts.cancelled` (atlanan bekleyenler) |
 | `finished` | bekleyen ya da gönderilmekte olan alıcı kalmadığında; son alıcının yanıt anı (iptalde iptal anı) | `counts.sent`, `failed`, `skipped`, `cancelled`, `retries` |
@@ -1499,6 +1500,39 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   sürdürme ucu yok.
 - Eski imaj (yayın sırasında start-first) duraklatılmış gönderimin park
   edilmemiş satırlarını almaya devam edebilir; yeni imaj açılınca durur.
+
+**Başarısızları yeniden dene (motor 05).** `POST /v1/mail_tasks/{id}/retry-failed`
+`{"include_uncertain": false}` (gövde isteğe bağlı). Ayrıntı:
+[`docs/delivery-failures.md`](docs/delivery-failures.md#retrying-a-sends-failures).
+
+- Yalnız toplu gönderimin `transient` (geçici) hata sınıfındaki satırları
+  `pending`'e döner: 5 otomatik deneme baştan (`attempts = 0`), hata
+  `last_failure`'da kalır. `include_uncertain` belirsiz (`uncertain`)
+  satırları da döndürür; posta iki kez gidebilir, yalnız
+  `skynotify:mails:approve` (MK5), ötekine `403 mail_task.retry_uncertain_forbidden`.
+- Kalıcı ret, bastırılmış, tercih/çıkış, ayrılmış alan adı, render ve iptal
+  hiçbir parametreyle dönmez. Satır başına en çok 3 elle deneme
+  (`manual_retries`); 4.'sü `left.exhausted`. Posta eki taşıyan satır dönmez
+  (dosyası satır `failed` olunca silinir, eksiz giderdi): `left.attachment_gone`.
+  Hesap silmenin boşalttığı satır `left.content_gone`. Arada bastırılan adres
+  gitmez: geçici satır `left.suppressed` sayılır (başka satır döndüyse
+  `suppressed` yazılır), belirsiz satır `uncertain` kalır. Hiçbir satır
+  dönmeyen istek hiçbir şey yazmaz.
+- Dönen satır alma turunda tercih, rıza ve çıkış denetiminden yeniden geçer.
+  Duraklatılmış gönderimde satır park edilir, sürdürünce gider (`paused: true`).
+- Yanıt `200 {requeued, left, round, paused}`. `409`: `mail_task.not_bulk`,
+  `mail_task.cancelled`, `mail_task.content_cleared`,
+  `mail_task.retry_window_passed` (7 günden eski), `mail_task.nothing_to_retry`
+  (`params.left`).
+- Kim: gönderen (`skynotify:mails:write`) kendi gönderimini;
+  `skynotify:mails:approve` (geçişte `skynotify:announcements:send` de) her
+  gönderimi.
+- Gönderimin satırı kilitlenir: aynı anda iki istek tek tur sayar, ikincisi
+  `nothing_to_retry` alır. Tur `retry_rounds + 1`, hata oranı sıfırlanır
+  (`send_failures = 0`, sürdürme gibi), `mail_task_events`'e `retry_requested`.
+- `GET /v1/mail_tasks/{id}`: `retryable` (şu an dönecek satır sayısı,
+  belirsizler hariç) ve `retry_rounds`. `/queue` satırında `last_failure` ve
+  `manual_retries`. Göç `20261203120000` (yalnız ekleme).
 
 ## Gönderilen içerik (`MAIL_CONTENT_RETENTION_DAYS`)
 

@@ -119,6 +119,14 @@ type Querier interface {
 	// only the dump can hold such a row. left_queued is the rest of the queue,
 	// queued since, which is never touched. Counts and times only.
 	CountRestoredQueueItems(ctx context.Context, before time.Time) (CountRestoredQueueItemsRow, error)
+	// The failed rows a retry left, each counted once: by class, except the rows
+	// of a retried class (transient, and uncertain when asked) that it could not
+	// put back, counted by why (content_gone, attachment_gone, exhausted, in that
+	// order; then an address suppressed since: suppressed for a transient row,
+	// written so only when the retry put something back; uncertain for an
+	// uncertain one, never rewritten). uncertain counts the uncertain rows not
+	// asked for too.
+	CountRetryLeft(ctx context.Context, arg CountRetryLeftParams) (CountRetryLeftRow, error)
 	// Counts taken rows of one lane in the minute starting at minute_start and
 	// the hour starting at hour_start.
 	CountSends(ctx context.Context, arg CountSendsParams) error
@@ -322,6 +330,17 @@ type Querier interface {
 	// or processing, about when the send finished.
 	GetMailTaskEventFacts(ctx context.Context, id uuid.UUID) (GetMailTaskEventFactsRow, error)
 	GetMailTaskIdempotencyKey(ctx context.Context, arg GetMailTaskIdempotencyKeyParams) (GetMailTaskIdempotencyKeyRow, error)
+	// What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
+	// motor 05) needs to know about the send, its row locked: two retries of one
+	// send run one after the other, and the second finds the rows the first put
+	// back pending. A cancel or the content sweep waits for it, or it for them.
+	// window_passed: queued more than window_days ago.
+	GetMailTaskRetryControl(ctx context.Context, arg GetMailTaskRetryControlParams) (GetMailTaskRetryControlRow, error)
+	// What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
+	// recipients a retry would put back now without the uncertain ones (0 when
+	// the send refuses a retry: cancelled, its content gone, queued more than
+	// window_days ago).
+	GetMailTaskRetryState(ctx context.Context, arg GetMailTaskRetryStateParams) (GetMailTaskRetryStateRow, error)
 	// The key of a send's template and whether it is a system template, which
 	// together say whether it is account mail (mailer.AccountMail), and the
 	// send's purpose, which says its stream (mailer.LaneOf).
@@ -674,9 +693,10 @@ type Querier interface {
 	RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
-	// Writes one of a send's own events (mail_task_events): a pause, a resume or
-	// a cancel, with who did it (null for SkyNotify: a send its failure rate
-	// paused). count is a cancel's skipped recipients.
+	// Writes one of a send's own events (mail_task_events): a pause, a resume, a
+	// cancel or a retry of its failures (retry_requested), with who did it (null
+	// for SkyNotify: a send its failure rate paused). count is a cancel's skipped
+	// recipients, a retry's rows put back.
 	RecordMailTaskEvent(ctx context.Context, arg RecordMailTaskEventParams) error
 	// Records that someone read an address's mail history, before it is answered:
 	// the address as the SHA-256 of it trimmed and lower-cased, as account
@@ -744,6 +764,18 @@ type Querier interface {
 	// with no operator's label changes nothing.
 	RemoveOperatorVariableLabel(ctx context.Context, arg RemoveOperatorVariableLabelParams) (Template, error)
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
+	// Puts a send's failed bulk rows worth another try back to pending: the
+	// transient ones, and the uncertain ones when asked (the mail may have gone
+	// out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
+	// reserved, unrendered or cancelled. Not a row put back max_manual_retries
+	// times already, nor one whose mail is gone (Account erasure emptied its
+	// address or its body) or whose Mail attachment is (its file is emptied when
+	// it fails: it would go without it), nor one to an address suppressed since
+	// it failed (SuppressRetryRows writes it so, once a retry put something
+	// back). Each starts its automatic attempts afresh, due now or, its send
+	// paused, parked until it is resumed; the claim and the send start of the
+	// attempt that failed it go, its error is kept in last_failure.
+	RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error)
 	// Puts a row back to pending for another attempt, and counts the retry in
 	// its send's retried event of the hour (mail_task_events): one row a send
 	// and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
@@ -842,11 +874,23 @@ type Querier interface {
 	// lease, or comes from a dump made before it. Its lease starts now, the first
 	// time a process sees it: the image that took it may be sending it still.
 	StartLeaseOnUnclaimedJobs(ctx context.Context) (int64, error)
+	// Counts a retry of a send's failures: one round more, and its failure rate
+	// counts afresh (as a resume): the failures it put back would otherwise pause
+	// the send again at once.
+	StartMailTaskRetryRound(ctx context.Context, id uuid.UUID) (int16, error)
 	// Suppresses the address of a queue row after a permanent failure: the
 	// row's own address, read under a lock (FOR SHARE: a row Account erasure is
 	// clearing is waited for and then found empty, and nothing is written). A
 	// suppressed address is counted again and keeps its first_seen.
 	SuppressQueueRowAddress(ctx context.Context, arg SuppressQueueRowAddressParams) (int64, error)
+	// Writes suppressed the transient rows a retry left only because their
+	// address was suppressed since they failed (a hard bounce, a refusal for
+	// good): rows RequeueFailedRows would otherwise have put back. Run only after
+	// a retry put something back. Never an uncertain row: its first send may
+	// still answer (a late sent or refusal lands on its claim), and it would read
+	// suppressed for a mail that may have gone. The error becomes the
+	// suppression's, as queueing writes it; last_failure keeps the one before.
+	SuppressRetryRows(ctx context.Context, arg SuppressRetryRowsParams) (int64, error)
 	TrackingHasOpen(ctx context.Context, queueID uuid.UUID) (bool, error)
 	// system_lane: a row of the send is in the system lane (priority > 0, as
 	// ProcessSystemQueueItems reads it). A tracked mail there is always one the

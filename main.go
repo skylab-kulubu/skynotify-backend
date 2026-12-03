@@ -686,6 +686,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
+	// Retrying a send's failures (motor 05): who controls every send is
+	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
+	// caller retry only their own sends, and puts the uncertain recipients
+	// back for skynotify:mails:approve alone (MK5).
+	tasks.Post("/:id/retry-failed", auth.RequireAnyPermission("skynotify:mails:write", handlers.AnnouncementsSendRole, handlers.MailApproverRole), mail.RetryFailed)
 	// Every send's content, as sent, to whoever reads the send: nothing is
 	// masked (Yusuf, 2026-11-24).
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetQueueItemContent)
