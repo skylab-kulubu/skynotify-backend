@@ -1,7 +1,7 @@
 // Package teams asks core which Teams a person leads, for Team mail
 // (ADR-0067 addendum of 2026-11-08; hub tickets ekip-postasi 03 and 04).
 //
-// Core says it (GET /internal/v1/users/{sub}/teams, core
+// Core says it (GET /v1/users/{sub}/teams, core
 // docs/team-delegation.md "A person's Teams"), read from Keycloak's current
 // membership with ADR-0065's rule: SkyNotify reads neither Keycloak nor the
 // token for it, and when core does not answer there is no Team mail; SkyNotify
@@ -29,8 +29,10 @@ import (
 // SkyNotify's own switch, not core's TEAM_DELEGATION.
 const SwitchEnv = "SKYNOTIFY_TEAM_SEND"
 
-// PersonTeamsPath is core's route; %s is the person's sub.
-const PersonTeamsPath = "/internal/v1/users/%s/teams"
+// PersonTeamsPath is core's route; %s is the person's sub. It is a public /v1
+// route guarded by an application permission (core role audience:read, a
+// service account's token only); /internal/v1/users/%s/teams until 2026-12.
+const PersonTeamsPath = "/v1/users/%s/teams"
 
 // RoleLeader is the role of a row of core's answer for a Team the person
 // leads (and every Sub-team below one they lead).

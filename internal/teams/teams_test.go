@@ -36,7 +36,7 @@ func core(t *testing.T, status int, body string) (*httptest.Server, *atomic.Int3
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.URL.Path != "/internal/v1/users/"+person+"/teams" || r.Header.Get("Authorization") != "Bearer svc" || r.Method != http.MethodGet {
+		if r.URL.Path != "/v1/users/"+person+"/teams" || r.Header.Get("Authorization") != "Bearer svc" || r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}

@@ -40,7 +40,7 @@ denetimi) için hata ve başarı gövdesini aynı tipe açan istemci kırılır.
  "detail":"…","instance":"/v1/mail_approvals/…/approve","params":{"state":"approved"}}
 ```
 
-Hesap silme (`/internal/v1/account-erasures`) ve takip geri alma uçları
+Hesap silme (`/v1/account-erasures`) ve takip geri alma uçları
 zaten problem+json dönüyordu; biçimleri değişmedi.
 
 ## Health endpoints
@@ -154,8 +154,9 @@ seçer (RFC 9068 §4):
 
 Başka bir değer açılışı durdurur. Açılışta `v1 token audience check` satırı
 modu yazar. `aud`, `userinfo` kabul ettikten sonra token'dan okunur: imzayı,
-issuer'ı ve süreyi Keycloak denetlemiştir. Silme ucu (`/internal`) bundan
-etkilenmez, kendi yerel JWKS denetimiyle `aud`'u zaten şart koşar.
+issuer'ı ve süreyi Keycloak denetlemiştir. Servis uçları (hesap silme, takip
+geri alma) bundan etkilenmez, kendi yerel JWKS denetimleriyle `aud`'u zaten
+şart koşar.
 
 Bir haftalık sayım (production sunucusunda, salt okunur). Bu belgedeki komutlarda
 `SERVIS`, production SkyNotify uygulamasının Swarm servis adıdır (Dokploy
@@ -167,13 +168,20 @@ docker service logs --raw --since 168h "$SERVIS" 2>&1 | grep -F '"event":"v1_tok
 
 ## Hesap silme (Account erasure)
 
-`PUT /internal/v1/account-erasures/{request_id}` core'un silme komutudur
-(ADR-0051). `/v1` dışındadır ve `userinfo`'dan geçmez: token realm'in JWKS'i
-ile yerelde doğrulanır ve `azp` = `core-erasure`, `aud` ∋ `skynotify`,
-`resource_access.skynotify.roles` ∋ `skynotify:account:erase` ister. Yalnız iç
-Docker ağından çağrılır; `X-Forwarded-*`, `Forwarded` ya da `X-Real-Ip`
-taşıyan istek `404` alır. Silinecek kişinin marker'ı account-access
-Redis'te olmalıdır; kapı `off` iken uç `503` döner. Ayrıntı:
+`PUT /v1/account-erasures/{request_id}` core'un silme komutudur (ADR-0051).
+**Uygulama izni** (Microsoft Graph kalıbı): yalnız `core-erasure`'ın servis
+hesabı token'ı çağırabilir; kişi token'ı rolü taşısa da `403
+erasure_forbidden` alır. `/v1`'in `skynotify:access` zincirinden önce kayıtlıdır
+ve `userinfo`'dan geçmez: token realm'in JWKS'i ile yerelde doğrulanır ve
+`azp` = `core-erasure`, `client_id` = `azp` (servis hesabı; kişi token'ında
+`client_id` yoktur), `aud` ∋ `skynotify`, `resource_access.skynotify.roles` ∋
+`skynotify:account:erase` ister. Çağıran istemci başına dakikada 60 istek;
+fazlası `429 erasure_rate_limited` + `Retry-After`. Uç public'tir
+(`api.yildizskylab.com/api/skynotify/v1/account-erasures/…`, API belgesinde
+"Service" etiketiyle); core yine iç Docker adresinden çağırır. 2026-12'ye kadar
+yolu `/internal/v1/account-erasures` idi ve yalnız iç ağa açıktı; eski yol
+kaldırıldı (`404`). Silinecek kişinin marker'ı account-access Redis'te
+olmalıdır; kapı `off` iken uç `503` döner. Ayrıntı:
 [`docs/data-lifecycle.md`](docs/data-lifecycle.md#account-erasure).
 
 ### Kayıt bırakmayan posta (`erase_after_send`)
@@ -865,7 +873,7 @@ Açılış logu `promotional`, `list_consent` ve `core` alanlarını yazar.
 **core sözleşmesi.** SkyNotify'ın servis hesabı token'ıyla:
 `GET /v1/consents/audience?purpose=promotional|event_invitations` (core
 istemcisi rolü `consent:audience:read`; sayfa 1000) ve
-`POST /internal/v1/audiences/recipients:resolve` (rol `audience:read`;
+`POST /v1/audiences/recipients/resolve` (rol `audience:read`;
 tur başına en çok 1000 adres). Rıza kaydı core'da `CONTACT_CONSENT_KEY` ile
 açılır; anahtar yokken kitle `503` döner. Bu yüzden production'da iki bayrak
 da rıza kaydı açılana (data-lifecycle 10) kadar kapalı kalır.
@@ -885,7 +893,7 @@ bağlantısı taşır. Tek kontrol noktası SkyNotify'dadır: kuyruğa alma ve d
 
 **Kuyruğa alırken.** Gönderimin veritabanı işlemi başlamadan önce (Mail
 onayında onay anında, isteğin kilidinden önce; sunulduğu an değil) core'a
-`POST /internal/v1/audiences/recipients:resolve` ile sorulur: gönderimin
+`POST /v1/audiences/recipients/resolve` ile sorulur: gönderimin
 kategorisiyle, en çok 1000'lik sayfalarla, `sub` biliniyorsa (Keycloak grubu
 üyeleri) `sub`, yoksa adres. Sayfa başına 10 saniye, gönderim başına toplam 30
 saniye. SkyNotify core'u işlem ya da kilit tutarken beklemez.
@@ -1181,7 +1189,7 @@ gönderir (ADR-0067 eki 2026-11-08; hub biletleri ekip-postasi 03 ve 04).
 | `SKYNOTIFY_TEAM_SEND` | `off` (varsayılan) ya da `on`. `on` için `CORE_URL`, `SKYNOTIFY_MAIL_PURPOSE=on` ve `SKYNOTIFY_BULK_PREFERENCE=on` gerekir; eksikse açılış durur |
 
 **Liderliği core söyler.** SkyNotify, core'un
-`GET /internal/v1/users/{sub}/teams` ucunu kendi servis hesabıyla
+`GET /v1/users/{sub}/teams` ucunu kendi servis hesabıyla
 (`audience:read`) çağırır ve yalnız `role: leader` satırlarını kullanır.
 Keycloak'tan ya da token'dan kendisi okumaz; core cevap vermezse ekip postası
 yoktur (`503 team_mail.leadership_unavailable`, `Retry-After: 30`), SkyNotify'ın
@@ -2143,7 +2151,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   bu tarihten önce de her alıcının kendi 90 günlük pencere dışı olayları
   gizlenir. İki okuma ucunun bütçesi 2 sn, önbelleği `no-store`'dur.
 
-### Geri alma: `PUT /internal/v1/tracking-withdrawals/{sub}` (core'dan)
+### Geri alma: `PUT /v1/tracking-withdrawals/{sub}` (core'dan)
 
 **B9'dan beri (2026-11-24) bu uç bir sürüm boyunca yalnız uyumluluk için
 durur:** kimlik ve `sub` denetimleri aynıdır, başarıda `204` döner, ama
@@ -2154,16 +2162,19 @@ B9 öncesini anlatır; sonraki sürümde uç kalkar.
 
 Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (bilet 16;
 tek yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
-ucunun kalıbı: `/v1` dışında, yalnız iç Docker ağından (`X-Forwarded-*`,
-`Forwarded`, `X-Real-Ip` taşıyan istek çıplak `404`); token realm'in JWKS'i
-ile yerelde doğrulanır ve `azp` = `core` (core'un SkyNotify'ı zaten çağıran
-istemcisi), `aud` ∋ `skynotify`, `resource_access.skynotify.roles` ∋
+ucunun kalıbı, **uygulama izni**: public `/v1` yolu (2026-12'ye kadar
+`/internal/v1/tracking-withdrawals`, iç ağa sınırlıydı; eski yol kaldırıldı),
+`skynotify:access` zincirinden önce kayıtlı; token realm'in JWKS'i ile yerelde
+doğrulanır ve `azp` = `core` (core'un SkyNotify'ı zaten çağıran istemcisi),
+`client_id` = `azp` (servis hesabı; kişi token'ı rolü taşısa da `403`),
+`aud` ∋ `skynotify`, `resource_access.skynotify.roles` ∋
 `skynotify:tracking:withdraw` ister. `core-erasure`'ın `skynotify:account:erase`
-rolü bu uca **yetmez** (`403`). Çağıranın kendi erişim marker'ı her uçtaki
-gibi denetlenir.
+rolü bu uca **yetmez** (`403`). Çağıran istemci başına dakikada 120 istek;
+fazlası `429 withdrawal_rate_limited` + `Retry-After`. Çağıranın kendi erişim
+marker'ı her uçtaki gibi denetlenir.
 
 ```http
-PUT {SKYNOTIFY_URL}/internal/v1/tracking-withdrawals/7d3c1f6e-0b9a-4c55-9a51-3f4d2b8e6a10
+PUT {SKYNOTIFY_URL}/v1/tracking-withdrawals/7d3c1f6e-0b9a-4c55-9a51-3f4d2b8e6a10
 Authorization: Bearer <core istemcisinin client credentials token'ı>
 ```
 
@@ -2279,7 +2290,7 @@ SkyNotify, takip isteyen gönderimde `sub`'ı olan alıcılar için core'a bir k
 (1000'erlik partilerle) sorar:
 
 ```http
-POST {CORE_URL}/internal/v1/communication-preferences/tracking:resolve
+POST {CORE_URL}/v1/communication-preferences/tracking/resolve
 Authorization: Bearer <skynotify-backend servis hesabının token'ı>
 Content-Type: application/json
 

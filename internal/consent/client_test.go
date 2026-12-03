@@ -76,7 +76,7 @@ func TestAudienceRefusesWhatIsNotTheContract(t *testing.T) {
 // category; the answer is read in the order asked.
 func TestMatchedAsksEachAddressOnce(t *testing.T) {
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != consent.ResolvePath {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/audiences/recipients/resolve" {
 			t.Errorf("asked %s %s", r.Method, r.URL.Path)
 		}
 		var body struct {
@@ -177,7 +177,7 @@ func TestMatchedAsksInBatches(t *testing.T) {
 func TestResolveReadsTheWholeAnswer(t *testing.T) {
 	var body map[string]any
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != consent.ResolvePath || r.Header.Get("Authorization") != "Bearer svc" {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/audiences/recipients/resolve" || r.Header.Get("Authorization") != "Bearer svc" {
 			t.Errorf("asked %s %s", r.Method, r.URL.Path)
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

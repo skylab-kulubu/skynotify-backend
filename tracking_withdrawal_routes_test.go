@@ -13,11 +13,12 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
-// PUT /internal/v1/tracking-withdrawals/{sub}: core telling SkyNotify a person
+// PUT /v1/tracking-withdrawals/{sub}: core telling SkyNotify a person
 // turned open and click tracking off on my. (hub ticket iletisim-servisi
-// 14c; design note 07 §4.6). Since B9 (every mail is tracked) it is kept for
-// one release: it checks the caller and the subject as before, answers 204
-// and changes nothing (the handler holds no store to change anything with).
+// 14c; design note 07 §4.6). Since B9 (every mail is tracked) it checks the
+// caller and the subject as before, answers 204 and changes nothing (the
+// handler holds no store to change anything with). Until 2026-12 it was
+// /internal/v1/tracking-withdrawals, reachable only on the Docker network.
 
 const withdrawalSubject = "7a1e4b20-3c5d-4e6f-8a9b-0c1d2e3f4a5b"
 
@@ -29,7 +30,7 @@ func newWithdrawalRoute(t *testing.T, gate accessgate.Reader) *erasureRoute {
 	withdraw.CallerClientID = erasuretoken.WithdrawCallerClientID
 	withdraw.Role = erasuretoken.WithdrawRole
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
-	registerInternalRoutes(app,
+	registerServiceRoutes(app,
 		handlers.NewAccountErasureHandler(&erasureStoreStub{}, erasuretoken.NewVerifier(tokens), gate),
 		handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdraw), gate))
 	return &erasureRoute{app: app, keycloak: keycloak}
@@ -39,7 +40,7 @@ func newWithdrawalRoute(t *testing.T, gate accessgate.Reader) *erasureRoute {
 // role.
 func coreClaims(k *erasureKeycloak) jwt.MapClaims {
 	claims := k.claims()
-	claims["azp"] = "core"
+	claims["azp"], claims["client_id"] = "core", "core"
 	claims["resource_access"] = map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:tracking:withdraw"}}}
 	return claims
 }
@@ -57,7 +58,7 @@ func TestWithdrawalRouteAnswersCoreAndChangesNothing(t *testing.T) {
 	logs := captureLogs(t)
 	gate := &erasureGate{}
 	route := newWithdrawalRoute(t, gate)
-	path := "/internal/v1/tracking-withdrawals/" + withdrawalSubject
+	path := "/v1/tracking-withdrawals/" + withdrawalSubject
 	for i := 0; i < 2; i++ {
 		answer := route.put(t, path, route.keycloak.token(t, coreClaims(route.keycloak)), "", nil, nil)
 		if answer.status != fiber.StatusNoContent || len(answer.body) != 0 {
@@ -77,14 +78,14 @@ func TestWithdrawalRouteAnswersCoreAndChangesNothing(t *testing.T) {
 	}
 }
 
-// Anyone but core with the withdraw role is refused before anything is read
-// or changed: core-erasure's erase token is not it (ticket 17). The public
-// ingress gets a bare 404. A subject that is not a lower-case UUID is 400.
+// Anyone but core's service account with the withdraw role is refused before
+// anything is read or changed: core-erasure's erase token is not it (ticket
+// 17), nor a person's token. A subject that is not a lower-case UUID is 400.
 func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 	logs := captureLogs(t)
 	route := newWithdrawalRoute(t, &erasureGate{decisions: map[string]accessgate.Decision{}})
 	k := route.keycloak
-	path := "/internal/v1/tracking-withdrawals/" + withdrawalSubject
+	path := "/v1/tracking-withdrawals/" + withdrawalSubject
 
 	t.Run("no token is 401", func(t *testing.T) {
 		answer := route.put(t, path, "", "", nil, nil)
@@ -106,6 +107,9 @@ func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 			c["resource_access"] = map[string]any{"core": map[string]any{"roles": []any{"skynotify:tracking:withdraw"}}}
 		},
 		"not for SkyNotify": func(c jwt.MapClaims) { c["aud"] = []any{"core"} },
+		// A person's token through core's client with the role is still a
+		// person's: no client_id.
+		"a person's token with the withdraw role": func(c jwt.MapClaims) { delete(c, "client_id") },
 	} {
 		t.Run(name+" is 403", func(t *testing.T) {
 			claims := coreClaims(k)
@@ -113,10 +117,14 @@ func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 			assertErasureProblem(t, route.put(t, path, k.token(t, claims), "", nil, nil), fiber.StatusForbidden, "withdrawal_forbidden")
 		})
 	}
-	t.Run("through the ingress is 404", func(t *testing.T) {
-		answer := route.put(t, path, k.token(t, coreClaims(k)), "", nil, map[string]string{"X-Forwarded-For": "203.0.113.7"})
-		if answer.status != fiber.StatusNotFound || len(answer.body) != 0 {
-			t.Fatalf("answer = %d %q, want a bare 404", answer.status, answer.body)
+	t.Run("through the ingress without a token is 401", func(t *testing.T) {
+		answer := route.put(t, path, "", "", nil, map[string]string{"X-Forwarded-For": "203.0.113.7"})
+		assertErasureProblem(t, answer, fiber.StatusUnauthorized, "withdrawal_unauthorized")
+	})
+	t.Run("the old /internal path is gone", func(t *testing.T) {
+		answer := route.put(t, "/internal/v1/tracking-withdrawals/"+withdrawalSubject, k.token(t, coreClaims(k)), "", nil, nil)
+		if answer.status != fiber.StatusNotFound {
+			t.Fatalf("status = %d %s", answer.status, answer.body)
 		}
 	})
 	for _, subject := range []string{
@@ -128,7 +136,7 @@ func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 		database.DeletedUserSubject,
 	} {
 		t.Run("subject "+subject+" is 400", func(t *testing.T) {
-			assertErasureProblem(t, route.put(t, "/internal/v1/tracking-withdrawals/"+subject, k.token(t, coreClaims(k)), "", nil, nil),
+			assertErasureProblem(t, route.put(t, "/v1/tracking-withdrawals/"+subject, k.token(t, coreClaims(k)), "", nil, nil),
 				fiber.StatusBadRequest, "invalid_withdrawal_subject")
 		})
 	}
@@ -143,7 +151,7 @@ func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 // more.
 func TestWithdrawalRouteUnavailableIsRetried(t *testing.T) {
 	captureLogs(t)
-	path := "/internal/v1/tracking-withdrawals/" + withdrawalSubject
+	path := "/v1/tracking-withdrawals/" + withdrawalSubject
 	gated := newWithdrawalRoute(t, &erasureGate{decisions: map[string]accessgate.Decision{erasureCaller: accessgate.Unavailable}})
 	answer := gated.put(t, path, gated.keycloak.token(t, coreClaims(gated.keycloak)), "", nil, nil)
 	assertErasureProblem(t, answer, fiber.StatusServiceUnavailable, "access_gate_unavailable")
