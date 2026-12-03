@@ -600,8 +600,8 @@ func TestSendListAndDetailKeepTheFieldsTheOldPanelReads(t *testing.T) {
 		"content_access": true, "content_sensitive": true, "content_expires_at": true, "tracking": true,
 		"purpose": true, "category": true, "transactional_statement": true, "commercial_content_absent": true, "own_event_statement": true,
 		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true,
-		// The detail's failed recipients by class (motor 04).
-		"failures": true, "uncertain": true}
+		// The detail's failed recipients by class (motor 04) and its retry (motor 05).
+		"failures": true, "uncertain": true, "retryable": true, "retry_rounds": true}
 	for field := range want {
 		known[field] = true
 	}
