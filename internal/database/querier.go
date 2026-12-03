@@ -66,7 +66,9 @@ type Querier interface {
 	// Closes the rows CountRestoredQueueItems counts as restored without sending
 	// them: failed, with the error the send's page shows. mail_task_status then
 	// reports their sends as failed. attempts is left as it was: nothing tried
-	// them. It counts what it closed by the status each row had.
+	// them. Their class is permanent: never tried again on their own, as the
+	// restore closes them so that nothing the dump held goes out. It counts what
+	// it closed by the status each row had.
 	CloseRestoredQueueItems(ctx context.Context, arg CloseRestoredQueueItemsParams) (CloseRestoredQueueItemsRow, error)
 	ConsumeMailFormSource(ctx context.Context, arg ConsumeMailFormSourceParams) (MailFormSource, error)
 	CountAllMailingListsIncludingArchived(ctx context.Context, search *string) (int64, error)
@@ -78,6 +80,10 @@ type Querier interface {
 	CountMailApprovals(ctx context.Context, arg CountMailApprovalsParams) (int64, error)
 	CountMailQueueByStatus(ctx context.Context) (CountMailQueueByStatusRow, error)
 	CountMailQueueItemsByTaskId(ctx context.Context, arg CountMailQueueItemsByTaskIdParams) (int64, error)
+	// A send's failed recipients by class (docs/delivery-failures.md): a row's
+	// failure_class, or for a row failed before the column, the class its error
+	// reads as (mail_failure_class). Counts only.
+	CountMailTaskFailureClasses(ctx context.Context, taskID uuid.UUID) ([]CountMailTaskFailureClassesRow, error)
 	// A send's queue rows as POST /v1/notifications answers them: queued (any row
 	// not failed) and failed (a recipient whose mail did not render).
 	CountMailTaskRows(ctx context.Context, taskID uuid.UUID) (CountMailTaskRowsRow, error)
@@ -188,6 +194,7 @@ type Querier interface {
 	// with its reply as the error and no attempt counted: the reply is about the
 	// account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
 	// such replies: past maxRowThrottles the row's attempts count (bulk_guard.go).
+	// The relay refused the mail, so its send did not begin: send_started_at goes.
 	DeferThrottledMailQueueItem(ctx context.Context, arg DeferThrottledMailQueueItemParams) (int64, error)
 	// Deletes up to batch_size attachment records of sends whose content the
 	// sweep has emptied: their name, type and size go with the rest of the mail
@@ -291,7 +298,9 @@ type Querier interface {
 	// address or name contains it, as skynotify_search_fold() compares them.
 	// suppressed_but_sent: account mail sent to a suppressed address, flagged.
 	// undelivered: a report said the address does not exist (a hard bounce of
-	// the row's own address) after the relay took the mail.
+	// the row's own address) after the relay took the mail. failure_class: a
+	// failed row's class (its own, or mail_failure_class for a row failed before
+	// the column); '' for any other status (served as null, handlers.QueueItem).
 	GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueueItemsByTaskIdParams) ([]GetMailQueueItemsByTaskIdRow, error)
 	// The Mail onayı request a send was queued from, and its submitter as the
 	// request names them (Silinmiş kullanıcı once erased). No row: a direct send.
@@ -631,7 +640,9 @@ type Querier interface {
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
-	// GetHeldTasks (mailer, bulk_guard.go).
+	// GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
+	// (send_started_at): one an earlier claim or an image left behind never makes
+	// this claim's row uncertain before its own send begins.
 	ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]MailQueue, error)
 	// Takes up to max_rows due rows of the system lane (priority above 0: single
 	// mail a person is waiting for) for one process, leased to it: claimed_by
@@ -721,21 +732,32 @@ type Querier interface {
 	// a row the dispatcher handed to the workers' channel that no worker took.
 	// It is pending again at once, with its attempts and due time as they were,
 	// so another process sends it without waiting out the lease. Fenced like the
-	// outcomes: only this claim of the row.
+	// outcomes: only this claim of the row. Also a row whose send was cut off at
+	// shutdown before the relay took the connection (a dialError): nothing went
+	// out, so its send start goes too.
 	ReleaseMailQueueItem(ctx context.Context, arg ReleaseMailQueueItemParams) (int64, error)
 	// Releases a variable operators marked. It cannot release a contract one: the
 	// sets never share a name, so a contract name is simply not in the operators'
 	// set, and the caller sees it in the contract set it returns.
 	RemoveOperatorRequiredVariable(ctx context.Context, arg RemoveOperatorRequiredVariableParams) (Template, error)
+	// Removes an operator's label, so the seed's (if any) shows again. A name
+	// with no operator's label changes nothing.
+	RemoveOperatorVariableLabel(ctx context.Context, arg RemoveOperatorVariableLabelParams) (Template, error)
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
 	// Puts a row back to pending for another attempt, and counts the retry in
 	// its send's retried event of the hour (mail_task_events): one row a send
 	// and hour, so GET /mail_tasks/{id}/events tells when the relay kept failing.
+	// The relay did not take the mail, so its send did not begin:
+	// send_started_at goes, and the next claim stamps its own.
 	RescheduleMailQueueItem(ctx context.Context, arg RescheduleMailQueueItemParams) (int, error)
 	// Puts back to pending the processing rows whose lease has run out: the
 	// process that took them is gone, or a restored dump holds them so. A row
-	// another process took within the lease is left to it.
-	ResetDeadJobs(ctx context.Context, leaseSeconds int) (int64, error)
+	// another process took within the lease is left to it. A bulk row whose send
+	// began (send_started_at) is not put back: the mail may have gone out, so it
+	// is written failed, uncertain, and keeps its claim, so that the claim's own
+	// late outcome of sent still lands (SetMailQueueItemSent). The system lane is
+	// put back as ever: a login code is worth a second mail.
+	ResetDeadJobs(ctx context.Context, leaseSeconds int) (ResetDeadJobsRow, error)
 	// Public click resolution is independent of the recipient and the flag: old
 	// mail keeps working after withdrawal. No request data becomes a target.
 	ResolveTrackingLink(ctx context.Context, linkToken []byte) (ResolveTrackingLinkRow, error)
@@ -765,19 +787,29 @@ type Querier interface {
 	// holds its row lock.
 	SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalTeamsParams) (MailApproval, error)
 	SetMailApprovalVariables(ctx context.Context, arg SetMailApprovalVariablesParams) (MailApproval, error)
+	// failure_class: transient (the attempts ran out) or permanent (the relay
+	// or Graph refused the address), docs/delivery-failures.md. As with sent, the
+	// claim that began an uncertain row's send still writes its late refusal: the
+	// mail did not go out, and the row says why.
 	SetMailQueueItemFailed(ctx context.Context, arg SetMailQueueItemFailedParams) (int64, error)
 	// The three outcomes of a send are written only by the claim that holds the
 	// row: still processing, claimed by this process, at the claimed_at the claim
 	// returned. A claim whose lease ran out changes nothing once the row was put
 	// back or taken again, by another process or by this one (claimed_at differs
 	// then); zero rows says so. A sent or failed row keeps its claim: the process
-	// that finished it.
+	// that finished it. One exception: a bulk row its lease made uncertain
+	// (ResetDeadJobs) keeps the claim that began its send, and that claim's late
+	// sent still lands: the row is sent, not uncertain any more.
 	SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error)
 	// A News send's source (POST /v1/news_sends; hub ticket duyuru-haber 06):
 	// written in the transaction that queues the send, after its rows.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	SetNotificationResult(ctx context.Context, arg SetNotificationResultParams) error
+	// Writes an operator's label for a variable of a template in use, replacing
+	// the one they wrote before; the set stays sorted by name, byte by byte. Like
+	// a Required variable, a setting of the row: no version, and updated_at stays.
+	SetOperatorVariableLabel(ctx context.Context, arg SetOperatorVariableLabelParams) (Template, error)
 	// Required variable sets are sorted byte by byte (COLLATE "C"), the order the
 	// handler sorts a contract set in and a missing list comes in, whatever the
 	// database's collation.
@@ -797,8 +829,15 @@ type Querier interface {
 	// send of it is checked and queued; other sends of it share the lock.
 	ShareLockTemplate(ctx context.Context, id uuid.UUID) (Template, error)
 	// Writes failed the claimed rows whose address left the stream after they
-	// were queued: skipped, never sent, nothing tried (attempts stays).
+	// were queued: skipped, never sent, nothing tried (attempts stays). Also the
+	// rows a contact consent or a preference holds back, with their own reason
+	// and class (failureClassOf).
 	SkipUnsubscribedClaimedRows(ctx context.Context, arg SkipUnsubscribedClaimedRowsParams) (int64, error)
+	// Stamps the start of a bulk row's send, right before the relay is dialled
+	// or Graph is asked: from here on a lease that runs out makes the row
+	// uncertain instead of pending (ResetDeadJobs). Fenced like the outcomes;
+	// zero rows: the claim is no longer this process's, and the mail is not sent.
+	StampMailQueueSendStarted(ctx context.Context, arg StampMailQueueSendStartedParams) (int64, error)
 	// A processing row without claimed_at was taken by an image from before the
 	// lease, or comes from a dump made before it. Its lease starts now, the first
 	// time a process sees it: the image that took it may be sending it still.

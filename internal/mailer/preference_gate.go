@@ -542,7 +542,7 @@ func (m *mailerImpl) writePreferenceHeld(ctx context.Context, q *database.Querie
 	}
 	for reason, ids := range byReason {
 		if _, err := q.SkipUnsubscribedClaimedRows(ctx, database.SkipUnsubscribedClaimedRowsParams{
-			Ids: ids, ClaimedBy: m.claimant, Error: reason,
+			Ids: ids, ClaimedBy: m.claimant, Error: reason, FailureClass: failureClassOf(reason),
 		}); err != nil {
 			return fmt.Errorf("hold rows the bulk preference check stops: %w", err)
 		}

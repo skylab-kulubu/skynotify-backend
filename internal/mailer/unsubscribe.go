@@ -99,7 +99,7 @@ func (m *mailerImpl) skipUnsubscribed(ctx context.Context, q *database.Queries, 
 		return rows, nil
 	}
 	if _, err := q.SkipUnsubscribedClaimedRows(ctx, database.SkipUnsubscribedClaimedRowsParams{
-		Ids: skipIDs, ClaimedBy: m.claimant, Error: unsubscribedError,
+		Ids: skipIDs, ClaimedBy: m.claimant, Error: unsubscribedError, FailureClass: FailurePreference,
 	}); err != nil {
 		return nil, fmt.Errorf("skip the unsubscribed: %w", err)
 	}

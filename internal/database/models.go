@@ -447,6 +447,10 @@ type MailQueue struct {
 	Throttles int `json:"throttles"`
 	// When the recipient retention run found the row's address, with no subject, to be someone's account: kept, not asked about again.
 	RecipientAccountAt *time.Time `json:"-"`
+	// Why a failed row did not go out: transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (docs/delivery-failures.md). NULL on a row failed before 20261202190000: mail_failure_class(error) reads it.
+	FailureClass *string `json:"failure_class"`
+	// When this claim of a bulk row began handing the mail to the relay or Graph; a lease that runs out with it set makes the row uncertain, never sent again on its own.
+	SendStartedAt *time.Time `json:"send_started_at"`
 }
 
 type MailSendWindow struct {
@@ -748,6 +752,10 @@ type Template struct {
 	SensitiveVariables []string `json:"sensitive_variables"`
 	// The channel variant the template is: email (subject, HTML, plain text). Other channels' variants come with their channel.
 	Channel string `json:"channel"`
+	// Variable labels from the repo, sorted by name: [{name, label, description}]. Written only by the Template seed.
+	SeedVariableLabels VariableLabels `json:"-"`
+	// Variable labels operators wrote in the panel, sorted by name: [{name, label, description}]. One wins over the seed's label of the same name.
+	OperatorVariableLabels VariableLabels `json:"-"`
 }
 
 type TemplateContentSensitiveEvent struct {

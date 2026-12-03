@@ -421,6 +421,44 @@
                 },
                 "type": "object"
             },
+            "handlers.FailureCounts": {
+                "description": "The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included.",
+                "properties": {
+                    "cancelled": {
+                        "description": "The send was cancelled while the recipient was pending.",
+                        "type": "integer"
+                    },
+                    "permanent": {
+                        "description": "The same mail would be refused again (the relay's or Graph's refusal of the address, an address that cannot be parsed, a mail too large), or a reason no rule knows.",
+                        "type": "integer"
+                    },
+                    "preference": {
+                        "description": "The person said no: a category turned off, an inactive or ambiguous account, the address left the duyuru stream, no contact consent; never sent.",
+                        "type": "integer"
+                    },
+                    "render": {
+                        "description": "The recipient's mail did not render; never sent.",
+                        "type": "integer"
+                    },
+                    "reserved": {
+                        "description": "An address in a domain reserved for examples and tests; never sent.",
+                        "type": "integer"
+                    },
+                    "suppressed": {
+                        "description": "The address is suppressed (a hard bounce, a complaint, an operator's entry); never sent.",
+                        "type": "integer"
+                    },
+                    "transient": {
+                        "description": "The automatic attempts ran out on a failure worth trying again (a relay's 4xx, a dropped connection, throttling, core not answering).",
+                        "type": "integer"
+                    },
+                    "uncertain": {
+                        "description": "The mail may have gone out (uncertain).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.FormMailSource": {
                 "properties": {
                     "duplicate_count": {
@@ -1007,6 +1045,122 @@
                 },
                 "type": "object"
             },
+            "handlers.MailTaskDetail": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/handlers.SendAudience"
+                    },
+                    "body_variables": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "cancelled_at": {
+                        "description": "When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.",
+                        "type": "string"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send (club:duyuru, club:haber, team:\u003cgroup id\u003e:duyuru|haber); null for any other.",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "type": "boolean"
+                    },
+                    "content_access": {
+                        "$ref": "#/components/schemas/handlers.ContentAccess"
+                    },
+                    "content_expires_at": {
+                        "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
+                        "type": "string"
+                    },
+                    "content_sensitive": {
+                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "failures": {
+                        "$ref": "#/components/schemas/handlers.FailureCounts"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.",
+                        "enum": [
+                            "bulk",
+                            "single",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "mail_list_name": {
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "type": "boolean"
+                    },
+                    "paused_at": {
+                        "description": "While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.",
+                        "type": "string"
+                    },
+                    "paused_reason": {
+                        "description": "operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.",
+                        "enum": [
+                            "operator",
+                            "failure_rate"
+                        ],
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipient_counts": {
+                        "$ref": "#/components/schemas/handlers.QueueTotals"
+                    },
+                    "sent_by": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).",
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "type": "boolean"
+                    },
+                    "uncertain": {
+                        "description": "Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.MailTaskEvent": {
                 "properties": {
                     "actor": {
@@ -1519,6 +1673,20 @@
                     "error": {
                         "type": "string"
                     },
+                    "failure_class": {
+                        "description": "A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
+                        "enum": [
+                            "transient",
+                            "permanent",
+                            "suppressed",
+                            "preference",
+                            "reserved",
+                            "render",
+                            "cancelled",
+                            "uncertain"
+                        ],
+                        "type": "string"
+                    },
                     "id": {
                         "type": "string"
                     },
@@ -1946,6 +2114,14 @@
                     },
                     "updated_at": {
                         "type": "string"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.VariableLabel"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -2155,6 +2331,38 @@
                     },
                     "task_id": {
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.SkipCount": {
+                "properties": {
+                    "classes": {
+                        "additionalProperties": {
+                            "type": "integer"
+                        },
+                        "description": "The ones that would get no mail by the failure class they would be written with (docs/delivery-failures.md): suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.",
+                        "type": "object"
+                    },
+                    "no_consent": {
+                        "description": "The part of classes.preference held for want of a contact consent (promotional, or an address without an account with no announcement consent).",
+                        "type": "integer"
+                    },
+                    "not_sent": {
+                        "description": "How many of them would get no mail.",
+                        "type": "integer"
+                    },
+                    "recipients": {
+                        "description": "How many the send would go to (its rows).",
+                        "type": "integer"
+                    },
+                    "unknown": {
+                        "description": "What core did not answer about, so is not counted: preference, consent. Empty when everything was counted.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -2408,6 +2616,14 @@
                     },
                     "updated_at": {
                         "type": "string"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.VariableLabel"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "type": "object"
@@ -2795,6 +3011,31 @@
                     "since": {
                         "description": "When the address was first suppressed (UTC).",
                         "example": "2026-10-21T09:00:00Z",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.VariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; null for none.",
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for it, in place of its name.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The variable, as the body reaches it with .Name.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "description": "Who wrote it: seed (the repo, through the Template seed) or operator (the panel). An operator's label wins over the seed's of the same name; removing it brings the seed's back.",
+                        "enum": [
+                            "seed",
+                            "operator"
+                        ],
                         "type": "string"
                     }
                 },
@@ -3542,6 +3783,79 @@
                 ],
                 "type": "object"
             },
+            "requests.SetVariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; left out or null for none.",
+                        "example": "Etkinliğin sitedeki sayfası.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for the variable, in place of its name.",
+                        "example": "Etkinlik bağlantısı",
+                        "maxLength": 80,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "label"
+                ],
+                "type": "object"
+            },
+            "requests.SkipCount": {
+                "properties": {
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send: club:duyuru, club:haber, team:\u003cKeycloak group id\u003e:duyuru or team:\u003cid\u003e:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).",
+                        "example": "club:duyuru",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "type": "boolean"
+                    },
+                    "mail_list_id": {
+                        "description": "An internal mailing list or a Keycloak group. Choose exactly one of this or recipients.",
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipients": {
+                        "description": "The people, 1..100, as POST /mail_approvals takes them. Omit for a mailing list.",
+                        "items": {
+                            "$ref": "#/components/schemas/requests.MailApprovalRecipient"
+                        },
+                        "maxItems": 100,
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "transactional_statement": {
+                        "description": "With islem, required and true: the sender's statement that the mail is about the recipient's own application or transaction (a changed place or time, a missing document, a result). Ignored with duyuru.",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "template_id"
+                ],
+                "type": "object"
+            },
             "requests.SubmitMailApproval": {
                 "properties": {
                     "body_variables": {
@@ -3700,6 +4014,15 @@
                     "system": {
                         "description": "Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system (the Template seed's service account); without it, send what the template has.",
                         "type": "boolean"
+                    },
+                    "variable_labels": {
+                        "description": "The names a person reads for the template's variables in the panel, from the repo: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.",
+                        "items": {
+                            "$ref": "#/components/schemas/requests.VariableLabel"
+                        },
+                        "maxItems": 100,
+                        "type": "array",
+                        "uniqueItems": false
                     }
                 },
                 "required": [
@@ -3708,6 +4031,32 @@
                     "plain_text_content",
                     "react_email_content",
                     "subject"
+                ],
+                "type": "object"
+            },
+            "requests.VariableLabel": {
+                "properties": {
+                    "description": {
+                        "description": "A sentence on what goes in it; left out or null for none.",
+                        "example": "Etkinliğin sitedeki sayfası.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "label": {
+                        "description": "What the panel shows for it, in place of its name.",
+                        "example": "Etkinlik bağlantısı",
+                        "maxLength": 80,
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The variable, as the body reaches it with .Name.",
+                        "example": "EventUrl",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "label",
+                    "name"
                 ],
                 "type": "object"
             },
@@ -5266,6 +5615,97 @@
                 ]
             }
         },
+        "/mail_tasks/skip-count": {
+            "post": {
+                "description": "Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/requests.SkipCount",
+                                        "summary": "send",
+                                        "description": "The send as it would go"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "The send as it would go",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.SkipCount"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error: no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people; a malformed address. The purpose's own refusals and mail_task.promotional_account_template, as POST /mail_tasks and POST /mail_tasks/single give them."
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: params.missing_roles names what the caller lacks for this audience"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "The template or the list does not exist, or the list is archived"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "mail.audience_unavailable: the Keycloak group is unknown or gone"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "skip_count.busy (Retry-After 5): the process already runs two counts"
+                    }
+                },
+                "summary": "Count who a send would not reach",
+                "tags": [
+                    "Mail"
+                ]
+            }
+        },
         "/mail_tasks/summary": {
             "get": {
                 "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
@@ -5387,7 +5827,7 @@
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -5404,7 +5844,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/handlers.MailTaskItem"
+                                    "$ref": "#/components/schemas/handlers.MailTaskDetail"
                                 }
                             }
                         },
@@ -8748,7 +9188,7 @@
                 ]
             },
             "put": {
-                "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
+                "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
                 "parameters": [
                     {
                         "description": "Template key",
@@ -9604,6 +10044,186 @@
                     }
                 },
                 "summary": "Restore an archived email template",
+                "tags": [
+                    "Templates"
+                ]
+            }
+        },
+        "/templates/{id}/variable-labels/{name}": {
+            "delete": {
+                "description": "Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.",
+                "parameters": [
+                    {
+                        "description": "Template ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Variable name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Template"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "The name is not a variable name (template.invalid_variable_name)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "No such template in use: unknown or archived"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "Remove an operator's label of a variable",
+                "tags": [
+                    "Templates"
+                ]
+            },
+            "put": {
+                "description": "Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.",
+                "parameters": [
+                    {
+                        "description": "Template ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Variable name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/requests.SetVariableLabel",
+                                        "summary": "label",
+                                        "description": "The label"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "The label",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Template"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "The name is not a variable name (template.invalid_variable_name), the label is blank or too long, or the template would hold more than 100 operators' labels (validation.error)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "No such template in use: unknown or archived"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "Label a variable of a template",
                 "tags": [
                     "Templates"
                 ]

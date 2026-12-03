@@ -641,6 +641,8 @@ func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, t
 	templates.Get("/:id/versions/:versionId", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplateVersion)
 	templates.Post("/:id/required-variables", auth.RequireAnyPermission("skynotify:templates:write"), template.AddRequiredVariable)
 	templates.Delete("/:id/required-variables/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.RemoveRequiredVariable)
+	templates.Put("/:id/variable-labels/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.SetVariableLabel)
+	templates.Delete("/:id/variable-labels/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.RemoveVariableLabel)
 	templates.Post("/:id/drafts", auth.RequireAnyPermission("skynotify:templates:write"), template.SaveTemplateDraft)
 	templates.Post("/:id/versions/:versionId/publish", auth.RequireAnyPermission("skynotify:templates:write"), template.PublishTemplateVersion)
 	templates.Post("/:id/versions/:versionId/restore", auth.RequireAnyPermission("skynotify:templates:write"), template.RestoreTemplateVersion)
@@ -663,6 +665,9 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).
 	tasks.Post("/form-source", auth.RequireAnyPermission("skynotify:mails:write"), mail.SendFormSource)
+	// Who a send would not reach, before it goes: whoever may send it, or
+	// submit it for approval (the handler checks the audience's roles).
+	tasks.Post("/skip-count", auth.RequireAnyPermission("skynotify:mails:write", "skynotify:mails:send", "skynotify:templates:read"), mail.CountSkips)
 	tasks.Get("/", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetTasks)
 	// Before /:id, which would otherwise take "summary" for a task id.
 	tasks.Get("/summary", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetSummary)

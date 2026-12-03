@@ -31,8 +31,11 @@ const invalidRecipientError = "invalid_recipient: not sent, the recipient's name
 //
 // Send's error is how the send went: nil, sent; a permanentError, failed for
 // good at once (retrying cannot fix it: an address go-mail cannot parse, a
-// relay's 5xx); any other, tried again later, up to maxSendAttempts. An error while ctx has ended is the process going away,
-// not a failed attempt: the row is sent again after its lease runs out.
+// relay's 5xx), class permanent; any other, tried again later, up to
+// maxSendAttempts, then class transient (docs/delivery-failures.md). An error
+// while ctx has ended is the process going away, not a failed attempt: the
+// row is sent again after its lease runs out, unless it is a bulk row whose
+// send began (beginSend), which is written uncertain.
 type ChannelSender interface {
 	Send(ctx context.Context, job database.MailQueue) error
 }
@@ -94,6 +97,18 @@ type emailSender struct {
 	graphURL    string
 	graphClient *http.Client
 	sendBudget  time.Duration
+	// begin stamps the start of a row's send right before the mail is handed
+	// over (mailerImpl.beginSend); nil stamps nothing.
+	begin func(ctx context.Context, job database.MailQueue) error
+}
+
+// beginSend stamps job's send as begun (begin), right before the relay is
+// dialled or Graph is asked.
+func (s *emailSender) beginSend(ctx context.Context, job database.MailQueue) error {
+	if s.begin == nil {
+		return nil
+	}
+	return s.begin(ctx, job)
 }
 
 func (m *mailerImpl) newEmailSender() (ChannelSender, error) {
@@ -105,7 +120,7 @@ func (m *mailerImpl) newEmailSender() (ChannelSender, error) {
 		client: client, config: m.smtpConfig, logger: m.logger, db: m.db, tracking: m.tracking,
 		lanes: m.lanes, templateKey: m.templateKey, attachments: m.attachments,
 		exchangeTokens: m.exchangeTokens, graphTokens: m.graphTokens, graphURL: m.graphURL, graphClient: m.graphClient,
-		sendBudget: m.sendBudget,
+		sendBudget: m.sendBudget, begin: m.beginSend,
 	}
 	if m.lanes.uses(TransportXOAUTH2) {
 		if sender.xoauth2, err = m.newXOAUTH2Client(); err != nil {
@@ -317,6 +332,11 @@ func (s *emailSender) sendSMTP(ctx context.Context, job database.MailQueue, clie
 	// other way out, a failed dial included.
 	send, done := context.WithCancel(ctx)
 	defer done()
+	// From here the mail may reach the relay: a bulk row whose process goes
+	// away now is uncertain, never sent again on its own.
+	if err := s.beginSend(ctx, job); err != nil {
+		return err
+	}
 	smtpClient, err := client.DialToSMTPClientWithContext(withSend(send))
 	if err != nil {
 		return dialError{err}
