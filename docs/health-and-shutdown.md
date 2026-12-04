@@ -136,9 +136,11 @@ On SIGTERM (Docker's stop; SIGINT too, a second one kills at once) SkyNotify:
    them; a request still open then is cut off;
 4. once the mailer has stopped (or at **22 s**), cancels the background work:
    the mail approval expiry sweep (its transaction rolls back and the next
-   sweep takes it up) and the sends still in progress, whose relay
-   connections are closed at once, wherever the SMTP conversation is; then
-   waits for both until **25 s**;
+   sweep takes it up), the sends still in progress, whose relay
+   connections are closed at once, wherever the SMTP conversation is, and the
+   consumer of `skynotify.core` (a handler's transaction rolls back and its
+   unacked delivery goes back to the queue) with the cleanup of
+   `consumed_events`; then waits for them until **25 s**;
 5. closes the access gate's Redis client and the database pools, still within
    the 25 s, and exits.
 

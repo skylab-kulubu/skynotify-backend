@@ -1,0 +1,254 @@
+{
+  "asyncapi": "3.0.0",
+  "id": "tag:yildizskylab.com,2026:asyncapi:skynotify-backend",
+  "info": {
+    "title": "skynotify-backend olayları",
+    "version": "1.0.0",
+    "description": "SkyNotify'ın RabbitMQ'da okuduğu olaylar, tüketici gözüyle (ADR-0071 ekleri 2026-12-04; README \"Olaylar\"). Şemalar SkyNotify'ın okuduğu alanlardır; bilmediği alanı yok sayar (tolerant reader). Tüketici CloudEvents AMQP bağlamasının iki kipini de okur (yapılı ve ikili; skykit-go `events`); core yapılı kipte yayımlar. Üretici sözleşmesi üreticinin deposunda: core `core-backend/asyncapi.json` (`sendMemberEvents`). Gecikmeli yeniden denemenin kopyaları SkyNotify'ın tek yazdığı exchange'e (`skynotify.retry`) gider."
+  },
+  "defaultContentType": "application/cloudevents+json",
+  "servers": {
+    "production": {
+      "host": "{host}:5672",
+      "protocol": "amqp",
+      "protocolVersion": "0.9.1",
+      "pathname": "/skylab",
+      "title": "Production RabbitMQ",
+      "description": "Ortamın events iç ağındaki RabbitMQ 4.x, vhost `skylab`; SkyNotify'ın kullanıcısı yalnız `skynotify.core`'u okur, yalnız `skynotify.retry`'a yazar, hiçbir şey kurmaz (ADR-0071 karar 7). Topolojiyi ops kurar.",
+      "variables": {
+        "host": {
+          "description": "`RABBITMQ_HOST`."
+        }
+      }
+    }
+  },
+  "channels": {
+    "skynotifyCore": {
+      "address": "skynotify.core",
+      "title": "skynotify.core kuyruğu",
+      "description": "`core.events`'ten yalnız `core.account.*` ile bağlı. Quorum, teslim sınırı 5, at-least-once DLX → `skynotify.core.dlq`. `EVENTS_ENABLED` ile açılır. Bağın altına core'un ileride yayımlayacağı başka bir `core.account` türü (`disabled`, `enabled`) gelirse SkyNotify onu tanıyana dek ack'lenir ve `unknown_type` sayılır.",
+      "messages": {
+        "accountErasureStarted": {
+          "$ref": "#/components/messages/CoreAccountErasureStarted"
+        }
+      },
+      "bindings": {
+        "amqp": {
+          "is": "queue",
+          "queue": {
+            "name": "skynotify.core",
+            "durable": true,
+            "exclusive": false,
+            "autoDelete": false,
+            "vhost": "skylab"
+          },
+          "bindingVersion": "0.3.0"
+        }
+      }
+    },
+    "skynotifyCoreDlq": {
+      "address": "skynotify.core.dlq",
+      "title": "skynotify.core.dlq",
+      "description": "Zehirli mesaj ve denemesi biten olay; 14 gün. Geri alma ops komutuyla.",
+      "messages": {
+        "accountErasureStarted": {
+          "$ref": "#/components/messages/CoreAccountErasureStarted"
+        }
+      },
+      "bindings": {
+        "amqp": {
+          "is": "queue",
+          "queue": {
+            "name": "skynotify.core.dlq",
+            "durable": true,
+            "exclusive": false,
+            "autoDelete": false,
+            "vhost": "skylab"
+          },
+          "bindingVersion": "0.3.0"
+        }
+      }
+    },
+    "skynotifyRetry": {
+      "address": "{routingKey}",
+      "title": "skynotify.retry",
+      "description": "Gecikmeli yeniden deneme exchange'i (direct): SkyNotify'ın tek `write`'ı. Süreç içi denemeleri biten teslimin kopyası bekleme kuyruğunun adıyla yayımlanır (mandatory, publisher confirms); bekleme bitince ana kuyruğun adıyla geri gelir. Kopya gövdeyi, `message-id`'yi, content-type'ı ve `cloudEvents_*` başlıklarını korur; `skylab-retry-count` ve `skylab-retry-routing-key` ekler.",
+      "parameters": {
+        "routingKey": {
+          "description": "Bekleme kuyruğunun ya da dönüşte ana kuyruğun adı.",
+          "enum": [
+            "skynotify.core.retry.10s",
+            "skynotify.core.retry.1m",
+            "skynotify.core.retry.10m",
+            "skynotify.core.retry.1h",
+            "skynotify.core"
+          ]
+        }
+      },
+      "messages": {
+        "accountErasureStarted": {
+          "$ref": "#/components/messages/CoreAccountErasureStarted"
+        }
+      },
+      "bindings": {
+        "amqp": {
+          "is": "routingKey",
+          "exchange": {
+            "name": "skynotify.retry",
+            "type": "direct",
+            "durable": true,
+            "autoDelete": false,
+            "vhost": "skylab"
+          },
+          "bindingVersion": "0.3.0"
+        }
+      }
+    }
+  },
+  "operations": {
+    "receiveCoreEvents": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/skynotifyCore"
+      },
+      "summary": "core'un hesap olaylarını okur",
+      "messages": [
+        {
+          "$ref": "#/channels/skynotifyCore/messages/accountErasureStarted"
+        }
+      ],
+      "bindings": {
+        "amqp": {
+          "ack": true,
+          "bindingVersion": "0.3.0"
+        }
+      }
+    },
+    "publishDelayedRetry": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/skynotifyRetry"
+      },
+      "summary": "Süreç içi denemeleri biten teslimin kopyasını bir sonraki bekleme kuyruğuna yayımlar",
+      "messages": [
+        {
+          "$ref": "#/channels/skynotifyRetry/messages/accountErasureStarted"
+        }
+      ],
+      "bindings": {
+        "amqp": {
+          "deliveryMode": 2,
+          "mandatory": true,
+          "bindingVersion": "0.3.0"
+        }
+      }
+    }
+  },
+  "components": {
+    "messages": {
+      "CoreAccountErasureStarted": {
+        "name": "CoreAccountErasureStarted",
+        "title": "com.yildizskylab.core.account.erasure_started",
+        "contentType": "application/cloudevents+json",
+        "summary": "Kişi SkyNotify'ın `/v1`'inde engellenir (`account_blocks`, olayın işleminde); kim olursa olsun, kapının kipi ne olursa olsun.",
+        "payload": {
+          "$ref": "#/components/schemas/CoreAccountErasureStartedEvent"
+        },
+        "correlationId": {
+          "description": "CloudEvents `id`.",
+          "location": "$message.payload#/id"
+        },
+        "bindings": {
+          "amqp": {
+            "messageType": "com.yildizskylab.core.account.erasure_started",
+            "bindingVersion": "0.3.0"
+          }
+        },
+        "examples": [
+          {
+            "name": "core.account.erasure_started",
+            "summary": "Yapılı kip; core'un katalog örneği",
+            "payload": {
+              "specversion": "1.0",
+              "id": "0193a1b2-0000-7000-8000-000000000005",
+              "source": "https://api.yildizskylab.com",
+              "type": "com.yildizskylab.core.account.erasure_started",
+              "time": "2026-12-04T12:00:00Z",
+              "datacontenttype": "application/json",
+              "dataschema": "tag:yildizskylab.com,2026:schema:core.account.erasure_started:1",
+              "data": {
+                "sub": "5f7c2a8e-0000-4000-8000-000000000001",
+                "version": 42
+              }
+            }
+          }
+        ]
+      }
+    },
+    "schemas": {
+      "CoreAccountErasureStartedEvent": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "specversion",
+          "id",
+          "source",
+          "type",
+          "data"
+        ],
+        "properties": {
+          "specversion": {
+            "type": "string",
+            "const": "1.0"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "source": {
+            "type": "string",
+            "format": "uri",
+            "const": "https://api.yildizskylab.com"
+          },
+          "type": {
+            "type": "string",
+            "const": "com.yildizskylab.core.account.erasure_started"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "datacontenttype": {
+            "type": "string",
+            "const": "application/json"
+          },
+          "dataschema": {
+            "type": "string",
+            "format": "uri",
+            "const": "tag:yildizskylab.com,2026:schema:core.account.erasure_started:1",
+            "description": "Yoksa sürüm 1 sayılır; başka sürüm DLQ."
+          },
+          "data": {
+            "$ref": "#/components/schemas/CoreAccountData"
+          }
+        }
+      },
+      "CoreAccountData": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "sub"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f-]{36}$",
+            "description": "Kişinin Keycloak `sub`'ı, küçük harf. SkyNotify yalnız bunu okur; `version`'ı okumaz (silme geri alınmaz, sıra önemsiz)."
+          }
+        }
+      }
+    }
+  }
+}

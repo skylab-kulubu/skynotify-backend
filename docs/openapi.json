@@ -4288,7 +4288,7 @@
     "paths": {
         "/account-erasures/{request_id}": {
             "put": {
-                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Core must be erasing the person (core's account access marker while the gate reads Redis; otherwise SkyNotify's own record from core.account.erasure_started, or core's member read), or nothing is erased; the person is then blocked on /v1 before anything is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
                 "operationId": "eraseAccount",
                 "parameters": [
                     {
@@ -4373,7 +4373,7 @@
                                 }
                             }
                         },
-                        "description": "subject_not_blocked"
+                        "description": "subject_not_blocked: core says the account is live"
                     },
                     "429": {
                         "content": {

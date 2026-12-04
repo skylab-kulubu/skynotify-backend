@@ -31,7 +31,7 @@ func newWithdrawalRoute(t *testing.T, gate accessgate.Reader) *erasureRoute {
 	withdraw.Role = erasuretoken.WithdrawRole
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
 	registerServiceRoutes(app,
-		handlers.NewAccountErasureHandler(&erasureStoreStub{}, erasuretoken.NewVerifier(tokens), gate),
+		handlers.NewAccountErasureHandler(&erasureStoreStub{}, erasuretoken.NewVerifier(tokens), gate, nil),
 		handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdraw), gate))
 	return &erasureRoute{app: app, keycloak: keycloak}
 }

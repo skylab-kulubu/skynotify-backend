@@ -35,7 +35,7 @@ func newServiceRoutes(t *testing.T) *serviceRoutes {
 	store := &erasureStoreStub{receipt: &database.AccountErasureReceipt{CompletedAt: time.Now().UTC(), Counts: []byte(`{}`)}}
 	return &serviceRoutes{
 		route:      &erasureRoute{keycloak: keycloak},
-		erasure:    handlers.NewAccountErasureHandler(store, erasuretoken.NewVerifier(tokens), nil),
+		erasure:    handlers.NewAccountErasureHandler(store, erasuretoken.NewVerifier(tokens), nil, nil),
 		withdrawal: handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdraw), nil),
 	}
 }

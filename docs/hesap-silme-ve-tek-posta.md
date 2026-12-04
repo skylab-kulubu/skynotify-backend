@@ -16,8 +16,11 @@ fazlası `429 erasure_rate_limited` + `Retry-After`. Uç public'tir
 (`api.yildizskylab.com/api/skynotify/v1/account-erasures/…`, API belgesinde
 "Service" etiketiyle); core yine iç Docker adresinden çağırır. 2026-12'ye kadar
 yolu `/internal/v1/account-erasures` idi ve yalnız iç ağa açıktı; eski yol
-kaldırıldı (`404`). Silinecek kişinin marker'ı account-access Redis'te
-olmalıdır; kapı `off` iken uç `503` döner. Ayrıntı:
+kaldırıldı (`404`). core'un kişiyi sildiğini Notify
+core'dan öğrenir, komuttan değil: kapı Redis'i okurken core'un işaretinden,
+yoksa kapının kendi kaydından (`core.account.erasure_started`) ya da core'a
+sorarak; sonra kişiyi ilk silmeden önce kendi kaydında engeller
+([`docs/account-access-gate.md`](account-access-gate.md#account-erasure)). Ayrıntı:
 [`docs/data-lifecycle.md`](data-lifecycle.md#account-erasure).
 
 ### Kayıt bırakmayan posta (`erase_after_send`)

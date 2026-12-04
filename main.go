@@ -29,6 +29,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/bouncereader"
 	"github.com/skylab-kulubu/skynotify-backend/internal/config"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
+	"github.com/skylab-kulubu/skynotify-backend/internal/coremembers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/erasuretoken"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
@@ -362,18 +363,54 @@ func main() {
 
 	log.Info().Str("mode", string(audienceMode)).Str("audience", cfg.KeycloakClientID).Msg("v1 token audience check (V1_TOKEN_AUDIENCE_MODE)")
 	authMiddleware := middlewares.NewAuthMiddleware(cfg.KeycloakClientID, cfg.KeycloakRealmURL, audienceMode)
+	// core's events on skynotify.core (README "Olaylar"):
+	// EVENTS_ENABLED (off by default) and the broker's RABBITMQ_*.
+	eventsConf, err := eventsConfigFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid events configuration")
+	}
 	gateConfig, err := accessgate.ConfigFromEnv(config.Value, cfg.KeycloakRealmURL)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid account access gate configuration")
 	}
-	var accountAccessGate accessgate.Reader
-	if gateConfig.Mode == accessgate.ModeEnforce {
+	// The gate on /v1 (docs/account-access-gate.md): its mode, and the source
+	// it reads, core's markers in the shared Redis, SkyNotify's own record
+	// (account_blocks) or both compared.
+	gateMetrics := accessgate.NewMetrics(gateConfig.Mode, gateConfig.Source)
+	ownRecord := accessgate.NewPostgresGate(accessgate.NewStore(conn))
+	var gateSource, erasureMarker accessgate.Reader
+	if gateConfig.NeedsRedis() {
 		redisClient, redisErr := accessgate.NewRedisClient(gateConfig)
 		if redisErr != nil {
 			log.Fatal().Err(redisErr).Msg("error configuring account access gate")
 		}
 		closers = append(closers, closing{name: "the account access gate's Redis client", close: func() { _ = redisClient.Close() }})
-		accountAccessGate = accessgate.NewRedisGate(redisClient, gateConfig.OperationTimeout)
+		gateSource = accessgate.NewRedisGate(redisClient, gateConfig.OperationTimeout)
+		if gateConfig.Source == accessgate.SourceCompare {
+			gateSource = accessgate.NewCompareGate(gateSource, ownRecord, gateMetrics, log.Logger)
+		}
+		// While the gate reads Redis, core's marker says whether core is
+		// erasing a person (the Erasure command), as before.
+		erasureMarker = gateSource
+	} else if gateConfig.Mode != accessgate.ModeOff {
+		gateSource = ownRecord
+	}
+	var accountAccessGate accessgate.Reader
+	if gateSource != nil {
+		accountAccessGate = accessgate.NewGate(gateConfig.Mode, gateSource, gateMetrics, log.Logger)
+	}
+	// The Erasure command: core's marker while the gate reads Redis;
+	// otherwise the own record, then core's member read (CORE_URL).
+	var coreMembers accessgate.Members
+	if client := coremembers.NewClient(trackingConfig.CoreURL, kcClient, nil); client != nil {
+		coreMembers = client
+	}
+	erasureCheck := accessgate.NewErasureCheck(erasureMarker, conn, coreMembers)
+	log.Info().Str("mode", string(gateConfig.Mode)).Str("source", string(gateConfig.Source)).Bool("core_members", coreMembers != nil).
+		Msg("account access gate (ACCOUNT_ACCESS_GATE_MODE, ACCOUNT_ACCESS_GATE_SOURCE)")
+	if gateConfig.Source != accessgate.SourceRedis && !eventsConf.Enabled {
+		log.Warn().Str("source", string(gateConfig.Source)).
+			Msg("account access gate: the own record is read but EVENTS_ENABLED is off: only core's Erasure command writes it")
 	}
 
 	trustedProxies, err := trustedProxyRanges(config.Value)
@@ -390,8 +427,22 @@ func main() {
 		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
 		Teams:    teamLeaders,
 	})
-	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate)
+	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
+
+	// The background work's context: shutdown cancels it only after the
+	// mailer has stopped (or its time ran out), which cuts off a send still
+	// in progress and leaves its row to the lease.
+	workers, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	// core's events (README "Olaylar"): the consumer of
+	// skynotify.core with EVENTS_ENABLED=true, the cleanup of consumed_events
+	// always. They stop with the background work.
+	coreEvents, err := startCoreEvents(workers, eventsConf, conn)
+	if err != nil {
+		log.Fatal().Err(err).Msg("core's events")
+	}
+	log.Info().Str("events", eventsConf.String()).Str("queue", "skynotify.core").Msg("core's events (EVENTS_ENABLED)")
 
 	app := fiber.New(newFiberConfig(vld, trustedProxies))
 
@@ -410,6 +461,7 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
+	registerMetricsRoute(app, gateMetrics, coreEvents)
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -428,11 +480,6 @@ func main() {
 			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
 	})
 
-	// The background work's context: shutdown cancels it only after the
-	// mailer has stopped (or its time ran out), which cuts off a send still
-	// in progress and leaves its row to the lease.
-	workers, stopWorkers := context.WithCancel(context.Background())
-	defer stopWorkers()
 	// Paused (MAIL_SENDER=paused), this only puts back the processing rows
 	// whose lease ran out: the API, /ready and the erase endpoint serve as
 	// ever, and nothing is sent.
@@ -493,7 +540,7 @@ func main() {
 		StopMailer:   mailerService.Stop,
 		SendCutGrace: sendCutGrace,
 		StopWorkers:  stopWorkers,
-		Wait: []stopping{
+		Wait: append([]stopping{
 			{name: "the mail approval expiry sweep", done: approvalsStopped},
 			{name: "the mail content sweep", done: contentSweepStopped},
 			{name: "the inbox sweep", done: inboxSweepStopped},
@@ -501,7 +548,7 @@ func main() {
 			{name: "the tracking retention run", done: trackingRetentionStopped},
 			{name: "the recipient retention run", done: recipientRetentionStopped},
 			{name: "the mailer's sends", done: mailerService.Stopped()},
-		},
+		}, coreEvents.stopped...),
 		Close: closers,
 		Logf:  func(format string, args ...any) { log.Info().Msgf(format, args...) },
 	})
@@ -1255,6 +1302,25 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandler, withdrawal handlers.TrackingWithdrawalHandler) {
 	app.Put("/v1/account-erasures/:request_id", erasure.Erase)
 	app.Put("/v1/tracking-withdrawals/:sub", withdrawal.Withdraw)
+}
+
+// registerMetricsRoute serves /v1/metrics, Prometheus' text, to the Docker
+// network alone (InternalRouteGuard; ADR-0016), as core's and SkyMail's: the
+// account access gate's decisions and comparisons, and core's events (the
+// consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's).
+// No token: it is registered before /v1's chain, and names nobody.
+func registerMetricsRoute(app *fiber.App, prometheus ...interface{ Prometheus() string }) {
+	app.Get("/v1/metrics", middlewares.InternalRouteGuard(), func(c fiber.Ctx) error {
+		var body strings.Builder
+		for _, more := range prometheus {
+			if more != nil {
+				body.WriteString(more.Prometheus())
+			}
+		}
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		c.Set(fiber.HeaderContentType, "text/plain; version=0.0.4; charset=utf-8")
+		return c.SendString(body.String())
+	})
 }
 
 func protectedAPI(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader) fiber.Router {
