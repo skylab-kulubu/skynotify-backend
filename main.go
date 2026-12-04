@@ -269,6 +269,10 @@ func main() {
 	}
 	readiness := health.NewReadiness(readinessDatabase, health.Options{
 		Logf: func(format string, args ...any) { log.Warn().Msgf(format, args...) },
+		// KEYCLOAK_REALM_URL must be the realm's issuer (/v1 checks every
+		// token's iss against it): a mismatch keeps the task not ready, the
+		// container's health check included.
+		Gate: middlewares.StartIssuerCheck(context.Background(), cfg.KeycloakRealmURL),
 	})
 	// Closed in this order once shutdown has stopped everything else.
 	var closers []closing
