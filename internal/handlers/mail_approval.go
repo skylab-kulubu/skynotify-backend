@@ -349,6 +349,8 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Failure		410		{object}	apperrors.Problem			"Prepare the Forms audience again"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing (params.missing: [{name, source, reason}]) or mail_approval.unrenderable (params.error)"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				submitMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals [post]
 func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -472,6 +474,8 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"validation.error: an unknown state"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailApprovals
+//	@Security		keycloak
 //	@Router			/mail_approvals [get]
 func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -543,6 +547,8 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"No such request, or not the caller's to see"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id} [get]
 func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -589,6 +595,8 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable)"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
 //	@Failure		503			{object}	apperrors.Problem				"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
+//	@ID				approveMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/approve [post]
 func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 	var params requests.ApproveMailApproval
@@ -639,6 +647,8 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 //	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				returnMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/return [post]
 func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 	var params requests.ReturnMailApproval
@@ -684,6 +694,8 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //	@Failure		404			{object}	apperrors.Problem			"No such request"
 //	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				rejectMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/reject [post]
 func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 	var params requests.RejectMailApproval
@@ -720,6 +732,8 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 //	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
 //	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail as Approve"
 //	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@ID				acceptMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/accept [post]
 func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
@@ -753,6 +767,8 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 //	@Failure		404		{object}	apperrors.Problem				"No such request, or not the caller's to see"
 //	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		500		{object}	apperrors.Problem				"Internal Server Error"
+//	@ID				declineMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/decline [post]
 func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 	var params requests.DeclineMailApproval
@@ -789,6 +805,8 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 //	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict or mail_approval.busy"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				resubmitMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/resubmit [post]
 func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)

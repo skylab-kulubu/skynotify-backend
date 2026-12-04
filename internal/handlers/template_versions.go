@@ -89,6 +89,8 @@ func versionSummary(s database.TemplateVersionSummary) TemplateVersionSummary {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listTemplateVersions
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions [get]
 func (h *templateHandlerImpl) ListTemplateVersions(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -154,6 +156,8 @@ func parseVersionState(raw string) (*bool, error) {
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getTemplateVersion
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId} [get]
 func (h *templateHandlerImpl) GetTemplateVersion(c fiber.Ctx) error {
 	templateID, versionID, err := versionPath(c)

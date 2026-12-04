@@ -170,6 +170,8 @@ const viewMaskedByNone = "none"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getQueueItemContent
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue/{itemId}/content [get]
 func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
@@ -274,6 +276,8 @@ type SentContentView struct {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listContentViews
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/content-views [get]
 func (h *mailHandlerImpl) ListContentViews(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")

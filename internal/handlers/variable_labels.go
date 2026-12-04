@@ -105,6 +105,8 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				setVariableLabel
+//	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [put]
 func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -162,6 +164,8 @@ func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				removeVariableLabel
+//	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [delete]
 func (h *templateHandlerImpl) RemoveVariableLabel(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

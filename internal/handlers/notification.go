@@ -285,6 +285,8 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //	@Failure		409				{object}	apperrors.Problem	"notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing"
 //	@Failure		422				{object}	apperrors.Problem	"notification.type_unknown; notification.idempotency_key_reused"
 //	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer; nothing was queued"
+//	@ID				sendNotification
+//	@Security		keycloak
 //	@Router			/notifications [post]
 func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	key := c.Get(IdempotencyKeyHeader)
@@ -609,6 +611,8 @@ func logNotification(result NotificationResult, lane string) {
 //	@Produce		json
 //	@Success		200	{array}		handlers.NotificationType
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@ID				listNotificationTypes
+//	@Security		keycloak
 //	@Router			/notification_types [get]
 func (h *notificationHandlerImpl) ListTypes(c fiber.Ctx) error {
 	rows, err := h.db.ListNotificationTypes(c.Context())
@@ -641,6 +645,8 @@ func (h *notificationHandlerImpl) ListTypes(c fiber.Ctx) error {
 //	@Success	200	{object}	handlers.NotificationType
 //	@Failure	403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure	404	{object}	apperrors.Problem	"Not Found"
+//	@ID			getNotificationType
+//	@Security	keycloak
 //	@Router		/notification_types/{key} [get]
 func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 	row, err := h.db.GetNotificationType(c.Context(), c.Params("key"))
@@ -670,6 +676,8 @@ func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 //	@Success		200		{object}	handlers.NotificationType
 //	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
+//	@ID				putNotificationType
+//	@Security		keycloak
 //	@Router			/notification_types/{key} [put]
 func (h *notificationHandlerImpl) PutType(c fiber.Ctx) error {
 	key := c.Params("key")

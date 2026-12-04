@@ -58,7 +58,7 @@ const (
 // Withdraw godoc
 //
 //	@Summary		Tracking withdrawal (core): answered, nothing changes
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.
+//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.
 //	@Tags			Service
 //	@Produce		json
 //	@Param			sub	path	string	true	"The person's Keycloak subject (lower-case UUID)"
@@ -68,7 +68,9 @@ const (
 //	@Failure		403	{object}	apperrors.Problem	"withdrawal_forbidden: not core's service account, not for skynotify, or without skynotify:tracking:withdraw (a person's token included)"
 //	@Failure		429	{object}	apperrors.Problem	"withdrawal_rate_limited"
 //	@Failure		503	{object}	apperrors.Problem	"token_keys_unavailable, access_gate_unavailable (with Retry-After)"
-//	@Security		OAuth2Application[skynotify:tracking:withdraw]
+//	@Security		keycloakApp[skynotify:tracking:withdraw]
+//	@ID				withdrawTracking
+//	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]
 //	@Router			/tracking-withdrawals/{sub} [put]
 //
 // Withdraw answers the withdrawal and does nothing (B9). The subject is never

@@ -146,7 +146,9 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
 //	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
-//	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu postada tercih\"), core did not say whom the send may go to; nothing is queued"
+//	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
+//	@ID				createMailTask
+//	@Security		keycloak
 //	@Router			/mail_tasks [post]
 func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	var params requests.CreateMailTask
@@ -253,6 +255,8 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 //	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail"
 //	@Failure		500				{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
+//	@ID				sendSingleMail
+//	@Security		keycloak
 //	@Router			/mail_tasks/single [post]
 func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	var params requests.SendSingleMail
@@ -490,6 +494,8 @@ type SendPurposeFields struct {
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailTasks
+//	@Security		keycloak
 //	@Router			/mail_tasks [get]
 func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 	query, err := parseSendListQuery(c)
@@ -525,6 +531,8 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailTask
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id} [get]
 func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -642,6 +650,8 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailTaskQueueItems
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue [get]
 func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

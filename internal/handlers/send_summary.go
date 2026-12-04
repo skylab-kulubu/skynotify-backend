@@ -249,6 +249,8 @@ type TrackingMode struct {
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@ID				getTrackingMode
+//	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable()})
@@ -267,6 +269,8 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailTaskSummary
+//	@Security		keycloak
 //	@Router			/mail_tasks/summary [get]
 func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 	days, err := boundedQueryInt(c, "days", defaultSummaryDays, maxSummaryDays)

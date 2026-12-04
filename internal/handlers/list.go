@@ -133,6 +133,8 @@ func userFullName(u *gocloak.User) string {
 //	@Success		201		{object}	database.MailingList
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				createMailingList
+//	@Security		keycloak
 //	@Router			/mailing_lists [post]
 func (h *listHandlerImpl) CreateList(c fiber.Ctx) error {
 	var params requests.CreateMailingList
@@ -162,6 +164,8 @@ func (h *listHandlerImpl) CreateList(c fiber.Ctx) error {
 //	@Success		200			{array}		handlers.MailingListItem
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailingLists
+//	@Security		keycloak
 //	@Router			/mailing_lists [get]
 func (h *listHandlerImpl) GetLists(c fiber.Ctx) error {
 	limit, offset := getPaginationParams(c)
@@ -230,6 +234,8 @@ func (h *listHandlerImpl) GetLists(c fiber.Ctx) error {
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailingList
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id} [get]
 func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -271,6 +277,8 @@ func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				updateMailingList
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id} [patch]
 func (h *listHandlerImpl) UpdateList(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -305,6 +313,8 @@ func (h *listHandlerImpl) UpdateList(c fiber.Ctx) error {
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				deleteMailingList
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id} [delete]
 func (h *listHandlerImpl) DeleteList(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -331,6 +341,8 @@ func (h *listHandlerImpl) DeleteList(c fiber.Ctx) error {
 //	@Success		200	{object}	handlers.MailingListItem
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"Conflict"
+//	@ID				restoreMailingList
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id}/restore [post]
 func (h *listHandlerImpl) RestoreList(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -357,6 +369,8 @@ func (h *listHandlerImpl) RestoreList(c fiber.Ctx) error {
 //	@Success		201			{object}	database.Recipient
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				addRecipient
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients [post]
 func (h *listHandlerImpl) AddRecipient(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -392,6 +406,8 @@ func (h *listHandlerImpl) AddRecipient(c fiber.Ctx) error {
 //	@Success		204			"No Content"
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				removeRecipient
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients/{recipientId} [delete]
 func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -428,6 +444,8 @@ func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404		{object}	apperrors.Problem	"Neither an internal list nor a Keycloak group"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listRecipients
+//	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients [get]
 func (h *listHandlerImpl) GetRecipients(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

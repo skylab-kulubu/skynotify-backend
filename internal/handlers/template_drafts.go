@@ -70,6 +70,8 @@ var errStaleBase = apperrors.New(
 //	@Failure		404		{object}	apperrors.Problem			"Not Found: no such template, or it is archived"
 //	@Failure		422		{object}	apperrors.Problem			"template.unparseable: params.part (subject, plain_text or html) does not parse, params.error is the parser's message; or template.required_variables_missing: params.missing names each Required variable the HTML drops, with its source (contract or operator) and reason"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				saveTemplateDraft
+//	@Security		keycloak
 //	@Router			/templates/{id}/drafts [post]
 func (h *templateHandlerImpl) SaveTemplateDraft(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -119,6 +121,8 @@ func (h *templateHandlerImpl) SaveTemplateDraft(c fiber.Ctx) error {
 //	@Failure		409			{object}	apperrors.Problem	"template.stale_base, template.not_a_draft or template.draft_discarded"
 //	@Failure		422			{object}	apperrors.Problem	"template.unparseable (params.part: subject, plain_text or html), or template.required_variables_missing: the draft drops a Required variable the template has now, a variable marked since it was saved included (params.missing: [{name, source, reason}])"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				publishTemplateVersion
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/publish [post]
 func (h *templateHandlerImpl) PublishTemplateVersion(c fiber.Ctx) error {
 	templateID, versionID, err := versionPath(c)
@@ -163,6 +167,8 @@ func (h *templateHandlerImpl) PublishTemplateVersion(c fiber.Ctx) error {
 //	@Failure		404			{object}	apperrors.Problem			"Not Found: no such template or version, or the template is archived"
 //	@Failure		422			{object}	apperrors.Problem			"template.unparseable: the copy would not parse; or template.required_variables_missing: it drops a Required variable the template has now (params.missing: [{name, source, reason}]) — checked as a saved draft is"
 //	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				restoreTemplateVersion
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/restore [post]
 func (h *templateHandlerImpl) RestoreTemplateVersion(c fiber.Ctx) error {
 	templateID, versionID, err := versionPath(c)
@@ -325,6 +331,8 @@ func jsonValue(raw json.RawMessage) []byte {
 //	@Failure		404			{object}	apperrors.Problem	"Not Found: no such template or version, or the template is archived"
 //	@Failure		409			{object}	apperrors.Problem	"template.not_a_draft: the version is published"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				discardTemplateVersion
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/discard [post]
 func (h *templateHandlerImpl) DiscardTemplateVersion(c fiber.Ctx) error {
 	templateID, versionID, err := versionPath(c)

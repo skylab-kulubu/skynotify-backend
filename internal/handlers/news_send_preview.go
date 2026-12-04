@@ -46,6 +46,8 @@ type NewsSendAvailability struct {
 //	@Produce		json
 //	@Success		200	{object}	handlers.NewsSendAvailability
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@ID				getNewsSendAvailability
+//	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
 	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore})
@@ -99,6 +101,8 @@ func sampleRecipient(c fiber.Ctx, params requests.SendNews, kind string) mailer.
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@ID				previewNewsSend
+//	@Security		keycloak
 //	@Router			/news_sends/preview [post]
 func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 	var params requests.SendNews
@@ -136,6 +140,8 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 //	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
 //	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@ID				sendNewsTest
+//	@Security		keycloak
 //	@Router			/news_sends/test [post]
 func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 	var params requests.SendNews
@@ -223,6 +229,8 @@ type NewsSendCount struct {
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
+//	@ID				countNewsSendRecipients
+//	@Security		keycloak
 //	@Router			/news_sends/count [post]
 func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	var params requests.CountNewsSend

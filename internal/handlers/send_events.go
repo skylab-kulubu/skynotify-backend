@@ -134,6 +134,8 @@ type MailTaskEventCounts struct {
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailTaskEvents
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/events [get]
 func (h *mailHandlerImpl) ListTaskEvents(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")

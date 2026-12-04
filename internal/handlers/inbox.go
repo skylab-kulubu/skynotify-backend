@@ -338,6 +338,8 @@ func decodeInboxCursor(cursor string) (time.Time, uuid.UUID, error) {
 //	@Failure		400			{object}	apperrors.Problem	"inbox.invalid_query; inbox.invalid_cursor"
 //	@Failure		401			{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
 //	@Failure		403			{object}	apperrors.Problem	"auth.person_required: a service's token"
+//	@ID				listInbox
+//	@Security		keycloak
 //	@Router			/me/inbox [get]
 func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 	me, err := owner(c)
@@ -389,6 +391,8 @@ func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 //	@Success		200	{object}	handlers.InboxCounts
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				getInboxCounts
+//	@Security		keycloak
 //	@Router			/me/inbox/counts [get]
 func (h *inboxHandlerImpl) Counts(c fiber.Ctx) error {
 	me, err := owner(c)
@@ -436,6 +440,8 @@ func (h *inboxHandlerImpl) mark(c fiber.Ctx, mark string) error {
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemSeen
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/seen [post]
 func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 
@@ -450,6 +456,8 @@ func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemRead
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/read [post]
 func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 
@@ -464,6 +472,8 @@ func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemUnread
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/unread [post]
 func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread") }
 
@@ -478,6 +488,8 @@ func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread"
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				archiveInboxItem
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/archive [post]
 func (h *inboxHandlerImpl) Archive(c fiber.Ctx) error { return h.mark(c, "archived") }
 
@@ -502,6 +514,8 @@ func (h *inboxHandlerImpl) markAll(c fiber.Ctx, read bool) error {
 //	@Success		200	{object}	handlers.InboxUpdated
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				markAllInboxRead
+//	@Security		keycloak
 //	@Router			/me/inbox/read-all [post]
 func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true) }
 
@@ -514,6 +528,8 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 //	@Success		200	{object}	handlers.InboxUpdated
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				markAllInboxSeen
+//	@Security		keycloak
 //	@Router			/me/inbox/seen-all [post]
 func (h *inboxHandlerImpl) SeenAll(c fiber.Ctx) error { return h.markAll(c, false) }
 

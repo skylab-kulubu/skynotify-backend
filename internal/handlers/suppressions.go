@@ -131,6 +131,8 @@ type Suppression struct {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listSuppressions
+//	@Security		keycloak
 //	@Router			/suppressions [get]
 func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 	var search *string
@@ -186,6 +188,8 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"suppression.use_reactivate: an unsubscribe, not a bounce"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				deleteSuppression
+//	@Security		keycloak
 //	@Router			/suppressions/{id} [delete]
 func (h *suppressionHandlerImpl) Delete(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -244,6 +248,8 @@ type ReactivateRequest struct {
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"suppression.use_delete: a bounce, not an unsubscribe"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				reactivateSuppression
+//	@Security		keycloak
 //	@Router			/suppressions/{id}/reactivate [post]
 func (h *suppressionHandlerImpl) Reactivate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -339,6 +345,8 @@ type Reactivation struct {
 //	@Header			200		{integer}	X-Total-Count		"Number of reversals"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listSuppressionReactivations
+//	@Security		keycloak
 //	@Router			/suppressions/reactivations [get]
 func (h *suppressionHandlerImpl) Reactivations(c fiber.Ctx) error {
 	limit, offset := getPaginationParams(c)
@@ -423,6 +431,8 @@ type BounceReaderState struct {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listBounces
+//	@Security		keycloak
 //	@Router			/suppressions/bounces [get]
 func (h *suppressionHandlerImpl) Bounces(c fiber.Ctx) error {
 	days := defaultBounceDays
@@ -492,6 +502,8 @@ type SoftBounceAddress struct {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listSoftBounces
+//	@Security		keycloak
 //	@Router			/suppressions/soft-bounces [get]
 func (h *suppressionHandlerImpl) SoftBounces(c fiber.Ctx) error {
 	var search *string

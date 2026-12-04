@@ -174,6 +174,8 @@ type NewsSendResult struct {
 //	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
 //	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts)"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+//	@ID				sendNews
+//	@Security		keycloak
 //	@Router			/news_sends [post]
 func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if !h.options.Enabled {

@@ -141,6 +141,8 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 //	@Success		200	{object}	handlers.TrackingSummary
 //	@Failure		403	{object}	apperrors.Problem
 //	@Failure		404	{object}	apperrors.Problem
+//	@ID				getMailTaskTracking
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/tracking [get]
 func (h *mailHandlerImpl) GetTracking(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
@@ -233,6 +235,8 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 //	@Failure		403			{object}	apperrors.Problem
 //	@Failure		404			{object}	apperrors.Problem
 //	@Failure		410			{object}	apperrors.Problem
+//	@ID				listMailTaskTrackingRecipients
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/tracking/recipients [get]
 func (h *mailHandlerImpl) GetTrackingRecipients(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")

@@ -25,6 +25,8 @@ import (
 //	@Failure		404			{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		422			{object}	apperrors.Problem	"The published body does not reference the variable (template.required_variables_missing) or does not parse (template.unparseable, params.part "html")"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				addRequiredVariable
+//	@Security		keycloak
 //	@Router			/templates/{id}/required-variables [post]
 func (h *templateHandlerImpl) AddRequiredVariable(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -65,6 +67,8 @@ func (h *templateHandlerImpl) AddRequiredVariable(c fiber.Ctx) error {
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		409		{object}	apperrors.Problem	"The variable is in the contract set (template.required_variable_in_contract, params.name)"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				removeRequiredVariable
+//	@Security		keycloak
 //	@Router			/templates/{id}/required-variables/{name} [delete]
 func (h *templateHandlerImpl) RemoveRequiredVariable(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

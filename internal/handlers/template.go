@@ -157,6 +157,8 @@ func getPaginationParams(c fiber.Ctx) (int32, int32) {
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part)"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				createTemplate
+//	@Security		keycloak
 //	@Router			/templates [post]
 func (h *templateHandlerImpl) CreateTemplate(c fiber.Ctx) error {
 	var params requests.CreateTemplate
@@ -200,6 +202,8 @@ func (h *templateHandlerImpl) CreateTemplate(c fiber.Ctx) error {
 //	@Success		200			{array}		handlers.Template
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listTemplates
+//	@Security		keycloak
 //	@Router			/templates [get]
 func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 	limit, offset := getPaginationParams(c)
@@ -257,6 +261,8 @@ func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getTemplate
+//	@Security		keycloak
 //	@Router			/templates/{id} [get]
 func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -287,6 +293,8 @@ func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 //	@Failure		409			{object}	apperrors.Problem	"template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed"
 //	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				updateTemplate
+//	@Security		keycloak
 //	@Router			/templates/{id} [patch]
 func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -355,6 +363,8 @@ func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				deleteTemplate
+//	@Security		keycloak
 //	@Router			/templates/{id} [delete]
 func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -389,6 +399,8 @@ func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
 //	@Success		200	{object}	handlers.Template
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"Conflict"
+//	@ID				restoreTemplate
+//	@Security		keycloak
 //	@Router			/templates/{id}/restore [post]
 func (h *templateHandlerImpl) RestoreTemplate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -519,6 +531,8 @@ func sensitiveVariables(sent *[]string) []string {
 //	@Param			key	path		string	true	"Template key"
 //	@Success		200	{object}	handlers.Template
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
+//	@ID				getTemplateByKey
+//	@Security		keycloak
 //	@Router			/templates/by-key/{key} [get]
 func (h *templateHandlerImpl) GetTemplateByKey(c fiber.Ctx) error {
 	key := c.Params("key")
@@ -554,6 +568,8 @@ func (h *templateHandlerImpl) GetTemplateByKey(c fiber.Ctx) error {
 //	@Failure		409			{object}	apperrors.Problem				"template.seed_conflict: an operator changed the template since the last seed; params: key, template_id, rules, published_version, last_seed_version, operator_versions (each a version summary, as the history serves it), subject (sent now) and requested_subject (the seed's)"
 //	@Failure		422			{object}	apperrors.Problem				"The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
+//	@ID				upsertTemplateByKey
+//	@Security		keycloak
 //	@Router			/templates/by-key/{key} [put]
 func (h *templateHandlerImpl) UpsertTemplateByKey(c fiber.Ctx) error {
 	key := c.Params("key")

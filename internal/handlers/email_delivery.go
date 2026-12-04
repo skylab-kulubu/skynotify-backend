@@ -52,6 +52,8 @@ func NewEmailDeliveryHandler(db *database.Store) EmailDeliveryHandler {
 //	@Success		200	{object}	handlers.EmailDelivery
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required: a service's token"
+//	@ID				getEmailDelivery
+//	@Security		keycloak
 //	@Router			/me/email-delivery [get]
 func (h *emailDeliveryHandlerImpl) Get(c fiber.Ctx) error {
 	me, err := owner(c)

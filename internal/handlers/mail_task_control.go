@@ -45,6 +45,8 @@ const (
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden: neither skynotify:announcements:send nor the send's sender"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
+//	@ID				pauseMailTask
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/pause [post]
 func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c, pauseTask) }
 
@@ -59,6 +61,8 @@ func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c,
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.cancelled"
+//	@ID				resumeMailTask
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/resume [post]
 func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c, resumeTask) }
 
@@ -73,6 +77,8 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.finished"
+//	@ID				cancelMailTask
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/cancel [post]
 func (h *mailHandlerImpl) CancelTask(c fiber.Ctx) error { return h.controlTask(c, cancelTask) }
 

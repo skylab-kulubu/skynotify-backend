@@ -107,6 +107,8 @@ type RecipientHistorySend struct {
 //	@Failure		400		{object}	apperrors.Problem	"validation_error: email missing or not an address"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getRecipientHistory
+//	@Security		keycloak
 //	@Router			/recipients/history [get]
 func (h *mailHandlerImpl) GetRecipientHistory(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")

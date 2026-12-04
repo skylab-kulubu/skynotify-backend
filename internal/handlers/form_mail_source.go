@@ -299,6 +299,8 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 //	@Failure		403	{object}	apperrors.Problem	"The caller is not the configured Forms service or lacks current send-or-write permission"
 //	@Failure		413	{string}	string				"Existing request body limit exceeded"
 //	@Failure		503	{object}	apperrors.Problem	"Forms source preparation is not configured"
+//	@ID				createFormMailSource
+//	@Security		keycloak
 //	@Router			/form_mail_sources [post]
 func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
@@ -350,6 +352,8 @@ func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 //	@Failure		404	{object}	apperrors.Problem	"No such source owned by the caller"
 //	@Failure		409	{object}	apperrors.Problem	"Source invalidated or already consumed"
 //	@Failure		410	{object}	apperrors.Problem	"Prepare the Forms audience again"
+//	@ID				getFormMailSource
+//	@Security		keycloak
 //	@Router			/form_mail_sources/{id} [get]
 func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
@@ -401,6 +405,8 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Failure		410	{object}	apperrors.Problem			"Prepare the Forms audience again"
 //	@Failure		422	{object}	apperrors.Problem			"Template or variables unavailable or invalid"
 //	@Failure		503	{object}	apperrors.Problem			"Transactional sending unavailable; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
+//	@ID				sendFormMailSource
+//	@Security		keycloak
 //	@Router			/mail_tasks/form-source [post]
 func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	var p requests.SendFormSource

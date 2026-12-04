@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/docs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apidoc"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bouncereader"
@@ -44,7 +45,12 @@ import (
 	"github.com/yokeTH/gofiber-scalar/scalar/v3"
 )
 
-var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
+// swaggerDocument is the document /docs/openapi.json serves (ADR-0102): built
+// by `make docs` (internal/apidoc), with this deployment's realm in the OAuth
+// addresses once.
+var swaggerDocument = sync.OnceValue(func() string {
+	return apidoc.ForRealm(docs.OpenAPI, config.Value("KEYCLOAK_REALM_URL"))
+})
 
 //	@title			SkyNotify
 //	@version		1.0
@@ -62,13 +68,20 @@ var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
 //	@tag.name			Service
 //	@tag.description	Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds
 
-//	@securityDefinitions.oauth2.application	OAuth2Application
+//	@securityDefinitions.oauth2.accessCode	keycloak
+//	@authorizationUrl						https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/auth
 //	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
 //	@in
 //	@name
-//	@scope.skynotify:account:erase
-//	@scope.skynotify:tracking:withdraw
-//	@description	Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.
+//	@description	Kişi girişi: Keycloak authorization code (PKCE). The person's own token; a route still checks its skynotify client role (resource_access.skynotify.roles). The realm's addresses are this deployment's KEYCLOAK_REALM_URL.
+
+//	@securityDefinitions.oauth2.application	keycloakApp
+//	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
+//	@in
+//	@name
+//	@scope.skynotify:account:erase		Hesap silme komutu (core-erasure)
+//	@scope.skynotify:tracking:withdraw	Takibin geri alınması (core)
+//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
 
 //	@tag.name			Team mail
 //	@tag.description	Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)
@@ -77,8 +90,6 @@ var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
 //	@contact.url	https://enesgenc.dev
 //	@contact.email	hello@enesgenc.dev
 
-// @schemes	https
-// @host		api.yildizskylab.com
 // @BasePath	/api/skynotify/v1
 func main() {
 	// A maintenance command or the container's health check instead of the

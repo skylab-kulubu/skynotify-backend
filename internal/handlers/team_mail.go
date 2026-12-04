@@ -537,6 +537,8 @@ const teamCountWorkers = 4
 //	@Failure		403	{object}	apperrors.Problem	"Neither skynotify:access nor a Team the caller leads; auth.person_required for a service account's token without skynotify:access"
 //	@Failure		404	{object}	apperrors.Problem	"team_mail.off: SKYNOTIFY_TEAM_SEND is off"
 //	@Failure		503	{object}	apperrors.Problem	"team_mail.leadership_unavailable (Retry-After): core did not say which Teams the caller leads"
+//	@ID				listTeamAudiences
+//	@Security		keycloak
 //	@Router			/me/team_audiences [get]
 func (h *teamMailHandlerImpl) Audiences(c fiber.Ctx) error {
 	sub, _ := c.Locals("user_id").(string)

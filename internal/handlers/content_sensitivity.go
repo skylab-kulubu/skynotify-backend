@@ -148,6 +148,8 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				setContentSensitive
+//	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive [put]
 func (h *templateHandlerImpl) SetContentSensitive(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -209,6 +211,8 @@ type ContentSensitiveEvent struct {
 //	@Header			200		{integer}	X-Total-Count		"Number of changes"
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
+//	@ID				listContentSensitiveEvents
+//	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive/events [get]
 func (h *templateHandlerImpl) ListContentSensitiveEvents(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

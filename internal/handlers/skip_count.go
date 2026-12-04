@@ -82,6 +82,8 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 //	@Failure		404		{object}	apperrors.Problem	"The template or the list does not exist, or the list is archived"
 //	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
 //	@Failure		503		{object}	apperrors.Problem	"skip_count.busy (Retry-After 5): the process already runs two counts"
+//	@ID				countSkips
+//	@Security		keycloak
 //	@Router			/mail_tasks/skip-count [post]
 func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 	counter, ok := h.mailer.(interface {

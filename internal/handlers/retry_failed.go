@@ -102,6 +102,8 @@ type RetryLeft struct {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden: neither the send's sender nor skynotify:mails:approve; or mail_task.retry_uncertain_forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared, mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry (params.left: what was left, as RetryLeft)"
+//	@ID				retryFailedSends
+//	@Security		keycloak
 //	@Router			/mail_tasks/{id}/retry-failed [post]
 func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
