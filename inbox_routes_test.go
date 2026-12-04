@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
@@ -49,12 +48,7 @@ func newInboxWorld(t *testing.T) *notificationWorld {
 // mapper adds it), no role on SkyNotify.
 func personToken(t *testing.T, sub uuid.UUID, aud ...string) string {
 	t.Helper()
-	claims := jwt.MapClaims{"sub": sub.String(), "azp": "account-center", "aud": aud}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, map[string]any{"sub": sub.String(), "azp": "account-center", "aud": aud})
 }
 
 func reminder(key string, recipients ...map[string]any) map[string]any {
@@ -369,13 +363,8 @@ func TestOnlyAPersonsOwnTokenForSkyNotifyOpensTheInbox(t *testing.T) {
 
 func serviceToken(t *testing.T, aud ...string) string {
 	t.Helper()
-	claims := jwt.MapClaims{"sub": coreService, "azp": "core", "client_id": "core", "aud": aud,
-		"test_roles": []string{"skynotify:access", handlers.NotificationsSendRole}}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, map[string]any{"sub": coreService, "azp": "core", "client_id": "core", "aud": aud,
+		"test_roles": []string{"skynotify:access", handlers.NotificationsSendRole}})
 }
 
 // recordingInbox is an InboxHandler that only says it ran.

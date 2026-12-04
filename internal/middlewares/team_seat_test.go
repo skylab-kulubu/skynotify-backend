@@ -2,14 +2,12 @@ package middlewares
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc/oidctest"
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 )
 
@@ -19,20 +17,21 @@ func (l fixedLeaders) Led(context.Context, string) ([]teams.Team, error) { retur
 
 const seatSub = "a1a1a1a1-1111-4111-8111-111111111111"
 
-func seatToken(t *testing.T) string {
+func seatToken(t *testing.T, realm *oidctest.Realm, roles []string) string {
 	t.Helper()
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": seatSub, "azp": "skynotify-frontend", "aud": []string{"skynotify"}}).
-		SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
+	granted := make([]any, len(roles))
+	for i, role := range roles {
+		granted[i] = role
 	}
-	return token
+	return realm.Token(t, map[string]any{"sub": seatSub, "azp": "skynotify-frontend", "aud": []string{"skynotify"},
+		"resource_access": map[string]any{"skynotify": map[string]any{"roles": granted}}})
 }
 
 // A Leader without skynotify:access whose token carries another SkyNotify role
 // (an approver's) goes on with none: on Team mail's routes they are a Leader
 // and nothing more. With skynotify:access, the roles stay as they are.
 func TestTheSeatWithoutAccessCarriesNoRole(t *testing.T) {
+	realm := oidctest.NewRealm(t, "e-skylab")
 	for name, tc := range map[string]struct {
 		roles []string
 		want  []string
@@ -43,12 +42,10 @@ func TestTheSeatWithoutAccessCarriesNoRole(t *testing.T) {
 		"access":                  {[]string{"skynotify:access", "skynotify:mails:approve"}, []string{"skynotify:access", "skynotify:mails:approve"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]any{"sub": seatSub, "resource_access": map[string]any{"skynotify": map[string]any{"roles": tc.roles}}})
-			realm := userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, string(body))
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
 			var roles []string
 			seat := false
-			app.Get("/probe", NewAuthMiddleware("skynotify", realm, AudienceOff).AuthenticateTeamSender,
+			app.Get("/probe", NewAuthMiddleware("skynotify", realm.URL, AudienceOff).AuthenticateTeamSender,
 				RequireAccessOrTeamLeader(fixedLeaders{{Path: "/UYELER/ARGE/WEBLAB"}}),
 				func(c fiber.Ctx) error {
 					roles, _ = c.Locals("roles").([]string)
@@ -56,7 +53,7 @@ func TestTheSeatWithoutAccessCarriesNoRole(t *testing.T) {
 					return c.SendStatus(fiber.StatusNoContent)
 				})
 			request := httptest.NewRequest(fiber.MethodGet, "/probe", nil)
-			request.Header.Set(fiber.HeaderAuthorization, "Bearer "+seatToken(t))
+			request.Header.Set(fiber.HeaderAuthorization, "Bearer "+seatToken(t, realm, tc.roles))
 			response, err := app.Test(request)
 			if err != nil {
 				t.Fatal(err)

@@ -3,6 +3,14 @@
 SkyNotify migration dosyalarını uygulama binary'sine gömer. Otomatik uygulama,
 geriye dönük uyumlu bir rollout için varsayılan olarak kapalıdır.
 
+## Kısaca
+
+Uygulama bekleyen migration'ları servis trafiğe açılmadan önce çalıştırabilir.
+Aynı anda açılan görevler sırayla migrate eder: biri bitirene dek ötekiler
+bekler (en çok 5 dakika), sonra yapacak iş bulmaz. Mevcut sürümlendirilmemiş
+kurulumun güvenli baseline işlemi, expand/contract kuralı ve gerekli
+environment değerleri için aşağıdaki bölümlere bakın.
+
 ## Yeni veya sürümlendirilmiş veritabanı
 
 ```env
@@ -205,3 +213,12 @@ AND content_masked_at IS NULL AND content_cleared_at IS NULL`). Koymazsa daha
 önce "hassas değil" diye bakılmış gönderimler maskelenmez: ham içerik kalır,
 panel sonsuza dek `pending` der. Şablonun `content_sensitive` ya da `key`
 değişikliği bunu `templates_mask_due` tetikleyicisiyle zaten yapar.
+
+## Veritabanı bağlantıları (`DATABASE_URL`)
+
+`DATABASE_URL` havuz sınırı taşıyabilir ve taşımalıdır:
+`postgres://…/skynotify?sslmode=…&pool_max_conns=5`. Yoksa pgx'in varsayılanı
+max(4, CPU) olur. Bir görev ana havuz + `/ready`'nin kendi 1 bağlantısını
+tutar (migrate ederken geçici 1 + golang-migrate'in kendi bağlantısı);
+start-first deploy'da iki görev birlikte. `pool_*` ayarları yalnız havuza
+gider, migration bağlantıları onları atar.

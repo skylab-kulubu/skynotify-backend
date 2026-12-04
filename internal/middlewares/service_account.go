@@ -13,8 +13,8 @@ var errServiceAccountRequired = apperrors.New(
 
 // RequireServiceAccount lets through only a service account's token: one
 // Keycloak issued by the client credentials grant, whose client_id claim
-// names the client it was issued to (azp) and whose sub is the one userinfo
-// accepted. A person's token carries no client_id and gets 403
+// names the client it was issued to (azp), as the auth middleware verified
+// it. A person's token carries no client_id and gets 403
 // auth.service_account_required, whatever its roles (POST /v1/notifications,
 // hub ticket iletisim-servisi 03: "kişi token'ı giremez"). It reads the
 // token Authenticate accepted, so it runs after it.

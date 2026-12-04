@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
@@ -27,8 +25,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// POST /v1/news_sends through the chain production registers (userinfo
-// stub, skynotify:access, skynotify:announcements:send), the handler, the real
+// POST /v1/news_sends through the chain production registers (the token check
+// against testRealm, skynotify:access, skynotify:announcements:send), the handler, the real
 // database and queue, with an in-memory CMS and core. No dispatcher runs.
 
 const yk = "0c0c0c0c-0000-4000-8000-0000000000aa"
@@ -134,43 +132,19 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 
-// newsUserinfo answers userinfo as claimsUserinfo does, and with the
-// bearer's test_email as its verified address and test_name as its name.
+// newsUserinfo is the realm /v1 verifies this package's tokens against
+// (testRealm); realmToken writes a token's test_email as its verified address
+// and test_name as its name.
 func newsUserinfo(t *testing.T) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
-		if r.URL.Path != "/protocol/openid-connect/userinfo" || len(parts) != 3 {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		var claims struct {
-			Sub   string   `json:"sub"`
-			Roles []string `json:"test_roles"`
-			Email string   `json:"test_email"`
-			Name  string   `json:"test_name"`
-		}
-		_ = json.Unmarshal(payload, &claims)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"sub": claims.Sub, "email": claims.Email, "email_verified": claims.Email != "", "name": claims.Name,
-			"resource_access": map[string]any{"skynotify": map[string]any{"roles": claims.Roles}},
-		})
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+	return testRealm.URL
 }
 
 // personBearer is a person's token with a verified address.
 func personBearer(t *testing.T, sub, email, name string, roles ...string) string {
 	t.Helper()
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": sub, "azp": "skynotify-ui", "test_roles": roles,
-		"test_email": email, "test_name": name}).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, map[string]any{"sub": sub, "azp": "skynotify-ui", "test_roles": roles,
+		"test_email": email, "test_name": name})
 }
 
 func (w *newsWorld) seedTemplate() {

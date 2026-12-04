@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc"
 )
 
 // FormsSourceConfig applies only to creating a Forms audience snapshot. It
@@ -46,8 +46,9 @@ func FormsSourceConfigFromEnv(getenv func(string) string, issuer, audience strin
 	return c, nil
 }
 
-// acceptedTokenIdentity is read only after userinfo accepts this exact bearer.
-// No token or claims supplied by an HTTP body/header are stored here.
+// acceptedTokenIdentity is the verified bearer's identity, as the auth
+// middleware accepted it (internal/oidc). No token or claims supplied by an
+// HTTP body/header are stored here.
 type acceptedTokenIdentity struct {
 	subject, issuer, azp, clientID string
 	audience                       []string
@@ -55,18 +56,14 @@ type acceptedTokenIdentity struct {
 
 const acceptedTokenIdentityKey = "skynotify.accepted_token_identity"
 
-func acceptedIdentity(token string) acceptedTokenIdentity {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil {
-		return acceptedTokenIdentity{}
+func identityOf(claims oidc.Claims) acceptedTokenIdentity {
+	return acceptedTokenIdentity{
+		subject:  claims.Subject,
+		issuer:   claims.Issuer,
+		azp:      claims.AuthorizedParty,
+		clientID: claims.ClientID,
+		audience: claims.Audience,
 	}
-	identity := acceptedTokenIdentity{}
-	identity.subject, _ = claims["sub"].(string)
-	identity.issuer, _ = claims["iss"].(string)
-	identity.azp, _ = claims["azp"].(string)
-	identity.clientID, _ = claims["client_id"].(string)
-	identity.audience, _ = claims.GetAudience()
-	return identity
 }
 
 func RequireFormsSourceService(config FormsSourceConfig) fiber.Handler {

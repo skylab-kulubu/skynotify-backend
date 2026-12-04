@@ -180,15 +180,41 @@ func TestASingleMailWithAServicesIdempotencyKeyIsQueuedOnce(t *testing.T) {
 		}
 	})
 
+	// The contract a caller's retry rests on (core's Welcome mail: the
+	// template key's post, refused 404 while the key is not seeded, then the
+	// template id's post under the same key): a refused request keeps no
+	// key, so the next request under it is a mail of its own, and 422
+	// mail_task.idempotency_key_reused means a mail under the key was
+	// queued.
 	t.Run("a refused mail keeps no key: the retry is tried again", func(t *testing.T) {
-		send := w.singleSendTo(elif.email, "Elif", false)
-		delete(send, "template_id")
-		send["template_key"] = "no.such-template"
-		if p := postSingle(t, app, core, true, "core:refused:1", send); p.status == fiber.StatusCreated {
+		before := sends()
+		refused := w.singleSendTo(elif.email, "Elif", false)
+		delete(refused, "template_id")
+		refused["template_key"] = "no.such-template"
+		if p := postSingle(t, app, core, true, "core:refused:1", refused); p.status == fiber.StatusCreated {
 			t.Fatalf("an unknown template = %d %s", p.status, p.raw)
 		}
 		if n := w.count(`SELECT count(*) FROM mail_task_idempotency_keys WHERE idempotency_key = 'core:refused:1'`); n != 0 {
 			t.Errorf("a refused mail kept its key")
+		}
+		// Another mail under the same key: its own send, not a replay
+		// and not a reuse.
+		taken := w.singleSendTo(elif.email, "Elif", false)
+		p := postSingle(t, app, core, true, "core:refused:1", taken)
+		if p.status != fiber.StatusCreated || p.replayed != "" {
+			t.Fatalf("after a refusal the same key = %d %s (replayed %q), want a new send", p.status, p.raw, p.replayed)
+		}
+		if got := sends() - before; got != 1 {
+			t.Errorf("%d sends queued, want 1", got)
+		}
+		// Now the key names a queued mail: the refused body under it is
+		// 422 reused, and nothing more is queued.
+		again := postSingle(t, app, core, true, "core:refused:1", refused)
+		if again.status != fiber.StatusUnprocessableEntity || again.error.Code != "mail_task.idempotency_key_reused" {
+			t.Errorf("the other body under a taken key = %d %s, want 422 mail_task.idempotency_key_reused", again.status, again.raw)
+		}
+		if got := sends() - before; got != 1 {
+			t.Errorf("%d sends queued, want 1", got)
 		}
 	})
 

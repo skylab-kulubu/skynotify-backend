@@ -163,7 +163,7 @@ type NewsSendResult struct {
 //
 //	@Summary		Mail a published News record to an audience
 //	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a person with skynotify:announcements:send sends directly; Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
-//	@Tags			News sends
+//	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SendNews	true	"The record, the audience and the mail"
@@ -174,6 +174,8 @@ type NewsSendResult struct {
 //	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
 //	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts)"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+//	@ID				sendNews
+//	@Security		keycloak
 //	@Router			/news_sends [post]
 func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if !h.options.Enabled {
