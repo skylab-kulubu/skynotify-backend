@@ -44,7 +44,8 @@ var (
 	// ErrUnauthorized: no token, or one SkyNotify cannot prove Keycloak
 	// issued and is still valid — signature, issuer, expiry.
 	ErrUnauthorized = errors.New("erasure token not proven")
-	// ErrForbidden: a valid token, but not core-erasure's, not for
+	// ErrForbidden: a valid token, but not core-erasure's service account's
+	// (a person's token, whatever roles it holds, included), not for
 	// SkyNotify, or without the erase role on SkyNotify's client.
 	ErrForbidden = errors.New("erasure token lacks the erase grant")
 	// ErrKeysUnavailable: Keycloak's signing keys could not be read,
@@ -57,6 +58,9 @@ type Caller struct {
 	// The Keycloak subject of core-erasure's service account: the one the
 	// account access gate checks, like every caller's.
 	Subject string
+	// ClientID is the calling client (azp = client_id): the key of its
+	// request budget.
+	ClientID string
 }
 
 // Config says whose tokens the erase route takes.
@@ -163,7 +167,16 @@ func (v *Verifier) Verify(ctx context.Context, authorization string) (Caller, er
 		return Caller{}, ErrUnauthorized
 	}
 
-	if azp, _ := claims["azp"].(string); azp != v.callerClientID {
+	azp, _ := claims["azp"].(string)
+	if azp != v.callerClientID {
+		return Caller{}, ErrForbidden
+	}
+	// Application permission (Microsoft Graph's model): only the caller's
+	// service account may call, never a person's token that holds the role.
+	// Keycloak writes client_id (the service_account scope) into a client
+	// credentials token alone; it is middlewares.RequireServiceAccount's rule,
+	// read here from the verified token, as these routes run no userinfo.
+	if clientID, _ := claims["client_id"].(string); clientID == "" || clientID != azp {
 		return Caller{}, ErrForbidden
 	}
 	audience, err := claims.GetAudience()
@@ -173,7 +186,7 @@ func (v *Verifier) Verify(ctx context.Context, authorization string) (Caller, er
 	if !slices.Contains(clientRoles(claims, v.resourceClient), v.role) {
 		return Caller{}, ErrForbidden
 	}
-	return Caller{Subject: subject}, nil
+	return Caller{Subject: subject, ClientID: azp}, nil
 }
 
 // clientRoles reads resource_access.<client>.roles: the roles on that client

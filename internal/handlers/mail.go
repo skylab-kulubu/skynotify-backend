@@ -39,6 +39,7 @@ type MailHandler interface {
 	PauseTask(c fiber.Ctx) error
 	ResumeTask(c fiber.Ctx) error
 	CancelTask(c fiber.Ctx) error
+	RetryFailed(c fiber.Ctx) error
 	CountSkips(c fiber.Ctx) error
 }
 
@@ -515,7 +516,7 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 // GetTask godoc
 //
 //	@Summary		Get a mail task by ID
-//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
+//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
 //	@Tags			Mail
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -546,11 +547,20 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 		return err
 	}
 	failures := failureCountsOf(classes)
+	retry, err := h.db.GetMailTaskRetryState(c.Context(), database.GetMailTaskRetryStateParams{
+		ID: id, WindowDays: retryWindowDays, MaxManualRetries: maxManualRetries,
+	})
+	if err != nil {
+		return err
+	}
 
 	return c.JSON(MailTaskDetail{
-		MailTaskItem: h.mailTaskItems(c.Context(), sends)[0],
-		Failures:     failures,
-		Uncertain:    failures.Uncertain,
+		MailTaskItem:       h.mailTaskItems(c.Context(), sends)[0],
+		Failures:           failures,
+		Uncertain:          failures.Uncertain,
+		Retryable:          retry.Retryable,
+		RetryableUncertain: retry.RetryableUncertain,
+		RetryRounds:        int(retry.RetryRounds),
 	})
 }
 
@@ -562,6 +572,12 @@ type MailTaskDetail struct {
 	Failures FailureCounts `json:"failures"`
 	// Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).
 	Uncertain int64 `json:"uncertain"`
+	// The recipients a retry of the send's failures (POST /mail_tasks/{id}/retry-failed) would put back now, the uncertain ones not counted: transient failures of a bulk send not put back 3 times, whose mail is kept, without a Mail attachment, to an address not suppressed. 0 when the send cannot be retried (a single mail, cancelled, its content gone, queued more than 7 days ago).
+	Retryable int64 `json:"retryable"`
+	// The uncertain recipients a retry with include_uncertain would add now (skynotify:mails:approve; they may get the mail twice): by the same rules as retryable. 0 when the send cannot be retried.
+	RetryableUncertain int64 `json:"retryable_uncertain"`
+	// How many times the send's failures were retried.
+	RetryRounds int `json:"retry_rounds"`
 }
 
 // FailureCounts counts a send's failed recipients by class

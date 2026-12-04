@@ -77,8 +77,11 @@ type TokenSource interface {
 }
 
 const (
-	// ResolvePath is core's tracking eligibility route (ticket 16).
-	ResolvePath = "/internal/v1/communication-preferences/tracking:resolve"
+	// ResolvePath is core's tracking eligibility route (ticket 16): a public
+	// /v1 route guarded by an application permission (core role
+	// communication-preferences:read, a service account's token only),
+	// /internal/v1/communication-preferences/tracking:resolve until 2026-12.
+	ResolvePath = "/v1/communication-preferences/tracking/resolve"
 	// ResolveBatch is the most people core takes in one call.
 	ResolveBatch = 1000
 	// maxResolveAnswer bounds what is read of one answer: 1000 people, each

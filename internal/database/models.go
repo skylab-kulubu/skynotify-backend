@@ -451,6 +451,10 @@ type MailQueue struct {
 	FailureClass *string `json:"failure_class"`
 	// When this claim of a bulk row began handing the mail to the relay or Graph; a lease that runs out with it set makes the row uncertain, never sent again on its own.
 	SendStartedAt *time.Time `json:"send_started_at"`
+	// How many times a person put the failed row back to pending (POST /v1/mail_tasks/{id}/retry-failed); at most 3.
+	ManualRetries int16 `json:"manual_retries"`
+	// The row's error before it was last put back to pending by a retry of its send's failures; null for a row never put back.
+	LastFailure *string `json:"last_failure"`
 }
 
 type MailSendWindow struct {
@@ -548,9 +552,11 @@ type MailTask struct {
 	RecipientRetentionAt *time.Time `json:"-"`
 	// Whether a service or SkyNotify itself queued the send (a service account's single mail, SkyNotify's notices); false for a person's single mail; NULL before 20261124200000 and where the kind does not need it.
 	SentByService *bool `json:"sent_by_service"`
+	// How many times the send's failures were put back to pending (POST /v1/mail_tasks/{id}/retry-failed).
+	RetryRounds int16 `json:"retry_rounds"`
 }
 
-// A send's pauses, resumes, cancels (who) and retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
+// A send's pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
 type MailTaskEvent struct {
 	ID        int64      `json:"id"`
 	TaskID    uuid.UUID  `json:"task_id"`

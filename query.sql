@@ -914,9 +914,10 @@ SET cancelled_at  = now(),
 WHERE id = sqlc.arg(id)
   AND cancelled_at IS NULL;
 
--- Writes one of a send's own events (mail_task_events): a pause, a resume or
--- a cancel, with who did it (null for SkyNotify: a send its failure rate
--- paused). count is a cancel's skipped recipients.
+-- Writes one of a send's own events (mail_task_events): a pause, a resume, a
+-- cancel or a retry of its failures (retry_requested), with who did it (null
+-- for SkyNotify: a send its failure rate paused). count is a cancel's skipped
+-- recipients, a retry's rows put back.
 -- name: RecordMailTaskEvent :exec
 INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count)
 VALUES (sqlc.arg(task_id), sqlc.arg(kind)::text, sqlc.narg(reason)::text, sqlc.narg(actor_sub)::text,
@@ -1093,6 +1094,160 @@ WHERE mt.id = q.task_id
   AND mt.cancelled_at IS NOT NULL
   AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
   AND q.status = 'pending';
+
+-- What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
+-- motor 05) needs to know about the send, its row locked: two retries of one
+-- send run one after the other, and the second finds the rows the first put
+-- back pending. A cancel or the content sweep waits for it, or it for them.
+-- window_passed: queued more than window_days ago.
+-- name: GetMailTaskRetryControl :one
+SELECT mt.id,
+       mt.sent_by,
+       mt.paused_at,
+       mt.cancelled_at,
+       (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean    AS content_gone,
+       (mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int))::boolean AS window_passed,
+       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk
+FROM mail_tasks mt
+WHERE mt.id = sqlc.arg(id)
+    FOR UPDATE OF mt;
+
+-- Puts a send's failed bulk rows worth another try back to pending: the
+-- transient ones, and the uncertain ones when asked (the mail may have gone
+-- out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
+-- reserved, unrendered or cancelled. Not a row put back max_manual_retries
+-- times already, nor one whose mail is gone (Account erasure emptied its
+-- address or its body) or whose Mail attachment is (its file is emptied when
+-- it fails: it would go without it), nor one to an address suppressed since
+-- it failed (SuppressRetryRows writes it so, once a retry put something
+-- back). Each starts its automatic attempts afresh, due now or, its send
+-- paused, parked until it is resumed; the claim and the send start of the
+-- attempt that failed it go, its error is kept in last_failure.
+-- name: RequeueFailedRows :execrows
+UPDATE mail_queue q
+SET status          = 'pending',
+    attempts        = 0,
+    throttles       = 0,
+    next_attempt_at = CASE
+                          WHEN sqlc.arg(paused)::boolean THEN TIMESTAMPTZ '2999-01-01 00:00:00+00'
+                          ELSE NOW() END,
+    last_failure    = q.error,
+    error           = NULL,
+    failure_class   = NULL,
+    manual_retries  = q.manual_retries + 1,
+    claimed_at      = NULL,
+    claimed_by      = NULL,
+    send_started_at = NULL
+WHERE q.task_id = sqlc.arg(task_id)
+  AND q.status = 'failed'
+  AND q.priority <= 0
+  AND (COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+    OR (sqlc.arg(include_uncertain)::boolean AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain'))
+  AND q.manual_retries < sqlc.arg(max_manual_retries)::int
+  AND q.recipient_email <> ''
+  AND q.subject <> ''
+  AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+  AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)));
+
+-- Writes suppressed the transient rows a retry left only because their
+-- address was suppressed since they failed (a hard bounce, a refusal for
+-- good): rows RequeueFailedRows would otherwise have put back. Run only after
+-- a retry put something back. Never an uncertain row: its first send may
+-- still answer (a late sent or refusal lands on its claim), and it would read
+-- suppressed for a mail that may have gone. The error becomes the
+-- suppression's, as queueing writes it; last_failure keeps the one before.
+-- name: SuppressRetryRows :execrows
+UPDATE mail_queue q
+SET error         = 'suppressed: ' || s.source || ' ' || s.reason_code,
+    failure_class = 'suppressed',
+    last_failure  = q.error
+FROM mail_suppressions s
+WHERE q.task_id = sqlc.arg(task_id)
+  AND q.status = 'failed'
+  AND q.priority <= 0
+  AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+  AND q.manual_retries < sqlc.arg(max_manual_retries)::int
+  AND q.recipient_email <> ''
+  AND q.subject <> ''
+  AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+  AND s.address = lower(btrim(q.recipient_email));
+
+-- The failed rows a retry left, each counted once: by class, except the rows
+-- of a retried class (transient, and uncertain when asked) that it could not
+-- put back, counted by why (content_gone, attachment_gone, exhausted, in that
+-- order; then an address suppressed since: suppressed for a transient row,
+-- written so only when the retry put something back; uncertain for an
+-- uncertain one, never rewritten). uncertain counts the uncertain rows not
+-- asked for too.
+-- name: CountRetryLeft :one
+WITH f AS (SELECT COALESCE(q.failure_class, mail_failure_class(q.error))                       AS class,
+                  (q.recipient_email = '' OR q.subject = '')                                    AS content_gone,
+                  EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)             AS attached,
+                  q.manual_retries >= sqlc.arg(max_manual_retries)::int                         AS exhausted,
+                  EXISTS (SELECT 1
+                          FROM mail_suppressions s
+                          WHERE s.address = lower(btrim(q.recipient_email)))                    AS address_suppressed
+           FROM mail_queue q
+           WHERE q.task_id = sqlc.arg(task_id)
+             AND q.status = 'failed'),
+     r AS (SELECT f.*,
+                  (f.class = 'transient' OR (sqlc.arg(include_uncertain)::boolean AND f.class = 'uncertain')) AS retried
+           FROM f),
+     w AS (SELECT r.*, (retried AND NOT content_gone AND NOT attached AND NOT exhausted) AS eligible
+           FROM r)
+SELECT count(*) FILTER (WHERE class = 'permanent')                                        AS permanent,
+       count(*) FILTER (WHERE class = 'suppressed'
+           OR (class = 'transient' AND eligible AND address_suppressed))                  AS suppressed,
+       count(*) FILTER (WHERE class = 'preference')                                       AS preference,
+       count(*) FILTER (WHERE class = 'reserved')                                         AS reserved,
+       count(*) FILTER (WHERE class = 'render')                                           AS render,
+       count(*) FILTER (WHERE class = 'cancelled')                                        AS cancelled,
+       count(*) FILTER (WHERE class = 'uncertain'
+           AND (NOT retried OR (eligible AND address_suppressed)))                        AS uncertain,
+       count(*) FILTER (WHERE retried AND content_gone)                                   AS content_gone,
+       count(*) FILTER (WHERE retried AND NOT content_gone AND attached)                  AS attachment_gone,
+       count(*) FILTER (WHERE retried AND NOT content_gone AND NOT attached AND exhausted) AS exhausted
+FROM w;
+
+-- Counts a retry of a send's failures: one round more, and its failure rate
+-- counts afresh (as a resume): the failures it put back would otherwise pause
+-- the send again at once.
+-- name: StartMailTaskRetryRound :one
+UPDATE mail_tasks
+SET retry_rounds  = retry_rounds + 1,
+    send_failures = 0
+WHERE id = sqlc.arg(id)
+RETURNING retry_rounds;
+
+-- What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
+-- recipients a retry would put back now: retryable without the uncertain
+-- ones, retryable_uncertain the uncertain ones include_uncertain would add.
+-- Both 0 when the send refuses a retry (cancelled, its content gone, queued
+-- more than window_days ago; a single mail has no bulk row). The rows are
+-- those RequeueFailedRows takes.
+-- name: GetMailTaskRetryState :one
+SELECT mt.retry_rounds,
+       (CASE WHEN refused.now THEN 0 ELSE eligible.transient END)::bigint AS retryable,
+       (CASE WHEN refused.now THEN 0 ELSE eligible.uncertain END)::bigint AS retryable_uncertain
+FROM mail_tasks mt
+         CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
+             OR mt.content_cleared_at IS NOT NULL
+             OR mt.content_masked_at IS NOT NULL
+             OR mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
+                                    count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
+                             FROM mail_queue q
+                             WHERE q.task_id = mt.id
+                               AND q.status = 'failed'
+                               AND q.priority <= 0
+                               AND q.manual_retries < sqlc.arg(max_manual_retries)::int
+                               AND q.recipient_email <> ''
+                               AND q.subject <> ''
+                               AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+                               AND NOT EXISTS (SELECT 1
+                                               FROM mail_suppressions s
+                                               WHERE s.address = lower(btrim(q.recipient_email)))) eligible
+WHERE mt.id = sqlc.arg(id);
 
 -- The database's clock: the one clock every process's send budget reads, so
 -- replicas whose clocks differ still count in the same windows. The
@@ -1478,7 +1633,7 @@ FROM mail_tasks;
 -- the column); '' for any other status (served as null, handlers.QueueItem).
 -- name: GetMailQueueItemsByTaskId :many
 SELECT id, channel, recipient_full_name, recipient_email, status, error, attempts, next_attempt_at, created_at,
-       suppressed_but_sent,
+       suppressed_but_sent, last_failure, manual_retries,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = mail_queue.id

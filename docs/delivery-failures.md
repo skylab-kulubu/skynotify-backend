@@ -7,11 +7,11 @@ both from a mail that may have gone out.
 
 ## Classes
 
-| Class | What happened | Written by | Retryable (ticket 05) |
+| Class | What happened | Written by | Retryable ([below](#retrying-a-sends-failures)) |
 |---|---|---|---|
 | `transient` | The relay, Graph or core did not take the mail now and the five automatic attempts ran out: a 4xx, a 5xx about the sender, the account or the relay's policy (`smtp_deferred:`), a Graph refusal other than the two below (`graph_deferred:`, 429/503 included), a dropped connection (`send failed:`, `dial failed:`), core never answering about a preference or a consent (`preference: unavailable`, `consent: unavailable`). | `recordSendFailure`; the bulk preference and consent checks | **Yes** |
 | `permanent` | The same mail would be refused again: the relay's 5xx about the recipient's address (`smtp_rejected:`, `smtpReply.permanent`), Graph's `400 ErrorInvalidRecipients` or `413` (`graph_rejected:`), an address that cannot be parsed (`invalid_recipient:`), a channel this image cannot send, a team category that is gone, a duyuru mail without an unsubscribe link, a row a restore closed (`restore: gönderilmedi`). Also any reason no rule knows. | `recordSendFailure` (`permanentError`); the checks; `queue-close-restored` | No |
-| `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`) | No |
+| `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`); a retry, for an address suppressed since the row failed | No |
 | `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
 | `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
@@ -92,3 +92,88 @@ for the minutes the two images overlap.
 The log line of a row given up on carries `failure_class`; the reaper logs the
 rows it made uncertain with `event=mail_rows_uncertain` and their count.
 Prometheus counters are motor ticket 10.
+
+## Retrying a send's failures
+
+Motor ticket 05 (SPEC §2.3, §6 "Yeniden deneme"):
+`POST /v1/mail_tasks/{id}/retry-failed`, body `{"include_uncertain": false}`
+(optional; an empty body is the same).
+
+**What goes back.** The send's failed bulk rows (`priority <= 0`) of class
+`transient` (a row from before the column by `mail_failure_class(error)`), and
+with `include_uncertain` its `uncertain` rows too. A row goes back to
+`pending` with `attempts = 0` (five automatic attempts again), `throttles =
+0`, `next_attempt_at = now()` (parked at `2999-01-01` while the send is
+paused, so it goes once resumed), `error` and `failure_class` cleared, the
+error kept in `last_failure`, `manual_retries + 1`, and the claim and
+`send_started_at` of the attempt that failed it cleared. An uncertain row's
+late outcome from its first process then no longer lands on it (fenced by the
+claim): what it sends is the second copy MK5 accepted.
+
+**What never goes back,** whatever is asked: `permanent`, `suppressed`,
+`preference`, `reserved`, `render`, `cancelled`. Nor a row:
+
+- put back by hand 3 times (`manual_retries`, a `CHECK` holds it at 3):
+  `left.exhausted`;
+- whose mail Account erasure emptied (address or subject `''`):
+  `left.content_gone`;
+- that carried a Mail attachment: the file is emptied when the row fails
+  (`mail_queue_drop_attachment_content`, every failed row, transient and
+  uncertain included), so it would go without it: `left.attachment_gone`. The
+  trigger is unchanged; such a mail is the service's to send again;
+- whose address was suppressed since it failed. A transient one is counted
+  in `left.suppressed`, and written `suppressed` (`error` the suppression's,
+  as queueing writes it, `last_failure` the one before) only by a retry that
+  put other rows back. An uncertain one is never rewritten: its first send
+  may still answer on its claim (a late sent or refusal), so it stays
+  `uncertain` and is counted in `left.uncertain`. The dispatcher does not
+  read the suppression list; queueing and this are where it applies.
+
+A row put back goes through the dispatcher's checks again as it is taken:
+the bulk preference check, contact consents and unsubscribes (SKYNOTIFY_BULK_PREFERENCE,
+consent_gate.go, unsubscribe.go). A News send's row keeps its `source_ref`
+(only a cancel gives it up), so the once-per-mailbox index sees the same row.
+
+**The answer.** `200 {requeued, left, round, paused}`. `left` counts every
+failed row the retry left once: by class, except the retried classes' rows it
+could not put back, counted by why (`content_gone`, `attachment_gone`,
+`exhausted`, in that order); `uncertain` counts the uncertain rows not asked
+for. `round` is `mail_tasks.retry_rounds`. Refusals (problem+json):
+
+| Status | Code | When |
+|---|---|---|
+| 403 | `server.forbidden` | Neither the send's sender (with `skynotify:mails:write`) nor who oversees every send (`skynotify:mails:approve`, in transition also `skynotify:announcements:send`) |
+| 403 | `mail_task.retry_uncertain_forbidden` | `include_uncertain` without `skynotify:mails:approve` (MK5) |
+| 409 | `mail_task.not_bulk` | A single mail (the system lane) |
+| 409 | `mail_task.cancelled` | The send was cancelled |
+| 409 | `mail_task.content_cleared` | The content sweep emptied (or once masked) the send's content |
+| 409 | `mail_task.retry_window_passed` | Queued more than 7 days ago |
+| 409 | `mail_task.nothing_to_retry` | No row could go back; `params.left` says why. Nothing is written |
+
+**Once a send.** The handler locks the send's row (`FOR UPDATE`) for its
+whole transaction. A second retry at the same time waits, then finds the rows
+pending and answers `nothing_to_retry`: one round, one event, each row
+`manual_retries + 1` once. A cancel and the content sweep (`SKIP LOCKED`)
+take the same lock.
+
+**The round.** A retry that put something back adds a round
+(`retry_rounds + 1`), sets the send's failure rate afresh (`send_failures =
+0`, as a resume: otherwise the failures it put back would pause it again at
+once) and writes `mail_task_events` `retry_requested` with who asked, `count`
+the rows put back, `reason` `with_uncertain` when the uncertain rows were
+asked for. `GET /v1/mail_tasks/{id}/events` shows it (`counts.requeued`). The
+engine's own event (`mail_engine_events`, `retry_requested`) comes with motor
+ticket 10.
+
+**Reading it.** `GET /v1/mail_tasks/{id}` adds `retryable` (the rows a retry
+would put back now, uncertain ones not counted), `retryable_uncertain` (the
+uncertain rows `include_uncertain` would add, by the same rules: so a send
+left with uncertain rows alone still shows the approver something to retry)
+and `retry_rounds`. Both counts are 0 when the send would be refused. `GET /v1/mail_tasks/{id}/queue` adds each row's
+`last_failure` and `manual_retries`.
+
+Migration `20261203120000` (expand only): `mail_queue.manual_retries`,
+`mail_queue.last_failure`, `mail_tasks.retry_rounds`, the events' `kind` and
+`reason` checks widened. Its down drops the columns and leaves the checks
+wide, so a `retry_requested` event written meanwhile can still be changed
+(Account erasure replaces its actor).

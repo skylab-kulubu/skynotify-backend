@@ -103,16 +103,18 @@ func newTokenWorld(t *testing.T) *tokenWorld {
 }
 
 // coreErasureClaims is what Keycloak puts in core-erasure's client
-// credentials token for scope account-erase-skynotify.
+// credentials token for scope account-erase-skynotify. client_id is the
+// service_account scope's: a person's token never carries it.
 func (w *tokenWorld) coreErasureClaims() jwt.MapClaims {
 	return jwt.MapClaims{
-		"iss": testIssuer,
-		"sub": "8d4f2c1e-0000-4000-8000-00000000c0re",
-		"azp": "core-erasure",
-		"aud": []any{"skynotify"},
-		"exp": w.now.Add(5 * time.Minute).Unix(),
-		"iat": w.now.Add(-time.Second).Unix(),
-		"typ": "Bearer",
+		"iss":       testIssuer,
+		"sub":       "8d4f2c1e-0000-4000-8000-00000000c0re",
+		"azp":       "core-erasure",
+		"client_id": "core-erasure",
+		"aud":       []any{"skynotify"},
+		"exp":       w.now.Add(5 * time.Minute).Unix(),
+		"iat":       w.now.Add(-time.Second).Unix(),
+		"typ":       "Bearer",
 		"resource_access": map[string]any{
 			"skynotify": map[string]any{"roles": []any{"skynotify:account:erase"}},
 		},
@@ -146,7 +148,7 @@ func TestErasureTokenFromCoreErasureIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if caller.Subject != "8d4f2c1e-0000-4000-8000-00000000c0re" {
+	if caller.Subject != "8d4f2c1e-0000-4000-8000-00000000c0re" || caller.ClientID != "core-erasure" {
 		t.Errorf("caller = %+v", caller)
 	}
 
@@ -205,10 +207,17 @@ func TestErasureTokenThatIsNotProvenIsUnauthorized(t *testing.T) {
 func TestErasureTokenWithoutTheEraseGrantIsForbidden(t *testing.T) {
 	w := newTokenWorld(t)
 	for name, change := range map[string]func(jwt.MapClaims){
-		"another caller":    func(c jwt.MapClaims) { c["azp"] = "core" },
-		"no caller":         func(c jwt.MapClaims) { delete(c, "azp") },
-		"not for SkyNotify": func(c jwt.MapClaims) { c["aud"] = []any{"skycms", "forms"} },
-		"no audience":       func(c jwt.MapClaims) { delete(c, "aud") },
+		"another caller": func(c jwt.MapClaims) { c["azp"], c["client_id"] = "core", "core" },
+		"no caller":      func(c jwt.MapClaims) { delete(c, "azp") },
+		// A person's token is never a service account's, whatever roles it
+		// holds: it carries no client_id (middlewares.RequireServiceAccount's
+		// rule, on the verified token).
+		"a person's token with the role": func(c jwt.MapClaims) { delete(c, "client_id") },
+		"empty client_id":                func(c jwt.MapClaims) { c["client_id"] = "" },
+		"client_id of another client":    func(c jwt.MapClaims) { c["client_id"] = "core" },
+		"client_id not a string":         func(c jwt.MapClaims) { c["client_id"] = []any{"core-erasure"} },
+		"not for SkyNotify":              func(c jwt.MapClaims) { c["aud"] = []any{"skycms", "forms"} },
+		"no audience":                    func(c jwt.MapClaims) { delete(c, "aud") },
 		"no erase role": func(c jwt.MapClaims) {
 			c["resource_access"] = map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access"}}}
 		},
@@ -310,7 +319,7 @@ func TestWithdrawalTokenNeedsCoreAndTheWithdrawRole(t *testing.T) {
 	})
 	coreClaims := func() jwt.MapClaims {
 		claims := w.coreErasureClaims()
-		claims["azp"] = "core"
+		claims["azp"], claims["client_id"] = "core", "core"
 		claims["resource_access"] = map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:tracking:withdraw"}}}
 		return claims
 	}
@@ -327,6 +336,11 @@ func TestWithdrawalTokenNeedsCoreAndTheWithdrawRole(t *testing.T) {
 		"core with the erase role": func() jwt.MapClaims {
 			c := coreClaims()
 			c["resource_access"] = map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:account:erase"}}}
+			return c
+		}(),
+		"a person's token through core with the withdraw role": func() jwt.MapClaims {
+			c := coreClaims()
+			delete(c, "client_id")
 			return c
 		}(),
 		"core, not for SkyNotify": func() jwt.MapClaims {

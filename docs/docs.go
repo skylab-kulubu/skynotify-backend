@@ -163,6 +163,50 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.AccountErasureCommand": {
+                "properties": {
+                    "emails": {
+                        "description": "0 to 3 of the person's addresses, searched for in mail text.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "request_id": {
+                        "description": "The command's id: the same as the path's.",
+                        "format": "uuid",
+                        "type": "string"
+                    },
+                    "subject_id": {
+                        "description": "The person's Keycloak subject, a lower-case UUID.",
+                        "format": "uuid",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.AccountErasureReceipt": {
+                "properties": {
+                    "completed_at": {
+                        "type": "string"
+                    },
+                    "counts": {
+                        "additionalProperties": {
+                            "type": "integer"
+                        },
+                        "type": "object"
+                    },
+                    "request_id": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "example": "completed",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.AttachmentInfo": {
                 "properties": {
                     "content_type": {
@@ -1138,6 +1182,18 @@ const docTemplate = `{
                     "recipient_counts": {
                         "$ref": "#/components/schemas/handlers.QueueTotals"
                     },
+                    "retry_rounds": {
+                        "description": "How many times the send's failures were retried.",
+                        "type": "integer"
+                    },
+                    "retryable": {
+                        "description": "The recipients a retry of the send's failures (POST /mail_tasks/{id}/retry-failed) would put back now, the uncertain ones not counted: transient failures of a bulk send not put back 3 times, whose mail is kept, without a Mail attachment, to an address not suppressed. 0 when the send cannot be retried (a single mail, cancelled, its content gone, queued more than 7 days ago).",
+                        "type": "integer"
+                    },
+                    "retryable_uncertain": {
+                        "description": "The uncertain recipients a retry with include_uncertain would add now (skynotify:mails:approve; they may get the mail twice): by the same rules as retryable. 0 when the send cannot be retried.",
+                        "type": "integer"
+                    },
                     "sent_by": {
                         "type": "string"
                     },
@@ -1185,7 +1241,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailTaskEventCounts"
                     },
                     "kind": {
-                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retried, cancelled, finished or bounced.",
+                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
                         "enum": [
                             "approval_submitted",
                             "approval_resubmitted",
@@ -1200,6 +1256,7 @@ const docTemplate = `{
                             "queued",
                             "paused",
                             "resumed",
+                            "retry_requested",
                             "retried",
                             "cancelled",
                             "finished",
@@ -1212,10 +1269,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "reason": {
-                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null otherwise.",
+                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.",
                         "enum": [
                             "operator",
-                            "failure_rate"
+                            "failure_rate",
+                            "with_uncertain"
                         ],
                         "type": "string"
                     },
@@ -1270,6 +1328,10 @@ const docTemplate = `{
                     },
                     "recipients": {
                         "description": "queued: the recipients queued.",
+                        "type": "integer"
+                    },
+                    "requeued": {
+                        "description": "retry_requested: the recipients the retry put back to pending.",
                         "type": "integer"
                     },
                     "retries": {
@@ -1697,6 +1759,12 @@ const docTemplate = `{
                     "id": {
                         "type": "string"
                     },
+                    "last_failure": {
+                        "type": "string"
+                    },
+                    "manual_retries": {
+                        "type": "integer"
+                    },
                     "next_attempt_at": {
                         "type": "string"
                     },
@@ -1971,6 +2039,81 @@ const docTemplate = `{
                     "tracked": {
                         "description": "The row had a tracking token: its openings and clicks were recorded.",
                         "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RetryFailedRequest": {
+                "properties": {
+                    "include_uncertain": {
+                        "description": "Put the uncertain recipients back too: their send began and its outcome was never written, so they may get the mail twice. skynotify:mails:approve only.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RetryFailedResult": {
+                "properties": {
+                    "left": {
+                        "$ref": "#/components/schemas/handlers.RetryLeft"
+                    },
+                    "paused": {
+                        "description": "The send is paused: the recipients put back wait until it is resumed.",
+                        "type": "boolean"
+                    },
+                    "requeued": {
+                        "description": "The recipients put back to pending.",
+                        "type": "integer"
+                    },
+                    "round": {
+                        "description": "The send's retries so far, this one included.",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RetryLeft": {
+                "description": "The failed recipients left, each counted once.",
+                "properties": {
+                    "attachment_gone": {
+                        "description": "It carried a Mail attachment, whose file is not kept once the recipient fails: it would go without it.",
+                        "type": "integer"
+                    },
+                    "cancelled": {
+                        "description": "Skipped by a cancel.",
+                        "type": "integer"
+                    },
+                    "content_gone": {
+                        "description": "Its mail is no longer kept: Account erasure emptied the recipient's address or the mail's body.",
+                        "type": "integer"
+                    },
+                    "exhausted": {
+                        "description": "Put back by hand 3 times already.",
+                        "type": "integer"
+                    },
+                    "permanent": {
+                        "description": "Refused for good (the relay's or Graph's refusal of the address, an address that cannot be parsed), or a reason no rule knows.",
+                        "type": "integer"
+                    },
+                    "preference": {
+                        "description": "The person said no (a category turned off, an inactive account, the duyuru stream left, no contact consent).",
+                        "type": "integer"
+                    },
+                    "render": {
+                        "description": "The recipient's mail did not render.",
+                        "type": "integer"
+                    },
+                    "reserved": {
+                        "description": "An address in a domain reserved for examples and tests.",
+                        "type": "integer"
+                    },
+                    "suppressed": {
+                        "description": "The address is suppressed, also one suppressed since it failed (a hard bounce, a refusal for good): never sent.",
+                        "type": "integer"
+                    },
+                    "uncertain": {
+                        "description": "The mail may have gone out; not asked for (include_uncertain).",
+                        "type": "integer"
                     }
                 },
                 "type": "object"
@@ -4078,6 +4221,21 @@ const docTemplate = `{
                 },
                 "type": "object"
             }
+        },
+        "securitySchemes": {
+            "OAuth2Application": {
+                "description": "Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.",
+                "flows": {
+                    "clientCredentials": {
+                        "scopes": {
+                            "skynotify:account:erase": "",
+                            "skynotify:tracking:withdraw": ""
+                        },
+                        "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
+                    }
+                },
+                "type": "oauth2"
+            }
         }
     },
     "info": {
@@ -4095,6 +4253,135 @@ const docTemplate = `{
         "url": ""
     },
     "paths": {
+        "/account-erasures/{request_id}": {
+            "put": {
+                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "parameters": [
+                    {
+                        "description": "The command's id (UUID)",
+                        "in": "path",
+                        "name": "request_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/handlers.AccountErasureCommand",
+                                        "summary": "command",
+                                        "description": "The command"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "The command",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.AccountErasureReceipt"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.AccountErasureReceipt"
+                                }
+                            }
+                        },
+                        "description": "status in_progress: mail in flight; try again after Retry-After"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "invalid_erasure_command"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "erasure_unauthorized: no token, one not proven, or a blocked caller"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "erasure_forbidden: not core-erasure's service account, not for skynotify, or without skynotify:account:erase (a person's token included)"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "subject_not_blocked"
+                    },
+                    "429": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "erasure_rate_limited"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2Application": [
+                            "skynotify:account:erase"
+                        ]
+                    }
+                ],
+                "summary": "Erase a person's data (core's account erasure command)",
+                "tags": [
+                    "Service"
+                ]
+            }
+        },
         "/form_mail_sources": {
             "post": {
                 "description": "Only the configured Forms service account may create this source, after the existing bearer userinfo, SkyNotify access, send-or-write permission and exact service identity checks. Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
@@ -5834,7 +6121,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6067,7 +6354,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/events": {
             "get": {
-                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume and cancel with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
+                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6452,6 +6739,97 @@ const docTemplate = `{
                     }
                 },
                 "summary": "Resume a paused send",
+                "tags": [
+                    "Mail"
+                ]
+            }
+        },
+        "/mail_tasks/{id}/retry-failed": {
+            "post": {
+                "description": "Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or, in transition, skynotify:announcements:send).",
+                "parameters": [
+                    {
+                        "description": "Task ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/handlers.RetryFailedRequest",
+                                        "summary": "request",
+                                        "description": "Optional; an empty body retries the transient failures only"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "Optional; an empty body retries the transient failures only"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.RetryFailedResult"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden: neither the send's sender nor skynotify:mails:approve; or mail_task.retry_uncertain_forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared, mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry (params.left: what was left, as RetryLeft)"
+                    }
+                },
+                "summary": "Retry a send's failures",
                 "tags": [
                     "Mail"
                 ]
@@ -10711,6 +11089,88 @@ const docTemplate = `{
                     "Templates"
                 ]
             }
+        },
+        "/tracking-withdrawals/{sub}": {
+            "put": {
+                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.",
+                "parameters": [
+                    {
+                        "description": "The person's Keycloak subject (lower-case UUID)",
+                        "in": "path",
+                        "name": "sub",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "invalid_withdrawal_subject"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "withdrawal_unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "withdrawal_forbidden: not core's service account, not for skynotify, or without skynotify:tracking:withdraw (a person's token included)"
+                    },
+                    "429": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "withdrawal_rate_limited"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                }
+                            }
+                        },
+                        "description": "token_keys_unavailable, access_gate_unavailable (with Retry-After)"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2Application": [
+                            "skynotify:tracking:withdraw"
+                        ]
+                    }
+                ],
+                "summary": "Tracking withdrawal (core): answered, nothing changes",
+                "tags": [
+                    "Service"
+                ]
+            }
         }
     },
     "openapi": "3.1.0",
@@ -10726,6 +11186,10 @@ const docTemplate = `{
         {
             "description": "Mail onayı: sends submitted by members without send permission, held until an approver decides them",
             "name": "Mail approval"
+        },
+        {
+            "description": "Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds",
+            "name": "Service"
         },
         {
             "description": "Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)",

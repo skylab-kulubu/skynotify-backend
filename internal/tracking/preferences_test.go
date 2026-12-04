@@ -90,7 +90,7 @@ func startCore(t *testing.T, answer func([]string) (int, any)) (*fakeCore, *http
 func reason(s string) *string { return &s }
 
 // The contract with core (ticket 16): POST
-// /internal/v1/communication-preferences/tracking:resolve with SkyNotify's
+// /v1/communication-preferences/tracking/resolve with SkyNotify's
 // service token and {"subs": [...]}, each person once; the answer has each
 // of them once, allowed or not with why.
 func TestCoreClientAsksCoreAboutEachPersonOnce(t *testing.T) {
@@ -130,7 +130,7 @@ func TestCoreClientAsksCoreAboutEachPersonOnce(t *testing.T) {
 		t.Fatalf("%d requests, want 1", len(requests))
 	}
 	r := requests[0]
-	if r.method != http.MethodPost || r.path != "/internal/v1/communication-preferences/tracking:resolve" ||
+	if r.method != http.MethodPost || r.path != "/v1/communication-preferences/tracking/resolve" ||
 		r.auth != "Bearer service-token" || !strings.HasPrefix(r.contentType, "application/json") {
 		t.Errorf("request = %+v", r)
 	}
