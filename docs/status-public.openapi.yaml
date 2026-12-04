@@ -3,14 +3,14 @@ info:
   title: SkyNotify status
   version: 1.0.0
   description: >-
-    Liveness and readiness, outside /v1 and without authentication
-    (docs/health-and-shutdown.md). Merged into the served document by
-    `make docs` (internal/apidoc).
+    Liveness, readiness and this document, outside /v1 and without
+    authentication (docs/health-and-shutdown.md). Merged into the served
+    document by `make docs` (internal/apidoc).
 servers:
   - url: /api/skynotify
 tags:
   - name: Durum
-    description: Servisin canlılığı ve hazırlığı; kimliksiz.
+    description: Servisin canlılığı, hazırlığı ve bu belge; kimliksiz.
 security: []
 paths:
   /health:
@@ -46,3 +46,24 @@ paths:
           description: Ready.
         '503':
           description: Not ready (an RFC 7807 problem; Cache-Control no-store, Retry-After 1).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /docs/openapi.json:
+    get:
+      operationId: getOpenApiDocument
+      tags: [Durum]
+      security: []
+      summary: OpenAPI belgesi
+      description: >-
+        SkyNotify'ın bütün belgelenmiş uçlarını anlatan OpenAPI 3.1 belgesi
+        (bu belge); api.yildizskylab.com kökündeki API belge sayfası bunu
+        okur. Kimliksiz.
+      responses:
+        '200':
+          description: OpenAPI 3.1 belgesi
+          content:
+            application/json:
+              schema:
+                type: object

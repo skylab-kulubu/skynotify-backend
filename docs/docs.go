@@ -8,7 +8,7 @@ const docTemplate = `{
     "schemes": {{ marshal .Schemes }},
     "components": {
         "schemas": {
-            "apperrors.Problem": {
+            "Problem": {
                 "properties": {
                     "code": {
                         "type": "string"
@@ -4234,11 +4234,12 @@ const docTemplate = `{
                 "type": "oauth2"
             },
             "keycloakApp": {
-                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
+                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
                 "flows": {
                     "clientCredentials": {
                         "scopes": {
                             "skynotify:account:erase": "\t\tHesap silme komutu (core-erasure)",
+                            "skynotify:mails:send": "\t\t\tForms kitlesinin hazırlanması (forms)",
                             "skynotify:tracking:withdraw": "\tTakibin geri alınması (core)"
                         },
                         "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
@@ -4323,7 +4324,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4333,7 +4334,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4343,7 +4344,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4353,7 +4354,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4363,7 +4364,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4373,7 +4374,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4394,13 +4395,13 @@ const docTemplate = `{
                 ],
                 "summary": "Erase a person's data (core's account erasure command)",
                 "tags": [
-                    "Service"
+                    "Servisler arası"
                 ]
             }
         },
         "/form_mail_sources": {
             "post": {
-                "description": "Only the configured Forms service account may create this source, after the existing bearer userinfo, SkyNotify access, send-or-write permission and exact service identity checks. Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
+                "description": "Application permission: only the configured Forms service account token (client credentials; client_id = azp = the Forms client) with SkyNotify's role skynotify:mails:send (skynotify:mails:write also passes), issued for skynotify, may create this source, after the existing bearer userinfo, SkyNotify access and exact service identity checks. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
                 "operationId": "createFormMailSource",
                 "requestBody": {
                     "content": {
@@ -4430,7 +4431,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4440,7 +4441,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4450,7 +4451,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4460,21 +4461,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forms source preparation is not configured"
-                    }
+                    },
+                    "x-badges": [
+                        {
+                            "name": "Uygulama izni (yalnız servis hesabı)"
+                        }
+                    ]
                 },
                 "security": [
                     {
-                        "keycloak": []
+                        "keycloakApp": [
+                            "skynotify:mails:send"
+                        ]
                     }
                 ],
                 "summary": "Prepare an immutable Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -4508,7 +4516,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4518,7 +4526,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4528,7 +4536,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4542,7 +4550,7 @@ const docTemplate = `{
                 ],
                 "summary": "Read a prepared Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -4626,7 +4634,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4636,7 +4644,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4646,7 +4654,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4660,7 +4668,7 @@ const docTemplate = `{
                 ],
                 "summary": "List requests for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             },
             "post": {
@@ -4711,7 +4719,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4721,7 +4729,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4731,7 +4739,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4741,7 +4749,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4751,7 +4759,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4761,7 +4769,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4771,7 +4779,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4785,7 +4793,7 @@ const docTemplate = `{
                 ],
                 "summary": "Submit a send for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -4819,7 +4827,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4829,7 +4837,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4839,7 +4847,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4853,7 +4861,7 @@ const docTemplate = `{
                 ],
                 "summary": "Read a request for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -4887,7 +4895,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4897,7 +4905,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4907,7 +4915,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4917,7 +4925,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4931,7 +4939,7 @@ const docTemplate = `{
                 ],
                 "summary": "Accept an approver's edit and send it",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -4984,7 +4992,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4994,7 +5002,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5004,7 +5012,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5014,7 +5022,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5024,7 +5032,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5034,7 +5042,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5044,7 +5052,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5058,7 +5066,7 @@ const docTemplate = `{
                 ],
                 "summary": "Approve a request and send it",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -5111,7 +5119,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5121,7 +5129,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5131,7 +5139,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5141,7 +5149,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5151,7 +5159,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5165,7 +5173,7 @@ const docTemplate = `{
                 ],
                 "summary": "Decline an approver's edit",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -5219,7 +5227,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5229,7 +5237,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5239,7 +5247,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5249,7 +5257,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5259,7 +5267,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5273,7 +5281,7 @@ const docTemplate = `{
                 ],
                 "summary": "Reject a request",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -5327,7 +5335,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5337,7 +5345,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5347,7 +5355,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5357,7 +5365,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5367,7 +5375,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5377,7 +5385,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5391,7 +5399,7 @@ const docTemplate = `{
                 ],
                 "summary": "Resubmit a rejected or declined request",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -5445,7 +5453,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5455,7 +5463,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5465,7 +5473,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5475,7 +5483,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5485,7 +5493,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5495,7 +5503,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5509,7 +5517,7 @@ const docTemplate = `{
                 ],
                 "summary": "Return an edited request to its submitter",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
@@ -5667,7 +5675,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5677,7 +5685,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5687,7 +5695,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5701,7 +5709,7 @@ const docTemplate = `{
                 ],
                 "summary": "List all mail tasks",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             },
             "post": {
@@ -5742,7 +5750,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5752,7 +5760,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5762,7 +5770,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5772,7 +5780,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5786,7 +5794,7 @@ const docTemplate = `{
                 ],
                 "summary": "Create a new mail task",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -5832,7 +5840,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5842,7 +5850,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5852,7 +5860,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5862,7 +5870,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5872,7 +5880,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5882,7 +5890,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5892,7 +5900,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5906,7 +5914,7 @@ const docTemplate = `{
                 ],
                 "summary": "Send to an immutable Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -5967,7 +5975,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5977,7 +5985,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5987,7 +5995,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5997,7 +6005,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6011,7 +6019,7 @@ const docTemplate = `{
                 ],
                 "summary": "Send a single email",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6054,7 +6062,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6064,7 +6072,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6074,7 +6082,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6084,7 +6092,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6094,7 +6102,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6108,7 +6116,7 @@ const docTemplate = `{
                 ],
                 "summary": "Count who a send would not reach",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6168,7 +6176,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6178,7 +6186,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6188,7 +6196,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6202,7 +6210,7 @@ const docTemplate = `{
                 ],
                 "summary": "Summarise mail sends",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6225,7 +6233,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6239,7 +6247,7 @@ const docTemplate = `{
                 ],
                 "summary": "How a person's send is tracked",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6273,7 +6281,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6283,7 +6291,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6293,7 +6301,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6303,7 +6311,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6317,7 +6325,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get a mail task by ID",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6351,7 +6359,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6361,7 +6369,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6371,7 +6379,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6385,7 +6393,7 @@ const docTemplate = `{
                 ],
                 "summary": "Cancel a send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6446,7 +6454,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6456,7 +6464,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6466,7 +6474,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6476,7 +6484,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6490,7 +6498,7 @@ const docTemplate = `{
                 ],
                 "summary": "List who opened a send's sensitive content",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6527,7 +6535,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6537,7 +6545,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6547,7 +6555,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6557,7 +6565,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6571,7 +6579,7 @@ const docTemplate = `{
                 ],
                 "summary": "List a send's events",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6605,7 +6613,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6615,7 +6623,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6625,7 +6633,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6639,7 +6647,7 @@ const docTemplate = `{
                 ],
                 "summary": "Pause a send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6723,7 +6731,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6733,7 +6741,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6743,7 +6751,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6757,7 +6765,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get mail queue items for a task",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6800,7 +6808,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6810,7 +6818,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6820,7 +6828,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6830,7 +6838,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6844,7 +6852,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get one recipient's mail as kept",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6878,7 +6886,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6888,7 +6896,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6898,7 +6906,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6912,7 +6920,7 @@ const docTemplate = `{
                 ],
                 "summary": "Resume a paused send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -6965,7 +6973,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6975,7 +6983,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6985,7 +6993,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6995,7 +7003,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7009,7 +7017,7 @@ const docTemplate = `{
                 ],
                 "summary": "Retry a send's failures",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -7043,7 +7051,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7053,7 +7061,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7067,7 +7075,7 @@ const docTemplate = `{
                 ],
                 "summary": "Tracking counts, per-link counts and hour/day series",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -7125,7 +7133,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7135,7 +7143,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7145,7 +7153,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7159,7 +7167,7 @@ const docTemplate = `{
                 ],
                 "summary": "Recipient opening and click observations",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -7225,7 +7233,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7235,7 +7243,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7249,7 +7257,7 @@ const docTemplate = `{
                 ],
                 "summary": "List all mailing lists",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "post": {
@@ -7290,7 +7298,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7300,7 +7308,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7314,7 +7322,7 @@ const docTemplate = `{
                 ],
                 "summary": "Create a new mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
@@ -7341,7 +7349,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7351,7 +7359,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7361,7 +7369,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7375,7 +7383,7 @@ const docTemplate = `{
                 ],
                 "summary": "Archive a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "get": {
@@ -7407,7 +7415,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7417,7 +7425,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7427,7 +7435,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7441,7 +7449,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get a mailing list by ID",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "patch": {
@@ -7493,7 +7501,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7503,7 +7511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7513,7 +7521,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7527,7 +7535,7 @@ const docTemplate = `{
                 ],
                 "summary": "Update a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
@@ -7580,7 +7588,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7590,7 +7598,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7600,7 +7608,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7614,7 +7622,7 @@ const docTemplate = `{
                 ],
                 "summary": "List recipients of a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "post": {
@@ -7666,7 +7674,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7676,7 +7684,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7690,7 +7698,7 @@ const docTemplate = `{
                 ],
                 "summary": "Add a recipient to a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
@@ -7726,7 +7734,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7736,7 +7744,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7750,7 +7758,7 @@ const docTemplate = `{
                 ],
                 "summary": "Remove a recipient from a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
@@ -7784,7 +7792,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7794,7 +7802,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7808,7 +7816,7 @@ const docTemplate = `{
                 ],
                 "summary": "Restore an archived mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
@@ -7831,7 +7839,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7841,7 +7849,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7855,7 +7863,7 @@ const docTemplate = `{
                 ],
                 "summary": "Which of my addresses mail does not reach",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -7906,7 +7914,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7916,7 +7924,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7926,7 +7934,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7940,7 +7948,7 @@ const docTemplate = `{
                 ],
                 "summary": "List my inbox",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -7963,7 +7971,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7973,7 +7981,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7987,7 +7995,7 @@ const docTemplate = `{
                 ],
                 "summary": "Count my unseen and unread items",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8010,7 +8018,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8020,7 +8028,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8034,7 +8042,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark all my items read",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8057,7 +8065,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8067,7 +8075,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8081,7 +8089,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark all my items seen",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8115,7 +8123,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8125,7 +8133,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8135,7 +8143,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8149,7 +8157,7 @@ const docTemplate = `{
                 ],
                 "summary": "Archive one of my items",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8183,7 +8191,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8193,7 +8201,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8203,7 +8211,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8217,7 +8225,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark one of my items read",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8251,7 +8259,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8261,7 +8269,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8271,7 +8279,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8285,7 +8293,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark one of my items seen",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8319,7 +8327,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8329,7 +8337,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8339,7 +8347,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8353,7 +8361,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark one of my items unread",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
@@ -8376,7 +8384,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8386,7 +8394,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8396,7 +8404,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8406,7 +8414,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8420,7 +8428,7 @@ const docTemplate = `{
                 ],
                 "summary": "The Teams the caller may send Team mail to",
                 "tags": [
-                    "Team mail"
+                    "Ekip postası"
                 ]
             }
         },
@@ -8463,7 +8471,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8473,7 +8481,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8483,7 +8491,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8493,7 +8501,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8503,7 +8511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8513,7 +8521,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8527,7 +8535,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mail a published News record to an audience",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
@@ -8550,7 +8558,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8564,7 +8572,7 @@ const docTemplate = `{
                 ],
                 "summary": "Whether News records may be mailed",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
@@ -8607,7 +8615,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8617,7 +8625,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8627,7 +8635,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8637,7 +8645,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8647,7 +8655,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8661,7 +8669,7 @@ const docTemplate = `{
                 ],
                 "summary": "Count who a News send would reach",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
@@ -8704,7 +8712,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8714,7 +8722,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8724,7 +8732,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8734,7 +8742,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8744,7 +8752,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8758,7 +8766,7 @@ const docTemplate = `{
                 ],
                 "summary": "Render a News send's mail",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
@@ -8801,7 +8809,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8811,7 +8819,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8821,7 +8829,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8831,7 +8839,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8841,7 +8849,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8851,7 +8859,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8865,7 +8873,7 @@ const docTemplate = `{
                 ],
                 "summary": "Send a News send's mail to yourself",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
@@ -8891,7 +8899,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8905,7 +8913,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the notification types",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
@@ -8938,7 +8946,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8948,7 +8956,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8962,7 +8970,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get a notification type",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             },
             "put": {
@@ -9014,7 +9022,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9024,7 +9032,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9038,7 +9046,7 @@ const docTemplate = `{
                 ],
                 "summary": "State a notification type (Template seed)",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
@@ -9100,7 +9108,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9110,7 +9118,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9120,7 +9128,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9130,7 +9138,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9140,7 +9148,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9154,7 +9162,7 @@ const docTemplate = `{
                 ],
                 "summary": "Send a notification to people",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
@@ -9215,7 +9223,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9225,7 +9233,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9235,7 +9243,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9249,7 +9257,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the mail queued to an address",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
@@ -9321,7 +9329,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9331,7 +9339,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9341,7 +9349,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9355,7 +9363,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the suppression list",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9388,7 +9396,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9398,7 +9406,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9408,7 +9416,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9422,7 +9430,7 @@ const docTemplate = `{
                 ],
                 "summary": "The bounce rate and the NDR reader's state",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9474,7 +9482,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9484,7 +9492,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9498,7 +9506,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the reversals of unsubscribes",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9558,7 +9566,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9568,7 +9576,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9578,7 +9586,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9592,7 +9600,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the addresses with repeated soft bounces",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9619,7 +9627,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9629,7 +9637,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9639,7 +9647,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9649,7 +9657,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9659,7 +9667,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9673,7 +9681,7 @@ const docTemplate = `{
                 ],
                 "summary": "Remove an address from the suppression list",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9720,7 +9728,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9730,7 +9738,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9740,7 +9748,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9750,7 +9758,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9760,7 +9768,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9774,7 +9782,7 @@ const docTemplate = `{
                 ],
                 "summary": "Reverse an address's unsubscribe",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
@@ -9840,7 +9848,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9850,7 +9858,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9864,7 +9872,7 @@ const docTemplate = `{
                 ],
                 "summary": "List all email templates",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "post": {
@@ -9905,7 +9913,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9915,7 +9923,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9925,7 +9933,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9939,7 +9947,7 @@ const docTemplate = `{
                 ],
                 "summary": "Create a new email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -9973,7 +9981,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9987,7 +9995,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get an email template by key",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "put": {
@@ -10047,7 +10055,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10057,7 +10065,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10067,7 +10075,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10077,7 +10085,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10087,7 +10095,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10101,7 +10109,7 @@ const docTemplate = `{
                 ],
                 "summary": "Create or replace a template addressed by key",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10128,7 +10136,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10138,7 +10146,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10148,7 +10156,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10162,7 +10170,7 @@ const docTemplate = `{
                 ],
                 "summary": "Archive an email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "get": {
@@ -10194,7 +10202,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10204,7 +10212,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10214,7 +10222,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10228,7 +10236,7 @@ const docTemplate = `{
                 ],
                 "summary": "Get an email template by ID",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "patch": {
@@ -10280,7 +10288,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10290,7 +10298,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10300,7 +10308,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10310,7 +10318,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10320,7 +10328,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10334,7 +10342,7 @@ const docTemplate = `{
                 ],
                 "summary": "Update an email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10388,7 +10396,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10398,7 +10406,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10408,7 +10416,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10418,7 +10426,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10428,7 +10436,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10442,7 +10450,7 @@ const docTemplate = `{
                 ],
                 "summary": "Set whether a template's sends are sensitive",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10503,7 +10511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10513,7 +10521,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10527,7 +10535,7 @@ const docTemplate = `{
                 ],
                 "summary": "List the changes of a template's content_sensitive",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10591,7 +10599,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10601,7 +10609,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10611,7 +10619,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10621,7 +10629,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10631,7 +10639,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10645,7 +10653,7 @@ const docTemplate = `{
                 ],
                 "summary": "Save a draft of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10699,7 +10707,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10709,7 +10717,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10719,7 +10727,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10729,7 +10737,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10739,7 +10747,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10753,7 +10761,7 @@ const docTemplate = `{
                 ],
                 "summary": "Mark a variable of a template required",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10796,7 +10804,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10806,7 +10814,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10816,7 +10824,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10826,7 +10834,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10836,7 +10844,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10850,7 +10858,7 @@ const docTemplate = `{
                 ],
                 "summary": "Release a variable operators marked required",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10884,7 +10892,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10894,7 +10902,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10908,7 +10916,7 @@ const docTemplate = `{
                 ],
                 "summary": "Restore an archived email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -10951,7 +10959,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10961,7 +10969,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10971,7 +10979,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10981,7 +10989,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10995,7 +11003,7 @@ const docTemplate = `{
                 ],
                 "summary": "Remove an operator's label of a variable",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "put": {
@@ -11056,7 +11064,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11066,7 +11074,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11076,7 +11084,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11086,7 +11094,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11100,7 +11108,7 @@ const docTemplate = `{
                 ],
                 "summary": "Label a variable of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11175,7 +11183,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11185,7 +11193,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11195,7 +11203,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11205,7 +11213,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11219,7 +11227,7 @@ const docTemplate = `{
                 ],
                 "summary": "List a template's versions",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11262,7 +11270,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11272,7 +11280,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11282,7 +11290,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11296,7 +11304,7 @@ const docTemplate = `{
                 ],
                 "summary": "Read one version of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11339,7 +11347,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11349,7 +11357,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11359,7 +11367,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11369,7 +11377,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11383,7 +11391,7 @@ const docTemplate = `{
                 ],
                 "summary": "Discard a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11445,7 +11453,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11455,7 +11463,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11465,7 +11473,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11475,7 +11483,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11485,7 +11493,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11495,7 +11503,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11509,7 +11517,7 @@ const docTemplate = `{
                 ],
                 "summary": "Publish a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11562,7 +11570,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11572,7 +11580,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11582,7 +11590,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11592,7 +11600,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11606,7 +11614,7 @@ const docTemplate = `{
                 ],
                 "summary": "Restore a version as a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
@@ -11633,7 +11641,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11643,7 +11651,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11653,7 +11661,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11663,7 +11671,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11673,7 +11681,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11694,7 +11702,7 @@ const docTemplate = `{
                 ],
                 "summary": "Tracking withdrawal (core): answered, nothing changes",
                 "tags": [
-                    "Service"
+                    "Servisler arası"
                 ]
             }
         }
@@ -11702,24 +11710,44 @@ const docTemplate = `{
     "openapi": "3.1.0",
     "tags": [
         {
-            "description": "Email template management operations",
-            "name": "Templates"
+            "description": "Mail şablonları: taslak, sürüm, yayın ve değişkenler.",
+            "name": "Şablonlar"
         },
         {
-            "description": "Mailing list and recipient management operations",
-            "name": "Lists"
+            "description": "Mail listeleri ve alıcıları.",
+            "name": "Listeler"
         },
         {
-            "description": "Mail onayı: sends submitted by members without send permission, held until an approver decides them",
-            "name": "Mail approval"
+            "description": "Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk, olaylar, takip sayıları; Forms'un hazırladığı kitle.",
+            "name": "Mail gönderimleri"
         },
         {
-            "description": "Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds",
-            "name": "Service"
+            "description": "Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar bekler.",
+            "name": "Mail onayı"
         },
         {
-            "description": "Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)",
-            "name": "Team mail"
+            "description": "Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer (SKYNOTIFY_TEAM_SEND).",
+            "name": "Ekip postası"
+        },
+        {
+            "description": "Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme, deneme.",
+            "name": "Haber gönderimleri"
+        },
+        {
+            "description": "Bildirim türleri ve kişilere bildirim gönderimi.",
+            "name": "Bildirimler"
+        },
+        {
+            "description": "Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.",
+            "name": "Gelen kutusu"
+        },
+        {
+            "description": "Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.",
+            "name": "Bastırma listesi"
+        },
+        {
+            "description": "Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token'ı (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token'ı rolü ne olursa olsun reddedilir.",
+            "name": "Servisler arası"
         }
     ],
     "servers": [

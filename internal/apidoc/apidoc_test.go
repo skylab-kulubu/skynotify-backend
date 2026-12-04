@@ -27,9 +27,10 @@ func TestCommittedDocumentIsBuilt(t *testing.T) {
 const swagFixture = `{
   "openapi": "3.1.0",
   "servers": [{"url": "api.example.test/api/skynotify/v1"}],
-  "tags": [{"name": "Service"}],
+  "tags": [{"name": "Servisler arası"}],
   "paths": {
-    "/account-erasures/{id}": {"put": {"operationId": "eraseAccount", "responses": {"204": {"description": "ok"}, "x-badges": [{"name": "Uygulama izni (yalnız servis hesabı)"}]}}}
+    "/account-erasures/{id}": {"put": {"operationId": "eraseAccount", "responses": {"204": {"description": "ok"}, "403": {"description": "no", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}, "x-badges": [{"name": "Uygulama izni (yalnız servis hesabı)"}]}}},
+    "/forms": {"get": {"operationId": "listForms", "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}, "400": {"description": "no", "content": {"application/json": {"schema": {"type": "string"}}}}}}}
   },
   "components": {
     "schemas": {"Problem": {"type": "object"}},
@@ -110,7 +111,7 @@ func TestBuildMergesPublicDocumentsWithTheirOwnServers(t *testing.T) {
 		t.Error("public schema not merged")
 	}
 	tags, _ := json.Marshal(doc["tags"])
-	if !strings.Contains(string(tags), `"Durum"`) || !strings.Contains(string(tags), `"Service"`) {
+	if !strings.Contains(string(tags), `"Durum"`) || !strings.Contains(string(tags), `"Servisler arası"`) {
 		t.Errorf("tags = %s", tags)
 	}
 }
@@ -126,14 +127,26 @@ func TestBuildRefusesAPathOrSchemaInTwoDocuments(t *testing.T) {
 	}
 }
 
-func TestForRealmPutsTheDeploymentsRealmInTheOAuthAddresses(t *testing.T) {
-	doc := []byte(`{"tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token", "x": "https://e.yildizskylab.com/realms/e-skylab-other"}`)
-	got := ForRealm(doc, "https://e.yildizskylab.com/realms/e-skylab-sandbox/")
-	want := `{"tokenUrl": "https://e.yildizskylab.com/realms/e-skylab-sandbox/protocol/openid-connect/token", "x": "https://e.yildizskylab.com/realms/e-skylab-other"}`
-	if got != want {
-		t.Errorf("ForRealm = %s", got)
+// An error body that is the Problem schema is application/problem+json, as
+// apperrors.WriteProblem sends it; anything else keeps swag's media type.
+func TestBuildServesProblemBodiesAsProblemJSON(t *testing.T) {
+	doc := build(t)
+	paths := doc["paths"].(map[string]any)
+	content := func(path, method, status string) string {
+		r := paths[path].(map[string]any)[method].(map[string]any)["responses"].(map[string]any)[status].(map[string]any)
+		types := []string{}
+		for k := range r["content"].(map[string]any) {
+			types = append(types, k)
+		}
+		return strings.Join(types, ",")
 	}
-	if ForRealm(doc, "") != string(doc) {
-		t.Error("an empty realm changed the document")
+	if got := content("/account-erasures/{id}", "put", "403"); got != "application/problem+json" {
+		t.Errorf("403 content = %s", got)
+	}
+	if got := content("/forms", "get", "400"); got != "application/json" {
+		t.Errorf("a non-Problem body moved: %s", got)
+	}
+	if got := content("/forms", "get", "200"); got != "application/problem+json" {
+		t.Errorf("200 content = %s (a Problem body is problem+json whatever its status)", got)
 	}
 }

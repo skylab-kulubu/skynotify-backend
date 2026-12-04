@@ -1,6 +1,6 @@
 components:
   schemas:
-    apperrors.Problem:
+    Problem:
       properties:
         code:
           type: string
@@ -3716,12 +3716,14 @@ components:
       description: 'Uygulama izni (yalnız servis hesabı): Keycloak client credentials.
         The "scopes" are client roles of skynotify (resource_access.skynotify.roles),
         not OAuth scopes: skynotify:account:erase is core-erasure''s, skynotify:tracking:withdraw
-        core''s. The token must be a service account''s (client_id = azp); a person''s
-        token is refused (ADR-0101).'
+        core''s, skynotify:mails:send Forms'' (preparing a Forms audience). The token
+        must be a service account''s (client_id = azp); a person''s token is refused
+        (ADR-0101).'
       flows:
         clientCredentials:
           scopes:
             skynotify:account:erase: "\t\tHesap silme komutu (core-erasure)"
+            skynotify:mails:send: "\t\t\tForms kitlesinin hazırlanması (forms)"
             skynotify:tracking:withdraw: "\tTakibin geri alınması (core)"
           tokenUrl: https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
       type: oauth2
@@ -3784,39 +3786,39 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: invalid_erasure_command
         "401":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'erasure_unauthorized: no token, one not proven, or a blocked
             caller'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'erasure_forbidden: not core-erasure''s service account, not
             for skynotify, or without skynotify:account:erase (a person''s token included)'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: subject_not_blocked
         "429":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: erasure_rate_limited
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable,
             erasure_store_unavailable (with Retry-After)
         x-badges:
@@ -3826,17 +3828,20 @@ paths:
         - skynotify:account:erase
       summary: Erase a person's data (core's account erasure command)
       tags:
-      - Service
+      - Servisler arası
   /form_mail_sources:
     post:
-      description: Only the configured Forms service account may create this source,
-        after the existing bearer userinfo, SkyNotify access, send-or-write permission
-        and exact service identity checks. Forms derives owner_sub, form metadata
-        and recipients from its authorized HTTP caller. No mail or approval is created.
-        The source expires after 30 minutes unless its owner consumes it. The configured
-        recipient count and existing HTTP body limits reject excess input without
-        truncation. The response is metadata only, with no recipient addresses, and
-        is not cacheable.
+      description: 'Application permission: only the configured Forms service account
+        token (client credentials; client_id = azp = the Forms client) with SkyNotify''s
+        role skynotify:mails:send (skynotify:mails:write also passes), issued for
+        skynotify, may create this source, after the existing bearer userinfo, SkyNotify
+        access and exact service identity checks. A person''s token is refused with
+        403 whatever roles it holds (Kişinin token''ı rolü taşısa da 403 alır). Forms
+        derives owner_sub, form metadata and recipients from its authorized HTTP caller.
+        No mail or approval is created. The source expires after 30 minutes unless
+        its owner consumes it. The configured recipient count and existing HTTP body
+        limits reject excess input without truncation. The response is metadata only,
+        with no recipient addresses, and is not cacheable.'
       operationId: createFormMailSource
       requestBody:
         content:
@@ -3858,33 +3863,36 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Invalid snapshot, duplicate address or configured count limit
             exceeded
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The caller is not the configured Forms service or lacks current
             send-or-write permission
         "413":
           content:
             application/json:
               schema:
-                type: string
+                $ref: '#/components/schemas/Problem'
           description: Existing request body limit exceeded
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forms source preparation is not configured
+        x-badges:
+        - name: Uygulama izni (yalnız servis hesabı)
       security:
-      - keycloak: []
+      - keycloakApp:
+        - skynotify:mails:send
       summary: Prepare an immutable Forms audience
       tags:
-      - Mail
+      - Mail gönderimleri
   /form_mail_sources/{id}:
     get:
       description: Only the authenticated owner can read this metadata descriptor;
@@ -3911,25 +3919,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such source owned by the caller
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Source invalidated or already consumed
         "410":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Prepare the Forms audience again
       security:
       - keycloak: []
       summary: Read a prepared Forms audience
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_approvals:
     get:
       description: An approver (skynotify:mails:approve) lists everyone's requests,
@@ -3991,25 +3999,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error: an unknown state'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List requests for approval
       tags:
-      - Mail approval
+      - Mail onayı
     post:
       description: |-
         Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.
@@ -4046,7 +4054,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error (params.errors: [{field, code, params}]):
             no template_id; not exactly one of mail_list_id and recipients (mail_list_id,
             exactly_one_of); more than 100 people (recipients, max_length); a missing
@@ -4063,32 +4071,32 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: params.missing_roles names what the caller
             lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such Forms source owned by the caller
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forms source invalidated, consumed differently or busy
         "410":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Prepare the Forms audience again
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_approval.template_unavailable, mail_approval.audience_unavailable,
             mail_approval.required_variables_missing (params.missing: [{name, source,
             reason}]) or mail_approval.unrenderable (params.error)'
@@ -4096,13 +4104,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Submit a send for approval
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}:
     get:
       description: 'A request whole — with how many it would reach, the mail it would
@@ -4140,25 +4148,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request, or not the caller's to see
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Read a request for approval
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/accept:
     post:
       description: The submitter accepts the edit an approver returned, and the request
@@ -4183,7 +4191,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.not_submitter; server.forbidden (params.missing_roles
             skynotify:access) for a Leader without skynotify:access accepting a request
             that is not Team mail
@@ -4191,13 +4199,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request, or not the caller's to see
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired, mail_approval.busy,
             mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable,
             mail_approval.audience_unavailable or mail_approval.audience_empty; for
@@ -4206,13 +4214,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Accept an approver's edit and send it
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/approve:
     post:
       description: |-
@@ -4248,26 +4256,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error; mail_task.category_unknown: the duyuru send''s
             team is no team (SKYNOTIFY_BULK_PREFERENCE)'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not an approver
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_approval.state_conflict (params.state, params.allowed),
             mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished
             (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable,
@@ -4280,20 +4288,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The edit leaves a Required variable empty (mail_approval.required_variables_missing)
             or does not render (mail_approval.unrenderable)
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_task.preference_unavailable (Retry-After): while every
             duyuru send obeys the recipients'' preferences (SKYNOTIFY_BULK_PREFERENCE),
             core did not say whom the send may go to at the approval; nothing is queued
@@ -4304,7 +4312,7 @@ paths:
       - keycloak: []
       summary: Approve a request and send it
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/decline:
     post:
       description: The submitter refuses the edit an approver returned. Nothing is
@@ -4338,37 +4346,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.not_submitter
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request, or not the caller's to see
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired or mail_approval.busy
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Decline an approver's edit
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/reject:
     post:
       description: An approver refuses a pending request, with a reason. Nothing is
@@ -4405,37 +4413,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error: no reason, or a blank one'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not an approver
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired or mail_approval.busy
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Reject a request
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/resubmit:
     post:
       description: |-
@@ -4471,7 +4479,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error; attachment.not_allowed; or the purpose as
             POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed,
             mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed,
@@ -4481,39 +4489,39 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.not_submitter, or server.forbidden with params.missing_roles
             as a submission
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request, or not the caller's to see
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict or mail_approval.busy
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.template_unavailable, mail_approval.audience_unavailable,
             mail_approval.required_variables_missing or mail_approval.unrenderable
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Resubmit a rejected or declined request
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_approvals/{id}/return:
     post:
       description: 'An approver edits a pending request and hands it back: the edit
@@ -4553,44 +4561,44 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not an approver
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such request
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired or mail_approval.busy
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_approval.no_edit, mail_approval.required_variables_missing
             or mail_approval.unrenderable
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Return an edited request to its submitter
       tags:
-      - Mail approval
+      - Mail onayı
   /mail_tasks:
     get:
       description: 'Get a list of all mail tasks with pagination, newest first, each
@@ -4721,25 +4729,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List all mail tasks
       tags:
-      - Mail
+      - Mail gönderimleri
     post:
       description: 'Create a new mail task and queue emails for all recipients. Supports
         both internal mailing lists and Keycloak groups. With tracking, each member
@@ -4779,7 +4787,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Bad Request. attachment.not_allowed: a send to a list or a
             group takes no attachments. Purpose, checked in this order, while purposes
             are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed,
@@ -4791,20 +4799,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail.audience_unavailable: the Keycloak group is unknown or
             gone'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: "mail_task.preference_unavailable (Retry-After): while every
             duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE;
             README, \\\"Toplu\tpostada\ttercih\\\"), core did not say whom the send
@@ -4813,7 +4821,7 @@ paths:
       - keycloak: []
       summary: Create a new mail task
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}:
     get:
       description: 'Get details of a specific mail task by its ID, with its derived
@@ -4843,31 +4851,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Get a mail task by ID
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/cancel:
     post:
       description: The send's pending recipients are written failed with 'cancelled',
@@ -4893,25 +4901,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_task.not_bulk or mail_task.finished
       security:
       - keycloak: []
       summary: Cancel a send
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/content-views:
     get:
       description: 'Every opening of a recipient''s mail of a sensitive send (GET
@@ -4957,31 +4965,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List who opened a send's sensitive content
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/events:
     get:
       description: 'The send''s history, oldest first: the Mail onayı request it came
@@ -5019,31 +5027,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List a send's events
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/pause:
     post:
       description: The bulk lane takes none of the send's rows until it is resumed;
@@ -5070,26 +5078,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Forbidden: neither skynotify:announcements:send nor the send''s
             sender'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_task.not_bulk, mail_task.cancelled or mail_task.finished
       security:
       - keycloak: []
       summary: Pause a send
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/queue:
     get:
       description: 'Get a send''s recipients, one queue row each, newest first with
@@ -5152,25 +5160,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Get mail queue items for a task
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/queue/{itemId}/content:
     get:
       description: 'The subject, plain text and HTML a recipient of the send was sent,
@@ -5217,31 +5225,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Get one recipient's mail as kept
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/resume:
     post:
       description: The bulk lane takes the send's rows again; its failures so far
@@ -5266,25 +5274,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: mail_task.not_bulk or mail_task.cancelled
       security:
       - keycloak: []
       summary: Resume a paused send
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/retry-failed:
     post:
       description: 'Puts a bulk send''s failed recipients worth another try back to
@@ -5336,26 +5344,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Forbidden: neither the send''s sender nor skynotify:mails:approve;
             or mail_task.retry_uncertain_forbidden'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared,
             mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry
             (params.left: what was left, as RetryLeft)'
@@ -5363,7 +5371,7 @@ paths:
       - keycloak: []
       summary: Retry a send's failures
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/tracking:
     get:
       description: 'Requires skynotify:mails:read. No identities or link tokens. Each
@@ -5396,19 +5404,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
       security:
       - keycloak: []
       summary: Tracking counts, per-link counts and hour/day series
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/{id}/tracking/recipients:
     get:
       description: 'Requires skynotify:mails:read, or being the send''s own sender
@@ -5455,25 +5463,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "410":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Gone
       security:
       - keycloak: []
       summary: Recipient opening and click observations
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/form-source:
     post:
       description: 'The source owner holding current skynotify:mails:write permission
@@ -5519,7 +5527,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Invalid request or caller-supplied recipient/metadata fields.
             Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE):
             mail_task.purpose_required, mail_task.commercial_content_not_allowed,
@@ -5533,38 +5541,38 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Current skynotify:mails:write permission required: skynotify:mails:send
             opens single mails only, its holder submits the source for approval'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: No such source owned by the caller
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Source invalidated, consumed differently or busy
         "410":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Prepare the Forms audience again
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Template or variables unavailable or invalid
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Transactional sending unavailable; mail_task.preference_unavailable
             (Retry-After): a duyuru send while every duyuru send obeys the recipients''
             preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing
@@ -5573,7 +5581,7 @@ paths:
       - keycloak: []
       summary: Send to an immutable Forms audience
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/single:
     post:
       description: 'Send a single email to a specific recipient using a template.
@@ -5651,7 +5659,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Bad Request. A person''s purpose, checked in this order, while
             purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required,
             mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then
@@ -5668,20 +5676,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_task.idempotency_key_reused: the key was used for a different
             mail'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail_task.preference_unavailable (Retry-After): a person''s
             duyuru mail while every duyuru send obeys the recipient''s preferences
             (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued'
@@ -5689,7 +5697,7 @@ paths:
       - keycloak: []
       summary: Send a single email
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/skip-count:
     post:
       description: 'Before a send goes, or is submitted for approval, how many of
@@ -5736,7 +5744,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error: no template_id; not exactly one of mail_list_id
             and recipients (mail_list_id, exactly_one_of); more than 100 people; a
             malformed address. The purpose''s own refusals and mail_task.promotional_account_template,
@@ -5745,34 +5753,34 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: params.missing_roles names what the caller
             lacks for this audience'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The template or the list does not exist, or the list is archived
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'mail.audience_unavailable: the Keycloak group is unknown or
             gone'
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'skip_count.busy (Retry-After 5): the process already runs
             two counts'
       security:
       - keycloak: []
       summary: Count who a send would not reach
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/summary:
     get:
       description: 'Queue rows (one per recipient) by status; sender_paused, true
@@ -5830,25 +5838,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Summarise mail sends
       tags:
-      - Mail
+      - Mail gönderimleri
   /mail_tasks/tracking-mode:
     get:
       description: 'tracking_available, tracking_always and purpose_available, as
@@ -5867,13 +5875,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
       security:
       - keycloak: []
       summary: How a person's send is tracked
       tags:
-      - Mail
+      - Mail gönderimleri
   /mailing_lists:
     get:
       description: Get a list of all mailing lists (internal + Keycloak groups) with
@@ -5920,19 +5928,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List all mailing lists
       tags:
-      - Lists
+      - Listeler
     post:
       description: Create a new mailing list with the provided name.
       operationId: createMailingList
@@ -5958,19 +5966,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Create a new mailing list
       tags:
-      - Lists
+      - Listeler
   /mailing_lists/{id}:
     delete:
       description: Archive a mailing list without removing recipients or historical
@@ -5990,25 +5998,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Archive a mailing list
       tags:
-      - Lists
+      - Listeler
     get:
       description: Get details of a specific mailing list by its ID. Falls back to
         Keycloak groups.
@@ -6031,25 +6039,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Get a mailing list by ID
       tags:
-      - Lists
+      - Listeler
     patch:
       description: Update an existing mailing list with the provided ID and details.
       operationId: updateMailingList
@@ -6082,25 +6090,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Update a mailing list
       tags:
-      - Lists
+      - Listeler
   /mailing_lists/{id}/recipients:
     get:
       description: Get all recipients in a mailing list or Keycloak group with pagination.
@@ -6135,25 +6143,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Neither an internal list nor a Keycloak group
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List recipients of a mailing list
       tags:
-      - Lists
+      - Listeler
     post:
       description: Add a new recipient or link an existing one by email to a mailing
         list.
@@ -6187,19 +6195,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Add a recipient to a mailing list
       tags:
-      - Lists
+      - Listeler
   /mailing_lists/{id}/recipients/{recipientId}:
     delete:
       description: Remove a specific recipient from a mailing list by their IDs.
@@ -6224,19 +6232,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Remove a recipient from a mailing list
       tags:
-      - Lists
+      - Listeler
   /mailing_lists/{id}/restore:
     post:
       description: Restore an archived internal mailing list. Repeating the request
@@ -6260,19 +6268,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Conflict
       security:
       - keycloak: []
       summary: Restore an archived mailing list
       tags:
-      - Lists
+      - Listeler
   /me/email-delivery:
     get:
       description: 'The caller''s own addresses on the suppression list: the rows
@@ -6295,20 +6303,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.unauthorized: no live token, or one not issued for
             SkyNotify'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'auth.person_required: a service''s token'
       security:
       - keycloak: []
       summary: Which of my addresses mail does not reach
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox:
     get:
       description: 'The caller''s own inbox items, newest first, a page at a time:
@@ -6346,26 +6354,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: inbox.invalid_query; inbox.invalid_cursor
         "401":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.unauthorized: no live token, or one not issued for
             SkyNotify'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'auth.person_required: a service''s token'
       security:
       - keycloak: []
       summary: List my inbox
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/{id}/archive:
     post:
       description: The item leaves the inbox's default list and its counts (archived=only
@@ -6389,25 +6397,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.not_found: not the caller''s, not there, or expired'
       security:
       - keycloak: []
       summary: Archive one of my items
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/{id}/read:
     post:
       description: The caller opened the item; read is seen too. A mark already there
@@ -6431,25 +6439,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.not_found: not the caller''s, not there, or expired'
       security:
       - keycloak: []
       summary: Mark one of my items read
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/{id}/seen:
     post:
       description: The item was shown to the caller. A mark already there keeps its
@@ -6473,25 +6481,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.not_found: not the caller''s, not there, or expired'
       security:
       - keycloak: []
       summary: Mark one of my items seen
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/{id}/unread:
     post:
       description: Takes the read mark off; seen stays.
@@ -6514,25 +6522,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.not_found: not the caller''s, not there, or expired'
       security:
       - keycloak: []
       summary: Mark one of my items unread
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/counts:
     get:
       description: 'What the caller''s badge shows: their items not yet seen and not
@@ -6549,19 +6557,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
       security:
       - keycloak: []
       summary: Count my unseen and unread items
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/read-all:
     post:
       description: Every item of the caller's inbox not yet read (archived ones left
@@ -6578,19 +6586,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
       security:
       - keycloak: []
       summary: Mark all my items read
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/inbox/seen-all:
     post:
       description: 'Every item of the caller''s inbox not yet seen (archived ones
@@ -6607,19 +6615,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: server.unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: auth.person_required
       security:
       - keycloak: []
       summary: Mark all my items seen
       tags:
-      - Inbox
+      - Gelen kutusu
   /me/team_audiences:
     get:
       description: 'Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says
@@ -6642,33 +6650,33 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: A token without skynotify:access whose aud does not name SkyNotify
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Neither skynotify:access nor a Team the caller leads; auth.person_required
             for a service account's token without skynotify:access
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'team_mail.off: SKYNOTIFY_TEAM_SEND is off'
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'team_mail.leadership_unavailable (Retry-After): core did not
             say which Teams the caller leads'
       security:
       - keycloak: []
       summary: The Teams the caller may send Team mail to
       tags:
-      - Team mail
+      - Ekip postası
   /news_sends:
     post:
       description: 'Reads the record of slug from the CMS (inscribed, anonymously:
@@ -6710,7 +6718,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error; attachment.not_allowed: a News send takes
             no attachments; news_send.commercial_statement_required; news_send.teams_invalid;
             news_send.team_unknown; news_send.slug_too_long'
@@ -6718,39 +6726,39 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: no skynotify:announcements:send'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'news_send.not_found: unknown or archived'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.already_sent (params.task_id); news_send.cancel_finishing
             (params.task_id); news_send.private_record; news_send.template_missing
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'news_send.no_recipients (params: the counts)'
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable:
             nothing was queued'
       security:
       - keycloak: []
       summary: Mail a published News record to an audience
       tags:
-      - News sends
+      - Haber gönderimleri
   /news_sends/availability:
     get:
       description: available while SKYNOTIFY_NEWS_SEND=on; the send form shows "Haberden
@@ -6767,13 +6775,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
       security:
       - keycloak: []
       summary: Whether News records may be mailed
       tags:
-      - News sends
+      - Haber gönderimleri
   /news_sends/count:
     post:
       description: 'The live count of the send form: core counts the audience as the
@@ -6805,37 +6813,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error; news_send.teams_invalid; news_send.team_unknown
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.private_record; news_send.template_missing
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable
       security:
       - keycloak: []
       summary: Count who a News send would reach
       tags:
-      - News sends
+      - Haber gönderimleri
   /news_sends/preview:
     post:
       description: 'The subject, the HTML and the plain text a send of these fields
@@ -6868,37 +6876,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error; news_send.teams_invalid
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.private_record; news_send.template_missing
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_enabled; news_send.cms_unavailable
       security:
       - keycloak: []
       summary: Render a News send's mail
       tags:
-      - News sends
+      - Haber gönderimleri
   /news_sends/test:
     post:
       description: 'Queues the mail a send of these fields would make to your own
@@ -6932,43 +6940,43 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error; news_send.teams_invalid
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: no skynotify:announcements:send or skynotify:mails:write'
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.no_test_address; news_send.private_record; news_send.template_missing
         "429":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.test_rate_limited
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: news_send.not_enabled; news_send.cms_unavailable
       security:
       - keycloak: []
       summary: Send a News send's mail to yourself
       tags:
-      - News sends
+      - Haber gönderimleri
   /notification_types:
     get:
       description: 'Every notification type, archived ones included, by key: its preference
@@ -6987,13 +6995,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
       security:
       - keycloak: []
       summary: List the notification types
       tags:
-      - Notifications
+      - Bildirimler
   /notification_types/{key}:
     get:
       operationId: getNotificationType
@@ -7015,19 +7023,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
       security:
       - keycloak: []
       summary: Get a notification type
       tags:
-      - Notifications
+      - Bildirimler
     put:
       description: 'Writes the type of the key as the Template seed states it: its
         preference category (null: none), whether it is required (preferences not
@@ -7068,7 +7076,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error; notification_type.invalid_category; notification_type.inbox_variant_required;
             notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid
             (params.part)
@@ -7076,13 +7084,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
       security:
       - keycloak: []
       summary: State a notification type (Template seed)
       tags:
-      - Notifications
+      - Bildirimler
   /notifications:
     post:
       description: 'core says what happened (type) and to whom (recipients, by Keycloak
@@ -7141,7 +7149,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error; notification.idempotency_key_required; notification.allowed_channels_required,
             notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid,
             notification.unsubscribe_url_required (an optional bulk-lane type''s e-mail
@@ -7154,34 +7162,34 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: no skynotify:notifications:send; auth.service_account_required:
             a person''s token'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'notification.email_variant_missing: the type goes by e-mail
             and has no template of its key; notification.inbox_variant_missing'
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: notification.type_unknown; notification.idempotency_key_reused
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'notification.directory_unavailable: Keycloak did not answer;
             nothing was queued'
       security:
       - keycloak: []
       summary: Send a notification to people
       tags:
-      - Notifications
+      - Bildirimler
   /recipients/history:
     get:
       description: 'Every mail SkyNotify queued to the address, compared whole and
@@ -7230,25 +7238,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation_error: email missing or not an address'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List the mail queued to an address
       tags:
-      - Mail
+      - Mail gönderimleri
   /suppressions:
     get:
       description: 'One list of two records, most recent first. reason bounce: an
@@ -7305,25 +7313,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List the suppression list
       tags:
-      - Suppressions
+      - Bastırma listesi
   /suppressions/{id}:
     delete:
       description: 'A bounce row only: mail is sent to the address again. The removal
@@ -7346,37 +7354,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'suppression.use_reactivate: an unsubscribe, not a bounce'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Remove an address from the suppression list
       tags:
-      - Suppressions
+      - Bastırma listesi
   /suppressions/{id}/reactivate:
     post:
       description: 'Only when the person asks, or after a mistake (ADR 0072 decision
@@ -7410,38 +7418,38 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: suppression.reason_required, suppression.reason_has_address,
             or a malformed id
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'suppression.use_delete: a bounce, not an unsubscribe'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Reverse an address's unsubscribe
       tags:
-      - Suppressions
+      - Bastırma listesi
   /suppressions/bounces:
     get:
       description: Of the e-mails sent in the last days days (1 to 90, 7 by default),
@@ -7468,25 +7476,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: The bounce rate and the NDR reader's state
       tags:
-      - Suppressions
+      - Bastırma listesi
   /suppressions/reactivations:
     get:
       description: Who reversed an unsubscribe and when — the person themself, or
@@ -7522,19 +7530,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List the reversals of unsubscribes
       tags:
-      - Suppressions
+      - Bastırma listesi
   /suppressions/soft-bounces:
     get:
       description: 'The addresses that had 3 or more soft bounces (a full mailbox,
@@ -7581,25 +7589,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List the addresses with repeated soft bounces
       tags:
-      - Suppressions
+      - Bastırma listesi
   /templates:
     get:
       description: Get a list of all email templates with pagination. q keeps the
@@ -7645,19 +7653,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List all email templates
       tags:
-      - Templates
+      - Şablonlar
     post:
       description: 'Create a new email template with the provided name, HTML content,
         and plain text content. Records the content as the template''s first version:
@@ -7686,26 +7694,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The subject, plain text or HTML content does not parse (template.unparseable,
             params.part)
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Create a new email template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}:
     delete:
       description: Archive an email template without removing historical mail tasks
@@ -7725,25 +7733,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Archive an email template
       tags:
-      - Templates
+      - Şablonlar
     get:
       description: Get details of a specific email template by its ID.
       operationId: getTemplate
@@ -7765,25 +7773,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Get an email template by ID
       tags:
-      - Templates
+      - Şablonlar
     patch:
       description: Update an existing email template with the provided ID and details.
         Records the content the template ends up with as an operator's version, published
@@ -7820,19 +7828,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.system_key_immutable or template.sensitive_key_immutable:
             the key of a system template, or of one whose mail carries a credential,
             cannot be changed or removed'
@@ -7840,7 +7848,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The subject, plain text or HTML content does not parse (template.unparseable,
             params.part) or the HTML drops a Required variable (template.required_variables_missing,
             params.missing names each with its set and reason)
@@ -7848,13 +7856,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Update an email template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/content-sensitive:
     put:
       description: 'Sets the template''s content_sensitive, as the panel''s switch
@@ -7899,38 +7907,38 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.content_sensitive_locked: the template carries a
             credential and stays sensitive; params.key'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Set whether a template's sends are sensitive
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/content-sensitive/events:
     get:
       description: 'Every change of whether the template''s sends show their content,
@@ -7972,19 +7980,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
       security:
       - keycloak: []
       summary: List the changes of a template's content_sensitive
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/drafts:
     post:
       description: |-
@@ -8029,26 +8037,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error (params.errors, sorted by field), template.invalid_base
             or template.main_source_missing
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Not Found: no such template, or it is archived'
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.unparseable: params.part (subject, plain_text or
             html) does not parse, params.error is the parser''s message; or template.required_variables_missing:
             params.missing names each Required variable the HTML drops, with its source
@@ -8057,13 +8065,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Save a draft of a template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/required-variables:
     post:
       description: 'Adds a variable to the template''s operator Required variables:
@@ -8104,38 +8112,38 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The name is not a variable name (validation.error)
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'No such template in use: unknown or archived'
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The published body does not reference the variable (template.required_variables_missing)
             or does not parse (template.unparseable, params.part "html")
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Mark a variable of a template required
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/required-variables/{name}:
     delete:
       description: Removes a variable from the template's operator Required variables.
@@ -8167,38 +8175,38 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The name is not a variable name (template.invalid_variable_name)
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'No such template in use: unknown or archived'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The variable is in the contract set (template.required_variable_in_contract,
             params.name)
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Release a variable operators marked required
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/restore:
     post:
       description: Restore an archived email template. Repeating the request is safe.
@@ -8221,19 +8229,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Conflict
       security:
       - keycloak: []
       summary: Restore an archived email template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/variable-labels/{name}:
     delete:
       description: 'Removes the operator''s label of a variable, so the Template seed''s
@@ -8265,31 +8273,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The name is not a variable name (template.invalid_variable_name)
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'No such template in use: unknown or archived'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Remove an operator's label of a variable
       tags:
-      - Templates
+      - Şablonlar
     put:
       description: 'Writes an operator''s label for a variable: the name the panel
         shows in its place, and optionally a sentence on what goes in it. It replaces
@@ -8333,7 +8341,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The name is not a variable name (template.invalid_variable_name),
             the label is blank or too long, or the template would hold more than 100
             operators' labels (validation.error)
@@ -8341,25 +8349,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'No such template in use: unknown or archived'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Label a variable of a template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/versions:
     get:
       description: 'A Mail template''s version history, newest first: who wrote each
@@ -8415,31 +8423,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'validation.error: an unknown state'
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: List a template's versions
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/versions/{versionId}:
     get:
       description: 'One Mail template version whole: its sources (at most one per
@@ -8471,25 +8479,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Read one version of a template
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/versions/{versionId}/discard:
     post:
       description: 'Gives up a draft: it stays in the history, readable and restorable,
@@ -8523,32 +8531,32 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Not Found: no such template or version, or the template is
             archived'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.not_a_draft: the version is published'
         "500":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Discard a draft
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/versions/{versionId}/publish:
     post:
       description: |-
@@ -8590,32 +8598,32 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: validation.error
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Not Found: no such template or version, or the template is
             archived'
         "409":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: template.stale_base, template.not_a_draft or template.draft_discarded
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.unparseable (params.part: subject, plain_text or
             html), or template.required_variables_missing: the draft drops a Required
             variable the template has now, a variable marked since it was saved included
@@ -8624,13 +8632,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Publish a draft
       tags:
-      - Templates
+      - Şablonlar
   /templates/{id}/versions/{versionId}/restore:
     post:
       description: Copies any version of the template — its subject, sources, Main
@@ -8671,20 +8679,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Forbidden
         "404":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'Not Found: no such template or version, or the template is
             archived'
         "422":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.unparseable: the copy would not parse; or template.required_variables_missing:
             it drops a Required variable the template has now (params.missing: [{name,
             source, reason}]) — checked as a saved draft is'
@@ -8692,13 +8700,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Restore a version as a draft
       tags:
-      - Templates
+      - Şablonlar
   /templates/by-key/{key}:
     get:
       description: Get a template by its stable key (for example keycloak.verify-email).
@@ -8721,13 +8729,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Not Found
       security:
       - keycloak: []
       summary: Get an email template by key
       tags:
-      - Templates
+      - Şablonlar
     put:
       description: |-
         The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.
@@ -8771,13 +8779,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Bad Request (validation.error, force included)
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'server.forbidden: system differs from what the template has
             (false for a new key) and the caller lacks skynotify:templates:system;
             params: missing_roles, field (system), system (the mark the template has)'
@@ -8785,7 +8793,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'template.seed_conflict: an operator changed the template since
             the last seed; params: key, template_id, rules, published_version, last_seed_version,
             operator_versions (each a version summary, as the history serves it),
@@ -8794,7 +8802,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: The subject, plain text or HTML content does not parse (template.unparseable,
             params.part) or the HTML drops a Required variable (template.required_variables_missing,
             params.missing names each with its set and reason)
@@ -8802,13 +8810,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: Internal Server Error
       security:
       - keycloak: []
       summary: Create or replace a template addressed by key
       tags:
-      - Templates
+      - Şablonlar
   /tracking-withdrawals/{sub}:
     put:
       description: 'Application permission: only core''s service account token (client
@@ -8834,32 +8842,32 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: invalid_withdrawal_subject
         "401":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: withdrawal_unauthorized
         "403":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: 'withdrawal_forbidden: not core''s service account, not for
             skynotify, or without skynotify:tracking:withdraw (a person''s token included)'
         "429":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: withdrawal_rate_limited
         "503":
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apperrors.Problem'
+                $ref: '#/components/schemas/Problem'
           description: token_keys_unavailable, access_gate_unavailable (with Retry-After)
         x-badges:
         - name: Uygulama izni (yalnız servis hesabı)
@@ -8868,21 +8876,35 @@ paths:
         - skynotify:tracking:withdraw
       summary: 'Tracking withdrawal (core): answered, nothing changes'
       tags:
-      - Service
+      - Servisler arası
 servers:
 - url: /api/skynotify/v1
 tags:
-- description: Email template management operations
-  name: Templates
-- description: Mailing list and recipient management operations
-  name: Lists
-- description: 'Mail onayı: sends submitted by members without send permission, held
-    until an approver decides them'
-  name: Mail approval
-- description: 'Application permission: routes another SkyLab service calls with its
-    own service account token (client credentials) and a SkyNotify role; a person''s
-    token is refused whatever roles it holds'
-  name: Service
-- description: 'Ekip postası: a Leader''s announcement to Teams core says they lead,
-    through Mail onayı (SKYNOTIFY_TEAM_SEND)'
-  name: Team mail
+- description: 'Mail şablonları: taslak, sürüm, yayın ve değişkenler.'
+  name: Şablonlar
+- description: Mail listeleri ve alıcıları.
+  name: Listeler
+- description: 'Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk,
+    olaylar, takip sayıları; Forms''un hazırladığı kitle.'
+  name: Mail gönderimleri
+- description: Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar
+    bekler.
+  name: Mail onayı
+- description: Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer
+    (SKYNOTIFY_TEAM_SEND).
+  name: Ekip postası
+- description: 'Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme,
+    deneme.'
+  name: Haber gönderimleri
+- description: Bildirim türleri ve kişilere bildirim gönderimi.
+  name: Bildirimler
+- description: 'Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv;
+    mailin ulaşmadığı adresleri.'
+  name: Gelen kutusu
+- description: 'Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden
+    açma.'
+  name: Bastırma listesi
+- description: 'Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token''ı
+    (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token''ı rolü
+    ne olursa olsun reddedilir.'
+  name: Servisler arası

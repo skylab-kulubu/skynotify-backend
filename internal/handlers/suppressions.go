@@ -120,7 +120,7 @@ type Suppression struct {
 //
 //	@Summary		List the suppression list
 //	@Description	One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Produce		json
 //	@Param			reason	query		string	false	"Only bounce or only unsubscribed rows"	Enums(bounce,unsubscribed)
 //	@Param			q		query		string	false	"Part of an address"
@@ -180,7 +180,7 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 //
 //	@Summary		Remove an address from the suppression list
 //	@Description	A bounce row only: mail is sent to the address again. The removal is recorded — who, when, and the suppression's source, code, count and first failure — without the address. The address is named by the list's id, so it is never in a URL. An unsubscribed row is 409 suppression.use_reactivate: the person left the stream themself.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Param			id	path	string	true	"Suppression ID"
 //	@Success		204	"No Content"
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request"
@@ -238,7 +238,7 @@ type ReactivateRequest struct {
 //
 //	@Summary		Reverse an address's unsubscribe
 //	@Description	Only when the person asks, or after a mistake (ADR 0072 decision 7): duyuru mail is sent to the address again. Needs skynotify:unsubscribes:reactivate. The reason is required (10 to 500 printable characters) and must not contain an address. The reversal is recorded — who, when, the reason, and the record's stream, source and date — without the address. A bounce row is 409 suppression.use_delete.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Accept			json
 //	@Param			id		path	string						true	"Suppression ID (an unsubscribed row)"
 //	@Param			body	body	handlers.ReactivateRequest	true	"Why"
@@ -337,7 +337,7 @@ type Reactivation struct {
 //
 //	@Summary		List the reversals of unsubscribes
 //	@Description	Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Produce		json
 //	@Param			_start	query		int	false	"Start index"
 //	@Param			_end	query		int	false	"End index (at most 100 rows a page)"
@@ -424,7 +424,7 @@ type BounceReaderState struct {
 //
 //	@Summary		The bounce rate and the NDR reader's state
 //	@Description	Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage. No address of a person.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Produce		json
 //	@Param			days	query		int	false	"The window, in days (1 to 90)"
 //	@Success		200		{object}	handlers.BounceSummary
@@ -492,7 +492,7 @@ type SoftBounceAddress struct {
 //
 //	@Summary		List the addresses with repeated soft bounces
 //	@Description	The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than "no such address") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.
-//	@Tags			Suppressions
+//	@Tags			Bastırma listesi
 //	@Produce		json
 //	@Param			q		query		string	false	"Part of an address"
 //	@Param			_start	query		int		false	"Start index"

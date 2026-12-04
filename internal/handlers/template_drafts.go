@@ -58,7 +58,7 @@ var errStaleBase = apperrors.New(
 //	@Description	The editor renders the Main source; the server stores the render it is given. It checks what it can without rendering: the fields are there and not blank, the Main source's Authoring mode holds a source, the base is a published version of this template, a Visual source is a JSON object, a JSX source has code in it, and — as every write of a version is checked, by requiredvars — the subject, plain text and HTML parse as the mailer's Go templates (422 template.unparseable, params.part naming subject, plain_text or html) and the HTML references every Required variable of the template as it stands now (422 template.required_variables_missing, params.missing: [{name, source, reason}]). An archived template is not found.
 //	@Description
 //	@Description	Each save is a new version; an operator's newest version, while unpublished, is their draft in progress. A save continues it when it started from the same base, or else starts from the base. Sources left out, or null, are kept from the version the save continues, so a save never drops a source; so is the name, and a name sent renames the template when the draft is published. A save that changes nothing records nothing and answers 200 with the version it continues.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Template ID"
@@ -108,7 +108,7 @@ func (h *templateHandlerImpl) SaveTemplateDraft(c fiber.Ctx) error {
 //	@Description	Makes a draft the version the template sends: the draft is marked published and copied onto the template row — name, subject, HTML and plain text, and react_email_content: the JSX source when JSX is the Main source, an empty string otherwise, so the old panel never re-renders a JSX source that is not what is sent — in one transaction. Answers with the template as publishing left it. Publishing the version the template already sends changes nothing and answers the same way. The draft is checked again as it was when saved, against the template's Required variables as they stand at publishing.
 //	@Description
 //	@Description	A draft is stale when its base_version_id is not the template's published_version_id: someone published after it was started, and publishing it would quietly revert their version. That is refused with 409 template.stale_base, whose params name version_id (the draft), base_version_id (what it started from) and published_version_id (what is sent now), so both can be shown side by side. The operator's confirmation names the version they saw: {"force": {"over_version_id": <published_version_id from the conflict>}} publishes the draft over it, and the replaced version stays in the history. If another version was published since, the confirmation is refused with a fresh 409 naming it.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string							true	"Template ID"
@@ -157,7 +157,7 @@ func (h *templateHandlerImpl) PublishTemplateVersion(c fiber.Ctx) error {
 //
 //	@Summary		Restore a version as a draft
 //	@Description	Copies any version of the template — its subject, sources, Main source and render — into a new draft by the caller, started from the version published now. Nothing that is sent changes; the draft is published like any other. Another operator's draft can be restored too. When the copy would repeat the version it continues — the caller's draft in progress on the published version, or else the published version — nothing is recorded and that version is answered with 200.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id			path		string						true	"Template ID"
 //	@Param			versionId	path		string						true	"Version ID"
@@ -322,7 +322,7 @@ func jsonValue(raw json.RawMessage) []byte {
 //
 //	@Summary		Discard a draft
 //	@Description	Gives up a draft: it stays in the history, readable and restorable, but it is nobody's draft in progress any more — it leaves the template's drafts, and the next save starts from the published version — and it is never published. Any operator with the write role can discard any draft. Discarding a discarded draft changes nothing and answers the same way. Answers with the version as discarding left it.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id			path		string	true	"Template ID"
 //	@Param			versionId	path		string	true	"Version ID of the draft"

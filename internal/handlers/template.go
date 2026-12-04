@@ -149,7 +149,7 @@ func getPaginationParams(c fiber.Ctx) (int32, int32) {
 //
 //	@Summary		Create a new email template
 //	@Description	Create a new email template with the provided name, HTML content, and plain text content. Records the content as the template's first version: an operator's, published at once. The subject, plain text and HTML content must parse as Go templates the way the mailer parses them.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			template	body		requests.CreateTemplate	true	"Template details"
@@ -193,7 +193,7 @@ func (h *templateHandlerImpl) CreateTemplate(c fiber.Ctx) error {
 //
 //	@Summary		List all email templates
 //	@Description	Get a list of all email templates with pagination. q keeps the templates whose name, key or subject contains it (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			_start		query		int		false	"Start index"
 //	@Param			_end		query		int		false	"End index"
@@ -254,7 +254,7 @@ func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 //
 //	@Summary		Get an email template by ID
 //	@Description	Get details of a specific email template by its ID.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id	path		string	true	"Template ID"
 //	@Success		200	{object}	handlers.Template
@@ -282,7 +282,7 @@ func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 //
 //	@Summary		Update an email template
 //	@Description	Update an existing email template with the provided ID and details. Records the content the template ends up with as an operator's version, published at once. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable of the template, or nothing is written.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string					true	"Template ID"
@@ -356,7 +356,7 @@ func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
 //
 //	@Summary		Archive an email template
 //	@Description	Archive an email template without removing historical mail tasks or queue items. Repeating the request is safe.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id	path	string	true	"Template ID"
 //	@Success		204	"No Content"
@@ -393,7 +393,7 @@ func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
 //
 //	@Summary		Restore an archived email template
 //	@Description	Restore an archived email template. Repeating the request is safe.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id	path		string	true	"Template ID"
 //	@Success		200	{object}	handlers.Template
@@ -526,7 +526,7 @@ func sensitiveVariables(sent *[]string) []string {
 //
 //	@Summary		Get an email template by key
 //	@Description	Get a template by its stable key (for example keycloak.verify-email).
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			key	path		string	true	"Template key"
 //	@Success		200	{object}	handlers.Template
@@ -556,7 +556,7 @@ func (h *templateHandlerImpl) GetTemplateByKey(c fiber.Ctx) error {
 //	@Description	Whether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles ["skynotify:templates:system"], params.field "system", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.
 //	@Description
 //	@Description	Neither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			key			path		string							true	"Template key"

@@ -20,10 +20,9 @@ import (
 const edgePrefix = "/api/skynotify"
 
 // undocumentedRoutes are the routes the API reference leaves out on purpose
-// (ADR-0102): the docs themselves. Every other route is in docs/openapi.json.
-var undocumentedRoutes = map[string]bool{
-	"GET /docs/openapi.json": true,
-}
+// (ADR-0102 decision 7.7), each by name; today none: the document itself is
+// in it, under Durum, as core's is. Every other route is in docs/openapi.json.
+var undocumentedRoutes = map[string]bool{}
 
 // allRoutes registers every route main registers, with handlers that are
 // never called.

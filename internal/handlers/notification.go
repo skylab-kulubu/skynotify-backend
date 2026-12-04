@@ -273,7 +273,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //
 //	@Summary		Send a notification to people
 //	@Description	core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.
-//	@Tags			Notifications
+//	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
 //	@Param			Idempotency-Key	header		string						true	"The notification's own key: 1 to 255 visible ASCII characters, the same on every retry"
@@ -607,7 +607,7 @@ func logNotification(result NotificationResult, lane string) {
 //
 //	@Summary		List the notification types
 //	@Description	Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels and its lane.
-//	@Tags			Notifications
+//	@Tags			Bildirimler
 //	@Produce		json
 //	@Success		200	{array}		handlers.NotificationType
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
@@ -639,7 +639,7 @@ func (h *notificationHandlerImpl) ListTypes(c fiber.Ctx) error {
 // GetType godoc
 //
 //	@Summary	Get a notification type
-//	@Tags		Notifications
+//	@Tags		Bildirimler
 //	@Produce	json
 //	@Param		key	path		string	true	"The type's key"
 //	@Success	200	{object}	handlers.NotificationType
@@ -668,7 +668,7 @@ func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 //
 //	@Summary		State a notification type (Template seed)
 //	@Description	Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it; its archive stays as it is. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).
-//	@Tags			Notifications
+//	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
 //	@Param			key		path		string							true	"The type's key, the Template key's alphabet"

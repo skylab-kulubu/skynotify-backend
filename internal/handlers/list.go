@@ -126,7 +126,7 @@ func userFullName(u *gocloak.User) string {
 //
 //	@Summary		Create a new mailing list
 //	@Description	Create a new mailing list with the provided name.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
 //	@Param			list	body		requests.CreateMailingList	true	"List details"
@@ -155,7 +155,7 @@ func (h *listHandlerImpl) CreateList(c fiber.Ctx) error {
 //
 //	@Summary		List all mailing lists
 //	@Description	Get a list of all mailing lists (internal + Keycloak groups) with pagination. q keeps the internal lists whose name or description contains it and the Keycloak groups whose name or path does (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			_start		query		int		false	"Start index"
 //	@Param			_end		query		int		false	"End index"
@@ -227,7 +227,7 @@ func (h *listHandlerImpl) GetLists(c fiber.Ctx) error {
 //
 //	@Summary		Get a mailing list by ID
 //	@Description	Get details of a specific mailing list by its ID. Falls back to Keycloak groups.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			id	path		string	true	"List ID"
 //	@Success		200	{object}	handlers.MailingListItem
@@ -268,7 +268,7 @@ func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 //
 //	@Summary		Update a mailing list
 //	@Description	Update an existing mailing list with the provided ID and details.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"List ID"
@@ -306,7 +306,7 @@ func (h *listHandlerImpl) UpdateList(c fiber.Ctx) error {
 //
 //	@Summary		Archive a mailing list
 //	@Description	Archive a mailing list without removing recipients or historical mail tasks. Repeating the request is safe.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			id	path	string	true	"List ID"
 //	@Success		204	"No Content"
@@ -335,7 +335,7 @@ func (h *listHandlerImpl) DeleteList(c fiber.Ctx) error {
 //
 //	@Summary		Restore an archived mailing list
 //	@Description	Restore an archived internal mailing list. Repeating the request is safe.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			id	path		string	true	"List ID"
 //	@Success		200	{object}	handlers.MailingListItem
@@ -361,7 +361,7 @@ func (h *listHandlerImpl) RestoreList(c fiber.Ctx) error {
 //
 //	@Summary		Add a recipient to a mailing list
 //	@Description	Add a new recipient or link an existing one by email to a mailing list.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string					true	"List ID"
@@ -399,7 +399,7 @@ func (h *listHandlerImpl) AddRecipient(c fiber.Ctx) error {
 //
 //	@Summary		Remove a recipient from a mailing list
 //	@Description	Remove a specific recipient from a mailing list by their IDs.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			id			path	string	true	"List ID"
 //	@Param			recipientId	path	string	true	"Recipient ID"
@@ -435,7 +435,7 @@ func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 //
 //	@Summary		List recipients of a mailing list
 //	@Description	Get all recipients in a mailing list or Keycloak group with pagination.
-//	@Tags			Lists
+//	@Tags			Listeler
 //	@Produce		json
 //	@Param			id		path		string	true	"List ID"
 //	@Param			_start	query		int		false	"Start index"

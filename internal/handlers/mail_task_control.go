@@ -38,7 +38,7 @@ const (
 //
 //	@Summary		Pause a send
 //	@Description	The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or anyone with skynotify:announcements:send. A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
 //	@Success		200	{object}	handlers.MailTaskItem
@@ -54,7 +54,7 @@ func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c,
 //
 //	@Summary		Resume a paused send
 //	@Description	The bulk lane takes the send's rows again; its failures so far are accepted and its failure rate counts afresh. A send that is not paused is left as it is (200). Who may pause it may resume it.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
 //	@Success		200	{object}	handlers.MailTaskItem
@@ -70,7 +70,7 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 //
 //	@Summary		Cancel a send
 //	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
 //	@Success		200	{object}	handlers.MailTaskItem

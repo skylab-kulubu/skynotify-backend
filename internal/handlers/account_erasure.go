@@ -101,7 +101,7 @@ type AccountErasureReceipt struct {
 //
 //	@Summary		Erase a person's data (core's account erasure command)
 //	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
-//	@Tags			Service
+//	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
 //	@Param			request_id	path		string					true	"The command's id (UUID)"

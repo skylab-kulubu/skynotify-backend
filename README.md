@@ -58,11 +58,15 @@ başlangıçta `KEYCLOAK_REALM_URL` konur.
 Her işlemde `@ID` (operationId, camelCase, değiştirmek kırılan değişikliktir)
 ve `@Security` vardır: kişi uçları `keycloak`, core'un çağırdığı servis uçları
 `keycloakApp[<rol>]` ve "Uygulama izni (yalnız servis hesabı)" işareti
-(`@x-badges`). CI (`checks.yml` `openapi`) belgeyi yeniden üretip farkı
+(`@x-badges`). Etiketler Türkçedir ve `main.go`'daki `@tag.name` bloklarında
+açıklamasıyla tanımlıdır. Hata gövdeleri `apperrors.Problem`'dır; belgede
+`Problem` şeması ve `application/problem+json` olarak görünür
+(`internal/apidoc`). CI (`checks.yml` `openapi`) belgeyi yeniden üretip farkı
 kırmızı sayar, e-skylab'ın OpenAPI kapısıyla sözleşmeyi denetler ve hedef
 dala göre kırılan değişikliği uyarı olarak yazar. `TestEveryRouteIsDocumented`
-her kayıtlı rotanın belgede olduğunu denetler; belgede olmayan tek rota
-`/docs/openapi.json`'ın kendisidir.
+her kayıtlı rotanın belgede olduğunu denetler; `/docs/openapi.json`'ın
+kendisi de "Durum" altında belgededir, gizli rota yoktur. Servis yalnız
+`internal/apidoc/realm`'i içe alır; YAML okuyan birleştirici ikiliye girmez.
 
 ## Health endpoints
 

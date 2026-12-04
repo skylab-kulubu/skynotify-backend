@@ -135,7 +135,7 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 //
 //	@Summary		Tracking counts, per-link counts and hour/day series
 //	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Mail task ID"
 //	@Success		200	{object}	handlers.TrackingSummary
@@ -225,7 +225,7 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 //
 //	@Summary		Recipient opening and click observations
 //	@Description	Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id			path		string	true	"Mail task ID"
 //	@Param			filter		query		string	false	"opened, not_opened, clicked, automated_only"

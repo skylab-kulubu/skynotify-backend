@@ -289,18 +289,19 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 // CreateFormSource godoc
 //
 //	@Summary		Prepare an immutable Forms audience
-//	@Description	Only the configured Forms service account may create this source, after the existing bearer userinfo, SkyNotify access, send-or-write permission and exact service identity checks. Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.
-//	@Tags			Mail
+//	@Description	Application permission: only the configured Forms service account token (client credentials; client_id = azp = the Forms client) with SkyNotify's role skynotify:mails:send (skynotify:mails:write also passes), issued for skynotify, may create this source, after the existing bearer userinfo, SkyNotify access and exact service identity checks. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.
+//	@Tags			Mail gönderimleri
 //	@Param			source	body	requests.CreateFormMailSource	true	"Authorized Forms snapshot"
 //	@Accept			json
 //	@Produce		json
 //	@Success		201	{object}	handlers.FormMailSource
 //	@Failure		400	{object}	apperrors.Problem	"Invalid snapshot, duplicate address or configured count limit exceeded"
 //	@Failure		403	{object}	apperrors.Problem	"The caller is not the configured Forms service or lacks current send-or-write permission"
-//	@Failure		413	{string}	string				"Existing request body limit exceeded"
+//	@Failure		413	{object}	apperrors.Problem	"Existing request body limit exceeded"
 //	@Failure		503	{object}	apperrors.Problem	"Forms source preparation is not configured"
 //	@ID				createFormMailSource
-//	@Security		keycloak
+//	@Security		keycloakApp[skynotify:mails:send]
+//	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]
 //	@Router			/form_mail_sources [post]
 func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
@@ -345,7 +346,7 @@ func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 //
 //	@Summary		Read a prepared Forms audience
 //	@Description	Only the authenticated owner can read this metadata descriptor; approver or admin roles do not override ownership. Reading never consumes the source and never returns recipient addresses. The response is not cacheable. Historical send and approval audience metadata is read through those existing APIs instead.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Prepared source ID, distinct from the form ID"
 //	@Success		200	{object}	handlers.FormMailSource
@@ -392,7 +393,7 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //
 //	@Summary		Send to an immutable Forms audience
 //	@Description	The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Param			send	body	requests.SendFormSource	true	"Prepared source and mail content"
 //	@Accept			json
 //	@Produce		json

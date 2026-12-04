@@ -2,7 +2,8 @@
 // /docs/openapi.json (ADR-0102): swag's output for the /v1 routes merged with
 // the hand-written documents of the routes outside /v1 (docs/*-public.openapi.yaml),
 // written to docs/openapi.json by `make docs`. CI regenerates it and fails on
-// a difference (e-skylab's openapi-gate).
+// a difference (e-skylab's openapi-gate). It runs at build time only: the
+// service imports internal/apidoc/realm, which keeps YAML out of its binary.
 package apidoc
 
 import (
@@ -17,14 +18,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-const (
-	// Server is where the /v1 routes are, relative to the host the document
-	// was read from: production and sandbox serve the same document.
-	Server = "/api/skynotify/v1"
-	// AnnotatedRealm is the realm main.go's annotations name in the OAuth
-	// addresses; ForRealm puts this deployment's realm in its place.
-	AnnotatedRealm = "https://e.yildizskylab.com/realms/e-skylab"
-)
+// Server is where the /v1 routes are, relative to the host the document was
+// read from: production and sandbox serve the same document.
+const Server = "/api/skynotify/v1"
 
 var methods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
@@ -41,6 +37,7 @@ func Build(swag []byte, public ...[]byte) ([]byte, error) {
 	paths := object(doc, "paths")
 	for _, item := range paths {
 		liftOperationExtensions(item)
+		problemContent(item)
 	}
 	fixSecuritySchemes(doc)
 
@@ -88,17 +85,6 @@ func Build(swag []byte, public ...[]byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// ForRealm puts this deployment's realm (KEYCLOAK_REALM_URL, the issuer the
-// service already checks tokens against) in the document's OAuth addresses.
-// An empty realm leaves the document as built.
-func ForRealm(document []byte, realm string) string {
-	realm = strings.TrimRight(realm, "/")
-	if realm == "" || realm == AnnotatedRealm {
-		return string(document)
-	}
-	return strings.ReplaceAll(string(document), `"`+AnnotatedRealm+`/`, `"`+realm+`/`)
-}
-
 // liftOperationExtensions moves x- extensions swag v2 (rc5) writes under an
 // operation's responses to the operation itself, where OpenAPI readers (the
 // API reference's x-badges) look for them.
@@ -124,6 +110,43 @@ func liftOperationExtensions(item any) {
 		}
 	}
 }
+
+// problemContent moves an error body that is the Problem schema to
+// application/problem+json, as apperrors.WriteProblem sends it (swag writes
+// every body under @Produce's application/json). core's document does the
+// same (ADR-0102 decision 7.9).
+func problemContent(item any) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return
+	}
+	for _, method := range methods {
+		op, ok := m[method].(map[string]any)
+		if !ok {
+			continue
+		}
+		responses, _ := op["responses"].(map[string]any)
+		for _, response := range responses {
+			r, _ := response.(map[string]any)
+			content, _ := r["content"].(map[string]any)
+			media, ok := content["application/json"].(map[string]any)
+			if !ok || len(content) != 1 {
+				continue
+			}
+			schema, _ := media["schema"].(map[string]any)
+			if schema["$ref"] != "#/components/schemas/Problem" {
+				continue
+			}
+			delete(content, "application/json")
+			content[ProblemContentType] = media
+		}
+	}
+}
+
+// ProblemContentType is the media type of every error body
+// (apperrors.ProblemContentType; not imported, so the generator stays apart
+// from the service).
+const ProblemContentType = "application/problem+json"
 
 // fixSecuritySchemes gives every OAuth flow its required scopes map (swag
 // leaves it out when there is none) and trims the scope descriptions of the
