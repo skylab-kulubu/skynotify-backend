@@ -29,15 +29,22 @@ servisle ilgisi yoktur.
 Hazır imaj GHCR'de herkese açıktır, giriş gerekmez:
 
 ```bash
-docker pull ghcr.io/skylab-kulubu/skynotify-backend:production
+docker pull ghcr.io/skylab-kulubu/skynotify-backend:latest
 ```
+
+İmajlar linux/amd64 ve linux/arm64 içindir (tek OCI dizini; Apple Silicon'da emülasyonsuz),
+SBOM ve kaynak kanıtı (provenance) imajın yanındadır. İstisna: ilk sürüm `v1.3.0` bu düzenden
+önce derlendi; yalnız linux/amd64'tür ve SBOM'u yoktur. Bir sonraki sürümden itibaren hepsi
+iki platformludur.
+Sürümler SemVer'dir; her yayın bir `vX.Y.Z` GitHub Release'idir ve değişiklik notu oradadır.
 
 | Etiket | Ne |
 |---|---|
-| `production` | yayındaki sürüm (`production` dalı; main'de test edilmiş imajın kendisi, yeniden derlenmez) |
-| `latest`, `sandbox` | `main`'in son hali (her main push'unda) |
+| `vX.Y.Z` | bir yayın; değişmez (main'de bir kez derlenen imaja eklenir, yeniden derlenmez) |
+| `vX.Y`, `vX`, `latest` | o dizideki son yayın / son kararlı yayın |
 | `sha-<7 haneli commit>` | tek bir commit'in imajı |
-| `<x.y.z>`, `<x.y>` | `v*.*.*` etiketi atılırsa |
+| `sandbox` | `main`'in son hali (her main push'unda); dış kurulum için değil |
+| `production` | platformun production'ında koşan; dış kurulum için değil |
 
 En kısa yol, PostgreSQL 17 ile birlikte gelen örnek compose dosyasıdır
 ([`examples/docker-compose.yml`](examples/docker-compose.yml)):
@@ -367,11 +374,18 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 - **Dal modeli:** iş `main`'e PR ile girer; yayın `main` → `production` tek squash
   commit'tir.
-- **İmaj:** [`release.yml`](.github/workflows/release.yml) main push'unda imajı
-  derler (`latest`, `sandbox`, `sha-<7>`) ve sandbox'ı Dokploy'a dağıtır.
+- **İmaj:** [`ghcr.yml`](.github/workflows/ghcr.yml) e-skylab'ın ortak iş akışını
+  (ADR 0103) çağırır: main push'unda imajı iki platform için bir kez derler
+  (`sandbox`, `sha-<7>`; SBOM ve provenance) ve sandbox'ı Dokploy'a dağıtır.
   `production` push'unda aynı ağacı yeşil test etmiş main imajını yeniden
-  derlemeden `production` ve `sha-<7>` olarak etiketler, sonra production'ı
-  dağıtır; böyle bir imaj yoksa (doğrudan production'a hotfix) derler.
+  derlemeden `production` ve `sha-<7>` olarak etiketler; böyle bir imaj yoksa
+  (doğrudan production'a hotfix) derler. production'ın imaj alanı özete
+  sabittir; dağıtımı yayın sihirbazı yapar.
+- **Sürüm:** yayın sihirbazı production'da koşan özeti doğruladıktan sonra
+  `vX.Y.Z` Release'ini açar; [`surum.yml`](.github/workflows/surum.yml) aynı
+  imaja `vX.Y.Z` (ve `vX.Y`, `vX`, `latest`) ekler. PR başlıkları Conventional
+  Commits biçimindedir ([`pr.yml`](.github/workflows/pr.yml)); not ve sürüm
+  bunlardan hesaplanır.
 - **Çalışma:** Dokploy (Docker Swarm) start-first günceller: yeni görev açılır,
   sağlıklı olunca eski durur. Kuyruk kirası çift gönderimi önler; göçler
   expand/contract kuralına uyar ([`docs/database-migrations.md`](docs/database-migrations.md)).

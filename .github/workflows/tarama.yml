@@ -1,0 +1,20 @@
+name: Image scan
+
+# Weekly Trivy scan of the production and latest images (HIGH and CRITICAL) into code scanning; it
+# reports, it never fails (ADR 0103). The build scans every new main image too (ghcr.yml).
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tara:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: skylab-kulubu/e-skylab/.github/workflows/imaj-tarama.yml@8b160969f3af950294cdb2d2c4e09e29487ac2ec
+    with:
+      imaj: ghcr.io/skylab-kulubu/skynotify-backend
