@@ -231,7 +231,12 @@ değildir:
   mail_task.idempotency_key_not_allowed`); geçersiz anahtar `400
   mail_task.idempotency_key_invalid`.
 - Yalnız kuyruğa giren posta anahtarını saklar: reddedilen istek (`4xx`,
-  `503`) anahtar bırakmaz, aynı anahtarla yeniden denenebilir.
+  `503`) anahtar bırakmaz, aynı anahtarla yeniden denenebilir. Bu yüzden
+  `422 mail_task.idempotency_key_reused` yalnız o anahtarla bir posta
+  kuyruğa girmişse döner; çağıran bunu "önceki denemem gitti" diye
+  okuyabilir (core'un hoş geldin postası böyle okur: şablon anahtarı 404
+  alırsa aynı anahtarla şablon id'siyle dener). Sözleşme testi
+  `single_idempotency_routes_test.go`.
 - Anahtar 72 saat tutulur (`mail_task_idempotency_keys`; içerik süpürmesi
   siler). Sonra aynı anahtar yeni bir postadır. Başlıksız istek bugünkü gibi
   çalışır; Keycloak SPI'ı ve Forms etkilenmez.
