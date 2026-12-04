@@ -137,7 +137,7 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 //
 //	@Summary		Set whether a template's sends are sensitive
 //	@Description	Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string							true	"Template ID"
@@ -148,6 +148,8 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				setContentSensitive
+//	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive [put]
 func (h *templateHandlerImpl) SetContentSensitive(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -200,7 +202,7 @@ type ContentSensitiveEvent struct {
 //
 //	@Summary		List the changes of a template's content_sensitive
 //	@Description	Every change of whether the template's sends show their content, newest first: who (an operator or the Template seed), when, before and after. Archived templates included.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id		path		string	true	"Template ID"
 //	@Param			_start	query		int		false	"Start index"
@@ -209,6 +211,8 @@ type ContentSensitiveEvent struct {
 //	@Header			200		{integer}	X-Total-Count		"Number of changes"
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
+//	@ID				listContentSensitiveEvents
+//	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive/events [get]
 func (h *templateHandlerImpl) ListContentSensitiveEvents(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

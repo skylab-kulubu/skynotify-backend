@@ -336,7 +336,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Description	Alternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.
 //	@Description
 //	@Description	Every approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SubmitMailApproval	true	"The send"
@@ -349,6 +349,8 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Failure		410		{object}	apperrors.Problem			"Prepare the Forms audience again"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing (params.missing: [{name, source, reason}]) or mail_approval.unrenderable (params.error)"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				submitMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals [post]
 func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -460,7 +462,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //
 //	@Summary		List requests for approval
 //	@Description	An approver (skynotify:mails:approve) lists everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired)
 //	@Param			mine	query		bool	false	"Only the caller's own requests"
@@ -472,6 +474,8 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"validation.error: an unknown state"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listMailApprovals
+//	@Security		keycloak
 //	@Router			/mail_approvals [get]
 func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -536,13 +540,15 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 //
 //	@Summary		Read a request for approval
 //	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			id	path		string	true	"Request ID"
 //	@Success		200	{object}	handlers.MailApproval
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"No such request, or not the caller's to see"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id} [get]
 func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)
@@ -576,7 +582,7 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Description	An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
 //	@Description
 //	@Description	The submitter is mailed the mail.approval-resolved System template with Decision "approved". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string							true	"Request ID"
@@ -589,6 +595,8 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable)"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
 //	@Failure		503			{object}	apperrors.Problem				"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
+//	@ID				approveMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/approve [post]
 func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 	var params requests.ApproveMailApproval
@@ -627,7 +635,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 //
 //	@Summary		Return an edited request to its submitter
 //	@Description	An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision "returned" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. body_variables is the whole edit and must differ from the request's.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Request ID"
@@ -639,6 +647,8 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 //	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				returnMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/return [post]
 func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 	var params requests.ReturnMailApproval
@@ -673,7 +683,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //
 //	@Summary		Reject a request
 //	@Description	An approver refuses a pending request, with a reason. Nothing is sent. The submitter is mailed the mail.approval-resolved System template with Decision "rejected" and the reason as DecisionNote, and may edit and resubmit the request; the rejection stays in its history.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string						true	"Request ID"
@@ -684,6 +694,8 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //	@Failure		404			{object}	apperrors.Problem			"No such request"
 //	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				rejectMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/reject [post]
 func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 	var params requests.RejectMailApproval
@@ -712,7 +724,7 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 //
 //	@Summary		Accept an approver's edit and send it
 //	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			id	path		string					true	"Request ID"
 //	@Success		200	{object}	handlers.MailApproval	"The request, approved, with its task_ids"
@@ -720,6 +732,8 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 //	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
 //	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail as Approve"
 //	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@ID				acceptMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/accept [post]
 func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
@@ -742,7 +756,7 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 //
 //	@Summary		Decline an approver's edit
 //	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string							true	"Request ID"
@@ -753,6 +767,8 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 //	@Failure		404		{object}	apperrors.Problem				"No such request, or not the caller's to see"
 //	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
 //	@Failure		500		{object}	apperrors.Problem				"Internal Server Error"
+//	@ID				declineMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/decline [post]
 func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 	var params requests.DeclineMailApproval
@@ -777,7 +793,7 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 //	@Summary		Resubmit a rejected or declined request
 //	@Description	The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
 //	@Description	A Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.
-//	@Tags			Mail approval
+//	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Request ID"
@@ -789,6 +805,8 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 //	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict or mail_approval.busy"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@ID				resubmitMailApproval
+//	@Security		keycloak
 //	@Router			/mail_approvals/{id}/resubmit [post]
 func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	caller, err := approvalCallerOf(c)

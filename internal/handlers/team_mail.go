@@ -530,13 +530,15 @@ const teamCountWorkers = 4
 //
 //	@Summary		The Teams the caller may send Team mail to
 //	@Description	Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.
-//	@Tags			Team mail
+//	@Tags			Ekip postası
 //	@Produce		json
 //	@Success		200	{object}	handlers.TeamAudiences
 //	@Failure		401	{object}	apperrors.Problem	"A token without skynotify:access whose aud does not name SkyNotify"
 //	@Failure		403	{object}	apperrors.Problem	"Neither skynotify:access nor a Team the caller leads; auth.person_required for a service account's token without skynotify:access"
 //	@Failure		404	{object}	apperrors.Problem	"team_mail.off: SKYNOTIFY_TEAM_SEND is off"
 //	@Failure		503	{object}	apperrors.Problem	"team_mail.leadership_unavailable (Retry-After): core did not say which Teams the caller leads"
+//	@ID				listTeamAudiences
+//	@Security		keycloak
 //	@Router			/me/team_audiences [get]
 func (h *teamMailHandlerImpl) Audiences(c fiber.Ctx) error {
 	sub, _ := c.Locals("user_id").(string)

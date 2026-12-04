@@ -8,7 +8,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin and
 **Uygulama izni** (Microsoft Graph kalıbı): yalnız `core-erasure`'ın servis
 hesabı token'ı çağırabilir; kişi token'ı rolü taşısa da `403
 erasure_forbidden` alır. `/v1`'in `skynotify:access` zincirinden önce kayıtlıdır
-ve `userinfo`'dan geçmez: token realm'in JWKS'i ile yerelde doğrulanır ve
+ve `/v1`'in token denetiminden geçmez: token realm'in JWKS'i ile kendi kurallarıyla doğrulanır ve
 `azp` = `core-erasure`, `client_id` = `azp` (servis hesabı; kişi token'ında
 `client_id` yoktur), `aud` ∋ `skynotify`, `resource_access.skynotify.roles` ∋
 `skynotify:account:erase` ister. Çağıran istemci başına dakikada 60 istek;

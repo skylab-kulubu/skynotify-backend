@@ -12,7 +12,11 @@ info:
     address may GET 120 and POST 600 times a minute (429, Retry-After 60),
     counted in memory; no IP address, path, token or address is logged.
 servers:
-  - url: https://api.yildizskylab.com/api/skynotify
+  - url: /api/skynotify
+tags:
+  - name: Abonelikten çıkış
+    description: >-
+      Hesabı olmayan adresin tek tık çıkışı (RFC 8058); /v1 dışında, oturumsuz.
 security: []
 paths:
   /u/{token}:
@@ -30,6 +34,8 @@ paths:
           answers 400 and points to the Account center's preferences.
     get:
       operationId: unsubscribePage
+      tags: [Abonelikten çıkış]
+      security: []
       description: >-
         Shows a page and changes nothing (mail scanners open the link): the
         masked address and one button, or, when the address is already out,
@@ -54,6 +60,8 @@ paths:
           description: The key ring is empty, or the database does not answer.
     post:
       operationId: unsubscribe
+      tags: [Abonelikten çıkış]
+      security: []
       description: >-
         List-Unsubscribe=One-Click (a mail client's one-click) or eylem=cikis
         (the page's button) records the address out of the duyuru stream;

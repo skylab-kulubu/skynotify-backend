@@ -91,7 +91,8 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
 
 ## Kişinin kendi uçları
 
-Yalnız kişinin kendi token'ı: Keycloak `userinfo`'su kabul etmeli, `aud`'unda
+Yalnız kişinin kendi token'ı: yerelde doğrulanmalı (realm'in anahtarlarıyla
+imza, `iss`, `exp`; istek başına Keycloak'a çağrı yok), `aud`'unda
 `skynotify` olmalı (`V1_TOKEN_AUDIENCE_MODE`'dan bağımsız; yoksa `401`) ve kişi
 token'ı olmalı (servis hesabı token'ı, `client_id` = `azp`:
 `403 auth.person_required`). **Rol istemez**; `skynotify:access` konsolun

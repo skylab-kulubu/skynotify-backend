@@ -2,16 +2,13 @@ package middlewares
 
 import (
 	"fmt"
-	"slices"
 	"strings"
-
-	"github.com/golang-jwt/jwt/v5"
 )
 
 // AudienceMode is what /v1 does with a token whose aud does not name SkyNotify's
 // client (RFC 9068 §4: a resource server takes only tokens issued for it).
-// Keycloak's userinfo, which /v1 asks, proves a token is live but not whom it
-// was issued to (core-internal-auth spec §4.4, deviation 2).
+// The token's signature, issuer and expiry say it is the realm's and still
+// good, not whom it was issued to (core-internal-auth spec §4.4, deviation 2).
 type AudienceMode string
 
 const (
@@ -47,18 +44,4 @@ func AudienceModeFromEnv(getenv func(string) string) (AudienceMode, error) {
 	default:
 		return "", fmt.Errorf("%s must be off, log or enforce, not %q", AudienceModeEnv, raw)
 	}
-}
-
-// tokenAudience reads the aud and azp of a token Keycloak's userinfo has just
-// accepted. Keycloak checked its signature, issuer and expiry, so the claims
-// are Keycloak's; they are read here, not verified again. A token that is not
-// a JWT has no aud SkyNotify can read, and counts as lacking it.
-func tokenAudience(tokenStr, clientID string) (forUs bool, azp string) {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(tokenStr, claims); err != nil {
-		return false, ""
-	}
-	azp, _ = claims["azp"].(string)
-	audience, err := claims.GetAudience()
-	return err == nil && slices.Contains(audience, clientID), azp
 }

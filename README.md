@@ -92,7 +92,7 @@ belgeleri aşağıdaki [bölüm dizininde](#bölüm-dizini).
 | Uç | Yanıt |
 |---|---|
 | `GET /health` | süreç ayaktaysa her zaman `204` (liveness) |
-| `GET /ready` | `204`; kapanırken, veritabanı yanıt vermezken ya da erişim kapısı `enforce` iken sözleşmesi tutmazsa `503` |
+| `GET /ready` | `204`; kapanırken, `KEYCLOAK_REALM_URL` realm'in bildirdiği issuer değilse (realm yanıt verdiyse), veritabanı yanıt vermezken ya da erişim kapısı `enforce` iken sözleşmesi tutmazsa `503` |
 | `GET /ready?gate=skip` | aynısı, erişim kapısı hariç; imajın `HEALTHCHECK`'i (`skynotify-backend healthcheck`) bunu sorar |
 
 SIGTERM'de servis HTTP'yi boşaltır, aldığı ama başlamadığı kuyruk satırlarını
@@ -139,7 +139,7 @@ flowchart LR
   KC["Keycloak SPI"] -->|"/v1/mail_tasks/single"| N
   FORMS["forms-backend"] -->|"/v1/mail_tasks/single,<br/>/v1/form_mail_sources"| N
   AC["account-center<br/>my.yildizskylab.com"] -->|"/v1/me/inbox,<br/>/v1/me/email-delivery"| N
-  N -->|"userinfo, JWKS, Admin REST"| KCS[("Keycloak")]
+  N -->|"JWKS, Admin REST"| KCS[("Keycloak")]
   N -->|"tracking/resolve, recipients/resolve,<br/>consents, teams, audiences"| CORE
   N -->|"haber kaydı okuma"| INS["inscribed (CMS)"]
   N -->|"SMTP, Graph sendMail,<br/>NDR okuma"| EXO["Exchange Online"]
@@ -161,7 +161,7 @@ flowchart LR
 | Veritabanı | PostgreSQL (testlerde 17), pgx v5, sorgular sqlc 1.31 ile üretilir (`query.sql` → `internal/database`) |
 | Göçler | golang-migrate v4, binary'ye gömülü (`db/migrations`) |
 | Posta | go-mail (SMTP, STARTTLS), Microsoft Graph `sendMail`, Entra sertifikalı istemci (`internal/msauth`) |
-| Kimlik | Keycloak (userinfo, JWKS, Admin REST: gocloak v13), golang-jwt v5 |
+| Kimlik | Keycloak: token yerelde doğrulanır (`internal/oidc`, JWKS önbelleği), Admin REST: gocloak v13; golang-jwt v5 |
 | HTML | `html/template`, bluemonday (gövde temizleme) |
 | Erişim kapısı | Redis (go-redis v9), yalnız `ACCOUNT_ACCESS_GATE_MODE` açıkken |
 | Yapılandırma ve günlük | viper, zerolog (JSON) |
@@ -241,15 +241,17 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 - **Belge:** servis `/docs`'ta Scalar arayüzünü ve `/docs/openapi.json`'da
   OpenAPI 3.1 belgesini sunar; dışarıdan
   `https://api.yildizskylab.com/api/skynotify/docs` ve
-  `…/api/skynotify/docs/openapi.json`. Kaynak `make docs` ile üretilen
-  [`docs/swagger.yaml`](docs/swagger.yaml) / [`docs/swagger.json`](docs/swagger.json).
-  Kimliksiz uçlar ayrı: [`docs/tracking-public.openapi.yaml`](docs/tracking-public.openapi.yaml)
-  (`/t/`), [`docs/unsubscribe-public.openapi.yaml`](docs/unsubscribe-public.openapi.yaml) (`/u/`).
-  Bütün servislerin ortak API belge sayfası (Scalar) `api.yildizskylab.com`
-  kökünde hazırlanıyor, henüz yayında değil.
+  `…/api/skynotify/docs/openapi.json`. Belge `make docs` ile üretilip depoya
+  işlenir ([`docs/openapi.json`](docs/openapi.json)): swag'in `/v1` çıktısı
+  ([`docs/swagger.json`](docs/swagger.json)) ile `/v1` dışı uçların elle yazılmış
+  belgeleri (`docs/*-public.openapi.yaml`: durum, takip `/t/`, abonelikten çıkış
+  `/u/`) birleşir; her işlemde `operationId` ve güvenlik şeması vardır (ADR 0102).
+  `api.yildizskylab.com` kökündeki ortak API belge sayfası (Scalar) bu belgeyi
+  çalışma anında okur. Ayrıntı: [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md#api-belgesi-docsopenapijson-adr-0102).
 - **Hata gövdesi:** her hata `application/problem+json` (RFC 9457, ADR 0010);
   makinenin okuduğu `code` ve `params` uzantı üyesi olarak durur.
-- **Kimlik:** kişi uçları Keycloak token'ını `userinfo`'ya sorar; erişim kapısı ve
+- **Kimlik:** kişi uçlarının token'ı yerelde doğrulanır (`internal/oidc`: realm'in
+  JWKS'iyle imza, `iss`, `exp`, `typ`; istek başına Keycloak'a gidilmez); erişim kapısı ve
   `skynotify:access`'ten sonra uç kendi rolünü ister. Eksik rolde `403`,
   `params.missing_roles`.
 - **Servis uçları (uygulama izni, ADR 0101):** yalnız servis hesabı token'ı
@@ -353,6 +355,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 [`checks.yml`](.github/workflows/checks.yml), tek zorunlu denetim `gate`:
 
 - `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`.
+- `openapi`: belgeyi yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
 - `test`: `go test` üç paralel işte (`handlers`, kök paket, geri kalan);
   atlanan tek bir test bile işi düşürür (Docker'sız kalan test yeşil görünmesin).
 - Kipler: main'e PR **fast** (yalnız Markdown ya da `LICENSE` değiştiyse Go işleri
@@ -426,7 +429,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 | Belge | Konu |
 |---|---|
-| [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md) | hata gövdesi, ters proxy ve IP, Keycloak rolleri ve Admin REST, `/v1` token audience'ı |
+| [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md) | hata gövdesi, API belgesi, ters proxy ve IP, Keycloak rolleri ve Admin REST, `/v1` token audience'ı |
 | [`docs/hesap-silme-ve-tek-posta.md`](docs/hesap-silme-ve-tek-posta.md) | hesap silme ucu, kayıt bırakmayan posta, `Idempotency-Key`, posta eki |
 | [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md) | `MAIL_SENDER`, kanallar ve SMTP hataları, gönderen şeritleri (Graph, XOAUTH2), kuyruk kirası, öncelik, bütçe, kısma, görev işlemleri, olaylar, kişi geçmişi, yeniden deneme |
 | [`docs/geri-donen-posta.md`](docs/geri-donen-posta.md) | NDR okuyucu, eşleme, bastırma listesi, kişinin kendi ucu |
@@ -450,7 +453,7 @@ belgededir:
 
 | Bölüm | Belge |
 |---|---|
-| Hata gövdesi (RFC 9457); Ters proxy ve istemci IP'si; Keycloak; `/v1` token audience'ı | [api-ve-kimlik](docs/api-ve-kimlik.md) |
+| Hata gövdesi (RFC 9457); API belgesi (`/docs/openapi.json`); Ters proxy ve istemci IP'si; Keycloak; `/v1` token audience'ı | [api-ve-kimlik](docs/api-ve-kimlik.md) |
 | Health endpoints | [health-and-shutdown](docs/health-and-shutdown.md#in-short) |
 | Hesap silme; Kayıt bırakmayan posta (`erase_after_send`); Tek postada tekrar anahtarı (`Idempotency-Key`); Posta eki | [hesap-silme-ve-tek-posta](docs/hesap-silme-ve-tek-posta.md) |
 | Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene) | [gonderim-motoru](docs/gonderim-motoru.md) |

@@ -245,10 +245,12 @@ type TrackingMode struct {
 //
 //	@Summary		How a person's send is tracked
 //	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@ID				getTrackingMode
+//	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable()})
@@ -258,7 +260,7 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 //
 //	@Summary		Summarise mail sends
 //	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
-//	@Tags			Mail
+//	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
 //	@Param			recent	query		int			false	"Latest sends to list, newest first (1-20)"																			default(5)
@@ -267,6 +269,8 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailTaskSummary
+//	@Security		keycloak
 //	@Router			/mail_tasks/summary [get]
 func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 	days, err := boundedQueryInt(c, "days", defaultSummaryDays, maxSummaryDays)

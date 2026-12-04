@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -27,7 +26,7 @@ import (
 
 // Team mail's own chain (ADR-0067 addendum of 2026-11-08; hub tickets
 // ekip-postasi 03 and 04) through the route table production registers
-// (registerPersonAndAPIRoutes), with Keycloak's userinfo and core stood in
+// (registerPersonAndAPIRoutes), with Keycloak's realm (testRealm) and core stood in
 // for. The handlers are the real ones on no database: a request that reaches
 // one fails there (500) or on its own checks, never with the chain's 401 or
 // 403.
@@ -65,15 +64,11 @@ func (l *chainLeaders) LedNow(ctx context.Context, sub string) ([]teams.Team, er
 	return l.Led(ctx, sub)
 }
 
-// chainToken is a token as Keycloak issues it, signed with nothing userinfo
-// checks here: the stub accepts it by its text.
+// chainToken is a token as Keycloak issues it, signed by the realm /v1
+// verifies against (testRealm).
 func chainToken(t *testing.T, claims jwt.MapClaims) string {
 	t.Helper()
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, claims)
 }
 
 type chainWorld struct {
@@ -94,15 +89,10 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 	person := func(sub uuid.UUID, aud ...string) jwt.MapClaims {
 		return jwt.MapClaims{"sub": sub.String(), "azp": "skynotify-frontend", "aud": aud}
 	}
-	bodies := map[string]string{}
 	add := func(name string, claims jwt.MapClaims, roles ...string) {
-		token := chainToken(t, claims)
-		w.tokens[name] = token
-		raw, _ := json.Marshal(map[string]any{
-			"sub": claims["sub"], "name": name, "email": name + "@yildizskylab.com", "email_verified": true,
-			"resource_access": map[string]any{"skynotify": map[string]any{"roles": roles}},
-		})
-		bodies[token] = string(raw)
+		claims["name"], claims["email"], claims["email_verified"] = name, name+"@yildizskylab.com", true
+		claims["test_roles"] = roles
+		w.tokens[name] = chainToken(t, claims)
 	}
 	add("leader", person(chainLeader, "skynotify"))
 	add("leader-other-aud", person(chainLeader, "account"))
@@ -113,23 +103,12 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 	add("approving-leader", person(chainLeader, "skynotify", "approver"), "skynotify:mails:approve")
 	add("service", jwt.MapClaims{"sub": chainService.String(), "azp": "core", "client_id": "core", "aud": []string{"skynotify"}})
 
-	userinfo := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		body, ok := bodies[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
-		if !ok {
-			rw.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		rw.Header().Set("Content-Type", "application/json")
-		_, _ = rw.Write([]byte(body))
-	}))
-	t.Cleanup(userinfo.Close)
-
 	var leaders teams.Reader
 	if teamSend {
 		leaders = w.leaders
 	}
 	directory := &approverDirectory{groups: map[string][]*gocloak.User{chainTeam.String(): {elif.user(), baska.user()}}}
-	auth := middlewares.NewAuthMiddleware("skynotify", userinfo.URL, middlewares.AudienceLog)
+	auth := middlewares.NewAuthMiddleware("skynotify", testRealm.URL, middlewares.AudienceLog)
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	app.Use(recover.New())
 	registerPersonAndAPIRoutes(app, auth, gate, leaders, apiHandlers{

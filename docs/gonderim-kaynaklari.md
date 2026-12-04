@@ -179,8 +179,8 @@ geçmiş gönderimler etkilenmez:
   geçerlidir. Fazlası kesilmez, istek reddedilir. Manuel alıcı sınırı 100 kalır.
 - `SKYNOTIFY_FORMS_SOURCE_CLIENT_ID`: mevcut Forms servis istemcisi; varsayılan `forms`.
 
-Yalnız yeni hazırlama ucunda, aynı bearer Keycloak userinfo tarafından kabul
-edildikten sonra tam servis sub'ı, issuer, SkyNotify audience'ı ve eşit
+Yalnız yeni hazırlama ucunda, aynı bearer yerelde doğrulandıktan
+sonra tam servis sub'ı, issuer, SkyNotify audience'ı ve eşit
 `azp`/`client_id` doğrulanır. Genel token audience modu değişmez. Canlı servis
 kimliği ve limit dağıtım öncesi doğrulanmadan özellik açılmaz; token veya servis
 kimlik bilgisi çıktıya yazılmaz.

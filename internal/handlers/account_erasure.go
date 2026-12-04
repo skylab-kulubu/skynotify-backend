@@ -100,8 +100,8 @@ type AccountErasureReceipt struct {
 // Erase godoc
 //
 //	@Summary		Erase a person's data (core's account erasure command)
-//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
-//	@Tags			Service
+//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
+//	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
 //	@Param			request_id	path		string					true	"The command's id (UUID)"
@@ -114,7 +114,9 @@ type AccountErasureReceipt struct {
 //	@Failure		409			{object}	apperrors.Problem		"subject_not_blocked"
 //	@Failure		429			{object}	apperrors.Problem		"erasure_rate_limited"
 //	@Failure		503			{object}	apperrors.Problem		"token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
-//	@Security		OAuth2Application[skynotify:account:erase]
+//	@Security		keycloakApp[skynotify:account:erase]
+//	@ID				eraseAccount
+//	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]
 //	@Router			/account-erasures/{request_id} [put]
 //
 // Erase runs the command. Logs carry the request id and a fixed code only:

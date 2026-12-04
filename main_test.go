@@ -182,43 +182,29 @@ func TestProtectedAPIAllowsOnlyAfterAuthenticateGateAndPermission(t *testing.T) 
 	}
 }
 
-func TestProtectedAPIUsesUserInfoSubjectForHumanAndClientCredentials(t *testing.T) {
+func TestProtectedAPIUsesTheTokensSubjectForHumanAndClientCredentials(t *testing.T) {
 	t.Parallel()
 
-	for _, subject := range []string{
-		"3babe8e3-4d2b-4d10-ba5f-95bfaf35c0dc",
-		"service-account-skynotify-backend",
+	for name, claims := range map[string]map[string]any{
+		"person":          {"sub": "3babe8e3-4d2b-4d10-ba5f-95bfaf35c0dc", "azp": "account-center"},
+		"service account": {"sub": "5d1c0b2a-6f4e-4a3b-9c8d-7e6f5a4b3c2d", "azp": "core", "client_id": "core"},
 	} {
-		subject := subject
-		t.Run(subject, func(t *testing.T) {
-			userinfo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/protocol/openid-connect/userinfo" || r.Header.Get("Authorization") != "Bearer valid-token" {
-					http.Error(w, "invalid request", http.StatusUnauthorized)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"sub": subject,
-					"resource_access": map[string]any{
-						"skynotify": map[string]any{"roles": []string{"skynotify:access"}},
-					},
-				})
-			}))
-			defer userinfo.Close()
-
+		claims := claims
+		t.Run(name, func(t *testing.T) {
+			claims["test_roles"] = []string{"skynotify:access"}
 			order := []string{}
 			gate := &routeTestGate{decision: accessgate.Allowed, order: &order}
 			app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
-			api := protectedAPI(app, middlewares.NewAuthMiddleware("skynotify", userinfo.URL, middlewares.AudienceOff), gate)
+			api := protectedAPI(app, middlewares.NewAuthMiddleware("skynotify", testRealm.URL, middlewares.AudienceOff), gate)
 			api.Get("/probe", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 			request := httptest.NewRequest(fiber.MethodGet, "/v1/probe", nil)
-			request.Header.Set(fiber.HeaderAuthorization, "Bearer valid-token")
+			request.Header.Set(fiber.HeaderAuthorization, "Bearer "+realmToken(t, claims))
 
 			response, err := app.Test(request)
 			if err != nil || response.StatusCode != fiber.StatusNoContent {
 				t.Fatalf("response=%v err=%v", response, err)
 			}
-			if !reflect.DeepEqual(gate.subjects, []string{subject}) {
+			if !reflect.DeepEqual(gate.subjects, []string{claims["sub"].(string)}) {
 				t.Fatalf("gate subjects = %v", gate.subjects)
 			}
 		})

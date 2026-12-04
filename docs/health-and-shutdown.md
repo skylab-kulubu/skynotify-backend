@@ -31,8 +31,8 @@ contract and required configuration.
 | Route | Answers | Asks |
 |---|---|---|
 | `GET /health` | always `204` | nothing (liveness: the process answers). Release checks read it (`/api/skynotify/health`) |
-| `GET /ready` | `204`, or `503` with `Cache-Control: no-store` and `Retry-After: 1` | in order: the task is not shutting down; the database answers a ping; the account access gate's contract sentinel (`ACCOUNT_ACCESS_GATE_MODE=enforce` only, `docs/account-access-gate.md`) |
-| `GET /ready?gate=skip` | the same | the first two only: the container's health check |
+| `GET /ready` | `204`, or `503` with `Cache-Control: no-store` and `Retry-After: 1` | in order: the task is not shutting down; `KEYCLOAK_REALM_URL` is the realm's issuer (once the realm answered); the database answers a ping; the account access gate's contract sentinel (`ACCOUNT_ACCESS_GATE_MODE=enforce` only, `docs/account-access-gate.md`) |
+| `GET /ready?gate=skip` | the same | the first three only: the container's health check |
 
 `/ready` keeps answering `204` when all is well, which is what the gate's
 cutover and the secret rotator read; it now also says `503` while the
@@ -52,6 +52,13 @@ database does not answer. The `503` body never says why; the log does.
 - **Migrations** are done by construction: SkyNotify starts listening only
   after they have run (`DATABASE_MIGRATIONS_MODE=apply`).
 - **Shutting down.** From the stop signal on, `/ready` answers `503`.
+- **Token issuer.** At start SkyNotify reads the realm's discovery document
+  (`KEYCLOAK_REALM_URL/.well-known/openid-configuration`) in the background,
+  from a second up to a minute apart until the realm answers. If its `issuer`
+  is not exactly `KEYCLOAK_REALM_URL` (OpenID Connect Discovery §4.3), every
+  token would be refused: an error line `v1_token_issuer_mismatch` naming
+  both, and `/ready` answers `503` until a restart with the right value. A
+  realm that does not answer blocks nothing (`v1_token_issuer_unchecked`).
 - **Not asked:** Keycloak, the SMTP relay, the account access gate's Redis
   (in the health check). Their outage fails only what needs them, the same on
   every task; failing readiness for them would take every task out (or get
