@@ -11,6 +11,21 @@ traffic at once; with one, the old task keeps serving until the new one is
 healthy. A health check therefore helps with one replica as much as with
 several.
 
+## In short
+
+`GET /health` is process-only liveness (always `204`). `GET /ready` answers
+`503` while the task is shutting down or its database does not answer, and
+additionally verifies the exact shared account-access contract when the access
+gate is in `enforce` mode; `GET /ready?gate=skip` leaves the gate out and is
+what the container's health check (`skynotify-backend healthcheck`, the image's
+`HEALTHCHECK`) asks. On SIGTERM the service drains HTTP, gives back the queue
+rows it took and has not begun, lets the sends in progress finish and exits
+within 25 s: run it with a stop grace period of 30 s. Details and the Swarm
+values: the sections below. API
+documentation under `/docs` remains public. See
+[`docs/account-access-gate.md`](account-access-gate.md) for the deployment
+contract and required configuration.
+
 ## Endpoints
 
 | Route | Answers | Asks |

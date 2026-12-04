@@ -4,6 +4,21 @@ Hub bileti iletişim-servisi 05; ADR 0070 (iletişim tek servistir). Hesap
 Merkezi'nin "Bildirimlerim"i (bilet 07) ve sky-app (bilet 08, Mobile Lab) bu
 sözleşmeyi okur.
 
+## Kısaca
+
+Türün kanallarında `inbox` varsa her alıcıya, tercihine bakılmadan, bir kutu
+öğesi yazılır (türün kutu metni, bildirim başına bir kez render edilir; kuyruğa
+girmez). Kişi kendi öğelerini kendi token'ıyla okur ve işaretler:
+`GET /v1/me/inbox` (imleçli, yeniden eskiye), `GET /v1/me/inbox/counts`,
+`POST /v1/me/inbox/{id}/seen|read|unread|archive`, `POST /v1/me/inbox/read-all`,
+`POST /v1/me/inbox/seen-all`. Token `aud`'unda `skynotify` olmalı
+(`V1_TOKEN_AUDIENCE_MODE`'dan bağımsız) ve kişi token'ı olmalı; rol, ve
+`skynotify:access`, istenmez. Başkasının öğesi `404`. Aynı zincirdeki öteki
+kişi ucu: `GET /v1/me/email-delivery` (bkz. [bastırma listesi](geri-donen-posta.md#geri-dönen-posta-ve-bastırma-listesi-mail_bounces-mail_suppressions)). Öğe en çok 90 gün kalır
+(bildirimin `expires_at`'i daha erken silebilir); kutu süpürmesi saatte bir
+siler, hesap silme kişinin bütün öğelerini siler. Bu sürümden önceki imaja
+dönmeden önce `inbox`'ı türlerden çıkarın.
+
 ## Kutuya ne düşer
 
 - Bir Bildirim türünün `default_channels`'ında `inbox` varsa
