@@ -1,0 +1,57 @@
+# Notify (skynotify-backend) hızlı başlangıç: PostgreSQL 17 + GHCR'deki hazır imaj.
+# Ayrıntı: README, "Hızlı başlangıç".
+#
+#   docker compose -f docker-compose.yml --env-file notify.env up -d
+#   curl -i http://localhost:3000/ready      # 204: görev hazır, veritabanı yanıt veriyor
+#   API belgesi (Scalar): http://localhost:3000/docs
+#
+# Sır değerleri (veritabanı parolası, Keycloak servis istemcisinin sırrı, SMTP parolası)
+# yalnız ortamdan ya da --env-file ile verilen dosyadan gelir; burada sabit sır yok.
+# MAIL_SENDER=paused ile posta kuyruğa yazılır ama gönderilmez: SMTP değerleri yine
+# doğrulanır, gerçek bir röle olmadan da servis açılır.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: skynotify
+      POSTGRES_DB: skynotify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}
+    volumes:
+      - skynotify-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skynotify -d skynotify"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  skynotify:
+    # production: yayındaki sürüm; latest/sandbox: main'in son hali; sha-<7>: tek bir commit.
+    image: ghcr.io/skylab-kulubu/skynotify-backend:${SKYNOTIFY_TAG:-production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://skynotify:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}@postgres:5432/skynotify?sslmode=disable&pool_max_conns=5
+      # Boş veritabanında bütün göçleri açılışta uygular (varsayılan off).
+      DATABASE_MIGRATIONS_MODE: apply
+      APP_PORT: "3000"
+      MAIL_SENDER: ${MAIL_SENDER:-paused}
+      SMTP_HOST: ${SMTP_HOST:-smtp.example.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-noreply@example.com}
+      SMTP_USER: ${SMTP_USER:-noreply@example.com}
+      SMTP_PASS: ${SMTP_PASS:?SMTP_PASS gerekli (MAIL_SENDER=paused iken herhangi bir değer)}
+      SMTP_FQDN: ${SMTP_FQDN:-notify.example.com}
+      KEYCLOAK_REALM_URL: ${KEYCLOAK_REALM_URL:?KEYCLOAK_REALM_URL gerekli (ör. https://sso.example.com/realms/e-skylab)}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-skynotify}
+      KEYCLOAK_SERVICE_CLIENT_ID: ${KEYCLOAK_SERVICE_CLIENT_ID:-skynotify-backend}
+      KEYCLOAK_SERVICE_CLIENT_SECRET: ${KEYCLOAK_SERVICE_CLIENT_SECRET:?KEYCLOAK_SERVICE_CLIENT_SECRET gerekli}
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  skynotify-db:

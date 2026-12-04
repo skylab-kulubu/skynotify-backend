@@ -5,6 +5,14 @@ hangi kanaldan ve hangi metinle). Kanallar e-posta ve uygulama içi kutu
 (bilet 05, [`inbox.md`](inbox.md)); push (12) ve SMS (13) kendi biletleriyle
 gelir.
 
+## Kısaca
+
+core kişiye (Keycloak `sub`) bir Bildirim türüyle yazar; SkyNotify kişi başına
+kanalı seçer (tür varsayılanı ∩ core'un izin verdiği kanallar ∩ adres) ve
+kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
+`skynotify:notifications:send`. Türleri Template seed yazar
+(`PUT /v1/notification_types/{key}`). Kanallar e-posta ve uygulama içi kutu.
+
 ## Bildirim türü (`notification_types`)
 
 | Alan | Anlamı |
