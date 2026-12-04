@@ -1,0 +1,20 @@
+name: PR title
+
+# Squash merges take the PR title: it follows Conventional Commits (feat, fix, perf, refactor, docs,
+# test, build, ci, chore, revert; ! for a breaking change). Release notes and the next version are
+# computed from these titles (ADR 0103).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  baslik:
+    permissions:
+      pull-requests: read
+    uses: skylab-kulubu/e-skylab/.github/workflows/pr-basligi.yml@ee8a4af912402d778250b8c290a2ba8744272ec0

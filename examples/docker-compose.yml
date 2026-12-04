@@ -27,8 +27,8 @@ services:
     restart: unless-stopped
 
   skynotify:
-    # production: yayındaki sürüm; latest/sandbox: main'in son hali; sha-<7>: tek bir commit.
-    image: ghcr.io/skylab-kulubu/skynotify-backend:${SKYNOTIFY_TAG:-production}
+    # latest: son kararlı sürüm; vX.Y.Z: belirli bir sürüm; sha-<7>: tek bir commit.
+    image: ghcr.io/skylab-kulubu/skynotify-backend:${SKYNOTIFY_TAG:-latest}
     depends_on:
       postgres:
         condition: service_healthy

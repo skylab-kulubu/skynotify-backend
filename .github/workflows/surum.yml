@@ -1,0 +1,32 @@
+name: Sürüm
+
+# A published GitHub Release vX.Y.Z tags the image this commit already has (sha-<7>): vX.Y.Z, and
+# for the newest stable release of its line vX.Y, vX and latest (ADR 0103). Never builds; fails if
+# the image is missing. The release wizard opens the Release with the person's own token (a Release
+# opened with GITHUB_TOKEN would not trigger this); workflow_dispatch tags an existing Release whose
+# commit has no surum.yml yet.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      etiket:
+        description: vX.Y.Z (a published Release)
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: surum
+  cancel-in-progress: false
+
+jobs:
+  etiket:
+    permissions:
+      contents: read
+      packages: write
+    uses: skylab-kulubu/e-skylab/.github/workflows/surum-etiketi.yml@ee8a4af912402d778250b8c290a2ba8744272ec0
+    with:
+      imajlar: ghcr.io/skylab-kulubu/skynotify-backend
+      etiket: ${{ github.event.release.tag_name || inputs.etiket }}
