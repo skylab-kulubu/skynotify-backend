@@ -1,6 +1,6 @@
 # API sözleşmesi, kimlik ve yetki
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Hata gövdesi (RFC 9457)
 
@@ -152,8 +152,8 @@ geri alma) bundan etkilenmez, kendi yerel JWKS denetimleriyle `aud`'u zaten
 şart koşar.
 
 Bir haftalık sayım (production sunucusunda, salt okunur). Bu belgedeki komutlarda
-`SERVIS`, production SkyNotify uygulamasının Swarm servis adıdır (Dokploy
-appName; `docker service ls` gösterir):
+`SERVIS`, production SkyNotify uygulamasının Swarm servis adıdır
+(`docker service ls` gösterir):
 
 ```bash
 docker service logs --raw --since 168h "$SERVIS" 2>&1 | grep -F '"event":"v1_token_audience_missing"' | grep -o '"azp":"[^"]*","mode":"[^"]*"' | sort | uniq -c | sort -rn

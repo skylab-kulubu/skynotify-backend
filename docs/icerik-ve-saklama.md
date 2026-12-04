@@ -1,6 +1,6 @@
 # Gönderilen içerik ve hesapsız alıcıların saklaması
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Gönderilen içerik (`MAIL_CONTENT_RETENTION_DAYS`)
 
@@ -8,7 +8,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
 `GET /v1/mail_tasks/{id}/queue/{itemId}/content` bunu gösterir
 (`Cache-Control: no-store`).
 
-- **Kim görür (Yusuf 2026-11-24, ADR-0074 2026-11-24 eki madde 3):**
+- **Kim görür (ADR-0074 2026-11-24 eki madde 3):**
   `skynotify:mails:read` sahibi her gönderimin içeriğini görür: gönderen kim
   olursa olsun, toplu ya da tekil, hassas ya da değil. **Hiçbir şey
   maskelenmez**: giriş kodu, tek kullanımlık bağlantı, IP adresi dahil posta
@@ -49,7 +49,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   `X-Total-Count`, `Cache-Control: no-store`): `actor` (`sub`, `name`),
   `queue_item_id`, `masked_by` (`none`, ya da eski maskeli içerik için
   `variables`/`patterns`), `masked_variables`, `created_at`. Alıcının adı ve
-  adresi dönmez. Yalnız `skynotify:audit:read` okur (Yusuf, 2026-11-22: yalnız
+  adresi dönmez. Yalnız `skynotify:audit:read` okur (yalnız
   DK). İçeriği açan rol (`skynotify:mails:read`) bu rolü vermez: denetçi
   olmayan okur (ADMIN, YK) kaydı okuyamaz (Microsoft Purview Audit Reader,
   NIST SP 800-53 AU-9(4)). Ayrım role göredir, kişiye göre değil: DK ikisini
@@ -58,8 +58,8 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   uç kimseye açık değildir (zararsız).
 - Süpürücü beş dakikada bir `MAIL_CONTENT_RETENTION_DAYS` (varsayılan `365`,
   1–3650) dolmuş gönderimlerin içeriğini boşaltır (hassas ya da değil), sonra
-  `SENT_CONTENT_VIEWS_RETENTION_DAYS`'ten (varsayılan `730`, 1–3650; Yusuf,
-  2026-10-14: 2 yıl) eski `sent_content_views` satırlarını siler. Geçersiz
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`'ten (varsayılan `730`, 2 yıl;
+  1–3650) eski `sent_content_views` satırlarını siler. Geçersiz
   değer açılışı durdurur. Saklama süreleri değişmedi.
 - **Geri dönüş:** maskelemeyi kaldıran sürümden önceki imaja dönmek
   maskelemeyi geri getirir:
@@ -75,9 +75,8 @@ gövdesiz durum kaydı: üyede hesapla birlikte, konukta konuk süresince" ve
 "sistem postası değişkenleri (sıfırlama ve doğrulama bağlantıları): 30 gün"
 (kural 4).
 ADR'den sapma: "konukta konuk süresince" yerine hesabı olmayan kişinin süresi
-gönderimin içerik süresidir (`MAIL_CONTENT_RETENTION_DAYS`, varsayılan 365;
-Yusuf, 2026-11-24). Liste arşivi hesapları ve üyeleri etkilemez (Yusuf,
-2026-11-24): 1 yıl sonra yalnız hesapsız kişilerin üyelikleri gider.
+gönderimin içerik süresidir (`MAIL_CONTENT_RETENTION_DAYS`, varsayılan 365).
+Liste arşivi hesapları ve üyeleri etkilemez: 1 yıl sonra yalnız hesapsız kişilerin üyelikleri gider.
 
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|

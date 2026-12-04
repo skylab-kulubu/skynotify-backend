@@ -1,6 +1,6 @@
 # Geri dönen posta (bounce)
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Geri dönen posta ve bastırma listesi (`mail_bounces`, `mail_suppressions`)
 
@@ -8,7 +8,7 @@ Exchange Online dış alıcıyı `RCPT TO`'da reddetmez, postayı alır ve sonra
 gönderen kutusuna bir teslim raporu (NDR, RFC 3464) yollar. Bu raporları
 okuyan `internal/bounce` (`Process`) bir raporu kuyruk satırına bağlar ve
 kaydeder; raporları kutudan okuyucu çeker (`internal/bouncereader`,
-`SKYNOTIFY_BOUNCE_READER`, aşağıda; hub bileti skynotify-bounce-isleme 04, ADR
+`SKYNOTIFY_BOUNCE_READER`, aşağıda; ADR
 0073). Okuyucu kapalıyken listeyi dolduran yol relay'in senkron kalıcı
 reddidir (aşağıda).
 
@@ -51,8 +51,7 @@ reddidir (aşağıda).
   aldığı ve `hard_rate = hard / sent`; `reader` her kutunun son okuması,
   hatası (Graph'ın durumu ve kodu) ve sayılarıdır, delta bağlantısı olmadan.
 - **Tekrarlayan yumuşak ret** (`GET /v1/suppressions/soft-bounces`,
-  `skynotify:suppressions:manage`; hub bileti skynotify-bounce-isleme 13, ADR 0073
-  karar 5): son 30 günde 3 ya da daha çok postası yumuşak retle dönen
+  `skynotify:suppressions:manage`; ADR 0073 karar 5): son 30 günde 3 ya da daha çok postası yumuşak retle dönen
   adresler, son ret önce, sayfalı (`_start`, `_end`, en çok 100; `q` adres
   parçası; `X-Total-Count`). Satır: adres, posta sayısı (aynı postaya gelen
   iki rapor bir sayılır), son ret zamanı ve son retin kodları
@@ -137,8 +136,8 @@ reddidir (aşağıda).
   `409 suppression.use_reactivate` döner. Kaldırma
   `mail_suppression_removals`'a kim, ne zaman, kaynak, kod, sayı ve ilk
   görülme olarak yazılır; adres yazılmaz. Bu kaldırma kaydı, geri alma kaydı
-  gibi, yazılmasından 3 yıl sonra içerik süpürücüsünce silinir (Yusuf,
-  2026-10-27; süre sabit, env yok). Kaldırılan adrese yeniden gönderilir.
+  gibi, yazılmasından 3 yıl sonra içerik süpürücüsünce silinir (süre
+  sabit, env yok). Kaldırılan adrese yeniden gönderilir.
   Kendiliğinden düşme yoktur.
 - **Kişi ucu** (`GET /v1/me/email-delivery`, rol yok; kutu ile aynı zincir:
   token `aud`'unda `skynotify`, kişi token'ı, erişim kapısı): kişi kendi

@@ -1,15 +1,13 @@
 # Açılma ve tıklama takibi
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Açılma ve tıklama takibi (`SKYNOTIFY_TRACKING`)
 
-Kişi bazında açılma ve tıklama takibi (hub bilet iletişim-servisi 14, tasarım
-notu 07). **Varsayılan kapalı.** Bu sürümde takip verisi, SMTP anında
+Kişi bazında açılma ve tıklama takibi. **Varsayılan kapalı.** Bu sürümde takip verisi, SMTP anında
 yerleştirme, kimliksiz piksel/tıklama, yetkili okuma uçları, core'dan geri
-alma ucu ve saklama işi (14c) vardır. core tercihleri/rolleri (16/17) ve
-aydınlatma metni (18) tamamlanmadan hiçbir ortamda bayrak açılmaz;
-production açılışı bilet 19'dadır. `on` geçerli adreslerle başlatılabilir,
+alma ucu ve saklama işi vardır. core tercihleri/rolleri ve
+aydınlatma metni tamamlanmadan hiçbir ortamda bayrak açılmaz. `on` geçerli adreslerle başlatılabilir,
 ancak bu bir açılış izni değildir.
 
 **Her posta takipli (B9, ADR-0074 2026-11-24 eki).** Takip uygulanan
@@ -29,8 +27,7 @@ Bilinen durum: Keycloak'ta devre dışı bırakılmış ama kulüp üyesi olmaya
 hesap, adresle gönderilen postada takipli kalır (SkyNotify yalnız etkin hesap
 arar, core yalnız kulüp üyelerinin devre dışı olduğunu görür).
 
-**Saklama süresi (KVKK aydınlatma metni s6, 2026-10-23; Yusuf'un
-2026-10-19 "1 yıl" kararının yerine): kişi bazındaki açılma ve tıklama
+**Saklama süresi: kişi bazındaki açılma ve tıklama
 kayıtları alıcının postasının gittiği andan (`sent_at`) 90 gün
 (`tracking.EventRetentionDays` = 90) tutulur**, sonra anonimleşir: saklama
 işi gönderimin kişisiz toplamını yazar, olayları siler ve alıcının
@@ -90,7 +87,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   `no_account` ve `preference_unavailable` yalnız eski satırlardadır. Gönderim
   takip istemediyse ya da takip edilemezse (`tracking: false`) ikisi de
   boştur. (`transactional` kısıtta duruyor, yazılmıyor.)
-- **Kişilere tek tek gönderim (Yusuf, 2026-10-20):** gönderim formunun
+- **Kişilere tek tek gönderim:** gönderim formunun
   kişileri (`/single`) ve kişilere Mail onayı isteği de takip isteyebilir;
   her alıcı yukarıdaki kuralla tek tek değerlendirilir. Bu kişiler adresle
   gelir; hesapları gönderimin veritabanı işlemi **başlamadan önce** (onayda
@@ -239,7 +236,7 @@ açılmasını hiçbir zaman engellemez).
 
 ### Operatör postaları (`SKYNOTIFY_TRACKING_OPERATOR`)
 
-Yusuf, 2026-10-21: panelden giden postalarda takip **her zaman açık**;
+Panelden giden postalarda takip **her zaman açık**;
 gönderim formunda "takip et" kutusu ya da sorusu yok, gönderim başına
 kapatılamaz. Sektörden bilinçli sapma: Mailchimp, HubSpot, Dynamics 365
 Customer Insights ve SendGrid takibi varsayılan açık tutar ama kampanya ya
@@ -268,8 +265,7 @@ kalabilir, ayrı ayrı geri alınır.
   şablon da takip edilir; içeriği hassas gönderim (`mail_task_content_sensitive()`:
   hassas işaretli ya da kilitli anahtarlı şablon, kişiye giden gönderimde
   içeriği hakkında bir şey söylemeyen şablon) **yalnız piksel** alır.
-- **Bağlantılar: bütün alıcılara aynı gidenler** (orkestratör, 2026-10-21;
-  Mailchimp, HubSpot ve Dynamics kampanya gövdesindeki her bağlantıyı
+- **Bağlantılar: bütün alıcılara aynı gidenler** (Mailchimp, HubSpot ve Dynamics kampanya gövdesindeki her bağlantıyı
   sayar, istisna işaretli bağlantıdır): öteki gönderimde tıklama adresi,
   her alıcının postasında aynı olan ve alıcıdan hiçbir şey almayan
   bağlantılara konur: şablonda düz yazılmış, ya da gönderimin kendi
@@ -351,7 +347,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   sürümdeki bütün patlama `scanner_likely` olur. IP hiç okunmaz; ham UA ve
   Referer saklanmaz. `/t/o` ve `/t/c` hata/bozuk yol dahil kendi yanıtını
   üretir: günlük yalnız uç adı, sonuç sınıfı ve süre taşır.
-- **Kim okur (Yusuf, 2026-11-24; ADR-0074 2026-11-24 eki madde 3 ve 4):**
+- **Kim okur (ADR-0074 2026-11-24 eki madde 3 ve 4):**
   `skynotify:mails:read` her gönderimin sayılarını ve kişi bazında raporunu
   (alıcının adı, adresi, açma ve tıklaması) okur; sistem postası da dahil,
   gizlenen sayı yoktur. `skynotify:mails:read` olmayan gönderen (Mail onayı
@@ -376,10 +372,9 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   Seri noktaları UTC'de ilk 72 saat saatlik, sonra günlük; `at`, `interval`,
   `likely_human_opens`, `automated_opens`, `likely_human_clicks`,
   `automated_clicks` taşır. Boş kovalar yazılmaz. Kimlik yoktur.
-  `clicks_by_link`'in her bağlantısı hedefini de taşır (Yusuf, 2026-11-24:
-  "her şeyi görelim"): `url` gönderildiği gibi tam adrestir; tek
+  `clicks_by_link`'in her bağlantısı hedefini de taşır: `url` gönderildiği gibi tam adrestir; tek
   kullanımlık giriş/sıfırlama bağlantısı ya da kod taşıyan bağlantı da
-  maskelenmez (Yusuf, 2026-11-24: `mails:read` sahibi postayı tam görür).
+  maskelenmez (`mails:read` sahibi postayı tam görür).
   Boşalmış bağlantıda `url: null` ve
   `url_cleared_reason` (`expired` 1 yıl, `erased` maske/hesap silme). Son postadan 90 gün sonra
 `retained: true`:
@@ -387,11 +382,11 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   silinir), yoksa `report: null`; seri dönmez.
   Her gönderimin sayıları (sistem postası da) takipli alıcı sayısı ne
   olursa olsun `mails:read` sahibine görünür; `withheld` eski istemciler
-  için kalır, hep `false` (Yusuf, 2026-11-24). `_sort=open_rate` de
+  için kalır, hep `false`. `_sort=open_rate` de
   `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
   kuralında kalır (ADR-0074 karar 10: 10'dan az takipli gönderimin
   kişisiz toplamı 1 yıl sonra silinir).
-- **Onaylanan isteğin sonucu (hub bileti ekip-postasi 09):**
+- **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
   döner; isteyen `skynotify:mails:read` olmadan da okur (erişim kuralı aynı:
   onaycı ya da isteğin sahibi). Yalnız toplamlar: `sent`, `skipped`
@@ -438,8 +433,8 @@ hiçbir belirteç kapatılmaz, hiçbir olay silinmez (B9 core'u bu ucu artık
 satırı `"event":"tracking_withdrawal_ignored"`. Aşağıdaki "Etki" maddesi
 B9 öncesini anlatır; sonraki sürümde uç kalkar.
 
-Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (bilet 16;
-tek yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
+Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (tek
+yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
 ucunun kalıbı, **uygulama izni**: public `/v1` yolu (2026-12'ye kadar
 `/internal/v1/tracking-withdrawals`, iç ağa sınırlıydı; eski yol kaldırıldı),
 `skynotify:access` zincirinden önce kayıtlı; token realm'in JWKS'i ile yerelde
@@ -487,7 +482,7 @@ ADR-0062'nin imha işi kalıbı (core `RETENTION_SWEEP_MODE` ile aynı):
 `off` (varsayılan, hiçbir şey koşmaz), `dry-run` (her kuralı çalıştırır,
 işlemi geri alır: yalnız sayar), `apply` (değiştirir), `purge` (tam geri
 dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okunmaz
-`apply`'a alınır (bilet 19). 90 gün beklenmez: D7 yalnız `apply`'da
+`apply`'a alınır. 90 gün beklenmez: D7 yalnız `apply`'da
 çalışır, ilk 90 gün apply yalnız D7'ye dokunur.
 
 - **Zamanlama:** açılışta ve saatte bir "zamanı geldi mi" denetlenir; aynı
@@ -503,7 +498,7 @@ dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okun
   hesap silmenin kilit sırası):
   1. alıcılarından birinin postası 90 günden eskiyse ve henüz yoksa
      **önce** kişisiz toplam (`mail_task_tracking_totals`) gönderimin bütün
-     olaylarından yazılır; her gönderimde (KVKK s6), 10'dan az takipli
+     olaylarından yazılır; her gönderimde, 10'dan az takipli
      alıcılıda yalnız gönderimin ilk yılında (geç koşu yazmaz).
      "Takipli alıcı" yalnız postası gitmiş (`status='sent'`) ve belirteci
      açık (geri almamış, silinmemiş) olandır; ötekiler toplamda
@@ -562,7 +557,7 @@ Makbuzlar (production sunucusunda, salt okunur):
 docker service logs --raw --since 168h "$SERVIS" 2>&1 | grep -F '"event":"tracking_retention_run"'
 ```
 
-### core sözleşmesi (bilet 16)
+### core sözleşmesi
 
 SkyNotify, takip isteyen gönderimde `sub`'ı olan alıcılar için core'a bir kez
 (1000'erlik partilerle) sorar:
@@ -593,4 +588,4 @@ Content-Type: application/json
 - Token: `KEYCLOAK_SERVICE_CLIENT_ID` (`skynotify-backend`) servis hesabının
   client credentials token'ı (Admin REST'in kullandığı); core `aud` ∋ `core`
   ve `core` istemcisinin `communication-preferences:read` rolünü
-  (`resource_access.core.roles`) arar (bilet 17, core #256).
+  (`resource_access.core.roles`) arar (core #256).

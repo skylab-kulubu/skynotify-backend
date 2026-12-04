@@ -1,6 +1,6 @@
 # Delivery failures: classes and uncertain rows
 
-Motor ticket 04 (SPEC §1.1 M3/M4, §6). A failed queue row (`mail_queue.status =
+A failed queue row (`mail_queue.status =
 'failed'`) says why it did not go out in `mail_queue.failure_class`, so that a
 send's report can tell a refused address from a failure worth trying again, and
 both from a mail that may have gone out.
@@ -48,7 +48,7 @@ A row whose process went away goes back to `pending` when its lease runs out
 right. For a bulk send (a list, a news send) a second copy to hundreds of
 people is worse than a missing one, so a bulk row whose send began is not sent
 again on its own when its lease runs out. That is all this promises: a manual
-retry of uncertain rows (ticket 05) can still send a mail twice.
+retry of uncertain rows can still send a mail twice.
 
 - Each claim of a bulk row starts with no send start: taking it clears
   `send_started_at` (`ProcessBulkQueueItems`), so a stamp left by an earlier
@@ -91,11 +91,10 @@ for the minutes the two images overlap.
 
 The log line of a row given up on carries `failure_class`; the reaper logs the
 rows it made uncertain with `event=mail_rows_uncertain` and their count.
-Prometheus counters are motor ticket 10.
+Prometheus counters are not part of this yet.
 
 ## Retrying a send's failures
 
-Motor ticket 05 (SPEC §2.3, §6 "Yeniden deneme"):
 `POST /v1/mail_tasks/{id}/retry-failed`, body `{"include_uncertain": false}`
 (optional; an empty body is the same).
 
@@ -162,8 +161,8 @@ take the same lock.
 once) and writes `mail_task_events` `retry_requested` with who asked, `count`
 the rows put back, `reason` `with_uncertain` when the uncertain rows were
 asked for. `GET /v1/mail_tasks/{id}/events` shows it (`counts.requeued`). The
-engine's own event (`mail_engine_events`, `retry_requested`) comes with motor
-ticket 10.
+engine's own event (`mail_engine_events`, `retry_requested`) is not written
+yet.
 
 **Reading it.** `GET /v1/mail_tasks/{id}` adds `retryable` (the rows a retry
 would put back now, uncertain ones not counted), `retryable_uncertain` (the

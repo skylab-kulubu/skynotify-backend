@@ -1,6 +1,6 @@
 # Hesap silme ve servisin tek postası
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Hesap silme (Account erasure)
 
@@ -46,7 +46,7 @@ gövdesinde `erase_after_send: true` taşırlar:
 ### Tek postada tekrar anahtarı (`Idempotency-Key`)
 
 Servis `POST /v1/mail_tasks/single`'a isteğe bağlı `Idempotency-Key`
-başlığı gönderebilir (hub biletleri forms-posta-core 11, horizontal-scale 28).
+başlığı gönderebilir.
 Kural `POST /v1/notifications`'ınkiyle aynıdır, yalnız başlık burada zorunlu
 değildir:
 

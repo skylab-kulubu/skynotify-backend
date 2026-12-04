@@ -1,16 +1,15 @@
 # Gönderim amacı, rıza, toplu postada tercih ve çıkış
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Gönderim amacı ve kategori (`SKYNOTIFY_MAIL_PURPOSE`)
 
 Her posta bir gönderim akışındadır ve akışı gönderimin **amacı** belirler,
-kuyruk önceliği belirlemez (ADR 0072 karar 2 ve 8; hub bileti abonelik-cikisi
-03). `islem` akışı `hesap@` ve `bilgi@`'dır: tercihe ve çıkış kaydına bakmaz,
+kuyruk önceliği belirlemez (ADR 0072 karar 2 ve 8). `islem` akışı `hesap@` ve `bilgi@`'dır: tercihe ve çıkış kaydına bakmaz,
 `List-Unsubscribe` taşımaz. Takip amaca bağlı değildir, takip kurallarına
-tabidir (`SKYNOTIFY_TRACKING`, `_OPERATOR`, `_SYSTEM`; Yusuf: bütün postalar
+tabidir (`SKYNOTIFY_TRACKING`, `_OPERATOR`, `_SYSTEM`; bütün postalar
 takipli). `duyuru` akışı duyuru kutusudur:
-her posta core'un bir kategorisini taşır, tercihe (bilet 09) ve çıkış kaydına
+her posta core'un bir kategorisini taşır, tercihe ve çıkış kaydına
 uyar, tek tık başlığını ve gövdede görünür bağlantıyı taşır.
 
 | `SKYNOTIFY_MAIL_PURPOSE` | |
@@ -28,12 +27,12 @@ Arayüz bayrağı `GET /v1/mail_tasks/tracking-mode` ve `/summary`'nin
 | Alan | |
 |---|---|
 | `purpose` | `islem` ya da `duyuru` |
-| `category` | `duyuru`'da zorunlu, `islem`'de yasak: `club:duyuru`, `club:haber`, `team:<Keycloak grup id>:duyuru`, `team:<id>:haber`. Grup id'si UUID'dir, küçük harfle yazılır. Grubun gerçekten ekip olup olmadığını core söyler (bilet 09) |
+| `category` | `duyuru`'da zorunlu, `islem`'de yasak: `club:duyuru`, `club:haber`, `team:<Keycloak grup id>:duyuru`, `team:<id>:haber`. Grup id'si UUID'dir, küçük harfle yazılır. Grubun gerçekten ekip olup olmadığını core söyler |
 | `transactional_statement` | `islem`'de zorunlu ve `true`: "bu posta alıcının kendi başvurusu ya da işlemi hakkındadır". `duyuru`'da yok sayılır |
-| `commercial_content_absent` | "Postanın asıl amacı tanıtım değildir" beyanı (KVKK aydınlatma metni s6 §5.10; ADR 0072 karar 9): kısa sponsor teşekkürü ve logo serbesttir; indirim kodu, şirket iş ilanı, satış ya da çekiliş postayı tanıtım yapar. `false` postayı tanıtım postası yapar: `SKYNOTIFY_PROMOTIONAL=on` iken `duyuru`'da kabul edilir ve posta yalnız tanıtım izni verene gider ("Tanıtım postası ve hesapsız liste alıcısı"); bayrak kapalıyken ve `islem`'de her zaman reddedilir. `duyuru`'da `true` saklanır; `SKYNOTIFY_BULK_PREFERENCE=on` iken amacını `duyuru` diye adlandıran gönderimde zorunludur (`400 mail_task.commercial_statement_required`; amaç adlandırmayan eski istemci varsayılanını alır). `islem`'de `true` yok sayılır |
-| `own_event_statement` | Liste ya da Keycloak grubuna `duyuru`'da, `SKYNOTIFY_LIST_CONSENT=on` iken: "Bu posta listenin oluşturulduğu etkinlik ya da çalışmayla ilgilidir" beyanı (s6 satır 15, Yusuf'un T3 kararı 2026-10-24). Gönderimle, göndereni ve zamanıyla saklanır (`mail_tasks`, `mail_approvals`). Beyanlı posta listenin hesapsız adresine duyuru rızası aranmadan, yine `duyuru` akışında çıkış bağlantısıyla gider. Bayrak kapalıyken, kişiye, Forms kaynağına ve `islem`'de yok sayılır |
+| `commercial_content_absent` | "Postanın asıl amacı tanıtım değildir" beyanı (ADR 0072 karar 9): kısa sponsor teşekkürü ve logo serbesttir; indirim kodu, şirket iş ilanı, satış ya da çekiliş postayı tanıtım yapar. `false` postayı tanıtım postası yapar: `SKYNOTIFY_PROMOTIONAL=on` iken `duyuru`'da kabul edilir ve posta yalnız tanıtım izni verene gider ("Tanıtım postası ve hesapsız liste alıcısı"); bayrak kapalıyken ve `islem`'de her zaman reddedilir. `duyuru`'da `true` saklanır; `SKYNOTIFY_BULK_PREFERENCE=on` iken amacını `duyuru` diye adlandıran gönderimde zorunludur (`400 mail_task.commercial_statement_required`; amaç adlandırmayan eski istemci varsayılanını alır). `islem`'de `true` yok sayılır |
+| `own_event_statement` | Liste ya da Keycloak grubuna `duyuru`'da, `SKYNOTIFY_LIST_CONSENT=on` iken: "Bu posta listenin oluşturulduğu etkinlik ya da çalışmayla ilgilidir" beyanı. Gönderimle, göndereni ve zamanıyla saklanır (`mail_tasks`, `mail_approvals`). Beyanlı posta listenin hesapsız adresine duyuru rızası aranmadan, yine `duyuru` akışında çıkış bağlantısıyla gider. Bayrak kapalıyken, kişiye, Forms kaynağına ve `islem`'de yok sayılır |
 
-**Kurallar** (Yusuf, 2026-10-21; hepsi `400`, hiçbir şey kuyruğa girmez):
+**Kurallar** (hepsi `400`, hiçbir şey kuyruğa girmez):
 
 | Durum | Kod |
 |---|---|
@@ -92,7 +91,7 @@ metninde bağlantı yoksa, gönderim anında sona kısa bir satır eklenir
 `SKY LAB duyurularını almak istemiyorsan: <a href="…">Abonelikten çık</a>`,
 düz metinde `SKY LAB duyurularını almak istemiyorsan: Abonelikten çık <…>`.
 Her parça ayrı denetlenir; şablon `{{.UnsubscribeUrl}}`'yi kendisi yazıyorsa
-(bilet 05'in künyesi) eklenmez. Satır kuyruktaki satıra ve gönderilen içerik
+eklenmez. Satır kuyruktaki satıra ve gönderilen içerik
 ekranına yazılmaz, bağlantısı tıklama adresi almaz. Bağlantıyı bu bayrak
 üretmez: `POST /v1/notifications`'ın `unsubscribe_url`'i ve
 `SKYNOTIFY_BULK_PREFERENCE=on` iken her duyuru satırı ("Toplu postada tercih")
@@ -110,24 +109,22 @@ künye satırı eklenmez. İmajı geri almak da güvenlidir; sütunlar kalır.
 
 ## Tanıtım postası ve hesapsız liste alıcısı (`SKYNOTIFY_PROMOTIONAL`, `SKYNOTIFY_LIST_CONSENT`)
 
-KVKK aydınlatma metni s6 §5.8, §5.10, §5.14 ve tablo satır 13–15 (hub
-biletleri kvkk-s6-yayin-oncesi 11 ve 12). İki tür `duyuru` postası yalnız
+İki tür `duyuru` postası yalnız
 core'un rıza kaydında (`contact_consents`, core `docs/contact-consents.md`)
 izni olan kişiye gider:
 
 - **Tanıtım postası.** Asıl amacı bir mal ya da hizmetin tanıtımı olan posta
   (indirim kodu, şirket iş ilanı, satış, çekiliş): `duyuru` +
   `commercial_content_absent: false`. Kulübün kendi etkinliğinin duyurusu,
-  ücretli olsa da, ve kısa sponsor teşekkürü ya da logo tanıtım değildir
-  (Yusuf). Posta yalnız core'un `promotional` kitlesindeki adrese gider; o
+  ücretli olsa da, ve kısa sponsor teşekkürü ya da logo tanıtım değildir.
+  Posta yalnız core'un `promotional` kitlesindeki adrese gider; o
   iznin `withdrawUrl`'i `List-Unsubscribe` başlığı ve künye satırı olur
   ("Tanıtım içerikli e-postaları almak istemiyorsan: İzni geri al"): tek tık
   tanıtım iznini kapatır. Şablon `{{.UnsubscribeUrl}}` yazıyorsa orada duyuru
-  bağlantısı (bilet 09'dan sonra) kalır.
+  bağlantısı kalır.
 - **Hesapsız alıcıya duyuru** (`SKYNOTIFY_LIST_CONSENT=on`; bayrağın adı ilk
   kapsamı olan listeden kalır). Her `duyuru` postasında (iç liste, Forms
-  kaynağının yanıtlayanları, kişiye tek posta, onaylı gönderim; s6 §5.14,
-  hub bileti kvkk-s6-yayin-oncesi 23), core'un `recipients:resolve`'ünün
+  kaynağının yanıtlayanları, kişiye tek posta, onaylı gönderim), core'un `recipients:resolve`'ünün
   hiçbir hesaba eşlemediği adres yalnız core'un `event_invitations`
   kitlesindeyse alır; kayıt `davet-v1` metniyle verilmişse (yalnız davet) ya
   da yenileme sorusu bekliyorsa (`renewalDue`) sayılmaz. Hesaplı alıcı
@@ -138,13 +135,13 @@ izni olan kişiye gider:
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
   (`self_test`) de girmez. Gönderen liste ya da grup postasının listenin
   kendi etkinliği ya da çalışmasıyla ilgili olduğunu beyan ettiyse
-  (`own_event_statement: true`; s6 satır 15, 5/2-c) rıza aranmaz: posta
+  (`own_event_statement: true`) rıza aranmaz: posta
   bütün liste alıcılarına, yine duyuru akışında ve çıkış bağlantısıyla
   gider; beyan gönderim kaydında kalır.
 
 **Ne zaman.** Dağıtıcı toplu satırları alırken, aynı işlemde, çıkış kaydından
 sonra ve gönderim bütçesi saymadan önce, her turda karar verir. core'a ne
-işlemin içinde ne bütçe kilidi altında sorulur (abonelik-cikisi 09): karar
+işlemin içinde ne bütçe kilidi altında sorulur: karar
 süreç içi önbellekten verilir (kitle ve hesap eşlemesi 60 saniye; geri alınan
 izin en çok bu kadar geç sayılır), bilinmeyen şey işlemden sonra arka planda,
 en çok 5 saniyede core'dan okunur; dağıtıcı beklemez. Sistem şeridinin
@@ -200,7 +197,7 @@ yeniden dağıtım; kuyruktaki tanıtım postası yine yalnız izinliye gider.
 
 ## Toplu postada tercih (`SKYNOTIFY_BULK_PREFERENCE`)
 
-ADR 0072 karar 3 ve 6; hub bileti abonelik-cikisi 09
+ADR 0072 karar 3 ve 6
 (`internal/mailer/preference_gate.go`). Bayrak açıkken panelin her `duyuru`
 gönderimi (liste, Keycloak grubu, Forms yanıtlayanları, kişiye `duyuru`, onaylı
 gönderim) gönderim anında core'daki tercihe uyar ve her postası tek tık çıkış
@@ -264,8 +261,8 @@ taşımaz) ne sorulur ne bu kurala girer: kimseye ulaşmaz. Toplu
 şeritli isteğe bağlı bildirim türünde e-postası gidecek alıcının
 `unsubscribe_url`'i yoksa `400 notification.unsubscribe_url_required`.
 
-**Servis token'ı.** Servisin `/single`'ı her zaman `islem`'dir ve sorulmaz
-(abonelik-cikisi 03 T3): bir servis duyuru niteliğindeki postayı `/single`
+**Servis token'ı.** Servisin `/single`'ı her zaman `islem`'dir ve sorulmaz:
+bir servis duyuru niteliğindeki postayı `/single`
 döngüsüyle gönderirse tercih ve çıkış kaydı atlanır. Bugün Forms'un toplu
 gönderimi kişi token'ıyla Forms kaynağından, core'unki `/v1/notifications`'tan
 gider.
@@ -296,12 +293,11 @@ eder. İmajı geri almak da güvenlidir; sütun kalır.
 
 ## Tek tık çıkış ucu (`SKYNOTIFY_UNSUBSCRIBE_LINK`, `mail_unsubscribes`)
 
-Hesabı olmayan adresin duyuru akışından çıktığı yer (ADR 0072 karar 4–7; hub
-bileti abonelik-cikisi 02). Postmark'ın broadcast stream suppression'ı gibi:
+Hesabı olmayan adresin duyuru akışından çıktığı yer (ADR 0072 karar 4–7). Postmark'ın broadcast stream suppression'ı gibi:
 kayıt **akış başınadır** ve yalnız `duyuru` akışını durdurur; tercih değildir,
 kategori ya da ekip taşımaz. Kimliği olan kişinin tercihi core'dadır ve
-SkyNotify'a kopyalanmaz. Satırlara bağlantıyı koymak ve core'a sormak bilet
-09'undur; bu bölüm kaydı, ucu ve bağlantının üreticisini anlatır
+SkyNotify'a kopyalanmaz. Satırlara bağlantıyı koymak ve core'a sormak
+"Toplu postada tercih"in işidir; bu bölüm kaydı, ucu ve bağlantının üreticisini anlatır
 (`unsubscribe.Config.Link`).
 
 **Kayıt.** `mail_unsubscribes`: küçük harfli adres, `stream` (`duyuru`),
@@ -351,7 +347,7 @@ olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
   `Retry-After: 60`); IP yazılmaz.
 - Log istek başına tek satırdır: yöntem ve sonuç. Yol, belirteç, adres ve IP
   yazılmaz; `/u` önekinin tamamı genel hata işleyicisine (yolu yazar) hiç
-  ulaşmaz. Kenarın erişim logu `/api/skynotify/u/` yolunu tutmamalıdır (bilet 06).
+  ulaşmaz. Kenarın erişim logu `/api/skynotify/u/` yolunu tutmamalıdır.
 
 **Belirteç ve anahtar halkası.** Belirteç sürüm baytı (anahtar kimliği), 24
 baytlık rastgele nonce ve XChaCha20-Poly1305 ile şifrelenmiş (akış etiketi,
@@ -360,7 +356,7 @@ URL'de açık durmaz. Süresizdir ve satıra bağlı değildir: saklama süreler
 bağlantıyı bozmaz. Yeni belirteç geçerli sürümle mühürlenir; eski sürümler
 yalnız açmada kullanılır. Halka tam olarak tanımlı `V<n>` değişkenleridir.
 
-Döndürme (orkestratör kararı, 2026-10-21; core bilet 13 ile aynı):
+Döndürme (core'unkiyle aynı):
 - **Planlı döndürme:** yeni `V<n>` eklenir ve `CURRENT` ona çekilir. Eski sürüm
   açmada **süresiz** kalır, eski postaların bağlantıları çalışmaya devam eder.
 - **Sızıntı:** sızan sürümün değişkeni **hemen** kaldırılır, yeni sürüm
@@ -381,14 +377,13 @@ Anahtar varken `CURRENT` yoksa, `CURRENT` var olmayan bir sürümü gösteriyors
 (ör. sızıntıda kaldırılan sürüm), anahtar 32 bayt
 değilse ya da iki sürüm aynı anahtarı tutuyorsa açılış durur; hata yalnız
 değişkenin adını yazar. `on` ve boş halka hata değildir: uç `503` döner,
-açılış logu uyarır (`key_current`, `key_versions`; anahtar hiç yazılmaz). Bilet
-09'un bayrağı açılışta halkayı zorunlu tutar. Anahtarı OpenBao'ya ve yeni
-sürümü halkaya wizard koyar (bilet 06).
+açılış logu uyarır (`key_current`, `key_versions`; anahtar hiç yazılmaz).
+`SKYNOTIFY_BULK_PREFERENCE` açılışta halkayı zorunlu tutar.
 
 **Panel.** `POST /v1/suppressions/{id}/reactivate`, gövde `{"reason": "…"}`:
 kişinin çıkışını yalnız kişi isteyince ya da bir hata olunca geri alır.
 - Yalnız `skynotify:unsubscribes:reactivate` (`skynotify` istemci rolü, gruba
-  verilir; Keycloak'ta bilet 10). Rol yoksa `403`; canlıda rol verilene kadar
+  verilir). Rol yoksa `403`; canlıda rol verilene kadar
   kimseye açık değildir.
 - Gerekçe zorunlu: 10–500 karakter yazdırılabilir metin, satır sonu yok
   (`400 suppression.reason_required`). Adres içeremez: `@` geçen ya da satırın
@@ -399,15 +394,14 @@ kişinin çıkışını yalnız kişi isteyince ya da bir hata olunca geri alır
   adres yazılmaz. Hesap silme `actor_sub`'ı Silinmiş kullanıcı yapar, kişiyi
   adlandıran gerekçeyi `[silindi]` yapar.
 - Geri alma kaydı (kişinin kendi geri alması da) yazılmasından 3 yıl sonra
-  içerik süpürücüsünce silinir (KVKK aydınlatma metni s6; süre sabit, env
-  yok).
+  içerik süpürücüsünce silinir (süre sabit, env yok).
 - `GET /v1/suppressions/reactivations?_start=&_end=` aynı rolle geri almaları
   en yeni önce döner (`X-Total-Count`).
 
 **Hesap silme.** Kişinin adreslerinin çıkış kayıtları silinir, sayaç
 `unsubscribes_deleted` ([`docs/data-lifecycle.md`](data-lifecycle.md)).
 
-**Geri alma (rollback).** Önce bayrakla yapılır (bilet 08): `off` kaydı korur ve
+**Geri alma (rollback).** Önce bayrakla yapılır: `off` kaydı korur ve
 uygulamaya devam eder. Eski imaj kaydı bilmez: imaj geri alınırsa o süre
 çıkmış adreslere duyuru gidebilir, bu yüzden o süre panelden duyuru
 gönderilmez. Göçün `down`'ı iki tabloyu siler ve bütün çıkışları kaybettirir:

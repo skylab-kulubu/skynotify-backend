@@ -1,6 +1,6 @@
 # Gönderim motoru: kuyruk, kanal, şerit, bütçe ve görev işlemleri
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Mail göndericisi (`MAIL_SENDER`)
 
@@ -82,8 +82,7 @@ her satırın `channel`'ını döner.
 
 ## Gönderen şeritleri (`SKYNOTIFY_SEND_HESAP`, `SKYNOTIFY_SEND_BILGI`, `SKYNOTIFY_SEND_DUYURU`, `SKYNOTIFY_LIST_UNSUBSCRIBE`)
 
-Her posta türüne göre üç paylaşılan kutudan birinden çıkar (hub bileti
-skynotify-bounce-isleme 10; Yusuf, 2026-10-20). Kural `internal/mailer/lanes.go`
+Her posta türüne göre üç paylaşılan kutudan birinden çıkar Kural `internal/mailer/lanes.go`
 `LaneOf`'tadır, gönderimin şablonuna, gönderimin **amacına**
 (`mail_tasks.purpose`, ADR 0072 karar 2; aşağıda "Gönderim amacı ve
 kategori") ve satırın şeridine bakar. Amaç yalnız `SKYNOTIFY_MAIL_PURPOSE=on`
@@ -116,11 +115,11 @@ Başka bir değer açılışı durdurur. Şerit açıkken:
   göndericisi.
 - Uygulamanın (Entra `skynotify-posta`, yalnız sertifika) kimliği zorunlu:
   `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_KEY` (özel anahtar,
-  PKCS#8 PEM'in tek satır base64'ü; OpenBao'da, Dokploy'da `${{vault…}}`) ve
+  PKCS#8 PEM'in tek satır base64'ü; OpenBao'da) ve
   `GRAPH_CLIENT_CERT` (açık sertifika; PEM ya da `.cer`'in base64'ü, sır değil).
   Açılışta anahtarın sertifikaya ait olduğu denetlenir; bozuk ya da eksik değer
   açılışı durdurur, hata değeri yazmaz. Bu paket (`internal/msauth`) NDR
-  okuyucusuyla (bilet 04) ortaktır.
+  okuyucusuyla ortaktır.
 - Token: client credentials, sertifikalı client assertion (RFC 7523): PS256 +
   `x5t#S256`; token ucu reddederse RS256 + `x5t`. Kapsam Graph için
   `https://graph.microsoft.com/.default`, XOAUTH2 için
@@ -172,8 +171,7 @@ JSON'da kaçırılmaz (`<` olduğu gibi). Exchange `from`'un görünen adını
 kutunun dizindeki adıyla ezebilir: kutuların `DisplayName`'i
 `SKYNOTIFY_FROM_*` adlarıyla aynı tutulur.
 
-**Tek tık çıkış (`SKYNOTIFY_LIST_UNSUBSCRIBE`, RFC 8058; hub bileti
-skynotify-bounce-isleme 11).** Çıkış bağlantısı core'undur: tercih core'da
+**Tek tık çıkış (`SKYNOTIFY_LIST_UNSUBSCRIBE`, RFC 8058).** Çıkış bağlantısı core'undur: tercih core'da
 (`communication_preferences`, ekranı Hesap Merkezi'nde), belirteci core imzalar
 (`GET|POST /v1/communication-preferences/unsubscribe?t=…`; GET yalnız sayfa,
 POST `List-Unsubscribe=One-Click` bağlantının kategorilerini kapatır). SkyNotify
@@ -216,8 +214,7 @@ başlık yazmaz, `off` yolu (eski `SMTP_FROM`) da yazmaz.
   gider.
 - **DKIM.** RFC 8058 iki başlığın DKIM imzasında (`h=`) olmasını ister.
   Exchange Online'ın MIME `sendMail`'de bunları imzaya alıp almadığı
-  belgelenmemiştir; açılışta gelen postanın `DKIM-Signature: h=` satırı okunur
-  (hub bileti 11'in açılış runbook'u).
+  belgelenmemiştir; açılışta gelen postanın `DKIM-Signature: h=` satırı okunur.
 
 Gönderim bütçesi (`SKYNOTIFY_RATE_PER_MINUTE`) şeritlerden bağımsız, hepsi için
 ortaktır; Exchange'in dakikada 30 ileti sınırı kutu başınadır.
@@ -308,8 +305,7 @@ günde 10.000 alıcı. Varsayılanlar bunların altında kalır.
 
 ## Kısma ve görev düzeyinde işlemler (`SKYNOTIFY_THROTTLE_PAUSE`, `SKYNOTIFY_FAILURE_PAUSE_COUNT`, `SKYNOTIFY_FAILURE_PAUSE_PERCENT`)
 
-Toplu şeridin iki koruması ve bir gönderimin üç düğmesi (duyuru-haber bilet 05,
-G3 ve G4).
+Toplu şeridin iki koruması ve bir gönderimin üç düğmesi.
 
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|
