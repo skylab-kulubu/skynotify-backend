@@ -5,6 +5,7 @@ name: PR title
 # computed from these titles (ADR 0103).
 on:
   pull_request:
+    branches: [main]   # release PRs into production are not checked
     types: [opened, edited, synchronize, reopened]
 
 permissions: {}

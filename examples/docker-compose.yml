@@ -28,6 +28,7 @@ services:
 
   skynotify:
     # latest: son kararlı sürüm; vX.Y.Z: belirli bir sürüm; sha-<7>: tek bir commit.
+    # v1.3.0 yalnız linux/amd64 (Apple Silicon'da emülasyonla); sonraki sürümler amd64 + arm64.
     image: ghcr.io/skylab-kulubu/skynotify-backend:${SKYNOTIFY_TAG:-latest}
     depends_on:
       postgres:

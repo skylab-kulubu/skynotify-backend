@@ -32,7 +32,10 @@ Hazır imaj GHCR'de herkese açıktır, giriş gerekmez:
 docker pull ghcr.io/skylab-kulubu/skynotify-backend:latest
 ```
 
-İmajlar linux/amd64 ve linux/arm64 içindir (tek OCI dizini; Apple Silicon'da emülasyonsuz).
+İmajlar linux/amd64 ve linux/arm64 içindir (tek OCI dizini; Apple Silicon'da emülasyonsuz),
+SBOM ve kaynak kanıtı (provenance) imajın yanındadır. İstisna: ilk sürüm `v1.3.0` bu düzenden
+önce derlendi; yalnız linux/amd64'tür ve SBOM'u yoktur. Bir sonraki sürümden itibaren hepsi
+iki platformludur.
 Sürümler SemVer'dir; her yayın bir `vX.Y.Z` GitHub Release'idir ve değişiklik notu oradadır.
 
 | Etiket | Ne |
