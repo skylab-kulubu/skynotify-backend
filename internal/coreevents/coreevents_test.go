@@ -191,6 +191,20 @@ func readDoc(t *testing.T, file string) asyncAPIDoc {
 	return doc
 }
 
+// unrelated decodes an example as the broker would hand it over: SkyNotify
+// acks it as unrelated and blocks nobody.
+func unrelated(t *testing.T, name, contentType string, payload json.RawMessage) {
+	t.Helper()
+	e, err := events.DecodeCloudEvent(events.Message{Body: payload, ContentType: contentType})
+	if err != nil || e.Legacy {
+		t.Fatalf("%s: %+v %v", name, e, err)
+	}
+	b := &fakeBlocker{}
+	if err := coreevents.NewHandler(nil, nil).WithBlocker(b.block).Handle(context.Background(), nil, e); !errors.Is(err, events.ErrUnrelated) || len(b.blocked) != 0 {
+		t.Fatalf("%s: %v, blocked %v", name, err, b.blocked)
+	}
+}
+
 // handled decodes an example as the broker would hand it over and handles
 // it: it must block its person.
 func handled(t *testing.T, name, contentType string, payload json.RawMessage) {
@@ -233,7 +247,9 @@ func TestAsyncAPIExamplesAreWhatSkyNotifyReads(t *testing.T) {
 // (contracts/core.asyncapi.json, the producer's copy pinned by SHA-256 in
 // contracts/producers.json and checked in CI by scripts/asyncapi/upstream.cjs)
 // goes through SkyNotify's decoder and is handled: what core sends there,
-// SkyNotify reads.
+// SkyNotify reads. A type the binding brings that SkyNotify does not act on
+// yet (core.account.disabled, core.account.enabled) is acked as unrelated,
+// never dead-lettered.
 func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 	raw, err := os.ReadFile("../../contracts/producers.json")
 	if err != nil {
@@ -277,6 +293,10 @@ func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 					// The routing key is the type without com.yildizskylab.
 					// (ADR-0071's catalogue addendum).
 					if !boundTo(strings.TrimPrefix(head.Type, "com.yildizskylab.")) {
+						continue
+					}
+					if !coreevents.Types[head.Type] {
+						unrelated(t, p.File+" "+ex.Name, contentType, ex.Payload)
 						continue
 					}
 					handled(t, p.File+" "+ex.Name, contentType, ex.Payload)
