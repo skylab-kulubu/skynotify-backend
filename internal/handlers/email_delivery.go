@@ -47,11 +47,13 @@ func NewEmailDeliveryHandler(db *database.Store) EmailDeliveryHandler {
 //
 //	@Summary		Which of my addresses mail does not reach
 //	@Description	The caller's own addresses on the suppression list: the rows suppressed with their sub, and the rows of the addresses their token says are theirs — Keycloak's email (only when email_verified is true) and school_email — compared lower-cased and trimmed, each once, oldest first. since is when the address was first suppressed. No source, code or id; no parameter: someone else's address cannot be asked about. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed. Served with Cache-Control: no-store.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.EmailDelivery
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required: a service's token"
+//	@ID				getEmailDelivery
+//	@Security		keycloak
 //	@Router			/me/email-delivery [get]
 func (h *emailDeliveryHandlerImpl) Get(c fiber.Ctx) error {
 	me, err := owner(c)

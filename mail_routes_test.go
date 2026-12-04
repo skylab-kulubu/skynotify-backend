@@ -189,20 +189,24 @@ func TestOpenAPIDocumentDescribesTheSendSummaryAndStatusFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A path item also holds non-operation fields (servers), hence the raw
+	// values.
 	var document struct {
-		Paths map[string]map[string]struct {
-			Parameters []struct {
-				Name string `json:"name"`
-				In   string `json:"in"`
-			} `json:"parameters"`
-		} `json:"paths"`
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
 		t.Fatal(err)
 	}
 	queryParams := func(path string) map[string]bool {
+		var operation struct {
+			Parameters []struct {
+				Name string `json:"name"`
+				In   string `json:"in"`
+			} `json:"parameters"`
+		}
+		_ = json.Unmarshal(document.Paths[path]["get"], &operation)
 		params := map[string]bool{}
-		for _, p := range document.Paths[path]["get"].Parameters {
+		for _, p := range operation.Parameters {
 			if p.In == "query" {
 				params[p.Name] = true
 			}

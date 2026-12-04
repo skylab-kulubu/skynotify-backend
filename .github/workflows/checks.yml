@@ -65,7 +65,7 @@ jobs:
               echo "the path filter would skip $path, which the build or the tests read" >&2
               exit 1
             fi
-          done < <(git ls-files '*.go' 'db/migrations/*' go.mod go.sum query.sql sqlc.yaml Dockerfile; printf '%s\n' docs/docs.go docs/swagger.json docs/swagger.yaml)
+          done < <(git ls-files '*.go' 'db/migrations/*' go.mod go.sum query.sql sqlc.yaml Dockerfile; printf '%s\n' docs/docs.go docs/swagger.json docs/swagger.yaml docs/openapi.json)
           for path in README.md docs/data-lifecycle.md LICENSE; do
             skips_go "$path" || { echo "the path filter would run the jobs for $path" >&2; exit 1; }
           done
@@ -223,11 +223,41 @@ jobs:
             exit 1
           fi
 
+  # The OpenAPI document (ADR-0102): make docs rebuilds docs/ and nothing may
+  # change; the document follows SKY LAB's contract (operationId, security,
+  # Application permission badge, relative servers, defined tags, Problem
+  # errors); a breaking change against
+  # the base branch is reported as a warning and a PR comment, never red. The
+  # rules are e-skylab's, pinned to a commit. Route coverage is
+  # TestEveryRouteIsDocumented in the root shard.
+  openapi:
+    needs: scope
+    if: needs.scope.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          check-latest: true
+          cache: true
+
+      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6
+        with:
+          document: docs/openapi.json
+          generate: make docs
+          generated: docs
+
   # The one required check. Fails when a job failed or was cancelled; in full mode every job must
   # have passed.
   gate:
     if: always()
-    needs: [scope, static, test]
+    needs: [scope, static, test, openapi]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
