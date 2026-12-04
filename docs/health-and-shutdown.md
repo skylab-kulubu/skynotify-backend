@@ -11,13 +11,28 @@ traffic at once; with one, the old task keeps serving until the new one is
 healthy. A health check therefore helps with one replica as much as with
 several.
 
+## In short
+
+`GET /health` is process-only liveness (always `204`). `GET /ready` answers
+`503` while the task is shutting down or its database does not answer, and
+additionally verifies the exact shared account-access contract when the access
+gate is in `enforce` mode; `GET /ready?gate=skip` leaves the gate out and is
+what the container's health check (`skynotify-backend healthcheck`, the image's
+`HEALTHCHECK`) asks. On SIGTERM the service drains HTTP, gives back the queue
+rows it took and has not begun, lets the sends in progress finish and exits
+within 25 s: run it with a stop grace period of 30 s. Details and the Swarm
+values: the sections below. API
+documentation under `/docs` remains public. See
+[`docs/account-access-gate.md`](account-access-gate.md) for the deployment
+contract and required configuration.
+
 ## Endpoints
 
 | Route | Answers | Asks |
 |---|---|---|
 | `GET /health` | always `204` | nothing (liveness: the process answers). Release checks read it (`/api/skynotify/health`) |
-| `GET /ready` | `204`, or `503` with `Cache-Control: no-store` and `Retry-After: 1` | in order: the task is not shutting down; the database answers a ping; the account access gate's contract sentinel (`ACCOUNT_ACCESS_GATE_MODE=enforce` only, `docs/account-access-gate.md`) |
-| `GET /ready?gate=skip` | the same | the first two only: the container's health check |
+| `GET /ready` | `204`, or `503` with `Cache-Control: no-store` and `Retry-After: 1` | in order: the task is not shutting down; `KEYCLOAK_REALM_URL` is the realm's issuer (once the realm answered); the database answers a ping; the account access gate's contract sentinel (`ACCOUNT_ACCESS_GATE_MODE=enforce` only, `docs/account-access-gate.md`) |
+| `GET /ready?gate=skip` | the same | the first three only: the container's health check |
 
 `/ready` keeps answering `204` when all is well, which is what the gate's
 cutover and the secret rotator read; it now also says `503` while the
@@ -37,6 +52,13 @@ database does not answer. The `503` body never says why; the log does.
 - **Migrations** are done by construction: SkyNotify starts listening only
   after they have run (`DATABASE_MIGRATIONS_MODE=apply`).
 - **Shutting down.** From the stop signal on, `/ready` answers `503`.
+- **Token issuer.** At start SkyNotify reads the realm's discovery document
+  (`KEYCLOAK_REALM_URL/.well-known/openid-configuration`) in the background,
+  from a second up to a minute apart until the realm answers. If its `issuer`
+  is not exactly `KEYCLOAK_REALM_URL` (OpenID Connect Discovery §4.3), every
+  token would be refused: an error line `v1_token_issuer_mismatch` naming
+  both, and `/ready` answers `503` until a restart with the right value. A
+  realm that does not answer blocks nothing (`v1_token_issuer_unchecked`).
 - **Not asked:** Keycloak, the SMTP relay, the account access gate's Redis
   (in the health check). Their outage fails only what needs them, the same on
   every task; failing readiness for them would take every task out (or get
@@ -93,9 +115,6 @@ Swarm Settings; durations in nanoseconds), it is:
 | StartInterval | 2 s | during the start period: the new task is healthy within 2 s of listening, so a deploy moves over quickly (Docker Engine 25+; older engines ignore it and use Interval) |
 | Retries | 6 | a task is replaced after about a minute of failures; a database restart passes |
 | **Stop Grace Period** | **30 s** (`30000000000`) | must be over SkyNotify's 25 s shutdown; Swarm's default is 10 s |
-
-The Dokploy settings are written by the hub's Swarm settings wizard
-(sky_lab_genel `.scratch/horizontal-scale`, ticket 19).
 
 ## Shutdown
 

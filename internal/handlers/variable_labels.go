@@ -94,7 +94,7 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 //
 //	@Summary		Label a variable of a template
 //	@Description	Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Template ID"
@@ -105,6 +105,8 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				setVariableLabel
+//	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [put]
 func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -153,7 +155,7 @@ func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 //
 //	@Summary		Remove an operator's label of a variable
 //	@Description	Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id		path		string	true	"Template ID"
 //	@Param			name	path		string	true	"Variable name"
@@ -162,6 +164,8 @@ func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				removeVariableLabel
+//	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [delete]
 func (h *templateHandlerImpl) RemoveVariableLabel(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))

@@ -4,30 +4,32 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc/oidctest"
 )
 
-// userinfoStub stands in for Keycloak's userinfo endpoint. The realm URL the
-// middleware is built with is the stub's address, so the middleware reaches the
-// stub by the same path it would reach Keycloak.
-func userinfoStub(t *testing.T, status int, contentType, body string) string {
+const authTestSubject = "11111111-1111-4111-8111-111111111111"
+
+// newRealm stands in for the Keycloak realm: /v1 reads its keys at
+// <realm.URL>/protocol/openid-connect/certs and takes the tokens it signs.
+func newRealm(t *testing.T) *oidctest.Realm {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/protocol/openid-connect/userinfo" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if contentType != "" {
-			w.Header().Set("Content-Type", contentType)
-		}
-		w.WriteHeader(status)
-		if body != "" {
-			_, _ = w.Write([]byte(body))
-		}
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+	return oidctest.NewRealm(t, "e-skylab")
+}
+
+// accessClaims is a token's claims for SkyNotify's /v1: authTestSubject with
+// skynotify:access, and extra on top.
+func accessClaims(extra map[string]any) map[string]any {
+	claims := map[string]any{
+		"sub": authTestSubject, "azp": "skynotify", "aud": []any{"skynotify"},
+		"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access"}}},
+	}
+	for k, v := range extra {
+		claims[k] = v
+	}
+	return claims
 }
 
 func authApp(realmURL string) (*fiber.App, *int) {
@@ -47,64 +49,79 @@ func requestWithToken(t *testing.T, app *fiber.App, token string) *http.Response
 	if token != "" {
 		request.Header.Set(fiber.HeaderAuthorization, "Bearer "+token)
 	}
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return response
 }
 
-// The bug this guards: Keycloak answers an expired token with 401 and an empty
-// body, and reading the body before the status turned that into a 500 the
-// operator reads as a broken server rather than as an ended session.
+// An expired token is the caller's ended session: 401, never a 500 the
+// operator reads as a broken server.
 func TestExpiredTokenIsUnauthorizedNotInternalError(t *testing.T) {
 	t.Parallel()
 
-	app, reached := authApp(userinfoStub(t, http.StatusUnauthorized, "text/plain;charset=utf-8", ""))
+	realm := newRealm(t)
+	app, reached := authApp(realm.URL)
 
-	response := requestWithToken(t, app, "expired.token.value")
+	response := requestWithToken(t, app, realm.Token(t, accessClaims(map[string]any{"exp": time.Now().Add(-time.Second).Unix()})))
 
 	if response.StatusCode != fiber.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", response.StatusCode)
+	}
+	if got := response.Header.Get(fiber.HeaderWWWAuthenticate); got != `Bearer error="invalid_token"` {
+		t.Fatalf("WWW-Authenticate = %q", got)
 	}
 	if *reached != 0 {
 		t.Fatalf("handler ran %d times, want 0", *reached)
 	}
 }
 
-func TestRejectedTokenIsUnauthorizedWhateverTheBodyCarries(t *testing.T) {
+// What the realm did not issue, or no longer stands behind, is 401.
+func TestRejectedTokenIsUnauthorized(t *testing.T) {
 	t.Parallel()
 
-	for name, stub := range map[string]string{
-		"empty body":    userinfoStub(t, http.StatusUnauthorized, "", ""),
-		"json body":     userinfoStub(t, http.StatusUnauthorized, fiber.MIMEApplicationJSON, `{"error":"invalid_token"}`),
-		"html body":     userinfoStub(t, http.StatusUnauthorized, fiber.MIMETextHTML, "<html>no</html>"),
-		"forbidden 403": userinfoStub(t, http.StatusForbidden, "", ""),
+	realm := newRealm(t)
+	sandbox := oidctest.NewRealm(t, "e-skylab-sandbox")
+	for name, token := range map[string]string{
+		"signed by someone else":   realm.Forged(t, accessClaims(nil)),
+		"another realm's":          sandbox.Token(t, accessClaims(nil)),
+		"no expiry":                realm.Token(t, accessClaims(map[string]any{"exp": oidctest.Omit})),
+		"not yet valid":            realm.Token(t, accessClaims(map[string]any{"nbf": time.Now().Add(time.Minute).Unix()})),
+		"an ID token":              realm.Token(t, accessClaims(map[string]any{"typ": "ID"})),
+		"a subject not Keycloak's": realm.Token(t, accessClaims(map[string]any{"sub": "ada"})),
+		"no subject":               realm.Token(t, accessClaims(map[string]any{"sub": oidctest.Omit})),
+		"not a JWT":                "opaque.token.value",
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, _ := authApp(stub)
+			app, reached := authApp(realm.URL)
 
-			if response := requestWithToken(t, app, "rejected.token.value"); response.StatusCode != fiber.StatusUnauthorized {
-				t.Fatalf("status = %d, want 401", response.StatusCode)
+			if response := requestWithToken(t, app, token); response.StatusCode != fiber.StatusUnauthorized || *reached != 0 {
+				t.Fatalf("status = %d, handler = %d; want 401, 0", response.StatusCode, *reached)
 			}
 		})
 	}
 }
 
-// A broken identity provider is not the caller's fault, so it does not get told
-// its token is bad.
+// Keycloak's keys not readable, before any was held, is not the caller's
+// fault: 503, not "your token is bad".
 func TestIdentityProviderFailureIsServiceUnavailable(t *testing.T) {
 	t.Parallel()
 
-	for name, realmURL := range map[string]string{
-		"keycloak 500": userinfoStub(t, http.StatusInternalServerError, "", "boom"),
-		"keycloak 502": userinfoStub(t, http.StatusBadGateway, "", ""),
-		"unreachable":  "http://127.0.0.1:1",
+	down := newRealm(t)
+	down.SetDown(true)
+	closed := newRealm(t)
+	closed.Close()
+	for name, tc := range map[string]struct {
+		realm *oidctest.Realm
+	}{
+		"keycloak 503": {down},
+		"unreachable":  {closed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, reached := authApp(realmURL)
+			app, reached := authApp(tc.realm.URL)
 
-			response := requestWithToken(t, app, "good.token.value")
+			response := requestWithToken(t, app, tc.realm.Token(t, accessClaims(nil)))
 
 			if response.StatusCode != fiber.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503", response.StatusCode)
@@ -116,24 +133,37 @@ func TestIdentityProviderFailureIsServiceUnavailable(t *testing.T) {
 	}
 }
 
-// A 2xx that does not carry the claims is genuinely our problem, and stays a 500.
-func TestUnreadableUserinfoBodyStaysInternalError(t *testing.T) {
+// Keycloak down once its keys are held: /v1 asks it nothing per request, so
+// tokens it signed still get in and a forged one still does not.
+func TestKeycloakDownKeepsTheKeysHeld(t *testing.T) {
 	t.Parallel()
 
-	app, _ := authApp(userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, "not json at all"))
-
-	if response := requestWithToken(t, app, "good.token.value"); response.StatusCode != fiber.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500", response.StatusCode)
+	realm := newRealm(t)
+	app, reached := authApp(realm.URL)
+	if response := requestWithToken(t, app, realm.Token(t, accessClaims(nil))); response.StatusCode != fiber.StatusNoContent {
+		t.Fatalf("status = %d, want 204", response.StatusCode)
+	}
+	realm.Close()
+	for i := 0; i < 3; i++ {
+		if response := requestWithToken(t, app, realm.Token(t, accessClaims(nil))); response.StatusCode != fiber.StatusNoContent {
+			t.Fatalf("with Keycloak down: status = %d, want 204", response.StatusCode)
+		}
+	}
+	if response := requestWithToken(t, app, realm.Forged(t, accessClaims(nil))); response.StatusCode != fiber.StatusUnauthorized {
+		t.Fatalf("a forged token with Keycloak down: status = %d, want 401", response.StatusCode)
+	}
+	if *reached != 4 || realm.Fetches() != 1 {
+		t.Fatalf("handler = %d, JWKS fetches = %d; want 4, 1", *reached, realm.Fetches())
 	}
 }
 
 func TestAcceptedTokenReachesTheHandler(t *testing.T) {
 	t.Parallel()
 
-	body := `{"sub":"11111111-1111-4111-8111-111111111111","resource_access":{"skynotify":{"roles":["skynotify:access"]}}}`
-	app, reached := authApp(userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, body))
+	realm := newRealm(t)
+	app, reached := authApp(realm.URL)
 
-	response := requestWithToken(t, app, "good.token.value")
+	response := requestWithToken(t, app, realm.Token(t, accessClaims(nil)))
 
 	if response.StatusCode != fiber.StatusNoContent {
 		t.Fatalf("status = %d, want 204", response.StatusCode)
@@ -143,17 +173,43 @@ func TestAcceptedTokenReachesTheHandler(t *testing.T) {
 	}
 }
 
+// The roles are the token's on SkyNotify's client: none there is 403,
+// whatever another client or the realm gives.
+func TestRolesAreTheTokensOnSkyNotifysClient(t *testing.T) {
+	t.Parallel()
+
+	realm := newRealm(t)
+	for name, tc := range map[string]struct {
+		extra map[string]any
+		want  int
+	}{
+		"skynotify's roles": {nil, fiber.StatusNoContent},
+		"none":              {map[string]any{"resource_access": map[string]any{}}, fiber.StatusForbidden},
+		"another client's": {map[string]any{"resource_access": map[string]any{"core": map[string]any{"roles": []any{"skynotify:access"}}}},
+			fiber.StatusForbidden},
+		"the realm's": {map[string]any{"resource_access": oidctest.Omit, "realm_access": map[string]any{"roles": []any{"skynotify:access"}}},
+			fiber.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _ := authApp(realm.URL)
+			if response := requestWithToken(t, app, realm.Token(t, accessClaims(tc.extra))); response.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", response.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
 func TestMissingOrMalformedAuthorizationHeaderIsForbidden(t *testing.T) {
 	t.Parallel()
 
-	realmURL := userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, `{"sub":"x"}`)
+	realm := newRealm(t)
 
-	app, _ := authApp(realmURL)
+	app, _ := authApp(realm.URL)
 	if response := requestWithToken(t, app, ""); response.StatusCode != fiber.StatusForbidden {
 		t.Fatalf("missing header: status = %d, want 403", response.StatusCode)
 	}
 
-	app, _ = authApp(realmURL)
+	app, _ = authApp(realm.URL)
 	request := httptest.NewRequest(fiber.MethodGet, "/probe", nil)
 	request.Header.Set(fiber.HeaderAuthorization, "Basic aGVsbG8=")
 	response, err := app.Test(request)
@@ -172,27 +228,27 @@ func TestMissingOrMalformedAuthorizationHeaderIsForbidden(t *testing.T) {
 func TestAuthenticatedNameIsTheTokensNameOrUsername(t *testing.T) {
 	t.Parallel()
 
+	realm := newRealm(t)
 	for name, tc := range map[string]struct {
-		claims string
+		claims map[string]any
 		want   any
 	}{
-		"person":          {`"name":"Ada Yılmaz","preferred_username":"ada.yilmaz"`, "Ada Yılmaz"},
-		"service account": {`"preferred_username":"service-account-skynotify-seed"`, "service-account-skynotify-seed"},
-		"blank name":      {`"name":"  ","preferred_username":"ada.yilmaz"`, "ada.yilmaz"},
-		"neither":         {`"email":"ada@yildizskylab.com"`, nil},
+		"person":          {map[string]any{"name": "Ada Yılmaz", "preferred_username": "ada.yilmaz"}, "Ada Yılmaz"},
+		"given, family":   {map[string]any{"given_name": "Ada", "family_name": "Yılmaz", "preferred_username": "ada.yilmaz"}, "Ada Yılmaz"},
+		"service account": {map[string]any{"preferred_username": "service-account-skynotify-seed"}, "service-account-skynotify-seed"},
+		"blank name":      {map[string]any{"name": "  ", "preferred_username": "ada.yilmaz"}, "ada.yilmaz"},
+		"neither":         {map[string]any{"email": "ada@yildizskylab.com"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			body := `{"sub":"11111111-1111-4111-8111-111111111111",` + tc.claims +
-				`,"resource_access":{"skynotify":{"roles":["skynotify:access"]}}}`
 			var got any
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-			app.Use(NewAuthMiddleware("skynotify", userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, body), AudienceOff).Authenticate)
+			app.Use(NewAuthMiddleware("skynotify", realm.URL, AudienceOff).Authenticate)
 			app.Get("/probe", func(c fiber.Ctx) error {
 				got = c.Locals("user_name")
 				return c.SendStatus(fiber.StatusNoContent)
 			})
 
-			if response := requestWithToken(t, app, "good.token.value"); response.StatusCode != fiber.StatusNoContent {
+			if response := requestWithToken(t, app, realm.Token(t, accessClaims(tc.claims))); response.StatusCode != fiber.StatusNoContent {
 				t.Fatalf("status = %d, want 204", response.StatusCode)
 			}
 			if got != tc.want {
@@ -209,30 +265,30 @@ func TestAuthenticatedNameIsTheTokensNameOrUsername(t *testing.T) {
 func TestAuthenticatedEmailIsTheTokensVerifiedEmail(t *testing.T) {
 	t.Parallel()
 
+	realm := newRealm(t)
 	for name, tc := range map[string]struct {
-		claims     string
+		claims     map[string]any
 		want       any
 		unverified any
 	}{
-		"verified":   {`"name":"Ada Yılmaz","email":"ada@yildizskylab.com","email_verified":true`, "ada@yildizskylab.com", nil},
-		"unverified": {`"name":"Ada Yılmaz","email":"ada@yildizskylab.com","email_verified":false`, nil, true},
-		"unsaid":     {`"name":"Ada Yılmaz","email":"ada@yildizskylab.com"`, nil, true},
-		"blank":      {`"name":"Ada Yılmaz","email":" ","email_verified":true`, nil, nil},
-		"missing":    {`"preferred_username":"service-account-skynotify-seed"`, nil, nil},
+		"verified":   {map[string]any{"name": "Ada Yılmaz", "email": "ada@yildizskylab.com", "email_verified": true}, "ada@yildizskylab.com", nil},
+		"unverified": {map[string]any{"name": "Ada Yılmaz", "email": "ada@yildizskylab.com", "email_verified": false}, nil, true},
+		"unsaid":     {map[string]any{"name": "Ada Yılmaz", "email": "ada@yildizskylab.com"}, nil, true},
+		"not a bool": {map[string]any{"name": "Ada Yılmaz", "email": "ada@yildizskylab.com", "email_verified": "true"}, nil, true},
+		"blank":      {map[string]any{"name": "Ada Yılmaz", "email": " ", "email_verified": true}, nil, nil},
+		"missing":    {map[string]any{"preferred_username": "service-account-skynotify-seed"}, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			body := `{"sub":"11111111-1111-4111-8111-111111111111",` + tc.claims +
-				`,"resource_access":{"skynotify":{"roles":["skynotify:access"]}}}`
 			var got, unverified any
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-			app.Use(NewAuthMiddleware("skynotify", userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, body), AudienceOff).Authenticate)
+			app.Use(NewAuthMiddleware("skynotify", realm.URL, AudienceOff).Authenticate)
 			app.Get("/probe", func(c fiber.Ctx) error {
 				got = c.Locals("user_email")
 				unverified = c.Locals("user_email_unverified")
 				return c.SendStatus(fiber.StatusNoContent)
 			})
 
-			if response := requestWithToken(t, app, "good.token.value"); response.StatusCode != fiber.StatusNoContent {
+			if response := requestWithToken(t, app, realm.Token(t, accessClaims(tc.claims))); response.StatusCode != fiber.StatusNoContent {
 				t.Fatalf("status = %d, want 204", response.StatusCode)
 			}
 			if got != tc.want || unverified != tc.unverified {

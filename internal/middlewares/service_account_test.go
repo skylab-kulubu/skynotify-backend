@@ -7,39 +7,33 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc/oidctest"
 )
 
-// A service account's token (client_id = azp, the sub userinfo accepted)
-// passes; a person's token, whatever its roles, does not.
+// A service account's token (client_id = azp) passes; a person's token,
+// whatever its roles, does not.
 func TestRequireServiceAccountRefusesAPersonsToken(t *testing.T) {
 	sub := uuid.NewString()
-	for _, mutation := range []string{"none", "person", "client id of another client", "userinfo mismatch", "no sub"} {
+	realm := oidctest.NewRealm(t, "e-skylab")
+	for _, mutation := range []string{"none", "person", "client id of another client", "client id without azp"} {
 		t.Run(mutation, func(t *testing.T) {
-			claims := jwt.MapClaims{"sub": sub, "azp": "core", "client_id": "core", "aud": []string{"skynotify"}}
+			claims := map[string]any{"sub": sub, "azp": "core", "client_id": "core", "aud": []string{"skynotify"},
+				"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:notifications:send"}}}}
 			switch mutation {
 			case "person":
 				claims["azp"] = "account-center"
 				delete(claims, "client_id")
 			case "client id of another client":
 				claims["client_id"] = "forms"
-			case "userinfo mismatch":
-				claims["sub"] = uuid.NewString()
-			case "no sub":
-				delete(claims, "sub")
-			}
-			realm := userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON,
-				`{"sub":"`+sub+`","resource_access":{"skynotify":{"roles":["skynotify:notifications:send"]}}}`)
-			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-			if err != nil {
-				t.Fatal(err)
+			case "client id without azp":
+				delete(claims, "azp")
 			}
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-			app.Use(NewAuthMiddleware("skynotify", realm, AudienceOff).Authenticate)
+			app.Use(NewAuthMiddleware("skynotify", realm.URL, AudienceOff).Authenticate)
 			app.Post("/notifications", RequireServiceAccount(), func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 			req := httptest.NewRequest(http.MethodPost, "/notifications", nil)
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Authorization", "Bearer "+realm.Token(t, claims))
 			resp, err := app.Test(req)
 			if err != nil {
 				t.Fatal(err)

@@ -1,8 +1,23 @@
 # Uygulama içi kutu ("Bildirimlerim"): `inbox` kanalı ve `/v1/me/inbox`
 
-Hub bileti iletişim-servisi 05; ADR 0070 (iletişim tek servistir). Hesap
-Merkezi'nin "Bildirimlerim"i (bilet 07) ve sky-app (bilet 08, Mobile Lab) bu
+ADR 0070 (iletişim tek servistir). Hesap
+Merkezi'nin "Bildirimlerim"i ve sky-app (Mobile Lab) bu
 sözleşmeyi okur.
+
+## Kısaca
+
+Türün kanallarında `inbox` varsa her alıcıya, tercihine bakılmadan, bir kutu
+öğesi yazılır (türün kutu metni, bildirim başına bir kez render edilir; kuyruğa
+girmez). Kişi kendi öğelerini kendi token'ıyla okur ve işaretler:
+`GET /v1/me/inbox` (imleçli, yeniden eskiye), `GET /v1/me/inbox/counts`,
+`POST /v1/me/inbox/{id}/seen|read|unread|archive`, `POST /v1/me/inbox/read-all`,
+`POST /v1/me/inbox/seen-all`. Token `aud`'unda `skynotify` olmalı
+(`V1_TOKEN_AUDIENCE_MODE`'dan bağımsız) ve kişi token'ı olmalı; rol, ve
+`skynotify:access`, istenmez. Başkasının öğesi `404`. Aynı zincirdeki öteki
+kişi ucu: `GET /v1/me/email-delivery` (bkz. [bastırma listesi](geri-donen-posta.md#geri-dönen-posta-ve-bastırma-listesi-mail_bounces-mail_suppressions)). Öğe en çok 90 gün kalır
+(bildirimin `expires_at`'i daha erken silebilir); kutu süpürmesi saatte bir
+siler, hesap silme kişinin bütün öğelerini siler. Bu sürümden önceki imaja
+dönmeden önce `inbox`'ı türlerden çıkarın.
 
 ## Kutuya ne düşer
 
@@ -18,9 +33,8 @@ sözleşmeyi okur.
 - Öğe bildirimin kendi işleminde yazılır, kuyruğa (`mail_queue`) girmez: veri
   veritabanından çıkmadığı için deneme, şerit ve gönderim bütçesinin
   yapacağı bir şey yoktur. Aynı `Idempotency-Key` ile tekrar ikinci öğe
-  yazmaz; bir bildirim bir kişiye en çok bir öğe yazar. Bu, hub bilet 05'in
-  "teslim satırı işlenince yazar" önerisinden bilinçli bir sapmadır
-  (orkestratör kararı, 2026-10-20): idempotency ile atomik, e-posta bütçesini
+  yazmaz; bir bildirim bir kişiye en çok bir öğe yazar. Bu, "teslim satırı
+  işlenince yazar" önerisinden bilinçli bir sapmadır: idempotency ile atomik, e-posta bütçesini
   yemez, `mail_queue` CHECK'ine `inbox` girmediği için eski imaja dönüşte kutu
   satırı e-posta olarak gidemez.
 
@@ -76,13 +90,14 @@ sözleşmeyi okur.
 
 ## Kişinin kendi uçları
 
-Yalnız kişinin kendi token'ı: Keycloak `userinfo`'su kabul etmeli, `aud`'unda
+Yalnız kişinin kendi token'ı: yerelde doğrulanmalı (realm'in anahtarlarıyla
+imza, `iss`, `exp`; istek başına Keycloak'a çağrı yok), `aud`'unda
 `skynotify` olmalı (`V1_TOKEN_AUDIENCE_MODE`'dan bağımsız; yoksa `401`) ve kişi
 token'ı olmalı (servis hesabı token'ı, `client_id` = `azp`:
 `403 auth.person_required`). **Rol istemez**; `skynotify:access` konsolun
 kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`)
 `/v1`'deki gibi uygulanır. Hesap Merkezi BFF'inin ve sky-app'in token'larına
-`aud=skynotify` Keycloak'ta eklenir (bilet 04).
+`aud=skynotify` Keycloak'ta eklenir.
 
 | Uç | Ne yapar | Yanıt |
 |---|---|---|
@@ -135,7 +150,7 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 sky-app#45'teki istekler: liste → `GET /v1/me/inbox`, okunmamış sayısı →
 `GET /v1/me/inbox/counts` (`unread`; rozet varsayılanı `unseen`), okundu → `POST /v1/me/inbox/{id}/read`,
 hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı (`/v1/me/devices`)
-push biletinde (12) gelir.
+push ile gelir.
 
 ## Saklama ve silme
 

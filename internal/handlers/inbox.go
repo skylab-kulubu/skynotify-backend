@@ -329,7 +329,7 @@ func decodeInboxCursor(cursor string) (time.Time, uuid.UUID, error) {
 //
 //	@Summary		List my inbox
 //	@Description	The caller's own inbox items, newest first, a page at a time: next_cursor goes into cursor for the next page, null on the last. Archived items are left out unless archived says include or only; an item past its expiry (90 days, or sooner) is never served. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Param			cursor		query		string	false	"The next_cursor of the page before"
 //	@Param			limit		query		int		false	"Items per page, 1 to 100"	default(50)
@@ -338,6 +338,8 @@ func decodeInboxCursor(cursor string) (time.Time, uuid.UUID, error) {
 //	@Failure		400			{object}	apperrors.Problem	"inbox.invalid_query; inbox.invalid_cursor"
 //	@Failure		401			{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
 //	@Failure		403			{object}	apperrors.Problem	"auth.person_required: a service's token"
+//	@ID				listInbox
+//	@Security		keycloak
 //	@Router			/me/inbox [get]
 func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 	me, err := owner(c)
@@ -384,11 +386,13 @@ func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 //
 //	@Summary		Count my unseen and unread items
 //	@Description	What the caller's badge shows: their items not yet seen and not yet read, archived and expired ones left out.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxCounts
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				getInboxCounts
+//	@Security		keycloak
 //	@Router			/me/inbox/counts [get]
 func (h *inboxHandlerImpl) Counts(c fiber.Ctx) error {
 	me, err := owner(c)
@@ -429,13 +433,15 @@ func (h *inboxHandlerImpl) mark(c fiber.Ctx, mark string) error {
 //
 //	@Summary		Mark one of my items seen
 //	@Description	The item was shown to the caller. A mark already there keeps its time.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Param			id	path		string	true	"The item"
 //	@Success		200	{object}	handlers.InboxItem
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemSeen
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/seen [post]
 func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 
@@ -443,13 +449,15 @@ func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 //
 //	@Summary		Mark one of my items read
 //	@Description	The caller opened the item; read is seen too. A mark already there keeps its time.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Param			id	path		string	true	"The item"
 //	@Success		200	{object}	handlers.InboxItem
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemRead
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/read [post]
 func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 
@@ -457,13 +465,15 @@ func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 //
 //	@Summary		Mark one of my items unread
 //	@Description	Takes the read mark off; seen stays.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Param			id	path		string	true	"The item"
 //	@Success		200	{object}	handlers.InboxItem
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				markInboxItemUnread
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/unread [post]
 func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread") }
 
@@ -471,13 +481,15 @@ func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread"
 //
 //	@Summary		Archive one of my items
 //	@Description	The item leaves the inbox's default list and its counts (archived=only lists it). It still goes at its expiry.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Param			id	path		string	true	"The item"
 //	@Success		200	{object}	handlers.InboxItem
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
 //	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@ID				archiveInboxItem
+//	@Security		keycloak
 //	@Router			/me/inbox/{id}/archive [post]
 func (h *inboxHandlerImpl) Archive(c fiber.Ctx) error { return h.mark(c, "archived") }
 
@@ -497,11 +509,13 @@ func (h *inboxHandlerImpl) markAll(c fiber.Ctx, read bool) error {
 //
 //	@Summary		Mark all my items read
 //	@Description	Every item of the caller's inbox not yet read (archived ones left out) is marked read, and seen. Nobody else's item changes.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxUpdated
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				markAllInboxRead
+//	@Security		keycloak
 //	@Router			/me/inbox/read-all [post]
 func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true) }
 
@@ -509,11 +523,13 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 //
 //	@Summary		Mark all my items seen
 //	@Description	Every item of the caller's inbox not yet seen (archived ones left out) is marked seen: the badge goes to 0. Nobody else's item changes.
-//	@Tags			Inbox
+//	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxUpdated
 //	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@ID				markAllInboxSeen
+//	@Security		keycloak
 //	@Router			/me/inbox/seen-all [post]
 func (h *inboxHandlerImpl) SeenAll(c fiber.Ctx) error { return h.markAll(c, false) }
 

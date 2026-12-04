@@ -1,9 +1,16 @@
 # Bildirimler (`POST /v1/notifications`) ve Bildirim türleri
 
-Hub bileti iletişim-servisi 03; ADR 0070 (core ne oldu ve kime, SkyNotify
+ADR 0070 (core ne oldu ve kime, SkyNotify
 hangi kanaldan ve hangi metinle). Kanallar e-posta ve uygulama içi kutu
-(bilet 05, [`inbox.md`](inbox.md)); push (12) ve SMS (13) kendi biletleriyle
-gelir.
+([`inbox.md`](inbox.md)); push ve SMS sonra gelir.
+
+## Kısaca
+
+core kişiye (Keycloak `sub`) bir Bildirim türüyle yazar; SkyNotify kişi başına
+kanalı seçer (tür varsayılanı ∩ core'un izin verdiği kanallar ∩ adres) ve
+kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
+`skynotify:notifications:send`. Türleri Template seed yazar
+(`PUT /v1/notification_types/{key}`). Kanallar e-posta ve uygulama içi kutu.
 
 ## Bildirim türü (`notification_types`)
 
@@ -25,7 +32,7 @@ gelir.
   tire ve alt çizgi; 2–64 karakter.
 - Okuma: `GET /v1/notification_types`, `GET /v1/notification_types/{key}`
   (`skynotify:templates:read`).
-- Operatörün türü değiştireceği bir uç yok (konsol, bilet 10). O uç geldiğinde
+- Operatörün türü değiştireceği bir uç yok (konsol). O uç geldiğinde
   ADR-0047'nin kuralı (seed operatörün değişikliğini sessizce ezmez) buraya da
   uygulanır.
 - `templates.channel` her şablonun hangi kanal varyantı olduğunu söyler; bugün
@@ -35,7 +42,7 @@ gelir.
 ## `POST /v1/notifications`
 
 Yalnız bir servis hesabının token'ı (client credentials: `client_id` = `azp`)
-ve `skynotify:notifications:send` (bilet 04, core'un servis hesabına) girer;
+ve `skynotify:notifications:send` (core'un servis hesabına) girer;
 `/v1`'in her ucu gibi `skynotify:access` de gerekir. Kişi token'ı rolü olsa da
 `403 auth.service_account_required` alır.
 
@@ -186,7 +193,7 @@ değişken yok):
 ```
 
 SkyNotify'da bugün metrik ucu yok; tür ve kanal başına kuyruk derinliği ve
-gönderim sayısı metrikleri duyuru 05'in metrik maddesiyle birlikte gelir.
+gönderim sayısı metrikleri sonra gelir.
 O zamana kadar sayım bu satırdan (production sunucusunda, salt okunur; `SERVIS`
 production SkyNotify uygulamasının Swarm servis adıdır, `docker service ls`
 gösterir):
@@ -200,4 +207,4 @@ docker service logs --raw --since 24h "$SERVIS" 2>&1 | grep -F '"event":"notific
 İstek ve yanıt değişmez; Keycloak SPI, Forms ve core çağırmaya devam eder.
 `template_key` o anahtarın e-posta varyantıdır ve yalnız e-postayla gider;
 `notification_types`'ta satırı olması gerekmez. `Idempotency-Key` `/single`'da
-henüz okunmaz (horizontal-scale 28'in `/single` kısmı ayrı iş).
+henüz okunmaz.

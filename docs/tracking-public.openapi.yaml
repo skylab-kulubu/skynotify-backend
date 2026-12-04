@@ -8,7 +8,11 @@ info:
     tokens, User-Agent or Referer in logs. Feature enablement requires the
     rollout gates documented in README; the default remains off.
 servers:
-  - url: https://api.yildizskylab.com/api/skynotify
+  - url: /api/skynotify
+tags:
+  - name: Takip
+    description: >-
+      Kimliksiz açılma pikseli ve tıklama yönlendirmesi; /v1 dışında, oturumsuz.
 security: []
 paths:
   /t/o/{rt}:
@@ -21,6 +25,8 @@ paths:
         description: Recipient token. Invalid or disabled tokens get the identical response.
     get:
       operationId: trackingOpen
+      tags: [Takip]
+      security: []
       description: >-
         Always returns the same transparent 43-byte GIF, including on database
         failure. Recording is skipped when off, disabled, 90 days past the mail or
@@ -37,6 +43,8 @@ paths:
                 format: binary
     head:
       operationId: trackingOpenProbe
+      tags: [Takip]
+      security: []
       description: Identical headers to GET, no response body. Recorded probes are classified scanner_likely.
       responses:
         '200':
@@ -57,6 +65,8 @@ paths:
         description: Registered link token; no arbitrary target parameter is accepted.
     get:
       operationId: trackingClick
+      tags: [Takip]
+      security: []
       description: >-
         No-store and no-referrer on every response. Only redirects to the
         stored HTTP(S) target, unchanged, even while recording is off.
@@ -78,6 +88,8 @@ paths:
           description: Resolution unavailable; no redirect.
     head:
       operationId: trackingClickProbe
+      tags: [Takip]
+      security: []
       description: Same resolution and headers as GET; never writes any event.
       responses:
         '302':

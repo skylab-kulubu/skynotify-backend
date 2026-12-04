@@ -1,0 +1,244 @@
+# Gönderim kaynakları: haber, ekip postası, Forms kaynağı ve alıcının adı
+
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+
+## Haberden gönderim (`POST /v1/news_sends`, `SKYNOTIFY_NEWS_SEND`)
+
+Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar (hub
+bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
+`503 news_send.not_enabled` döner.
+
+| Değişken | Anlamı |
+|---|---|
+| `SKYNOTIFY_NEWS_SEND` | `off` (varsayılan) ya da `on`. `on` iken `SKYNOTIFY_NEWS_CMS_URL`, `CORE_URL`, `SKYNOTIFY_LIST_UNSUBSCRIBE=on` ve `SKYNOTIFY_MAIL_PURPOSE=on` zorunlu; biri eksikse açılış durur (haber postası tek tık çıkış başlığı ya da amacı, kategorisi ve beyanı olmadan gitmez) |
+| `SKYNOTIFY_NEWS_CMS_URL` | inscribed'ın adresi, `/cms` yolu olmadan (`http://inscribed:8080` ya da `https://api.yildizskylab.com/api`) |
+| `SKYNOTIFY_NEWS_IMAGE_HOSTS` | kapak görselinin gelebileceği hostlar, virgülle; her biri alt alan adlarını da kapsar. Varsayılan `yildizskylab.com`. Kapak yalnız `https` ve bu hostlardan gösterilir, öteki atlanır (üçüncü taraf görseli fiilen bir açılma pikseli olur) |
+| `SKYNOTIFY_NEWS_READ_MORE` | "Devamını oku" nereye gider: `home` (varsayılan, sitenin ana sayfası; sitenin haber sayfaları gelene kadar) ya da `pages` (`/haberler/<slug>`, `/duyurular/<slug>`) |
+
+- **Yetki.** Yalnız `skynotify:announcements:send` (ADMIN, YK; Karar D4)
+  doğrudan gönderir. Öteki kişilerin Mail onayına sunması sonraki dilimde.
+- **Kayıt.** inscribed'dan anonim okunur (`GET /cms/collections/news/{slug}`).
+  Bilinmeyen ya da arşivli kayıt `404 news_send.not_found`. Faz 1'de yalnız
+  herkese açık kayıt postalanır; başka görünürlük `409 news_send.private_record`.
+  Şema v2'nin alanları yoksa anlamları geçerli: `kind` yoksa `haber`,
+  `audience` yoksa `herkes`; düz metin gövde paragraflara çevrilir.
+- **Anlık görüntü.** Kayıt gönderimde olduğu gibi `mail_tasks.source_snapshot`'a
+  yazılır, sürümüyle (`source_version`). Sonraki düzenleme web'i değiştirir,
+  postayı ve raporu değiştirmez.
+- **Kitle core'dan.** `POST /v1/audiences/resolve` (core `docs/news-audience.md`),
+  SkyNotify'ın servis hesabıyla, 500'lük sayfalarla. core tercihi kapalı,
+  devre dışı, doğrulanmamış ve adressiz hesabı dışarıda bırakır, kişiye
+  kendi çıkış bağlantısını ve "neden aldın" metnini verir. Bağlantısız kişi
+  kuyruğa alınmaz (`skipped.no_unsubscribe_url`). core cevap vermezse hiçbir
+  şey yazılmaz: `503 news_send.audience_unavailable`.
+- **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
+  `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
+  kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
+  `already_received` sayılır. Aynı kayıt aynı kitleye ikinci kez
+  `409 news_send.already_sent` (`params.task_id`) döner; iptal edilmiş
+  gönderim sayılmaz (iptal edilen alıcıya yeniden gönderilir, bkz.
+  "Kısma ve görev düzeyinde işlemler"). Kuyruğa alırken
+  başarısız yazılan satır (bastırılmış ya da çıkmış adres, render hatası)
+  `source_ref` taşımaz.
+- **Posta.** System template `club.news` (skynotify-frontend, Template seed);
+  yoksa `409 news_send.template_missing`. Kanonik slug 200 karakteri aşarsa
+  `400 news_send.slug_too_long`. Birden çok ekipli gönderimde görevin
+  kategorisi core'un ilk `team:` kategorisidir (rapor sütunu); çıkış
+  bağlantısı her kişide kendi kategorilerini kapatır. Toplu şerit, `duyuru` amacı ve
+  core'un kategorisi (`SKYNOTIFY_MAIL_PURPOSE` açıkken), List-Unsubscribe
+  satırın core bağlantısından (`SKYNOTIFY_LIST_UNSUBSCRIBE` açıkken). Gövde
+  e-posta izin listesinden geçer; haber için `s`, `code`, `pre`, `hr` eklendi.
+  Konu varsayılanı başlık, duyuruda başında "Duyuru: ".
+- **Şablon değişkenleri.** Gönderimin: `Subject`, `Preheader`, `Title`,
+  `Summary`, `BodyHtml` (`safeHTML` ile; yalnız `format=full`), `FullBody`,
+  `HeroUrl`, `HeroAlt`, `CtaHref`, `CtaLabel`, `ReadMoreUrl`, `KindLabel`.
+  Alıcının (core'dan): `AudienceReason`, `CategoryLabel`, `UnsubscribeUrl`.
+- **Rıza ve çıkış.** Alıcıların hepsi hesaptır (`recipient_sub`), bu yüzden
+  `SKYNOTIFY_LIST_CONSENT`'in hesapsız adres kuralı bu gönderime uygulanmaz.
+  SkyNotify'ın çıkış kaydı (`mail_unsubscribes`) kuyruğa alırken uygulanır.
+- **Günlük.** Yalnız sayılar (`news_send_queued`): kişi, adres, bağlantı ve
+  kaydın metni yazılmaz.
+- **Önizleme, deneme, canlı sayı.** `skynotify:announcements:send`
+  ya da `skynotify:mails:write` ile:
+  - `POST /v1/news_sends/preview`: gönderimin kuyruğa alacağı konu, HTML ve
+    düz metin, çağıran okur olarak (örnek çıkış bağlantısı: tercihler sayfası;
+    "neden aldın" core'un biçiminde örnek). Hiçbir şey yazılmaz.
+  - `POST /v1/news_sends/test`: postayı yalnız çağıranın token'daki doğrulanmış
+    adresine gönderir; konu "[Deneme]" ile başlar, kaynağı yoktur ("bir kez"e
+    ve rapora girmez). Örnek çıkış bağlantısı yalnız gövdededir, List-Unsubscribe
+    başlığı yoktur. Kişi başına dakikada en çok 3 (`429`).
+  - `POST /v1/news_sends/count`: core'un yalnız sayıları (`countOnly`, adres
+    okunmaz): üyeler, takipçiler, atlananlar; `already_received` kaydın bugüne
+    dek ulaştığı posta kutusu sayısı (bu kitleden atlanacakların üst sınırı;
+    kesin sayı gönderimde); bu kitleye gönderim varsa `already_sent_task_id`.
+  - `GET /v1/news_sends/availability`: `SKYNOTIFY_NEWS_SEND` açık mı.
+
+## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
+
+Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta
+gönderir (ADR-0067 eki 2026-11-08).
+`TEAM_DELEGATION`'a bağlı değildir; SkyNotify'ın kendi anahtarıyla açılır.
+
+| Değişken | Değer |
+|---|---|
+| `SKYNOTIFY_TEAM_SEND` | `off` (varsayılan) ya da `on`. `on` için `CORE_URL`, `SKYNOTIFY_MAIL_PURPOSE=on` ve `SKYNOTIFY_BULK_PREFERENCE=on` gerekir; eksikse açılış durur |
+
+**Liderliği core söyler.** SkyNotify, core'un
+`GET /v1/users/{sub}/teams` ucunu kendi servis hesabıyla
+(`audience:read`) çağırır ve yalnız `role: leader` satırlarını kullanır.
+Keycloak'tan ya da token'dan kendisi okumaz; core cevap vermezse ekip postası
+yoktur (`503 team_mail.leadership_unavailable`, `Retry-After: 30`), SkyNotify'ın
+geri kalanı etkilenmez. Rota kapısı core'un cevabını 60 sn tutar; gönderme,
+yeniden gönderme ve onay her seferinde core'a yeniden sorar.
+
+**Rolsüz Leader zinciri.** Şu rotalar `/v1`'in `skynotify:access` kapısından
+önce kendi zincirindedir (token, hesap erişim kapısı, sonra `skynotify:access`
+YA DA core'da en az bir `leader` satırı):
+
+- `GET /v1/me/team_audiences`
+- `POST /v1/mail_approvals`, `GET /v1/mail_approvals`, `GET /v1/mail_approvals/{id}`
+- `POST /v1/mail_approvals/{id}/resubmit`, `/accept`, `/decline`
+- `GET /v1/templates/by-key/free.basic` (serbest duyuru çerçevesi; formun önizlemesi). `skynotify:templates:read` olmadan da okunur: rolsüz Leader ya da core'un lider dediği `skynotify:access` sahibi; başka anahtar bu rolü ister
+
+`skynotify:access` taşıyan için bu rotalar `/v1`'dekiyle aynıdır ve core'a hiç
+sorulmaz. `skynotify:access` taşımayan token'ın öteki SkyNotify rolleri (örneğin
+onaycı rolü) bu zincirde yok sayılır. Rolü olmayan kişinin token'ı kişinin kendi token'ı olmalı ve `aud`'u
+SkyNotify'ı adlandırmalıdır (yoksa 401; servis hesabı 403
+`auth.person_required`). Rolsüz Leader yalnız ekip postası gönderir, yalnız
+serbest duyuru çerçevesiyle (`free.basic`, `403
+team_mail.free_announcement_only`), yalnız kendi isteklerini görür; başka
+hiçbir SkyNotify ucuna giremez. Onaylanan isteğinin sonucunu
+`GET /v1/mail_approvals/{id}` yanıtındaki `result` toplamlarından okur
+("Piksel, tıklama ve raporlar").
+
+**Kişinin ekipleri.** `GET /v1/me/team_audiences` lider olduğu ekipleri yol
+sırasında verir: `id`, `path`, `code`, `display_name`, ağaç (`parent_id`,
+`depth`), sabit kategori (`team:<id>:duyuru`) ve alıcı sayısı (ekibin ve alt
+ekiplerinin e-postası olan üyeleri, Leader grupları dahil, kişi başı bir; adres
+ve ad yok). Anahtar kapalıyken `404 team_mail.off`.
+
+**Onay isteği.** `team_ids` (1..50) `mail_list_id`, `recipients` ve
+`form_source_id` yerine seçilir; `skynotify:lists:read` gerekmez. Her ekip
+kişinin lider olduğu ekiplerden olmalıdır (`403 team_mail.not_leader`); Leader
+grubu ve Privileged kök hiçbir zaman seçilemez. Üst ekiple alt ekibi birlikte
+seçilirse alt ekip düşer; kalanlar yol sırasında saklanır (`mail_approvals.team_ids`,
+ilki aynı zamanda `mail_list_id`). Amaç her zaman `duyuru`'dur, kategori
+ekibindir; gövde başka amaç ya da kategori söyleyemez (`400
+team_mail.purpose_fixed`), tanıtım olamaz. Ekip postasında serbest duyuru
+(`free.basic`) `skynotify:templates:read` istemez, gönderen kim olursa olsun;
+başka şablon bu rolü ister. Rolsüz Leader eski, ekip postası olmayan
+isteğini kabul edip gönderemez.
+
+**Onay anında** liderlik yeniden sorulur. Liderliği biten ekip düşer, bir
+`edited` olayıyla (gerekçe ve `audience` değişikliği) kaydedilir, ötekiler
+gider; Keycloak'tan silinmiş ekip de aynı biçimde gerekçesiyle düşer; hiçbiri kalmazsa istek gerekçeyle reddedilir (`409
+mail_approval.team_leadership_lost`). core cevap vermezse istek beklemede
+kalır (`503`), onaycı sonra yeniden dener. Her ekip kendi kategorisiyle ayrı
+gönderimdir. Alıcı başına tek posta: iki seçili ekipte olan kişi postayı yol
+sırasında ilk gelen ve kategorisini kapatmadığı ekibin gönderiminden alır;
+ikisini de kapattıysa ilk ekibin gönderiminde atlandı yazılır. Tekilleştirme
+kuyruğa alma anında yapılır; sonradan bir ekibin kategorisini kapatan kişiye
+öteki ekibin postası gitmez (bilinen boşluk). Takip ekranı bu sürümde
+değişmedi.
+
+### Ekip postasında geri dönüş
+
+Sıra önemlidir; imajı önce geri almayın.
+
+1. **Anahtarı kapatın:** `SKYNOTIFY_TEAM_SEND=off` ve yeniden dağıtım. Yeni ekip
+   isteği açılamaz, rolsüz liderin zinciri kalkar, bekleyen ekip isteğinin
+   onayı `409 mail_approval.team_mail_off` alır ve gönderilmez.
+2. **Bekleyen ve geri gönderilmiş ekip isteklerini kapatın:** onaycı her
+   birini gerekçeyle reddeder ya da 7 günlük süre dolana dek beklenir.
+   Hangileri olduğunu `team_ids IS NOT NULL AND state IN ('pending',
+   'returned')` söyler.
+3. **Ancak sonra imajı geri alın.** Eski imaj `team_ids`'i bilmez: açık bir
+   ekip isteğini yalnız ilk ekibe (`mail_list_id`) giden bir grup gönderimi
+   sanar ve onaylanırsa öyle gönderir. Göçü geri almak (`down`) gerekmez;
+   sütun eski imajı etkilemez.
+
+## Forms kaynaklı alıcı snapshotı
+
+Forms'un mevcut alıcı aktarımı ve manuel/liste/Keycloak gönderimleri korunur.
+Yeni kaynak akışı `POST /v1/form_mail_sources` ile Forms backend'in yetkiyle
+hazırladığı alıcıları bir kez kaydeder; tarayıcı alıcıları veya form başlığını
+bildirmez. `GET /v1/form_mail_sources/{id}` yalnız sahibine, `no-store` ile
+kaynak bilgisini verir. Hazırlanan kaynak 30 dakika içinde sahibince
+`POST /v1/mail_tasks/form-source` ile doğrudan gönderilir veya mevcut
+`POST /v1/mail_approvals` isteğindeki `form_source_id` ile onaya sunulur.
+Doğrudan gönderim, liste gibi, `skynotify:mails:write` ister; tekil postalar
+için olan `skynotify:mails:send` yetmez (403), o rolü tutan kaynağı onaya sunar.
+Onay mevcut şablon okuma ve onay rollerini kullanır.
+
+Yeni kaynak hazırlama şu iki zorunlu değer yokken kapalıdır (503); eski yollar ve
+geçmiş gönderimler etkilenmez:
+
+- `SKYNOTIFY_FORMS_SOURCE_SERVICE_SUB`: Forms'un gerçek servis hesabının tam UUID'si.
+- `SKYNOTIFY_FORMS_SOURCE_MAX_RECIPIENTS`: yalnız bu özellik için pozitif, dağıtımda
+  seçilen üst sınır; varsayılan ürün limiti yoktur. Mevcut HTTP body limiti ayrıca
+  geçerlidir. Fazlası kesilmez, istek reddedilir. Manuel alıcı sınırı 100 kalır.
+- `SKYNOTIFY_FORMS_SOURCE_CLIENT_ID`: mevcut Forms servis istemcisi; varsayılan `forms`.
+
+Yalnız yeni hazırlama ucunda, aynı bearer yerelde doğrulandıktan
+sonra tam servis sub'ı, issuer, SkyNotify audience'ı ve eşit
+`azp`/`client_id` doğrulanır. Genel token audience modu değişmez. Canlı servis
+kimliği ve limit dağıtım öncesi doğrulanmadan özellik açılmaz; token veya servis
+kimlik bilgisi çıktıya yazılmaz.
+
+Kaynak immutable snapshot'tır: onay yeni form yanıtı çekmez. Bir kaynak tek
+onay/gönderime atomik bağlanır; aynı isteğin tekrarı aynı kaydı döndürür.
+Alıcı yenilemek yeni kaynak ve yeni onay ister. Onay bir kez, tek bulk task ve
+alıcı başına mevcut queue satırıyla gönderilir. Yeni kaynak, ilk sürümde mevcut
+adres bilgisini kullanır; kişi izleme kapsamını genişletmez. Gönderim/onay
+readback'inde `audience.kind=form`, `source=forms`, form/source kimliği, ad,
+hazırlanma zamanı ve alıcı sayısı yer alır; eski audience alanları korunur.
+
+Kaynak bilgisi (`POST` yanıtı ve `GET`) `unnamed_count` ile adı boş
+yanıtlayan sayısını da verir: alıcının adını kullanan duyuruda ("Serbest
+duyuruda alıcının adı") gönderim sayfası bunu uyarı olarak gösterir.
+
+Hesap silme kaynak sahibini ve eşleşen alıcı/başlık bilgisini de temizler.
+Etkilenmiş snapshot geçersizleşir; bekleyen kaynakla gönderim/onay 409 verir.
+Harcanmamış süresi dolan kaynak mevcut expiry döngüsünde temizlenir. Kaynak
+verisi varken migration down veri silerek geri dönmez; uyumlu binary kullanılır.
+
+## Serbest duyuruda alıcının adı
+
+Gönderimin kendi değişkenleri veridir, şablon değildir: serbest duyurunun
+gövdesine yazılan `{{.Email}}` metin olarak gider. Bunun tek istisnası
+alıcının adıdır (sektörün "merge tag"i: Mailchimp `*|FNAME|*`, SendGrid
+`{{first_name}}`). Tam
+olarak iki etiket, yazıldığı gibi tanınır (`internal/mailer/recipient_name.go`):
+
+- `{{.FullName}}`: alıcının adı;
+- `{{or .FullName "katılımcı"}}`: ad, ya da adı boş alıcıda tırnak içindeki
+  yedek (1–60 karakter; `"` `\` `{` `}` `<` `>` `&` ve denetim karakteri
+  yok). Yedeksiz etiket adı boş alıcıda hiçbir şey basmaz. Mailchimp,
+  HubSpot, Braze ve Klaviyo'nun "varsayılan değer"i budur.
+
+Başka her `{{…}}` (başka değişken, `range`/`if`/işlev, boşluklu ya da
+kırpma işaretli etiket) bugünkü gibi metin kalır; hiçbir şablon motoru
+çalışmaz, etiket metin olarak bulunup değiştirilir. Etiketlerin anlamı Go'nun
+aynı ifadeye verdiği anlamla aynıdır.
+
+- **Nerede:** şablonun konusunun bastığı gönderim değişkenlerinde (free.basic:
+  `Subject`; ön başlık da onu basar) ve `safeHTML` ile basılanlarda
+  (free.basic: `BodyHtml`). Gövdede yalnız metinde, ad HTML kaçışlı;
+  öznitelikte, dolayısıyla bağlantı adresinde asla. Yalnız `safeHTML` ile
+  markup basan şablonlarda (free.basic, Haber); markup basmayan şablonda
+  (servis postaları: konuları form başlığı ya da yanıtlayanın yazdığını
+  basabilir) hiçbir değişken dolmaz. Alıcının kendi değişkenleri (Haber
+  gönderiminin `AudienceReason`'ı gibi), şablonun kendi metni ve öteki
+  değişkenler değişmez.
+- **Ad:** satırın `recipient_full_name`'i; boşluk ve denetim karakteri
+  dizileri tek boşluk, baş ve sonu kırpılmış. İlk ad türetilmez: satırda
+  yalnız tam ad var; iki göbek adlı Türkçe adın hangisinin ilk ad olduğu
+  tahmin edilmez.
+- **Takip:** bağlantılar herkese aynı kalır (`linksSendLevel`'in iki uydurma
+  alıcısı da farklı ad alır, bağlantı ortak kalır); ad yalnız metindedir.
+- **Saklama:** ad, gönderilen içerikte postanın kendisi gibi durur
+  (`recipient_full_name` zaten satırdadır); Account erasure içeriği her
+  zamanki gibi boşaltır.
+- **Önizleme:** skynotify-frontend aynı iki etiketi aynı kuralla doldurur;
+  iki repo aynı vaka dosyasını tutar (`internal/mailer/testdata/recipient-name.json`,
+  SHA-256 iki testte sabit).

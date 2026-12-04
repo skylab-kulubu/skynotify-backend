@@ -16,6 +16,7 @@ build-prod:
 docs:
 	@go tool swag fmt
 	@go tool swag init --v3.1
+	@go run ./internal/apidoc/cmd/apidoc
 
 .PHONY: sqlc
 sqlc:

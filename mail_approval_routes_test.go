@@ -1609,11 +1609,10 @@ func TestOpenAPIDocumentDescribesMailApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A path item also holds non-operation fields (servers), hence the raw
+	// values.
 	var document struct {
-		Paths map[string]map[string]struct {
-			Tags      []string                   `json:"tags"`
-			Responses map[string]json.RawMessage `json:"responses"`
-		} `json:"paths"`
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
 		t.Fatal(err)
@@ -1629,8 +1628,15 @@ func TestOpenAPIDocumentDescribesMailApproval(t *testing.T) {
 		"/mail_approvals/{id}/resubmit": {"post"},
 	} {
 		for _, method := range methods {
-			operation, ok := document.Paths[path][method]
-			if !ok || len(operation.Tags) != 1 || operation.Tags[0] != "Mail approval" || operation.Responses["409"] == nil && method == "post" && path != "/mail_approvals" {
+			var operation struct {
+				Tags      []string                   `json:"tags"`
+				Responses map[string]json.RawMessage `json:"responses"`
+			}
+			raw, ok := document.Paths[path][method]
+			if ok {
+				ok = json.Unmarshal(raw, &operation) == nil
+			}
+			if !ok || len(operation.Tags) != 1 || operation.Tags[0] != "Mail onayı" || operation.Responses["409"] == nil && method == "post" && path != "/mail_approvals" {
 				t.Errorf("%s %s documented as %+v", method, path, operation)
 			}
 		}

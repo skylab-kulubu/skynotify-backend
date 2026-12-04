@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/docs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apidoc/realm"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bouncereader"
@@ -44,41 +45,67 @@ import (
 	"github.com/yokeTH/gofiber-scalar/scalar/v3"
 )
 
-var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
+// swaggerDocument is the document /docs/openapi.json serves (ADR-0102): built
+// by `make docs` (internal/apidoc), with this deployment's realm in the OAuth
+// addresses once (internal/apidoc/realm).
+var swaggerDocument = sync.OnceValue(func() string {
+	return realm.Document(docs.OpenAPI, config.Value("KEYCLOAK_REALM_URL"))
+})
 
 //	@title			SkyNotify
 //	@version		1.0
 //	@description	This is the API documentation for SkyNotify.
 
-//	@tag.name			Templates
-//	@tag.description	Email template management operations
+//	@tag.name			Şablonlar
+//	@tag.description	Mail şablonları: taslak, sürüm, yayın ve değişkenler.
 
-//	@tag.name			Lists
-//	@tag.description	Mailing list and recipient management operations
+//	@tag.name			Listeler
+//	@tag.description	Mail listeleri ve alıcıları.
 
-//	@tag.name			Mail approval
-//	@tag.description	Mail onayı: sends submitted by members without send permission, held until an approver decides them
+//	@tag.name			Mail gönderimleri
+//	@tag.description	Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk, olaylar, takip sayıları; Forms'un hazırladığı kitle.
 
-//	@tag.name			Service
-//	@tag.description	Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds
+//	@tag.name			Mail onayı
+//	@tag.description	Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar bekler.
 
-//	@securityDefinitions.oauth2.application	OAuth2Application
+//	@tag.name			Ekip postası
+//	@tag.description	Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer (SKYNOTIFY_TEAM_SEND).
+
+//	@tag.name			Haber gönderimleri
+//	@tag.description	Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme, deneme.
+
+//	@tag.name			Bildirimler
+//	@tag.description	Bildirim türleri ve kişilere bildirim gönderimi.
+
+//	@tag.name			Gelen kutusu
+//	@tag.description	Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.
+
+//	@tag.name			Bastırma listesi
+//	@tag.description	Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.
+
+//	@tag.name			Servisler arası
+//	@tag.description	Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token'ı (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token'ı rolü ne olursa olsun reddedilir.
+
+//	@securityDefinitions.oauth2.accessCode	keycloak
+//	@authorizationUrl						https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/auth
 //	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
 //	@in
 //	@name
-//	@scope.skynotify:account:erase
-//	@scope.skynotify:tracking:withdraw
-//	@description	Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.
+//	@description	Kişi girişi: Keycloak authorization code (PKCE). The person's own token; a route still checks its skynotify client role (resource_access.skynotify.roles). The realm's addresses are this deployment's KEYCLOAK_REALM_URL.
 
-//	@tag.name			Team mail
-//	@tag.description	Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)
+//	@securityDefinitions.oauth2.application	keycloakApp
+//	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
+//	@in
+//	@name
+//	@scope.skynotify:account:erase		Hesap silme komutu (core-erasure)
+//	@scope.skynotify:tracking:withdraw	Takibin geri alınması (core)
+//	@scope.skynotify:mails:send			Forms kitlesinin hazırlanması (forms)
+//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
 
 //	@contact.name	Enes Genç
 //	@contact.url	https://enesgenc.dev
 //	@contact.email	hello@enesgenc.dev
 
-// @schemes	https
-// @host		api.yildizskylab.com
 // @BasePath	/api/skynotify/v1
 func main() {
 	// A maintenance command or the container's health check instead of the
@@ -269,6 +296,10 @@ func main() {
 	}
 	readiness := health.NewReadiness(readinessDatabase, health.Options{
 		Logf: func(format string, args ...any) { log.Warn().Msgf(format, args...) },
+		// KEYCLOAK_REALM_URL must be the realm's issuer (/v1 checks every
+		// token's iss against it): a mismatch keeps the task not ready, the
+		// container's health check included.
+		Gate: middlewares.StartIssuerCheck(context.Background(), cfg.KeycloakRealmURL),
 	})
 	// Closed in this order once shutdown has stopped everything else.
 	var closers []closing
@@ -1217,8 +1248,8 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 // checks its own token locally (account erasure spec §2.5): the calling
 // client's service account (client_id = azp, never a person's token whatever
 // its roles), for SkyNotify, with the route's role; then a budget per caller.
-// They run no userinfo and have no skynotify:access, so they are registered
-// before /v1's chain: a route ends its chain, and /v1's never runs for them.
+// They take no person's token and have no skynotify:access, so they are
+// registered before /v1's chain: a route ends its chain, and /v1's never runs for them.
 // Until 2026-12 they were /internal/v1/..., on the Docker network only; core
 // still calls them over the Docker network (ADR-0016), the path alone changed.
 func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandler, withdrawal handlers.TrackingWithdrawalHandler) {

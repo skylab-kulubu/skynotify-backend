@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc/oidctest"
 )
 
 func TestFormsSourceConfigIsDisabledUntilIdentityAndLimitAreConfigured(t *testing.T) {
@@ -32,49 +32,45 @@ func TestFormsSourceConfigIsDisabledUntilIdentityAndLimitAreConfigured(t *testin
 
 func TestFormsSourceIdentityRequiresTheAcceptedServiceSubjectAndAllClaims(t *testing.T) {
 	service := uuid.NewString()
-	for _, mutation := range []string{"none", "public client", "human subject", "userinfo mismatch", "wrong issuer", "wrong audience", "missing client id", "disabled"} {
+	realm := oidctest.NewRealm(t, "e-skylab")
+	for _, mutation := range []string{"none", "public client", "human subject", "another subject", "wrong issuer", "wrong audience", "missing client id", "disabled"} {
 		t.Run(mutation, func(t *testing.T) {
-			realm := userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, `{"sub":"`+service+`","resource_access":{"skynotify":{"roles":["skynotify:access","skynotify:mails:send"]}}}`)
-			claims := jwt.MapClaims{"sub": service, "azp": "forms", "client_id": "forms", "iss": realm, "aud": []string{"skynotify"}}
-			cfg := FormsSourceConfig{ServiceSub: service, ClientID: "forms", Issuer: realm, Audience: "skynotify", MaxRecipients: 101}
+			claims := map[string]any{"sub": service, "azp": "forms", "client_id": "forms", "aud": []string{"skynotify"},
+				"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access", "skynotify:mails:send"}}}}
+			cfg := FormsSourceConfig{ServiceSub: service, ClientID: "forms", Issuer: realm.URL, Audience: "skynotify", MaxRecipients: 101}
+			want := fiber.StatusForbidden
 			switch mutation {
+			case "none":
+				want = fiber.StatusNoContent
 			case "public client":
 				claims["azp"] = "skyforms"
 				claims["client_id"] = "skyforms"
 			case "human subject":
 				cfg.ServiceSub = uuid.NewString()
-			case "userinfo mismatch":
+			case "another subject":
 				claims["sub"] = uuid.NewString()
 			case "wrong issuer":
+				// A token of another realm is not verified at all.
 				claims["iss"] = "other realm"
+				want = fiber.StatusUnauthorized
 			case "wrong audience":
 				claims["aud"] = []string{"forms"}
 			case "missing client id":
 				delete(claims, "client_id")
 			case "disabled":
 				cfg.ServiceSub = ""
-			}
-			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-			if err != nil {
-				t.Fatal(err)
+				want = fiber.StatusServiceUnavailable
 			}
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-			app.Use(NewAuthMiddleware("skynotify", realm, AudienceOff).Authenticate)
+			app.Use(NewAuthMiddleware("skynotify", realm.URL, AudienceOff).Authenticate)
 			app.Post("/source", RequireFormsSourceService(cfg), func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 			req := httptest.NewRequest(http.MethodPost, "/source", nil)
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Authorization", "Bearer "+realm.Token(t, claims))
 			resp, err := app.Test(req)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer resp.Body.Close()
-			want := fiber.StatusForbidden
-			if mutation == "none" {
-				want = fiber.StatusNoContent
-			}
-			if mutation == "disabled" {
-				want = fiber.StatusServiceUnavailable
-			}
 			if resp.StatusCode != want {
 				t.Fatalf("status=%d, want %d", resp.StatusCode, want)
 			}
