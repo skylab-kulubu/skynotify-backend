@@ -146,6 +146,23 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # The RabbitMQ event catalogue (ADR-0071, 2026-12-04 addenda): what
+      # SkyNotify reads (skynotify.core) and the copies its delayed retries
+      # send; the document, every example against its schemas and the
+      # CloudEvents rule. internal/coreevents' tests read every example
+      # through SkyNotify's decoder and handler, and core's too (contracts/,
+      # the producer's copy pinned by SHA-256). scripts/asyncapi is e-skylab's
+      # tools/asyncapi, byte for byte.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.22.1
+
+      - name: Event contract (asyncapi.json)
+        run: |
+          npm ci --prefix scripts/asyncapi --ignore-scripts --no-audit --no-fund --loglevel=error
+          node scripts/asyncapi/check.cjs asyncapi.json
+          node scripts/asyncapi/upstream.cjs contracts/producers.json
+
       # internal/database is generated from query.sql and db/migrations by the
       # sqlc the generated files name; a change to one without the other fails
       # here.

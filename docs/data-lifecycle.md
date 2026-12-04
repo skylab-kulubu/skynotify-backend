@@ -687,11 +687,17 @@ contract; this section is SkyNotify's part of it.
 - **Budget.** 60 calls a minute per calling client (`azp`), counted after the
   token is proven: past it `429 erasure_rate_limited` with `Retry-After: 60`,
   which core retries.
-- **Subject must be blocked.** The subject's marker must already be in
-  account-access Redis, read with the same `skynotify-reader` ACL as the gate.
-  Missing: `409 subject_not_blocked`. Redis unreachable: `503
-  subject_block_unverifiable`. With `ACCOUNT_ACCESS_GATE_MODE=off`, as in
-  sandbox, the block cannot be read and the answer is `503` too, never `409`.
+- **Core must be erasing the subject.** While the gate reads core's Redis
+  (`ACCOUNT_ACCESS_GATE_SOURCE` `redis` or `compare`, mode `log` or
+  `enforce`), the subject's marker must already be there, read with the same
+  `skynotify-reader` ACL as the gate: missing `409 subject_not_blocked`, Redis
+  unreachable `503 subject_block_unverifiable`. Otherwise the gate's own
+  record (`account_blocks`) must hold the subject's erasure (from
+  `core.account.erasure_started`), or core must say so when asked (`POST
+  /v1/members/resolve`): core says the account is live `409`; no answer
+  `503 subject_block_unverifiable` (`Retry-After: 30`). Then the subject is
+  blocked in the own record before anything is erased
+  ([account-access-gate.md](account-access-gate.md#account-erasure)).
 - **Body.** `{"request_id", "subject_id", "emails"}`, nothing else, each once,
   at most 4 KB. `subject_id` is a canonical lower-case UUID and not
   Silinmiş kullanıcı; `emails` holds 0..3 plain addresses of at most 254
@@ -738,6 +744,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
+| `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 
 Silinmiş kullanıcı is the subject `00000000-0000-4000-8000-000000000000`
 with the name `Silinmiş kullanıcı`, the same for everyone. A request's person

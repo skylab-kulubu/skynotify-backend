@@ -43,13 +43,24 @@ type ErasureTokenVerifier interface {
 type AccountErasureHandler struct {
 	store  AccountErasureStore
 	tokens ErasureTokenVerifier
-	// The account access gate; nil when ACCOUNT_ACCESS_GATE_MODE is off.
-	gate   accessgate.Reader
-	budget *CallerBudget
+	// The account access gate, for the caller's own block; nil when
+	// ACCOUNT_ACCESS_GATE_MODE is off.
+	gate accessgate.Reader
+	// Whether core is erasing the person, and their block in SkyNotify's
+	// own record (accessgate.ErasureCheck); nil erases nobody.
+	subjects ErasureSubjects
+	budget   *CallerBudget
 }
 
-func NewAccountErasureHandler(store AccountErasureStore, tokens ErasureTokenVerifier, gate accessgate.Reader) AccountErasureHandler {
-	return AccountErasureHandler{store: store, tokens: tokens, gate: gate, budget: newCallerBudget(ErasureCallsPerMinute)}
+// ErasureSubjects says whether core is erasing a person and records their
+// block before anything is erased (accessgate.ErasureCheck).
+type ErasureSubjects interface {
+	Erasing(ctx context.Context, sub string) accessgate.Erasing
+	Block(ctx context.Context, sub string) error
+}
+
+func NewAccountErasureHandler(store AccountErasureStore, tokens ErasureTokenVerifier, gate accessgate.Reader, subjects ErasureSubjects) AccountErasureHandler {
+	return AccountErasureHandler{store: store, tokens: tokens, gate: gate, subjects: subjects, budget: newCallerBudget(ErasureCallsPerMinute)}
 }
 
 // Budget is the route's per-caller budget (tests set its clock).
@@ -100,7 +111,7 @@ type AccountErasureReceipt struct {
 // Erase godoc
 //
 //	@Summary		Erase a person's data (core's account erasure command)
-//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
+//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Core must be erasing the person (core's account access marker while the gate reads Redis; otherwise SkyNotify's own record from core.account.erasure_started, or core's member read), or nothing is erased; the person is then blocked on /v1 before anything is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
 //	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
@@ -111,7 +122,7 @@ type AccountErasureReceipt struct {
 //	@Failure		400			{object}	apperrors.Problem		"invalid_erasure_command"
 //	@Failure		401			{object}	apperrors.Problem		"erasure_unauthorized: no token, one not proven, or a blocked caller"
 //	@Failure		403			{object}	apperrors.Problem		"erasure_forbidden: not core-erasure's service account, not for skynotify, or without skynotify:account:erase (a person's token included)"
-//	@Failure		409			{object}	apperrors.Problem		"subject_not_blocked"
+//	@Failure		409			{object}	apperrors.Problem		"subject_not_blocked: core says the account is live"
 //	@Failure		429			{object}	apperrors.Problem		"erasure_rate_limited"
 //	@Failure		503			{object}	apperrors.Problem		"token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
 //	@Security		keycloakApp[skynotify:account:erase]
@@ -173,18 +184,29 @@ func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 		return erasureCompleted(c, receipt, counts)
 	}
 
-	// A compromised caller must not erase someone who never asked: core has
-	// blocked the person before it sends the command, and SkyNotify reads that
-	// block itself. With the gate off, as in sandbox, it cannot.
-	if h.gate == nil {
+	// A compromised caller must not erase someone who never asked: SkyNotify
+	// learns that core is erasing the person from core itself, never from
+	// the command (accessgate.ErasureCheck: core's Redis marker while the gate
+	// reads it; otherwise SkyNotify's own record, fed by
+	// core.account.erasure_started, then core's member read). Without a
+	// source, as in a test, it cannot.
+	if h.subjects == nil {
 		return erasureUnavailable(c, logID, erasureSubjectBlockUnverified, erasureGateOffRetryAfter)
 	}
-	switch h.gate.Check(c.Context(), command.subjectID) {
-	case accessgate.Blocked:
-	case accessgate.Allowed:
+	switch h.subjects.Erasing(c.Context(), command.subjectID) {
+	case accessgate.ErasingYes:
+	case accessgate.ErasingNo:
 		return erasureProblem(c, logID, fiber.StatusConflict, erasureSubjectNotBlocked, "Subject is not blocked")
 	default:
 		return erasureUnavailable(c, logID, erasureSubjectBlockUnverified, erasureRetryAfter)
+	}
+	// The person may use SkyNotify no more, from before the first thing is
+	// erased (core.account.erasure_started may have done it already): no
+	// write of theirs lands after their erasure, whatever token they still
+	// hold, once the gate reads the own record.
+	if err := h.subjects.Block(c.Context(), command.subjectID); err != nil {
+		log.Error().Str("request_id", logID).Msg("account erasure could not record the block")
+		return erasureUnavailable(c, logID, erasureStoreUnavailable, erasureRetryAfter)
 	}
 
 	receipt, err = h.store.EraseAccount(c.Context(), database.AccountErasure{
