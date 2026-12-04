@@ -36,8 +36,10 @@ const (
 const (
 	// AudiencePath is core's consent audience (role consent:audience:read).
 	AudiencePath = "/v1/consents/audience"
-	// ResolvePath is core's recipients:resolve (role audience:read).
-	ResolvePath = "/internal/v1/audiences/recipients:resolve"
+	// ResolvePath is core's recipients resolve (role audience:read, a
+	// service account's token only), /internal/v1/audiences/recipients:resolve
+	// until 2026-12.
+	ResolvePath = "/v1/audiences/recipients/resolve"
 	// ResolveBatch is the most recipients core takes in one call.
 	ResolveBatch = 1000
 

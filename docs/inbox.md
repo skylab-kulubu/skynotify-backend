@@ -144,7 +144,7 @@ push biletinde (12) gelir.
   dolan öğe o andan itibaren okunmaz, sayılmaz, işaretlenmez; kutu süpürmesi
   (`sweepInbox`, saatte bir, açılışta da) siler ve yalnız sayıyı loglar
   (`"event":"inbox_sweep"`).
-- Hesap silme (`PUT /internal/v1/account-erasures/{id}`) kişinin bütün
+- Hesap silme (`PUT /v1/account-erasures/{id}`) kişinin bütün
   öğelerini yaşına bakmadan siler (`inbox_items_deleted`) ve metni kişinin
   adını ya da adresini geçen başkalarının öğelerini de siler
   (`inbox_items_naming_deleted`). Ayrıntı:

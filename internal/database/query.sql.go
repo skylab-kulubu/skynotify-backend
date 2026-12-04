@@ -1118,6 +1118,81 @@ func (q *Queries) CountRestoredQueueItems(ctx context.Context, before time.Time)
 	return i, err
 }
 
+const countRetryLeft = `-- name: CountRetryLeft :one
+WITH f AS (SELECT COALESCE(q.failure_class, mail_failure_class(q.error))                       AS class,
+                  (q.recipient_email = '' OR q.subject = '')                                    AS content_gone,
+                  EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)             AS attached,
+                  q.manual_retries >= $1::int                         AS exhausted,
+                  EXISTS (SELECT 1
+                          FROM mail_suppressions s
+                          WHERE s.address = lower(btrim(q.recipient_email)))                    AS address_suppressed
+           FROM mail_queue q
+           WHERE q.task_id = $2
+             AND q.status = 'failed'),
+     r AS (SELECT f.class, f.content_gone, f.attached, f.exhausted, f.address_suppressed,
+                  (f.class = 'transient' OR ($3::boolean AND f.class = 'uncertain')) AS retried
+           FROM f),
+     w AS (SELECT r.class, r.content_gone, r.attached, r.exhausted, r.address_suppressed, r.retried, (retried AND NOT content_gone AND NOT attached AND NOT exhausted) AS eligible
+           FROM r)
+SELECT count(*) FILTER (WHERE class = 'permanent')                                        AS permanent,
+       count(*) FILTER (WHERE class = 'suppressed'
+           OR (class = 'transient' AND eligible AND address_suppressed))                  AS suppressed,
+       count(*) FILTER (WHERE class = 'preference')                                       AS preference,
+       count(*) FILTER (WHERE class = 'reserved')                                         AS reserved,
+       count(*) FILTER (WHERE class = 'render')                                           AS render,
+       count(*) FILTER (WHERE class = 'cancelled')                                        AS cancelled,
+       count(*) FILTER (WHERE class = 'uncertain'
+           AND (NOT retried OR (eligible AND address_suppressed)))                        AS uncertain,
+       count(*) FILTER (WHERE retried AND content_gone)                                   AS content_gone,
+       count(*) FILTER (WHERE retried AND NOT content_gone AND attached)                  AS attachment_gone,
+       count(*) FILTER (WHERE retried AND NOT content_gone AND NOT attached AND exhausted) AS exhausted
+FROM w
+`
+
+type CountRetryLeftParams struct {
+	MaxManualRetries int       `json:"max_manual_retries"`
+	TaskID           uuid.UUID `json:"task_id"`
+	IncludeUncertain bool      `json:"include_uncertain"`
+}
+
+type CountRetryLeftRow struct {
+	Permanent      int64 `json:"permanent"`
+	Suppressed     int64 `json:"suppressed"`
+	Preference     int64 `json:"preference"`
+	Reserved       int64 `json:"reserved"`
+	Render         int64 `json:"render"`
+	Cancelled      int64 `json:"cancelled"`
+	Uncertain      int64 `json:"uncertain"`
+	ContentGone    int64 `json:"content_gone"`
+	AttachmentGone int64 `json:"attachment_gone"`
+	Exhausted      int64 `json:"exhausted"`
+}
+
+// The failed rows a retry left, each counted once: by class, except the rows
+// of a retried class (transient, and uncertain when asked) that it could not
+// put back, counted by why (content_gone, attachment_gone, exhausted, in that
+// order; then an address suppressed since: suppressed for a transient row,
+// written so only when the retry put something back; uncertain for an
+// uncertain one, never rewritten). uncertain counts the uncertain rows not
+// asked for too.
+func (q *Queries) CountRetryLeft(ctx context.Context, arg CountRetryLeftParams) (CountRetryLeftRow, error) {
+	row := q.db.QueryRow(ctx, countRetryLeft, arg.MaxManualRetries, arg.TaskID, arg.IncludeUncertain)
+	var i CountRetryLeftRow
+	err := row.Scan(
+		&i.Permanent,
+		&i.Suppressed,
+		&i.Preference,
+		&i.Reserved,
+		&i.Render,
+		&i.Cancelled,
+		&i.Uncertain,
+		&i.ContentGone,
+		&i.AttachmentGone,
+		&i.Exhausted,
+	)
+	return i, err
+}
+
 const countSends = `-- name: CountSends :exec
 INSERT INTO mail_send_windows (span_seconds, starts_at, lane, taken)
 VALUES (60, $1::timestamptz, $2::smallint, $3::int),
@@ -1543,7 +1618,7 @@ WITH active_source AS (
                $8::boolean, $9::boolean,
                $10::boolean
         FROM active_source
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -1672,7 +1747,7 @@ WITH active_template AS (
                $9::boolean, $10::boolean,
                $11::boolean, $12::boolean
         FROM active_template
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -2939,7 +3014,7 @@ func (q *Queries) GetMailQueueItemContent(ctx context.Context, arg GetMailQueueI
 
 const getMailQueueItemsByTaskId = `-- name: GetMailQueueItemsByTaskId :many
 SELECT id, channel, recipient_full_name, recipient_email, status, error, attempts, next_attempt_at, created_at,
-       suppressed_but_sent,
+       suppressed_but_sent, last_failure, manual_retries,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = mail_queue.id
@@ -2982,6 +3057,8 @@ type GetMailQueueItemsByTaskIdRow struct {
 	NextAttemptAt     time.Time           `json:"next_attempt_at"`
 	CreatedAt         *time.Time          `json:"created_at"`
 	SuppressedButSent bool                `json:"suppressed_but_sent"`
+	LastFailure       *string             `json:"last_failure"`
+	ManualRetries     int16               `json:"manual_retries"`
 	Undelivered       bool                `json:"undelivered"`
 	FailureClass      string              `json:"failure_class"`
 }
@@ -3025,6 +3102,8 @@ func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueu
 			&i.NextAttemptAt,
 			&i.CreatedAt,
 			&i.SuppressedButSent,
+			&i.LastFailure,
+			&i.ManualRetries,
 			&i.Undelivered,
 			&i.FailureClass,
 		); err != nil {
@@ -3061,7 +3140,7 @@ func (q *Queries) GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUI
 }
 
 const getMailTaskById = `-- name: GetMailTaskById :one
-SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service,
+SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds,
        t.name  AS template_name,
        ml.name AS mail_list_name
 FROM mail_tasks mt
@@ -3112,6 +3191,7 @@ type GetMailTaskByIdRow struct {
 	EraseAfterSend          bool       `json:"erase_after_send"`
 	RecipientRetentionAt    *time.Time `json:"-"`
 	SentByService           *bool      `json:"sent_by_service"`
+	RetryRounds             int16      `json:"retry_rounds"`
 	TemplateName            *string    `json:"template_name"`
 	MailListName            *string    `json:"mail_list_name"`
 }
@@ -3161,6 +3241,7 @@ func (q *Queries) GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTas
 		&i.EraseAfterSend,
 		&i.RecipientRetentionAt,
 		&i.SentByService,
+		&i.RetryRounds,
 		&i.TemplateName,
 		&i.MailListName,
 	)
@@ -3346,6 +3427,104 @@ func (q *Queries) GetMailTaskIdempotencyKey(ctx context.Context, arg GetMailTask
 	row := q.db.QueryRow(ctx, getMailTaskIdempotencyKey, arg.SentBy, arg.IdempotencyKey)
 	var i GetMailTaskIdempotencyKeyRow
 	err := row.Scan(&i.RequestSha256, &i.Result)
+	return i, err
+}
+
+const getMailTaskRetryControl = `-- name: GetMailTaskRetryControl :one
+SELECT mt.id,
+       mt.sent_by,
+       mt.paused_at,
+       mt.cancelled_at,
+       (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean    AS content_gone,
+       (mt.created_at < now() - make_interval(days => $1::int))::boolean AS window_passed,
+       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk
+FROM mail_tasks mt
+WHERE mt.id = $2
+    FOR UPDATE OF mt
+`
+
+type GetMailTaskRetryControlParams struct {
+	WindowDays int       `json:"window_days"`
+	ID         uuid.UUID `json:"id"`
+}
+
+type GetMailTaskRetryControlRow struct {
+	ID           uuid.UUID  `json:"id"`
+	SentBy       string     `json:"sent_by"`
+	PausedAt     *time.Time `json:"paused_at"`
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	ContentGone  bool       `json:"content_gone"`
+	WindowPassed bool       `json:"window_passed"`
+	Bulk         bool       `json:"bulk"`
+}
+
+// What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
+// motor 05) needs to know about the send, its row locked: two retries of one
+// send run one after the other, and the second finds the rows the first put
+// back pending. A cancel or the content sweep waits for it, or it for them.
+// window_passed: queued more than window_days ago.
+func (q *Queries) GetMailTaskRetryControl(ctx context.Context, arg GetMailTaskRetryControlParams) (GetMailTaskRetryControlRow, error) {
+	row := q.db.QueryRow(ctx, getMailTaskRetryControl, arg.WindowDays, arg.ID)
+	var i GetMailTaskRetryControlRow
+	err := row.Scan(
+		&i.ID,
+		&i.SentBy,
+		&i.PausedAt,
+		&i.CancelledAt,
+		&i.ContentGone,
+		&i.WindowPassed,
+		&i.Bulk,
+	)
+	return i, err
+}
+
+const getMailTaskRetryState = `-- name: GetMailTaskRetryState :one
+SELECT mt.retry_rounds,
+       (CASE WHEN refused.now THEN 0 ELSE eligible.transient END)::bigint AS retryable,
+       (CASE WHEN refused.now THEN 0 ELSE eligible.uncertain END)::bigint AS retryable_uncertain
+FROM mail_tasks mt
+         CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
+             OR mt.content_cleared_at IS NOT NULL
+             OR mt.content_masked_at IS NOT NULL
+             OR mt.created_at < now() - make_interval(days => $1::int)) AS now) refused
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
+                                    count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
+                             FROM mail_queue q
+                             WHERE q.task_id = mt.id
+                               AND q.status = 'failed'
+                               AND q.priority <= 0
+                               AND q.manual_retries < $2::int
+                               AND q.recipient_email <> ''
+                               AND q.subject <> ''
+                               AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+                               AND NOT EXISTS (SELECT 1
+                                               FROM mail_suppressions s
+                                               WHERE s.address = lower(btrim(q.recipient_email)))) eligible
+WHERE mt.id = $3
+`
+
+type GetMailTaskRetryStateParams struct {
+	WindowDays       int       `json:"window_days"`
+	MaxManualRetries int       `json:"max_manual_retries"`
+	ID               uuid.UUID `json:"id"`
+}
+
+type GetMailTaskRetryStateRow struct {
+	RetryRounds        int16 `json:"retry_rounds"`
+	Retryable          int64 `json:"retryable"`
+	RetryableUncertain int64 `json:"retryable_uncertain"`
+}
+
+// What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
+// recipients a retry would put back now: retryable without the uncertain
+// ones, retryable_uncertain the uncertain ones include_uncertain would add.
+// Both 0 when the send refuses a retry (cancelled, its content gone, queued
+// more than window_days ago; a single mail has no bulk row). The rows are
+// those RequeueFailedRows takes.
+func (q *Queries) GetMailTaskRetryState(ctx context.Context, arg GetMailTaskRetryStateParams) (GetMailTaskRetryStateRow, error) {
+	row := q.db.QueryRow(ctx, getMailTaskRetryState, arg.WindowDays, arg.MaxManualRetries, arg.ID)
+	var i GetMailTaskRetryStateRow
+	err := row.Scan(&i.RetryRounds, &i.Retryable, &i.RetryableUncertain)
 	return i, err
 }
 
@@ -7404,7 +7583,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure
 `
 
 type ProcessBulkQueueItemsParams struct {
@@ -7459,6 +7638,8 @@ func (q *Queries) ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueu
 			&i.RecipientAccountAt,
 			&i.FailureClass,
 			&i.SendStartedAt,
+			&i.ManualRetries,
+			&i.LastFailure,
 		); err != nil {
 			return nil, err
 		}
@@ -7482,7 +7663,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure
 `
 
 type ProcessSystemQueueItemsParams struct {
@@ -7536,6 +7717,8 @@ func (q *Queries) ProcessSystemQueueItems(ctx context.Context, arg ProcessSystem
 			&i.RecipientAccountAt,
 			&i.FailureClass,
 			&i.SendStartedAt,
+			&i.ManualRetries,
+			&i.LastFailure,
 		); err != nil {
 			return nil, err
 		}
@@ -7771,9 +7954,10 @@ type RecordMailTaskEventParams struct {
 	Count     *int      `json:"count"`
 }
 
-// Writes one of a send's own events (mail_task_events): a pause, a resume or
-// a cancel, with who did it (null for SkyNotify: a send its failure rate
-// paused). count is a cancel's skipped recipients.
+// Writes one of a send's own events (mail_task_events): a pause, a resume, a
+// cancel or a retry of its failures (retry_requested), with who did it (null
+// for SkyNotify: a send its failure rate paused). count is a cancel's skipped
+// recipients, a retry's rows put back.
 func (q *Queries) RecordMailTaskEvent(ctx context.Context, arg RecordMailTaskEventParams) error {
 	_, err := q.db.Exec(ctx, recordMailTaskEvent,
 		arg.TaskID,
@@ -8242,6 +8426,64 @@ type RemoveRecipientFromMailingListByIDParams struct {
 func (q *Queries) RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error {
 	_, err := q.db.Exec(ctx, removeRecipientFromMailingListByID, arg.MailListID, arg.RecipientID)
 	return err
+}
+
+const requeueFailedRows = `-- name: RequeueFailedRows :execrows
+UPDATE mail_queue q
+SET status          = 'pending',
+    attempts        = 0,
+    throttles       = 0,
+    next_attempt_at = CASE
+                          WHEN $1::boolean THEN TIMESTAMPTZ '2999-01-01 00:00:00+00'
+                          ELSE NOW() END,
+    last_failure    = q.error,
+    error           = NULL,
+    failure_class   = NULL,
+    manual_retries  = q.manual_retries + 1,
+    claimed_at      = NULL,
+    claimed_by      = NULL,
+    send_started_at = NULL
+WHERE q.task_id = $2
+  AND q.status = 'failed'
+  AND q.priority <= 0
+  AND (COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+    OR ($3::boolean AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain'))
+  AND q.manual_retries < $4::int
+  AND q.recipient_email <> ''
+  AND q.subject <> ''
+  AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+  AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)))
+`
+
+type RequeueFailedRowsParams struct {
+	Paused           bool      `json:"paused"`
+	TaskID           uuid.UUID `json:"task_id"`
+	IncludeUncertain bool      `json:"include_uncertain"`
+	MaxManualRetries int       `json:"max_manual_retries"`
+}
+
+// Puts a send's failed bulk rows worth another try back to pending: the
+// transient ones, and the uncertain ones when asked (the mail may have gone
+// out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
+// reserved, unrendered or cancelled. Not a row put back max_manual_retries
+// times already, nor one whose mail is gone (Account erasure emptied its
+// address or its body) or whose Mail attachment is (its file is emptied when
+// it fails: it would go without it), nor one to an address suppressed since
+// it failed (SuppressRetryRows writes it so, once a retry put something
+// back). Each starts its automatic attempts afresh, due now or, its send
+// paused, parked until it is resumed; the claim and the send start of the
+// attempt that failed it go, its error is kept in last_failure.
+func (q *Queries) RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueFailedRows,
+		arg.Paused,
+		arg.TaskID,
+		arg.IncludeUncertain,
+		arg.MaxManualRetries,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const rescheduleMailQueueItem = `-- name: RescheduleMailQueueItem :one
@@ -9185,6 +9427,24 @@ func (q *Queries) StartLeaseOnUnclaimedJobs(ctx context.Context) (int64, error) 
 	return result.RowsAffected(), nil
 }
 
+const startMailTaskRetryRound = `-- name: StartMailTaskRetryRound :one
+UPDATE mail_tasks
+SET retry_rounds  = retry_rounds + 1,
+    send_failures = 0
+WHERE id = $1
+RETURNING retry_rounds
+`
+
+// Counts a retry of a send's failures: one round more, and its failure rate
+// counts afresh (as a resume): the failures it put back would otherwise pause
+// the send again at once.
+func (q *Queries) StartMailTaskRetryRound(ctx context.Context, id uuid.UUID) (int16, error) {
+	row := q.db.QueryRow(ctx, startMailTaskRetryRound, id)
+	var retry_rounds int16
+	err := row.Scan(&retry_rounds)
+	return retry_rounds, err
+}
+
 const suppressQueueRowAddress = `-- name: SuppressQueueRowAddress :execrows
 INSERT INTO mail_suppressions (address, recipient_sub, source, reason_code, last_queue_id)
 SELECT lower(btrim(q.recipient_email)), q.recipient_sub, $1::text, $2::text, q.id
@@ -9214,6 +9474,43 @@ type SuppressQueueRowAddressParams struct {
 // suppressed address is counted again and keeps its first_seen.
 func (q *Queries) SuppressQueueRowAddress(ctx context.Context, arg SuppressQueueRowAddressParams) (int64, error) {
 	result, err := q.db.Exec(ctx, suppressQueueRowAddress, arg.Source, arg.ReasonCode, arg.QueueID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const suppressRetryRows = `-- name: SuppressRetryRows :execrows
+UPDATE mail_queue q
+SET error         = 'suppressed: ' || s.source || ' ' || s.reason_code,
+    failure_class = 'suppressed',
+    last_failure  = q.error
+FROM mail_suppressions s
+WHERE q.task_id = $1
+  AND q.status = 'failed'
+  AND q.priority <= 0
+  AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+  AND q.manual_retries < $2::int
+  AND q.recipient_email <> ''
+  AND q.subject <> ''
+  AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
+  AND s.address = lower(btrim(q.recipient_email))
+`
+
+type SuppressRetryRowsParams struct {
+	TaskID           uuid.UUID `json:"task_id"`
+	MaxManualRetries int       `json:"max_manual_retries"`
+}
+
+// Writes suppressed the transient rows a retry left only because their
+// address was suppressed since they failed (a hard bounce, a refusal for
+// good): rows RequeueFailedRows would otherwise have put back. Run only after
+// a retry put something back. Never an uncertain row: its first send may
+// still answer (a late sent or refusal lands on its claim), and it would read
+// suppressed for a mail that may have gone. The error becomes the
+// suppression's, as queueing writes it; last_failure keeps the one before.
+func (q *Queries) SuppressRetryRows(ctx context.Context, arg SuppressRetryRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, suppressRetryRows, arg.TaskID, arg.MaxManualRetries)
 	if err != nil {
 		return 0, err
 	}

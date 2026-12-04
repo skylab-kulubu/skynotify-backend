@@ -428,7 +428,7 @@ func TestErasureReplayFinishesOnceTheRestoredQueueIsClosed(t *testing.T) {
 	}
 	requestID := uuid.New()
 	replay := func() erasureAnswer {
-		return route.put(t, "/internal/v1/account-erasures/"+requestID.String(), route.keycloak.token(t, route.keycloak.claims()),
+		return route.put(t, "/v1/account-erasures/"+requestID.String(), route.keycloak.token(t, route.keycloak.claims()),
 			fiber.MIMEApplicationJSON, erasureCommandBody(requestID, erasureSubject), nil)
 	}
 

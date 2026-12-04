@@ -34,19 +34,26 @@ type ErasureTokenVerifier interface {
 	Verify(ctx context.Context, authorization string) (erasuretoken.Caller, error)
 }
 
-// AccountErasureHandler serves PUT /internal/v1/account-erasures/{request_id}:
-// core's Erasure command for SkyNotify (ADR-0051; account erasure spec §2).
-// It is idempotent on the request id: a repeat answers the stored 200.
+// AccountErasureHandler serves PUT /v1/account-erasures/{request_id}: core's
+// Erasure command for SkyNotify (ADR-0051; account erasure spec §2). It is a
+// public route with an application permission: core-erasure's service account
+// token with skynotify:account:erase, never a person's (until 2026-12 it was
+// /internal/v1/account-erasures, on the Docker network only). It is
+// idempotent on the request id: a repeat answers the stored 200.
 type AccountErasureHandler struct {
 	store  AccountErasureStore
 	tokens ErasureTokenVerifier
 	// The account access gate; nil when ACCOUNT_ACCESS_GATE_MODE is off.
-	gate accessgate.Reader
+	gate   accessgate.Reader
+	budget *CallerBudget
 }
 
 func NewAccountErasureHandler(store AccountErasureStore, tokens ErasureTokenVerifier, gate accessgate.Reader) AccountErasureHandler {
-	return AccountErasureHandler{store: store, tokens: tokens, gate: gate}
+	return AccountErasureHandler{store: store, tokens: tokens, gate: gate, budget: newCallerBudget(ErasureCallsPerMinute)}
 }
+
+// Budget is the route's per-caller budget (tests set its clock).
+func (h AccountErasureHandler) Budget() *CallerBudget { return h.budget }
 
 // The fixed codes the route answers with (RFC 7807, ADR-0010). None carries a
 // value from the request.
@@ -59,6 +66,7 @@ const (
 	erasureAccessGateUnavailable  = "access_gate_unavailable"
 	erasureTokenKeysUnavailable   = "token_keys_unavailable"
 	erasureStoreUnavailable       = "erasure_store_unavailable"
+	erasureRateLimited            = "erasure_rate_limited"
 )
 
 const (
@@ -70,6 +78,45 @@ const (
 	erasureGateOffRetryAfter = 300
 )
 
+// AccountErasureCommand is the command's body (spec §2.2), for the API
+// document: parseErasureCommand reads it strictly.
+type AccountErasureCommand struct {
+	// The command's id: the same as the path's.
+	RequestID string `json:"request_id" format:"uuid"`
+	// The person's Keycloak subject, a lower-case UUID.
+	SubjectID string `json:"subject_id" format:"uuid"`
+	// 0 to 3 of the person's addresses, searched for in mail text.
+	Emails []string `json:"emails"`
+}
+
+// AccountErasureReceipt is the 200 answer: the first one and every repeat.
+type AccountErasureReceipt struct {
+	RequestID   string           `json:"request_id"`
+	Status      string           `json:"status" example:"completed"`
+	CompletedAt time.Time        `json:"completed_at"`
+	Counts      map[string]int64 `json:"counts"`
+}
+
+// Erase godoc
+//
+//	@Summary		Erase a person's data (core's account erasure command)
+//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
+//	@Tags			Service
+//	@Accept			json
+//	@Produce		json
+//	@Param			request_id	path		string					true	"The command's id (UUID)"
+//	@Param			command		body		AccountErasureCommand	true	"The command"
+//	@Success		200			{object}	AccountErasureReceipt
+//	@Success		202			{object}	AccountErasureReceipt	"status in_progress: mail in flight; try again after Retry-After"
+//	@Failure		400			{object}	apperrors.Problem		"invalid_erasure_command"
+//	@Failure		401			{object}	apperrors.Problem		"erasure_unauthorized: no token, one not proven, or a blocked caller"
+//	@Failure		403			{object}	apperrors.Problem		"erasure_forbidden: not core-erasure's service account, not for skynotify, or without skynotify:account:erase (a person's token included)"
+//	@Failure		409			{object}	apperrors.Problem		"subject_not_blocked"
+//	@Failure		429			{object}	apperrors.Problem		"erasure_rate_limited"
+//	@Failure		503			{object}	apperrors.Problem		"token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
+//	@Security		OAuth2Application[skynotify:account:erase]
+//	@Router			/account-erasures/{request_id} [put]
+//
 // Erase runs the command. Logs carry the request id and a fixed code only:
 // never the body, the subject, an address or a name (spec §2.7).
 func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
@@ -89,6 +136,10 @@ func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 	case err != nil:
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return erasureProblem(c, logID, fiber.StatusUnauthorized, erasureUnauthorized, "Erasure token rejected")
+	}
+	if !h.budget.allow(caller.ClientID) {
+		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(serviceRouteRetryAfter))
+		return erasureProblem(c, logID, fiber.StatusTooManyRequests, erasureRateLimited, "Too many erasure commands")
 	}
 	// The caller's own marker, as on every route: core-erasure's service
 	// account is never blocked, a blocked one is refused.
@@ -280,12 +331,7 @@ func parseCanonicalishUUID(s string) (uuid.UUID, bool) {
 }
 
 func erasureCompleted(c fiber.Ctx, receipt *database.AccountErasureReceipt, counts map[string]int64) error {
-	return erasureJSON(c, fiber.StatusOK, struct {
-		RequestID   string           `json:"request_id"`
-		Status      string           `json:"status"`
-		CompletedAt time.Time        `json:"completed_at"`
-		Counts      map[string]int64 `json:"counts"`
-	}{receipt.RequestID.String(), "completed", receipt.CompletedAt.UTC(), counts})
+	return erasureJSON(c, fiber.StatusOK, AccountErasureReceipt{receipt.RequestID.String(), "completed", receipt.CompletedAt.UTC(), counts})
 }
 
 // erasureJSON writes with encoding/json, which orders map keys: the first

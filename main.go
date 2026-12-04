@@ -59,6 +59,17 @@ var swaggerDocument = sync.OnceValue(docs.SwaggerInfo.ReadDoc)
 //	@tag.name			Mail approval
 //	@tag.description	Mail onayı: sends submitted by members without send permission, held until an approver decides them
 
+//	@tag.name			Service
+//	@tag.description	Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds
+
+//	@securityDefinitions.oauth2.application	OAuth2Application
+//	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
+//	@in
+//	@name
+//	@scope.skynotify:account:erase
+//	@scope.skynotify:tracking:withdraw
+//	@description	Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.
+
 //	@tag.name			Team mail
 //	@tag.description	Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)
 
@@ -368,7 +379,9 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerInternalRoutes(app, erasureHandler, withdrawalHandler)
+	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
+	// never run for core's service calls (their tokens have no such role).
+	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
 	registerPersonAndAPIRoutes(app, authMiddleware, accountAccessGate, teamLeaders, apiHandlers{
 		inbox:         handlers.NewInboxHandler(db),
 		emailDelivery: handlers.NewEmailDeliveryHandler(db),
@@ -686,6 +699,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
+	// Retrying a send's failures (motor 05): who controls every send is
+	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
+	// caller retry only their own sends, and puts the uncertain recipients
+	// back for skynotify:mails:approve alone (MK5).
+	tasks.Post("/:id/retry-failed", auth.RequireAnyPermission("skynotify:mails:write", handlers.AnnouncementsSendRole, handlers.MailApproverRole), mail.RetryFailed)
 	// Every send's content, as sent, to whoever reads the send: nothing is
 	// masked (Yusuf, 2026-11-24).
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetQueueItemContent)
@@ -1194,14 +1212,18 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 		}))
 }
 
-// registerInternalRoutes serves what other SkyLab services call over the
-// Docker network (ADR-0016), outside /v1 and its userinfo chain. The guard
-// answers 404 to anything that came through the public ingress; each route
-// then checks its token itself (account erasure spec §2.5).
-func registerInternalRoutes(app *fiber.App, erasure handlers.AccountErasureHandler, withdrawal handlers.TrackingWithdrawalHandler) {
-	internal := app.Group("/internal", middlewares.InternalRouteGuard())
-	internal.Put("/v1/account-erasures/:request_id", erasure.Erase)
-	internal.Put("/v1/tracking-withdrawals/:sub", withdrawal.Withdraw)
+// registerServiceRoutes serves what core calls as a service: public /v1
+// routes guarded by an application permission (Microsoft Graph's model). Each
+// checks its own token locally (account erasure spec §2.5): the calling
+// client's service account (client_id = azp, never a person's token whatever
+// its roles), for SkyNotify, with the route's role; then a budget per caller.
+// They run no userinfo and have no skynotify:access, so they are registered
+// before /v1's chain: a route ends its chain, and /v1's never runs for them.
+// Until 2026-12 they were /internal/v1/..., on the Docker network only; core
+// still calls them over the Docker network (ADR-0016), the path alone changed.
+func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandler, withdrawal handlers.TrackingWithdrawalHandler) {
+	app.Put("/v1/account-erasures/:request_id", erasure.Erase)
+	app.Put("/v1/tracking-withdrawals/:sub", withdrawal.Withdraw)
 }
 
 func protectedAPI(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader) fiber.Router {
