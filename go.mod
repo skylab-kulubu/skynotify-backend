@@ -20,6 +20,7 @@ require (
 	github.com/yokeTH/gofiber-scalar/scalar/v3 v3.1.11
 	golang.org/x/crypto v0.53.0
 	golang.org/x/net v0.56.0
+	sigs.k8s.io/yaml v1.4.0
 )
 
 require (
@@ -85,7 +86,6 @@ require (
 	golang.org/x/text v0.39.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	sigs.k8s.io/yaml v1.4.0 // indirect
 )
 
 tool github.com/swaggo/swag/v2/cmd/swag

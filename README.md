@@ -43,6 +43,31 @@ denetimi) için hata ve başarı gövdesini aynı tipe açan istemci kırılır.
 Hesap silme (`/v1/account-erasures`) ve takip geri alma uçları
 zaten problem+json dönüyordu; biçimleri değişmedi.
 
+## API belgesi (`/docs/openapi.json`, ADR-0102)
+
+`GET /docs/openapi.json` (dışarıdan `/api/skynotify/docs/openapi.json`) bütün
+uçları anlatan OpenAPI 3.1 belgesidir; `api.yildizskylab.com` kökündeki API
+belge sayfası onu çalışma anında okur. Belge `make docs` ile üretilir ve
+depoya işlenir: swag `/v1` uçlarının açıklamalarından `docs/swagger.json`'ı
+yazar, `internal/apidoc` onu `/v1` dışındaki uçların elle yazılmış
+belgeleriyle (`docs/*-public.openapi.yaml`: durum, takip, abonelikten çıkış)
+birleştirip `docs/openapi.json`'a yazar. Sunucu adresleri görelidir
+(`/api/skynotify/v1`, `/v1` dışındakiler `/api/skynotify`); OAuth adreslerine
+başlangıçta `KEYCLOAK_REALM_URL` konur.
+
+Her işlemde `@ID` (operationId, camelCase, değiştirmek kırılan değişikliktir)
+ve `@Security` vardır: kişi uçları `keycloak`, core'un çağırdığı servis uçları
+`keycloakApp[<rol>]` ve "Uygulama izni (yalnız servis hesabı)" işareti
+(`@x-badges`). Etiketler Türkçedir ve `main.go`'daki `@tag.name` bloklarında
+açıklamasıyla tanımlıdır. Hata gövdeleri `apperrors.Problem`'dır; belgede
+`Problem` şeması ve `application/problem+json` olarak görünür
+(`internal/apidoc`). CI (`checks.yml` `openapi`) belgeyi yeniden üretip farkı
+kırmızı sayar, e-skylab'ın OpenAPI kapısıyla sözleşmeyi denetler ve hedef
+dala göre kırılan değişikliği uyarı olarak yazar. `TestEveryRouteIsDocumented`
+her kayıtlı rotanın belgede olduğunu denetler; `/docs/openapi.json`'ın
+kendisi de "Durum" altında belgededir, gizli rota yoktur. Servis yalnız
+`internal/apidoc/realm`'i içe alır; YAML okuyan birleştirici ikiliye girmez.
+
 ## Health endpoints
 
 `GET /health` is process-only liveness (always `204`). `GET /ready` answers

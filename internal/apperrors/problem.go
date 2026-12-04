@@ -33,7 +33,7 @@ type Problem struct {
 	// Instance is the request's path, without its query.
 	Instance string                 `json:"instance,omitempty"`
 	Params   map[string]interface{} `json:"params,omitempty"`
-}
+} //	@name	Problem
 
 // ProblemOf is e answered with status at instance.
 func ProblemOf(e *AppError, status int, instance string) Problem {

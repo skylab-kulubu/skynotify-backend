@@ -8,7 +8,7 @@ const docTemplate = `{
     "schemes": {{ marshal .Schemes }},
     "components": {
         "schemas": {
-            "apperrors.Problem": {
+            "Problem": {
                 "properties": {
                     "code": {
                         "type": "string"
@@ -4223,13 +4223,24 @@ const docTemplate = `{
             }
         },
         "securitySchemes": {
-            "OAuth2Application": {
-                "description": "Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's. The token must be a service account's (client_id = azp); a person's token is refused.",
+            "keycloak": {
+                "description": "Kişi girişi: Keycloak authorization code (PKCE). The person's own token; a route still checks its skynotify client role (resource_access.skynotify.roles). The realm's addresses are this deployment's KEYCLOAK_REALM_URL.",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/auth",
+                        "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
+                    }
+                },
+                "type": "oauth2"
+            },
+            "keycloakApp": {
+                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
                 "flows": {
                     "clientCredentials": {
                         "scopes": {
-                            "skynotify:account:erase": "",
-                            "skynotify:tracking:withdraw": ""
+                            "skynotify:account:erase": "\t\tHesap silme komutu (core-erasure)",
+                            "skynotify:mails:send": "\t\t\tForms kitlesinin hazırlanması (forms)",
+                            "skynotify:tracking:withdraw": "\tTakibin geri alınması (core)"
                         },
                         "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
                     }
@@ -4255,7 +4266,8 @@ const docTemplate = `{
     "paths": {
         "/account-erasures/{request_id}": {
             "put": {
-                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "operationId": "eraseAccount",
                 "parameters": [
                     {
                         "description": "The command's id (UUID)",
@@ -4312,7 +4324,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4322,7 +4334,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4332,7 +4344,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4342,7 +4354,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4352,7 +4364,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4362,29 +4374,35 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
-                    }
+                    },
+                    "x-badges": [
+                        {
+                            "name": "Uygulama izni (yalnız servis hesabı)"
+                        }
+                    ]
                 },
                 "security": [
                     {
-                        "OAuth2Application": [
+                        "keycloakApp": [
                             "skynotify:account:erase"
                         ]
                     }
                 ],
                 "summary": "Erase a person's data (core's account erasure command)",
                 "tags": [
-                    "Service"
+                    "Servisler arası"
                 ]
             }
         },
         "/form_mail_sources": {
             "post": {
-                "description": "Only the configured Forms service account may create this source, after the existing bearer userinfo, SkyNotify access, send-or-write permission and exact service identity checks. Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
+                "description": "Application permission: only the configured Forms service account token (client credentials; client_id = azp = the Forms client) with SkyNotify's role skynotify:mails:send (skynotify:mails:write also passes), issued for skynotify, may create this source, after the existing bearer userinfo, SkyNotify access and exact service identity checks. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
+                "operationId": "createFormMailSource",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4413,7 +4431,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4423,7 +4441,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4433,7 +4451,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4443,22 +4461,35 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forms source preparation is not configured"
-                    }
+                    },
+                    "x-badges": [
+                        {
+                            "name": "Uygulama izni (yalnız servis hesabı)"
+                        }
+                    ]
                 },
+                "security": [
+                    {
+                        "keycloakApp": [
+                            "skynotify:mails:send"
+                        ]
+                    }
+                ],
                 "summary": "Prepare an immutable Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/form_mail_sources/{id}": {
             "get": {
                 "description": "Only the authenticated owner can read this metadata descriptor; approver or admin roles do not override ownership. Reading never consumes the source and never returns recipient addresses. The response is not cacheable. Historical send and approval audience metadata is read through those existing APIs instead.",
+                "operationId": "getFormMailSource",
                 "parameters": [
                     {
                         "description": "Prepared source ID, distinct from the form ID",
@@ -4485,7 +4516,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4495,7 +4526,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4505,22 +4536,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Prepare the Forms audience again"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Read a prepared Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_approvals": {
             "get": {
                 "description": "An approver (skynotify:mails:approve) lists everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "operationId": "listMailApprovals",
                 "parameters": [
                     {
                         "description": "Only requests in this state",
@@ -4597,7 +4634,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4607,7 +4644,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4617,20 +4654,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List requests for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             },
             "post": {
                 "description": "Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.\n\nAlternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.\n\nEvery approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.",
+                "operationId": "submitMailApproval",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -4676,7 +4719,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4686,7 +4729,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4696,7 +4739,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4706,7 +4749,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4716,7 +4759,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4726,7 +4769,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4736,22 +4779,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Submit a send for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}": {
             "get": {
                 "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "operationId": "getMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -4778,7 +4827,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4788,7 +4837,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4798,22 +4847,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Read a request for approval",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/accept": {
             "post": {
                 "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.",
+                "operationId": "acceptMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -4840,7 +4895,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4850,7 +4905,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4860,7 +4915,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4870,22 +4925,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Accept an approver's edit and send it",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/approve": {
             "post": {
                 "description": "An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.\n\nThe submitter is mailed the mail.approval-resolved System template with Decision \"approved\". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.",
+                "operationId": "approveMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -4931,7 +4992,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4941,7 +5002,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4951,7 +5012,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4961,7 +5022,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4971,7 +5032,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4981,7 +5042,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -4991,22 +5052,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Approve a request and send it",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/decline": {
             "post": {
                 "description": "The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.",
+                "operationId": "declineMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -5052,7 +5119,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5062,7 +5129,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5072,7 +5139,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5082,7 +5149,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5092,22 +5159,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Decline an approver's edit",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/reject": {
             "post": {
                 "description": "An approver refuses a pending request, with a reason. Nothing is sent. The submitter is mailed the mail.approval-resolved System template with Decision \"rejected\" and the reason as DecisionNote, and may edit and resubmit the request; the rejection stays in its history.",
+                "operationId": "rejectMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -5154,7 +5227,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5164,7 +5237,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5174,7 +5247,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5184,7 +5257,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5194,22 +5267,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Reject a request",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/resubmit": {
             "post": {
                 "description": "The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.",
+                "operationId": "resubmitMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -5256,7 +5335,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5266,7 +5345,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5276,7 +5355,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5286,7 +5365,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5296,7 +5375,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5306,22 +5385,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Resubmit a rejected or declined request",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/return": {
             "post": {
                 "description": "An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision \"returned\" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. body_variables is the whole edit and must differ from the request's.",
+                "operationId": "returnMailApproval",
                 "parameters": [
                     {
                         "description": "Request ID",
@@ -5368,7 +5453,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5378,7 +5463,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5388,7 +5473,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5398,7 +5483,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5408,7 +5493,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5418,22 +5503,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Return an edited request to its submitter",
                 "tags": [
-                    "Mail approval"
+                    "Mail onayı"
                 ]
             }
         },
         "/mail_tasks": {
             "get": {
                 "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
+                "operationId": "listMailTasks",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -5584,7 +5675,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5594,7 +5685,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5604,20 +5695,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List all mail tasks",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             },
             "post": {
                 "description": "Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.",
+                "operationId": "createMailTask",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5653,7 +5750,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5663,7 +5760,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5673,7 +5770,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5683,22 +5780,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
-                        "description": "mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \\\"Toplu postada tercih\\\"), core did not say whom the send may go to; nothing is queued"
+                        "description": "mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \\\"Toplu\tpostada\ttercih\\\"), core did not say whom the send may go to; nothing is queued"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Create a new mail task",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/form-source": {
             "post": {
                 "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry.",
+                "operationId": "sendFormMailSource",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5737,7 +5840,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5747,7 +5850,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5757,7 +5860,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5767,7 +5870,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5777,7 +5880,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5787,7 +5890,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5797,22 +5900,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Transactional sending unavailable; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Send to an immutable Forms audience",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/single": {
             "post": {
                 "description": "Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off, or for a System or sensitive template). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README \"Posta eki\"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.",
+                "operationId": "sendSingleMail",
                 "parameters": [
                     {
                         "description": "A service's own key for this mail: 1 to 255 visible ASCII characters, the same on every retry; it names the record (a ticket, a response), never an address, a name or a person's subject",
@@ -5866,7 +5975,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5876,7 +5985,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5886,7 +5995,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5896,22 +6005,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Send a single email",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/skip-count": {
             "post": {
                 "description": "Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.",
+                "operationId": "countSkips",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5947,7 +6062,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5957,7 +6072,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5967,7 +6082,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5977,7 +6092,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -5987,22 +6102,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "skip_count.busy (Retry-After 5): the process already runs two counts"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Count who a send would not reach",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/summary": {
             "get": {
                 "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
+                "operationId": "getMailTaskSummary",
                 "parameters": [
                     {
                         "description": "Days in the daily series, ending today in Europe/Istanbul (1-90)",
@@ -6055,7 +6176,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6065,7 +6186,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6075,22 +6196,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Summarise mail sends",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/tracking-mode": {
             "get": {
                 "description": "tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.",
+                "operationId": "getTrackingMode",
                 "responses": {
                     "200": {
                         "content": {
@@ -6106,22 +6233,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "How a person's send is tracked",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}": {
             "get": {
                 "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "operationId": "getMailTask",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6148,7 +6281,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6158,7 +6291,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6168,7 +6301,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6178,22 +6311,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get a mail task by ID",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/cancel": {
             "post": {
                 "description": "The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.",
+                "operationId": "cancelMailTask",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6220,7 +6359,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6230,7 +6369,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6240,22 +6379,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.not_bulk or mail_task.finished"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Cancel a send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/content-views": {
             "get": {
                 "description": "Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "operationId": "listContentViews",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6309,7 +6454,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6319,7 +6464,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6329,7 +6474,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6339,22 +6484,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List who opened a send's sensitive content",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/events": {
             "get": {
                 "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
+                "operationId": "listMailTaskEvents",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6384,7 +6535,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6394,7 +6545,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6404,7 +6555,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6414,22 +6565,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List a send's events",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/pause": {
             "post": {
                 "description": "The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or anyone with skynotify:announcements:send. A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).",
+                "operationId": "pauseMailTask",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6456,7 +6613,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6466,7 +6623,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6476,22 +6633,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Pause a send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/queue": {
             "get": {
                 "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); failed still lists every failed row. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
+                "operationId": "listMailTaskQueueItems",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6568,7 +6731,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6578,7 +6741,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6588,22 +6751,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get mail queue items for a task",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/queue/{itemId}/content": {
             "get": {
                 "description": "The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent (Yusuf, 2026-11-24). access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.",
+                "operationId": "getQueueItemContent",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6639,7 +6808,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6649,7 +6818,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6659,7 +6828,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6669,22 +6838,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get one recipient's mail as kept",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/resume": {
             "post": {
                 "description": "The bulk lane takes the send's rows again; its failures so far are accepted and its failure rate counts afresh. A send that is not paused is left as it is (200). Who may pause it may resume it.",
+                "operationId": "resumeMailTask",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6711,7 +6886,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6721,7 +6896,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6731,22 +6906,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.not_bulk or mail_task.cancelled"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Resume a paused send",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/retry-failed": {
             "post": {
                 "description": "Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or, in transition, skynotify:announcements:send).",
+                "operationId": "retryFailedSends",
                 "parameters": [
                     {
                         "description": "Task ID",
@@ -6792,7 +6973,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6802,7 +6983,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6812,7 +6993,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6822,22 +7003,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared, mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry (params.left: what was left, as RetryLeft)"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Retry a send's failures",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/tracking": {
             "get": {
                 "description": "Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.",
+                "operationId": "getMailTaskTracking",
                 "parameters": [
                     {
                         "description": "Mail task ID",
@@ -6864,7 +7051,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6874,22 +7061,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Not Found"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Tracking counts, per-link counts and hour/day series",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mail_tasks/{id}/tracking/recipients": {
             "get": {
                 "description": "Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).",
+                "operationId": "listMailTaskTrackingRecipients",
                 "parameters": [
                     {
                         "description": "Mail task ID",
@@ -6940,7 +7133,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6950,7 +7143,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -6960,22 +7153,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Gone"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Recipient opening and click observations",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/mailing_lists": {
             "get": {
                 "description": "Get a list of all mailing lists (internal + Keycloak groups) with pagination. q keeps the internal lists whose name or description contains it and the Keycloak groups whose name or path does (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.",
+                "operationId": "listMailingLists",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -7034,7 +7233,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7044,20 +7243,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List all mailing lists",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "post": {
                 "description": "Create a new mailing list with the provided name.",
+                "operationId": "createMailingList",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -7093,7 +7298,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7103,22 +7308,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Create a new mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
         "/mailing_lists/{id}": {
             "delete": {
                 "description": "Archive a mailing list without removing recipients or historical mail tasks. Repeating the request is safe.",
+                "operationId": "deleteMailingList",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7138,7 +7349,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7148,7 +7359,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7158,20 +7369,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Archive a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "get": {
                 "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups.",
+                "operationId": "getMailingList",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7198,7 +7415,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7208,7 +7425,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7218,20 +7435,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get a mailing list by ID",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "patch": {
                 "description": "Update an existing mailing list with the provided ID and details.",
+                "operationId": "updateMailingList",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7278,7 +7501,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7288,7 +7511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7298,22 +7521,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Update a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
         "/mailing_lists/{id}/recipients": {
             "get": {
                 "description": "Get all recipients in a mailing list or Keycloak group with pagination.",
+                "operationId": "listRecipients",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7359,7 +7588,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7369,7 +7598,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7379,20 +7608,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List recipients of a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             },
             "post": {
                 "description": "Add a new recipient or link an existing one by email to a mailing list.",
+                "operationId": "addRecipient",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7439,7 +7674,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7449,22 +7684,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Add a recipient to a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
         "/mailing_lists/{id}/recipients/{recipientId}": {
             "delete": {
                 "description": "Remove a specific recipient from a mailing list by their IDs.",
+                "operationId": "removeRecipient",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7493,7 +7734,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7503,22 +7744,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Remove a recipient from a mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
         "/mailing_lists/{id}/restore": {
             "post": {
                 "description": "Restore an archived internal mailing list. Repeating the request is safe.",
+                "operationId": "restoreMailingList",
                 "parameters": [
                     {
                         "description": "List ID",
@@ -7545,7 +7792,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7555,22 +7802,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Conflict"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Restore an archived mailing list",
                 "tags": [
-                    "Lists"
+                    "Listeler"
                 ]
             }
         },
         "/me/email-delivery": {
             "get": {
                 "description": "The caller's own addresses on the suppression list: the rows suppressed with their sub, and the rows of the addresses their token says are theirs — Keycloak's email (only when email_verified is true) and school_email — compared lower-cased and trimmed, each once, oldest first. since is when the address was first suppressed. No source, code or id; no parameter: someone else's address cannot be asked about. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed. Served with Cache-Control: no-store.",
+                "operationId": "getEmailDelivery",
                 "responses": {
                     "200": {
                         "content": {
@@ -7586,7 +7839,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7596,22 +7849,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "auth.person_required: a service's token"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Which of my addresses mail does not reach",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox": {
             "get": {
                 "description": "The caller's own inbox items, newest first, a page at a time: next_cursor goes into cursor for the next page, null on the last. Archived items are left out unless archived says include or only; an item past its expiry (90 days, or sooner) is never served. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.",
+                "operationId": "listInbox",
                 "parameters": [
                     {
                         "description": "The next_cursor of the page before",
@@ -7655,7 +7914,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7665,7 +7924,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7675,22 +7934,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "auth.person_required: a service's token"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List my inbox",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/counts": {
             "get": {
                 "description": "What the caller's badge shows: their items not yet seen and not yet read, archived and expired ones left out.",
+                "operationId": "getInboxCounts",
                 "responses": {
                     "200": {
                         "content": {
@@ -7706,7 +7971,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7716,22 +7981,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "auth.person_required"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Count my unseen and unread items",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/read-all": {
             "post": {
                 "description": "Every item of the caller's inbox not yet read (archived ones left out) is marked read, and seen. Nobody else's item changes.",
+                "operationId": "markAllInboxRead",
                 "responses": {
                     "200": {
                         "content": {
@@ -7747,7 +8018,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7757,22 +8028,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "auth.person_required"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark all my items read",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/seen-all": {
             "post": {
                 "description": "Every item of the caller's inbox not yet seen (archived ones left out) is marked seen: the badge goes to 0. Nobody else's item changes.",
+                "operationId": "markAllInboxSeen",
                 "responses": {
                     "200": {
                         "content": {
@@ -7788,7 +8065,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7798,22 +8075,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "auth.person_required"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark all my items seen",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/{id}/archive": {
             "post": {
                 "description": "The item leaves the inbox's default list and its counts (archived=only lists it). It still goes at its expiry.",
+                "operationId": "archiveInboxItem",
                 "parameters": [
                     {
                         "description": "The item",
@@ -7840,7 +8123,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7850,7 +8133,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7860,22 +8143,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "server.not_found: not the caller's, not there, or expired"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Archive one of my items",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/{id}/read": {
             "post": {
                 "description": "The caller opened the item; read is seen too. A mark already there keeps its time.",
+                "operationId": "markInboxItemRead",
                 "parameters": [
                     {
                         "description": "The item",
@@ -7902,7 +8191,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7912,7 +8201,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7922,22 +8211,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "server.not_found: not the caller's, not there, or expired"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark one of my items read",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/{id}/seen": {
             "post": {
                 "description": "The item was shown to the caller. A mark already there keeps its time.",
+                "operationId": "markInboxItemSeen",
                 "parameters": [
                     {
                         "description": "The item",
@@ -7964,7 +8259,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7974,7 +8269,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -7984,22 +8279,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "server.not_found: not the caller's, not there, or expired"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark one of my items seen",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/inbox/{id}/unread": {
             "post": {
                 "description": "Takes the read mark off; seen stays.",
+                "operationId": "markInboxItemUnread",
                 "parameters": [
                     {
                         "description": "The item",
@@ -8026,7 +8327,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8036,7 +8337,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8046,22 +8347,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "server.not_found: not the caller's, not there, or expired"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark one of my items unread",
                 "tags": [
-                    "Inbox"
+                    "Gelen kutusu"
                 ]
             }
         },
         "/me/team_audiences": {
             "get": {
                 "description": "Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.",
+                "operationId": "listTeamAudiences",
                 "responses": {
                     "200": {
                         "content": {
@@ -8077,7 +8384,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8087,7 +8394,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8097,7 +8404,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8107,22 +8414,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "team_mail.leadership_unavailable (Retry-After): core did not say which Teams the caller leads"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "The Teams the caller may send Team mail to",
                 "tags": [
-                    "Team mail"
+                    "Ekip postası"
                 ]
             }
         },
         "/news_sends": {
             "post": {
                 "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a person with skynotify:announcements:send sends directly; Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
+                "operationId": "sendNews",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -8158,7 +8471,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8168,7 +8481,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8178,7 +8491,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8188,7 +8501,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8198,7 +8511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8208,22 +8521,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mail a published News record to an audience",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
         "/news_sends/availability": {
             "get": {
                 "description": "available while SKYNOTIFY_NEWS_SEND=on; the send form shows \"Haberden gönder\" only then. A setting of SkyNotify, not of any send.",
+                "operationId": "getNewsSendAvailability",
                 "responses": {
                     "200": {
                         "content": {
@@ -8239,22 +8558,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Whether News records may be mailed",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
         "/news_sends/count": {
             "post": {
                 "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued.",
+                "operationId": "countNewsSendRecipients",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -8290,7 +8615,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8300,7 +8625,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8310,7 +8635,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8320,7 +8645,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8330,22 +8655,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Count who a News send would reach",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
         "/news_sends/preview": {
             "post": {
                 "description": "The subject, the HTML and the plain text a send of these fields would queue, rendered on the server with the club.news template exactly as the send renders (desktop and mobile previews show the same HTML), for the caller as its reader: your name and address, the sample unsubscribe link (the preferences page, which changes nothing) and words for why you got it in core's shape. A real recipient's are core's. Nothing is queued; commercial_content_absent is not asked here.",
+                "operationId": "previewNewsSend",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -8381,7 +8712,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8391,7 +8722,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8401,7 +8732,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8411,7 +8742,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8421,22 +8752,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "news_send.not_enabled; news_send.cms_unavailable"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Render a News send's mail",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
         "/news_sends/test": {
             "post": {
                 "description": "Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with \"[Deneme]\"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's \"already received\". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.",
+                "operationId": "sendNewsTest",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -8472,7 +8809,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8482,7 +8819,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8492,7 +8829,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8502,7 +8839,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8512,7 +8849,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8522,22 +8859,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "news_send.not_enabled; news_send.cms_unavailable"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Send a News send's mail to yourself",
                 "tags": [
-                    "News sends"
+                    "Haber gönderimleri"
                 ]
             }
         },
         "/notification_types": {
             "get": {
                 "description": "Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels and its lane.",
+                "operationId": "listNotificationTypes",
                 "responses": {
                     "200": {
                         "content": {
@@ -8556,21 +8899,27 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the notification types",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
         "/notification_types/{key}": {
             "get": {
+                "operationId": "getNotificationType",
                 "parameters": [
                     {
                         "description": "The type's key",
@@ -8597,7 +8946,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8607,20 +8956,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Not Found"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get a notification type",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             },
             "put": {
                 "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it; its archive stays as it is. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
+                "operationId": "putNotificationType",
                 "parameters": [
                     {
                         "description": "The type's key, the Template key's alphabet",
@@ -8667,7 +9022,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8677,22 +9032,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Forbidden"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "State a notification type (Template seed)",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
         "/notifications": {
             "post": {
                 "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
+                "operationId": "sendNotification",
                 "parameters": [
                     {
                         "description": "The notification's own key: 1 to 255 visible ASCII characters, the same on every retry",
@@ -8747,7 +9108,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8757,7 +9118,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8767,7 +9128,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8777,7 +9138,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8787,22 +9148,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "notification.directory_unavailable: Keycloak did not answer; nothing was queued"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Send a notification to people",
                 "tags": [
-                    "Notifications"
+                    "Bildirimler"
                 ]
             }
         },
         "/recipients/history": {
             "get": {
                 "description": "Every mail SkyNotify queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skynotify:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.",
+                "operationId": "getRecipientHistory",
                 "parameters": [
                     {
                         "description": "The address (at most 320 bytes)",
@@ -8856,7 +9223,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8866,7 +9233,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8876,22 +9243,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the mail queued to an address",
                 "tags": [
-                    "Mail"
+                    "Mail gönderimleri"
                 ]
             }
         },
         "/suppressions": {
             "get": {
                 "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.",
+                "operationId": "listSuppressions",
                 "parameters": [
                     {
                         "description": "Only bounce or only unsubscribed rows",
@@ -8956,7 +9329,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8966,7 +9339,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -8976,22 +9349,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the suppression list",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/suppressions/bounces": {
             "get": {
                 "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage. No address of a person.",
+                "operationId": "listBounces",
                 "parameters": [
                     {
                         "description": "The window, in days (1 to 90)",
@@ -9017,7 +9396,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9027,7 +9406,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9037,22 +9416,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "The bounce rate and the NDR reader's state",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/suppressions/reactivations": {
             "get": {
                 "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.",
+                "operationId": "listSuppressionReactivations",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -9097,7 +9482,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9107,22 +9492,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the reversals of unsubscribes",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/suppressions/soft-bounces": {
             "get": {
                 "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.",
+                "operationId": "listSoftBounces",
                 "parameters": [
                     {
                         "description": "Part of an address",
@@ -9175,7 +9566,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9185,7 +9576,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9195,22 +9586,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the addresses with repeated soft bounces",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/suppressions/{id}": {
             "delete": {
                 "description": "A bounce row only: mail is sent to the address again. The removal is recorded — who, when, and the suppression's source, code, count and first failure — without the address. The address is named by the list's id, so it is never in a URL. An unsubscribed row is 409 suppression.use_reactivate: the person left the stream themself.",
+                "operationId": "deleteSuppression",
                 "parameters": [
                     {
                         "description": "Suppression ID",
@@ -9230,7 +9627,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9240,7 +9637,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9250,7 +9647,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9260,7 +9657,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9270,22 +9667,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Remove an address from the suppression list",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/suppressions/{id}/reactivate": {
             "post": {
                 "description": "Only when the person asks, or after a mistake (ADR 0072 decision 7): duyuru mail is sent to the address again. Needs skynotify:unsubscribes:reactivate. The reason is required (10 to 500 printable characters) and must not contain an address. The reversal is recorded — who, when, the reason, and the record's stream, source and date — without the address. A bounce row is 409 suppression.use_delete.",
+                "operationId": "reactivateSuppression",
                 "parameters": [
                     {
                         "description": "Suppression ID (an unsubscribed row)",
@@ -9325,7 +9728,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9335,7 +9738,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9345,7 +9748,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9355,7 +9758,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9365,22 +9768,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Reverse an address's unsubscribe",
                 "tags": [
-                    "Suppressions"
+                    "Bastırma listesi"
                 ]
             }
         },
         "/templates": {
             "get": {
                 "description": "Get a list of all email templates with pagination. q keeps the templates whose name, key or subject contains it (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.",
+                "operationId": "listTemplates",
                 "parameters": [
                     {
                         "description": "Start index",
@@ -9439,7 +9848,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9449,20 +9858,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List all email templates",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "post": {
                 "description": "Create a new email template with the provided name, HTML content, and plain text content. Records the content as the template's first version: an operator's, published at once. The subject, plain text and HTML content must parse as Go templates the way the mailer parses them.",
+                "operationId": "createTemplate",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -9498,7 +9913,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9508,7 +9923,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9518,22 +9933,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Create a new email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/by-key/{key}": {
             "get": {
                 "description": "Get a template by its stable key (for example keycloak.verify-email).",
+                "operationId": "getTemplateByKey",
                 "parameters": [
                     {
                         "description": "Template key",
@@ -9560,20 +9981,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Not Found"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get an email template by key",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "put": {
                 "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
+                "operationId": "upsertTemplateByKey",
                 "parameters": [
                     {
                         "description": "Template key",
@@ -9628,7 +10055,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9638,7 +10065,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9648,7 +10075,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9658,7 +10085,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9668,22 +10095,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Create or replace a template addressed by key",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}": {
             "delete": {
                 "description": "Archive an email template without removing historical mail tasks or queue items. Repeating the request is safe.",
+                "operationId": "deleteTemplate",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -9703,7 +10136,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9713,7 +10146,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9723,20 +10156,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Archive an email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "get": {
                 "description": "Get details of a specific email template by its ID.",
+                "operationId": "getTemplate",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -9763,7 +10202,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9773,7 +10212,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9783,20 +10222,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Get an email template by ID",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "patch": {
                 "description": "Update an existing email template with the provided ID and details. Records the content the template ends up with as an operator's version, published at once. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable of the template, or nothing is written.",
+                "operationId": "updateTemplate",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -9843,7 +10288,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9853,7 +10298,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9863,7 +10308,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9873,7 +10318,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9883,22 +10328,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Update an email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/content-sensitive": {
             "put": {
                 "description": "Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.",
+                "operationId": "setContentSensitive",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -9945,7 +10396,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9955,7 +10406,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9965,7 +10416,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9975,7 +10426,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -9985,22 +10436,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Set whether a template's sends are sensitive",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/content-sensitive/events": {
             "get": {
                 "description": "Every change of whether the template's sends show their content, newest first: who (an operator or the Template seed), when, before and after. Archived templates included.",
+                "operationId": "listContentSensitiveEvents",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10054,7 +10511,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10064,22 +10521,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Not Found"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List the changes of a template's content_sensitive",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/drafts": {
             "post": {
                 "description": "Records an operator's draft of a Mail template: a version that is sent to nobody until it is published. The template row, which is what is sent, does not change. Changing which source is the Main source is a save too: send the new main_mode and the render its source gives.\n\nThe editor renders the Main source; the server stores the render it is given. It checks what it can without rendering: the fields are there and not blank, the Main source's Authoring mode holds a source, the base is a published version of this template, a Visual source is a JSON object, a JSX source has code in it, and — as every write of a version is checked, by requiredvars — the subject, plain text and HTML parse as the mailer's Go templates (422 template.unparseable, params.part naming subject, plain_text or html) and the HTML references every Required variable of the template as it stands now (422 template.required_variables_missing, params.missing: [{name, source, reason}]). An archived template is not found.\n\nEach save is a new version; an operator's newest version, while unpublished, is their draft in progress. A save continues it when it started from the same base, or else starts from the base. Sources left out, or null, are kept from the version the save continues, so a save never drops a source; so is the name, and a name sent renames the template when the draft is published. A save that changes nothing records nothing and answers 200 with the version it continues.",
+                "operationId": "saveTemplateDraft",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10136,7 +10599,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10146,7 +10609,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10156,7 +10619,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10166,7 +10629,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10176,22 +10639,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Save a draft of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/required-variables": {
             "post": {
                 "description": "Adds a variable to the template's operator Required variables: from then on every save and publish must keep referencing it. The published body must reference it already — a Required variable is a promise about the mail being sent — counted as the save check counts (inside a conditional section counts; a comment, plain text, a range or with element's field, or index . do not). A variable the contract set holds is required already and stays the contract's; asking for one, or for one operators marked, changes nothing. Changes no version.",
+                "operationId": "addRequiredVariable",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10238,7 +10707,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10248,7 +10717,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10258,7 +10727,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10268,7 +10737,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10278,22 +10747,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Mark a variable of a template required",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/required-variables/{name}": {
             "delete": {
                 "description": "Removes a variable from the template's operator Required variables. A contract variable — the sending service's, written by the Template seed — cannot be released here. Releasing a variable that is not required changes nothing. Changes no version.",
+                "operationId": "removeRequiredVariable",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10329,7 +10804,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10339,7 +10814,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10349,7 +10824,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10359,7 +10834,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10369,22 +10844,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Release a variable operators marked required",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/restore": {
             "post": {
                 "description": "Restore an archived email template. Repeating the request is safe.",
+                "operationId": "restoreTemplate",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10411,7 +10892,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10421,22 +10902,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Conflict"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Restore an archived email template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/variable-labels/{name}": {
             "delete": {
                 "description": "Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.",
+                "operationId": "removeVariableLabel",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10472,7 +10959,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10482,7 +10969,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10492,7 +10979,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10502,20 +10989,26 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Remove an operator's label of a variable",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             },
             "put": {
                 "description": "Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.",
+                "operationId": "setVariableLabel",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10571,7 +11064,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10581,7 +11074,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10591,7 +11084,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10601,22 +11094,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Label a variable of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/versions": {
             "get": {
                 "description": "A Mail template's version history, newest first: who wrote each version (an operator, by the name their token carried, or a Template seed), when, whether it is published or a draft (published_at null), which Authoring mode is its Main source, the published version it started from, and which version the template sends (current). Sources and render are left out; read one version for them. An archived template's history stays readable.",
+                "operationId": "listTemplateVersions",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10684,7 +11183,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10694,7 +11193,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10704,7 +11203,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10714,22 +11213,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "List a template's versions",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/versions/{versionId}": {
             "get": {
                 "description": "One Mail template version whole: its sources (at most one per Authoring mode, null where it has none), which is the Main source, and the Main source's render as HTML and plain text. A version of another template is not found.",
+                "operationId": "getTemplateVersion",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10765,7 +11270,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10775,7 +11280,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10785,22 +11290,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Read one version of a template",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/versions/{versionId}/discard": {
             "post": {
                 "description": "Gives up a draft: it stays in the history, readable and restorable, but it is nobody's draft in progress any more — it leaves the template's drafts, and the next save starts from the published version — and it is never published. Any operator with the write role can discard any draft. Discarding a discarded draft changes nothing and answers the same way. Answers with the version as discarding left it.",
+                "operationId": "discardTemplateVersion",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10836,7 +11347,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10846,7 +11357,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10856,7 +11367,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10866,22 +11377,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Discard a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/versions/{versionId}/publish": {
             "post": {
                 "description": "Makes a draft the version the template sends: the draft is marked published and copied onto the template row — name, subject, HTML and plain text, and react_email_content: the JSX source when JSX is the Main source, an empty string otherwise, so the old panel never re-renders a JSX source that is not what is sent — in one transaction. Answers with the template as publishing left it. Publishing the version the template already sends changes nothing and answers the same way. The draft is checked again as it was when saved, against the template's Required variables as they stand at publishing.\n\nA draft is stale when its base_version_id is not the template's published_version_id: someone published after it was started, and publishing it would quietly revert their version. That is refused with 409 template.stale_base, whose params name version_id (the draft), base_version_id (what it started from) and published_version_id (what is sent now), so both can be shown side by side. The operator's confirmation names the version they saw: {\"force\": {\"over_version_id\": \u003cpublished_version_id from the conflict\u003e}} publishes the draft over it, and the replaced version stays in the history. If another version was published since, the confirmation is refused with a fresh 409 naming it.",
+                "operationId": "publishTemplateVersion",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -10936,7 +11453,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10946,7 +11463,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10956,7 +11473,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10966,7 +11483,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10976,7 +11493,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -10986,22 +11503,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Publish a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/templates/{id}/versions/{versionId}/restore": {
             "post": {
                 "description": "Copies any version of the template — its subject, sources, Main source and render — into a new draft by the caller, started from the version published now. Nothing that is sent changes; the draft is published like any other. Another operator's draft can be restored too. When the copy would repeat the version it continues — the caller's draft in progress on the published version, or else the published version — nothing is recorded and that version is answered with 200.",
+                "operationId": "restoreTemplateVersion",
                 "parameters": [
                     {
                         "description": "Template ID",
@@ -11047,7 +11570,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11057,7 +11580,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11067,7 +11590,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11077,22 +11600,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "Internal Server Error"
                     }
                 },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
                 "summary": "Restore a version as a draft",
                 "tags": [
-                    "Templates"
+                    "Şablonlar"
                 ]
             }
         },
         "/tracking-withdrawals/{sub}": {
             "put": {
-                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds. Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.",
+                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.",
+                "operationId": "withdrawTracking",
                 "parameters": [
                     {
                         "description": "The person's Keycloak subject (lower-case UUID)",
@@ -11112,7 +11641,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11122,7 +11651,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11132,7 +11661,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11142,7 +11671,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
@@ -11152,23 +11681,28 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/apperrors.Problem"
+                                    "$ref": "#/components/schemas/Problem"
                                 }
                             }
                         },
                         "description": "token_keys_unavailable, access_gate_unavailable (with Retry-After)"
-                    }
+                    },
+                    "x-badges": [
+                        {
+                            "name": "Uygulama izni (yalnız servis hesabı)"
+                        }
+                    ]
                 },
                 "security": [
                     {
-                        "OAuth2Application": [
+                        "keycloakApp": [
                             "skynotify:tracking:withdraw"
                         ]
                     }
                 ],
                 "summary": "Tracking withdrawal (core): answered, nothing changes",
                 "tags": [
-                    "Service"
+                    "Servisler arası"
                 ]
             }
         }
@@ -11176,29 +11710,49 @@ const docTemplate = `{
     "openapi": "3.1.0",
     "tags": [
         {
-            "description": "Email template management operations",
-            "name": "Templates"
+            "description": "Mail şablonları: taslak, sürüm, yayın ve değişkenler.",
+            "name": "Şablonlar"
         },
         {
-            "description": "Mailing list and recipient management operations",
-            "name": "Lists"
+            "description": "Mail listeleri ve alıcıları.",
+            "name": "Listeler"
         },
         {
-            "description": "Mail onayı: sends submitted by members without send permission, held until an approver decides them",
-            "name": "Mail approval"
+            "description": "Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk, olaylar, takip sayıları; Forms'un hazırladığı kitle.",
+            "name": "Mail gönderimleri"
         },
         {
-            "description": "Application permission: routes another SkyLab service calls with its own service account token (client credentials) and a SkyNotify role; a person's token is refused whatever roles it holds",
-            "name": "Service"
+            "description": "Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar bekler.",
+            "name": "Mail onayı"
         },
         {
-            "description": "Ekip postası: a Leader's announcement to Teams core says they lead, through Mail onayı (SKYNOTIFY_TEAM_SEND)",
-            "name": "Team mail"
+            "description": "Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer (SKYNOTIFY_TEAM_SEND).",
+            "name": "Ekip postası"
+        },
+        {
+            "description": "Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme, deneme.",
+            "name": "Haber gönderimleri"
+        },
+        {
+            "description": "Bildirim türleri ve kişilere bildirim gönderimi.",
+            "name": "Bildirimler"
+        },
+        {
+            "description": "Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.",
+            "name": "Gelen kutusu"
+        },
+        {
+            "description": "Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.",
+            "name": "Bastırma listesi"
+        },
+        {
+            "description": "Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token'ı (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token'ı rolü ne olursa olsun reddedilir.",
+            "name": "Servisler arası"
         }
     ],
     "servers": [
         {
-            "url": "api.yildizskylab.com/api/skynotify/v1"
+            "url": "/api/skynotify/v1"
         }
     ]
 }`

@@ -77,7 +77,7 @@ func versionSummary(s database.TemplateVersionSummary) TemplateVersionSummary {
 //
 //	@Summary		List a template's versions
 //	@Description	A Mail template's version history, newest first: who wrote each version (an operator, by the name their token carried, or a Template seed), when, whether it is published or a draft (published_at null), which Authoring mode is its Main source, the published version it started from, and which version the template sends (current). Sources and render are left out; read one version for them. An archived template's history stays readable.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id		path		string	true	"Template ID"
 //	@Param			_start	query		int		false	"Start index"
@@ -89,6 +89,8 @@ func versionSummary(s database.TemplateVersionSummary) TemplateVersionSummary {
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				listTemplateVersions
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions [get]
 func (h *templateHandlerImpl) ListTemplateVersions(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
@@ -146,7 +148,7 @@ func parseVersionState(raw string) (*bool, error) {
 //
 //	@Summary		Read one version of a template
 //	@Description	One Mail template version whole: its sources (at most one per Authoring mode, null where it has none), which is the Main source, and the Main source's render as HTML and plain text. A version of another template is not found.
-//	@Tags			Templates
+//	@Tags			Şablonlar
 //	@Produce		json
 //	@Param			id			path		string	true	"Template ID"
 //	@Param			versionId	path		string	true	"Version ID"
@@ -154,6 +156,8 @@ func parseVersionState(raw string) (*bool, error) {
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getTemplateVersion
+//	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId} [get]
 func (h *templateHandlerImpl) GetTemplateVersion(c fiber.Ctx) error {
 	templateID, versionID, err := versionPath(c)
