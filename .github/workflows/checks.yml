@@ -225,7 +225,8 @@ jobs:
 
   # The OpenAPI document (ADR-0102): make docs rebuilds docs/ and nothing may
   # change; the document follows SKY LAB's contract (operationId, security,
-  # Application permission badge, relative servers); a breaking change against
+  # Application permission badge, relative servers, defined tags, Problem
+  # errors); a breaking change against
   # the base branch is reported as a warning and a PR comment, never red. The
   # rules are e-skylab's, pinned to a commit. Route coverage is
   # TestEveryRouteIsDocumented in the root shard.
@@ -246,7 +247,7 @@ jobs:
           check-latest: true
           cache: true
 
-      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@ff466aa1e820fd13b0be4803c92c67c913eb1e22
+      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6
         with:
           document: docs/openapi.json
           generate: make docs
