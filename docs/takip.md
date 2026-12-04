@@ -161,10 +161,9 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 
 ### Sistem postaları (`SKYNOTIFY_TRACKING_SYSTEM`)
 
-Yusuf, 2026-10-21: takip bütün postalarda (avukat onayı); gizli anahtarlı
-bağlantılar takibe girmez. **Varsayılan kapalı**; açılış, KVKK aydınlatma
-metni bu kapsamla yayımlandıktan sonra (hub
-`notes/hukuki/kvkk-aydinlatma-metni-YENI-20261021-s3-taslak.md`). Yalnız
+Takip bütün postalardadır; gizli anahtarlı
+bağlantılar takibe girmez. **Varsayılan kapalı**; açılış, aydınlatma
+metni bu kapsamla yayımlandıktan sonra. Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir: `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır (takibi kapatmak SkyNotify'ın
 açılmasını hiçbir zaman engellemez).
@@ -248,9 +247,8 @@ da gönderim başına kapatmaya izin verir; burada gönderim başına kapatma
 yoktur. B9'dan beri alıcı tarafında da kapatma yoktur (my.'daki itiraz
 ayarı kalktı); kapatma yalnız işletmenin anahtarlarıyladır (bayraklar,
 core'un `COMMUNICATION_TRACKING_MODE=opt_in` freni).
-**Varsayılan kapalı**; açılış, KVKK aydınlatma metni bu kapsamla
-yayımlandıktan sonra (hub
-`notes/hukuki/kvkk-aydinlatma-metni-YENI-20261021-s3-taslak.md`). Yalnız
+**Varsayılan kapalı**; açılış, aydınlatma metni bu kapsamla
+yayımlandıktan sonra. Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir; `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır.
 `SKYNOTIFY_TRACKING_SYSTEM`'den bağımsızdır: biri açılıp öteki kapalı
