@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -47,32 +45,11 @@ type deliveryWorld struct {
 	app   *fiber.App
 }
 
-// echoUserinfo answers userinfo with the bearer's sub and what its
-// test_userinfo claim says userinfo carries (email, email_verified,
-// school_email), as Keycloak would for a token it issued.
+// echoUserinfo is the realm /v1 verifies this package's tokens against
+// (testRealm).
 func echoUserinfo(t *testing.T) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
-		if r.URL.Path != "/protocol/openid-connect/userinfo" || len(parts) != 3 {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		var claims struct {
-			Sub      string         `json:"sub"`
-			Userinfo map[string]any `json:"test_userinfo"`
-		}
-		_ = json.Unmarshal(payload, &claims)
-		body := map[string]any{"sub": claims.Sub}
-		for k, v := range claims.Userinfo {
-			body[k] = v
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+	return testRealm.URL
 }
 
 // newDeliveryWorld is the person's routes as main registers them, on a real
@@ -96,19 +73,16 @@ func newDeliveryWorld(t *testing.T) *deliveryWorld {
 	return &deliveryWorld{t: t, store: store, app: app}
 }
 
-// deliveryToken is a person's token for SkyNotify whose userinfo carries
-// userinfo; claims go into the token itself.
-func deliveryToken(t *testing.T, sub uuid.UUID, userinfo map[string]any, claims map[string]any) string {
+// deliveryToken is a person's token for SkyNotify carrying profile (the
+// claims userinfo once added: email, email_verified, school_email) and
+// claims.
+func deliveryToken(t *testing.T, sub uuid.UUID, profile map[string]any, claims map[string]any) string {
 	t.Helper()
-	all := jwt.MapClaims{"sub": sub.String(), "azp": "account-center", "aud": []string{"skynotify"}, "test_userinfo": userinfo}
+	all := map[string]any{"sub": sub.String(), "azp": "account-center", "aud": []string{"skynotify"}, "test_userinfo": profile}
 	for k, v := range claims {
 		all[k] = v
 	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, all).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, all)
 }
 
 type deliveryAnswer struct {
@@ -168,16 +142,16 @@ func TestEmailDeliveryServesOnlyTheCallersOwnSuppressions(t *testing.T) {
 		{"the token's email, suppressed with no person, in another case and with spaces",
 			map[string]any{"email": "  Ayse@Example.COM ", "email_verified": true}, nil, "/v1/me/email-delivery",
 			[]string{"ayse.old@example.com", "ayse@example.com"}},
-		{"an email userinfo does not say is verified is not hers to ask about",
+		{"an email the token does not say is verified is not hers to ask about",
 			map[string]any{"email": "ayse@example.com"}, nil, "/v1/me/email-delivery",
 			[]string{"ayse.old@example.com"}},
 		{"an email Keycloak has not verified is not hers to ask about",
 			map[string]any{"email": "ayse@example.com", "email_verified": false}, nil, "/v1/me/email-delivery",
 			[]string{"ayse.old@example.com"}},
-		{"the school address userinfo carries",
+		{"the school address the token carries",
 			map[string]any{"email": "ayse@example.com", "email_verified": true, "school_email": "Ayse.Kaya@std.yildiz.edu.tr"}, nil, "/v1/me/email-delivery",
 			[]string{"ayse.kaya@std.yildiz.edu.tr", "ayse.old@example.com", "ayse@example.com"}},
-		{"the school address only the token carries",
+		{"the school address, given apart",
 			map[string]any{"email": "ayse@example.com", "email_verified": true}, map[string]any{"school_email": "ayse.kaya@std.yildiz.edu.tr"}, "/v1/me/email-delivery",
 			[]string{"ayse.kaya@std.yildiz.edu.tr", "ayse.old@example.com", "ayse@example.com"}},
 		{"matched by sub and by address: once",

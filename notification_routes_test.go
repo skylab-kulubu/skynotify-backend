@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
@@ -29,8 +27,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// POST /v1/notifications through the chain production registers: userinfo
-// (a stub that answers the bearer's own claims), skynotify:access, the role,
+// POST /v1/notifications through the chain production registers: the token
+// check (against testRealm's keys), skynotify:access, the role,
 // the service account check, the handler, the real database and queue. No
 // dispatcher is started.
 
@@ -79,31 +77,11 @@ type notificationWorld struct {
 	people *people
 }
 
-// claimsUserinfo answers userinfo with the bearer's own sub and test_roles,
-// as Keycloak would for a token it issued.
+// claimsUserinfo is the realm /v1 verifies this package's tokens against
+// (testRealm); realmToken writes their test_roles as Keycloak writes roles.
 func claimsUserinfo(t *testing.T) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		parts := strings.Split(token, ".")
-		if r.URL.Path != "/protocol/openid-connect/userinfo" || len(parts) != 3 {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		var claims struct {
-			Sub   string   `json:"sub"`
-			Roles []string `json:"test_roles"`
-		}
-		_ = json.Unmarshal(payload, &claims)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"sub":             claims.Sub,
-			"resource_access": map[string]any{"skynotify": map[string]any{"roles": claims.Roles}},
-		})
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+	return testRealm.URL
 }
 
 func newNotificationWorld(t *testing.T, opts ...mailer.Option) *notificationWorld {
@@ -149,15 +127,11 @@ func newNotificationWorld(t *testing.T, opts ...mailer.Option) *notificationWorl
 // client_id = azp, a person's none.
 func bearer(t *testing.T, sub string, service bool, roles ...string) string {
 	t.Helper()
-	claims := jwt.MapClaims{"sub": sub, "azp": "account-center", "test_roles": roles}
+	claims := map[string]any{"sub": sub, "azp": "account-center", "test_roles": roles}
 	if service {
 		claims["azp"], claims["client_id"] = "core", "core"
 	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("fixture-only"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return realmToken(t, claims)
 }
 
 var coreRoles = []string{"skynotify:access", handlers.NotificationsSendRole}

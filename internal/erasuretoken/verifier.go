@@ -82,9 +82,9 @@ type Config struct {
 }
 
 // Verifier checks the erase route's bearer token locally against
-// Keycloak's published keys. The rest of SkyNotify asks Keycloak's userinfo,
-// which proves a token is live but not whom it was issued to; this route has
-// to know the token is core-erasure's and meant for SkyNotify (spec §2.5).
+// Keycloak's published keys, with the rules of this route: the token must be
+// core-erasure's service account's and meant for SkyNotify (spec §2.5). The
+// /v1 chain verifies its tokens with internal/oidc.
 type Verifier struct {
 	resourceClient string
 	callerClientID string
@@ -175,7 +175,7 @@ func (v *Verifier) Verify(ctx context.Context, authorization string) (Caller, er
 	// service account may call, never a person's token that holds the role.
 	// Keycloak writes client_id (the service_account scope) into a client
 	// credentials token alone; it is middlewares.RequireServiceAccount's rule,
-	// read here from the verified token, as these routes run no userinfo.
+	// read here from the verified token.
 	if clientID, _ := claims["client_id"].(string); clientID == "" || clientID != azp {
 		return Caller{}, ErrForbidden
 	}

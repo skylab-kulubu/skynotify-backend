@@ -1,15 +1,16 @@
 package middlewares
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/client"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc"
 )
 
 type AuthMiddleware interface {
@@ -26,43 +27,56 @@ type AuthMiddleware interface {
 
 type authMiddlewareImpl struct {
 	clientID string
-	realmURL string
 	audience AudienceMode
-	client   *client.Client
+	tokens   *oidc.Verifier
 	logger   *zerolog.Logger
 }
 
-type userInfo struct {
-	ID                string `json:"sub"`
-	Name              string `json:"name"`
-	PreferredUsername string `json:"preferred_username"`
-	Email             string `json:"email"`
-	// Nil when userinfo does not say (Keycloak's email scope says).
-	EmailVerified *bool `json:"email_verified"`
-	// The school address, when a mapper puts the user attribute schoolEmail
-	// there (Keycloak's profile scope in production).
-	SchoolEmail    string `json:"school_email"`
-	ResourceAccess map[string]struct {
-		Roles []string `json:"roles"`
-	} `json:"resource_access"`
-}
-
-// NewAuthMiddleware authenticates /v1 with Keycloak's userinfo, reads the
+// NewAuthMiddleware authenticates /v1 with tokens of the realm at realmURL,
+// verified locally (internal/oidc: the signature against the realm's keys,
+// read from realmURL/protocol/openid-connect/certs and cached; iss =
+// realmURL, exp, typ Bearer; no call to Keycloak per request), reads the
 // roles on clientID, and treats a token whose aud does not name clientID as
 // audience says (V1_TOKEN_AUDIENCE_MODE).
 func NewAuthMiddleware(clientID string, realmURL string, audience AudienceMode) AuthMiddleware {
 	return newAuthMiddleware(clientID, realmURL, audience, &log.Logger)
 }
 
+// KeysUnavailableEvent is the event of the line written when the realm's
+// signing keys (JWKS) could not be read: at most once in ten seconds. The
+// keys already held go on verifying tokens meanwhile.
+const KeysUnavailableEvent = "v1_token_keys_unavailable"
+
 func newAuthMiddleware(clientID string, realmURL string, audience AudienceMode, base *zerolog.Logger) *authMiddlewareImpl {
 	logger := base.With().Str("service", "auth").Logger()
 	return &authMiddlewareImpl{
 		clientID: clientID,
-		realmURL: realmURL,
 		audience: audience,
-		client:   client.New(),
-		logger:   &logger,
+		tokens: oidc.NewVerifier(oidc.Config{
+			Issuer: strings.TrimRight(realmURL, "/"),
+			OnKeysError: func(err error) {
+				logger.Error().Err(err).Str("event", KeysUnavailableEvent).Msg("the realm's signing keys could not be read")
+			},
+		}),
+		logger: &logger,
 	}
+}
+
+// verify checks the bearer: 401 when the realm did not issue it or it is no
+// longer good, 503 when its key is not held and the realm cannot be asked.
+func (a *authMiddlewareImpl) verify(c fiber.Ctx, tokenStr string) (oidc.Claims, error) {
+	claims, err := a.tokens.Verify(c.Context(), tokenStr)
+	if errors.Is(err, oidc.ErrKeysUnavailable) {
+		// The caller's token may be perfectly good; we simply could not
+		// check it. That is our failure to report, not theirs to be blamed
+		// for.
+		return oidc.Claims{}, apperrors.ErrServiceUnavailable
+	}
+	if err != nil {
+		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
+		return oidc.Claims{}, apperrors.ErrUnauthorized
+	}
+	return claims, nil
 }
 
 func (a *authMiddlewareImpl) Authenticate(c fiber.Ctx) error {
@@ -87,8 +101,8 @@ const AccessRole = "skynotify:access"
 // token that carries skynotify:access is checked exactly as Authenticate
 // checks it. One that does not must be a person's own token issued for
 // SkyNotify, as AuthenticatePerson holds it: its aud names SkyNotify whatever
-// V1_TOKEN_AUDIENCE_MODE says (401), and a service account's token, or one
-// whose sub is not the one userinfo accepted, is 403 auth.person_required.
+// V1_TOKEN_AUDIENCE_MODE says (401), and a service account's token is 403
+// auth.person_required.
 // Such a caller goes on with no role at all, whatever else the token
 // carries; whether they lead a Team is RequireAccessOrTeamLeader's to ask.
 func (a *authMiddlewareImpl) AuthenticateTeamSender(c fiber.Ctx) error {
@@ -100,34 +114,24 @@ func (a *authMiddlewareImpl) AuthenticateTeamSender(c fiber.Ctx) error {
 }
 
 func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, teamSender bool) error {
-	info, err := a.userinfo(tokenStr)
+	claims, err := a.verify(c, tokenStr)
 	if err != nil {
 		return err
 	}
+	roles := claims.ClientRoles(a.clientID)
 
-	if teamSender {
-		roles := info.ResourceAccess[a.clientID].Roles
-		if len(roles) == 0 {
-			roles = rolesFromJWT(tokenStr, a.clientID)
-		}
-		if !slices.Contains(roles, AccessRole) {
-			return a.authenticateRoleless(c, tokenStr, info)
-		}
+	if teamSender && !slices.Contains(roles, AccessRole) {
+		return a.authenticateRoleless(c, claims)
 	}
 
-	forUs, azp := true, ""
+	forUs := true
 	if a.audience == AudienceLog || a.audience == AudienceEnforce {
-		forUs, azp = tokenAudience(tokenStr, a.clientID)
+		forUs = claims.HasAudience(a.clientID)
 	}
 	if !forUs && a.audience == AudienceEnforce {
-		a.logMissingAudience(azp)
+		a.logMissingAudience(claims.AuthorizedParty)
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return apperrors.ErrUnauthorized
-	}
-
-	roles := info.ResourceAccess[a.clientID].Roles
-	if len(roles) == 0 {
-		roles = rolesFromJWT(tokenStr, a.clientID)
 	}
 
 	if len(roles) == 0 {
@@ -135,47 +139,47 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 	}
 
 	if !forUs {
-		a.logMissingAudience(azp)
+		a.logMissingAudience(claims.AuthorizedParty)
 	}
 
-	setCaller(c, info, acceptedIdentity(tokenStr), roles)
+	setCaller(c, claims, roles)
 	return c.Next()
 }
 
 // authenticateRoleless is AuthenticateTeamSender for a token without
 // skynotify:access: a person's own, issued for SkyNotify.
-func (a *authMiddlewareImpl) authenticateRoleless(c fiber.Ctx, tokenStr string, info userInfo) error {
-	if forUs, azp := tokenAudience(tokenStr, a.clientID); !forUs {
+func (a *authMiddlewareImpl) authenticateRoleless(c fiber.Ctx, claims oidc.Claims) error {
+	if !claims.HasAudience(a.clientID) {
 		a.logger.Warn().
 			Str("event", PersonAudienceMissingEvent).
-			Str("azp", nonEmpty(azp)).
+			Str("azp", nonEmpty(claims.AuthorizedParty)).
 			Msg("a Team mail route's token without skynotify:access has an aud that does not name SkyNotify")
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return apperrors.ErrUnauthorized
 	}
-	identity := acceptedIdentity(tokenStr)
-	if identity.subject != info.ID || identity.clientID != "" {
+	if claims.ClientID != "" {
 		return errPersonRequired
 	}
 	// Whatever other SkyNotify role the token carries (an approver's, say)
 	// counts for nothing without skynotify:access: such a caller is a Leader
 	// on Team mail's routes, and nothing more.
-	setCaller(c, info, identity, []string{})
+	setCaller(c, claims, []string{})
 	return c.Next()
 }
 
 // setCaller keeps who the caller is for the handlers: "user_id", the token
 // accepted, "roles", "user_name", and "user_email" only once Keycloak has
-// verified it ("user_email_unverified" says there was another).
-func setCaller(c fiber.Ctx, info userInfo, identity acceptedTokenIdentity, roles []string) {
-	c.Locals("user_id", info.ID)
-	c.Locals(acceptedTokenIdentityKey, identity)
+// verified it ("user_email_unverified" says there was another). All of it is
+// the verified token's claims.
+func setCaller(c fiber.Ctx, claims oidc.Claims, roles []string) {
+	c.Locals("user_id", claims.Subject)
+	c.Locals(acceptedTokenIdentityKey, identityOf(claims))
 	c.Locals("roles", roles)
-	if name := info.displayName(); name != "" {
+	if name := displayName(claims); name != "" {
 		c.Locals("user_name", name)
 	}
-	if email := strings.TrimSpace(info.Email); email != "" {
-		if info.EmailVerified != nil && *info.EmailVerified {
+	if email := strings.TrimSpace(claims.String("email")); email != "" {
+		if verified, _ := claims.Bool("email_verified"); verified {
 			c.Locals("user_email", email)
 		} else {
 			c.Locals("user_email_unverified", true)
@@ -190,39 +194,36 @@ var errPersonRequired = apperrors.New(
 )
 
 // AuthenticatePerson authenticates a person's own routes (/v1/me: the inbox,
-// hub ticket iletisim-servisi 05; ADR 0070). Keycloak's userinfo must accept
-// the bearer, as on /v1. Then, whatever V1_TOKEN_AUDIENCE_MODE says, the
-// token's aud must name SkyNotify's client — these routes ask for no role, so
-// the audience is what keeps a token issued for another service out (401) —
-// and it must be a person's: a service account's token (client_id = azp)
-// gets 403 auth.person_required, and so does a token whose sub is not the one
-// userinfo accepted. The sub is kept ("user_id"), and the person's own
-// addresses (PersonAddresses); roles are not read.
+// hub ticket iletisim-servisi 05; ADR 0070). The bearer must be a verified
+// token of the realm, as on /v1. Then, whatever V1_TOKEN_AUDIENCE_MODE says,
+// the token's aud must name SkyNotify's client — these routes ask for no
+// role, so the audience is what keeps a token issued for another service out
+// (401) — and it must be a person's: a service account's token (client_id
+// set) gets 403 auth.person_required. The sub is kept ("user_id"), and the
+// person's own addresses (PersonAddresses); roles are not read.
 func (a *authMiddlewareImpl) AuthenticatePerson(c fiber.Ctx) error {
 	authHeader := c.Get("Authorization")
 	if !strings.HasPrefix(authHeader, "Bearer ") || len(authHeader) == len("Bearer ") {
 		return apperrors.ErrUnauthorized
 	}
-	tokenStr := authHeader[len("Bearer "):]
-	info, err := a.userinfo(tokenStr)
+	claims, err := a.verify(c, authHeader[len("Bearer "):])
 	if err != nil {
 		return err
 	}
-	if forUs, azp := tokenAudience(tokenStr, a.clientID); !forUs {
+	if !claims.HasAudience(a.clientID) {
 		a.logger.Warn().
 			Str("event", PersonAudienceMissingEvent).
-			Str("azp", nonEmpty(azp)).
+			Str("azp", nonEmpty(claims.AuthorizedParty)).
 			Msg("a person route's token aud does not name SkyNotify")
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return apperrors.ErrUnauthorized
 	}
-	identity := acceptedIdentity(tokenStr)
-	if identity.subject != info.ID || identity.clientID != "" {
+	if claims.ClientID != "" {
 		return errPersonRequired
 	}
-	c.Locals("user_id", info.ID)
-	c.Locals(acceptedTokenIdentityKey, identity)
-	c.Locals(personAddressesKey, info.ownAddresses(tokenStr))
+	c.Locals("user_id", claims.Subject)
+	c.Locals(acceptedTokenIdentityKey, identityOf(claims))
+	c.Locals(personAddressesKey, ownAddresses(claims))
 	return c.Next()
 }
 
@@ -230,18 +231,17 @@ const personAddressesKey = "person_addresses"
 
 // PersonAddresses is what AuthenticatePerson found the caller's own
 // addresses to be (GET /v1/me/email-delivery; hub ticket rabbitmq-olaylar
-// 10): userinfo's email, only when userinfo says Keycloak has verified it
+// 10): the token's email, only when the token says Keycloak has verified it
 // (email_verified true; unsaid is not verified, as on /v1), and the school
-// address, school_email, from
-// userinfo or else from the token Keycloak accepted. Trimmed, lower-cased as
-// the suppression list keys an address, each once. Nil when there is none,
-// or on a route AuthenticatePerson did not run for.
+// address, school_email. Trimmed, lower-cased as the suppression list keys
+// an address, each once. Nil when there is none, or on a route
+// AuthenticatePerson did not run for.
 func PersonAddresses(c fiber.Ctx) []string {
 	addresses, _ := c.Locals(personAddressesKey).([]string)
 	return addresses
 }
 
-func (info userInfo) ownAddresses(tokenStr string) []string {
+func ownAddresses(claims oidc.Claims) []string {
 	var addresses []string
 	add := func(address string) {
 		address = strings.ToLower(strings.TrimSpace(address))
@@ -249,26 +249,11 @@ func (info userInfo) ownAddresses(tokenStr string) []string {
 			addresses = append(addresses, address)
 		}
 	}
-	if info.EmailVerified != nil && *info.EmailVerified {
-		add(info.Email)
+	if verified, _ := claims.Bool("email_verified"); verified {
+		add(claims.String("email"))
 	}
-	school := info.SchoolEmail
-	if strings.TrimSpace(school) == "" {
-		school = stringClaim(tokenStr, "school_email")
-	}
-	add(school)
+	add(claims.String("school_email"))
 	return addresses
-}
-
-// stringClaim is a string claim of a token userinfo has accepted; "" when
-// the token does not carry it as a string.
-func stringClaim(tokenStr, name string) string {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(tokenStr, claims); err != nil {
-		return ""
-	}
-	value, _ := claims[name].(string)
-	return value
 }
 
 // PersonAudienceMissingEvent is the event of the line AuthenticatePerson
@@ -281,49 +266,6 @@ func nonEmpty(azp string) string {
 		return "none"
 	}
 	return azp
-}
-
-// userinfo asks Keycloak whether the bearer is live and whose it is.
-func (a *authMiddlewareImpl) userinfo(tokenStr string) (userInfo, error) {
-	req := a.client.R()
-
-	req.AddHeader("Authorization", "Bearer "+tokenStr)
-	req.SetURL(a.realmURL + "/protocol/openid-connect/userinfo")
-	req.SetMethod(fiber.MethodGet)
-
-	resp, err := req.Send()
-	if err != nil {
-		// The caller's token may be perfectly good; we simply could not ask.
-		// That is our failure to report, not theirs to be blamed for.
-		a.logger.Error().Err(err).Msg("identity provider unreachable")
-		return userInfo{}, apperrors.ErrServiceUnavailable
-	}
-
-	defer resp.Close()
-
-	// The status has to be read before the body. Keycloak answers an expired or
-	// revoked token with 401 and an EMPTY body, putting the reason in
-	// WWW-Authenticate, so parsing first turns "your session ended" into a JSON
-	// error and then into a 500 the operator reads as a broken server.
-	switch status := resp.StatusCode(); {
-	case status == fiber.StatusUnauthorized, status == fiber.StatusForbidden:
-		return userInfo{}, apperrors.ErrUnauthorized
-	case status < 200 || status > 299:
-		a.logger.Error().Int("status", status).Msg("unexpected userinfo status")
-		return userInfo{}, apperrors.ErrServiceUnavailable
-	}
-
-	var info userInfo
-	if err := resp.JSON(&info); err != nil {
-		// A 2xx that does not carry the claims is genuinely our problem.
-		a.logger.Error().Err(err).Msg("userinfo body could not be read")
-		return userInfo{}, apperrors.ErrStatusInternalServer
-	}
-
-	if info.ID == "" {
-		return userInfo{}, apperrors.ErrForbidden
-	}
-	return info, nil
 }
 
 // logMissingAudience writes the line a wizard counts per client: azp and the
@@ -344,42 +286,11 @@ func (a *authMiddlewareImpl) logMissingAudience(azp string) {
 // "user_name" local beside "user_id", and the address the token carries as
 // "user_email" — only once Keycloak has verified it; an unverified one is
 // left out, and "user_email_unverified" says there was one.
-func (info userInfo) displayName() string {
-	if name := strings.TrimSpace(info.Name); name != "" {
+func displayName(claims oidc.Claims) string {
+	if name := claims.FullName(); name != "" {
 		return name
 	}
-	return strings.TrimSpace(info.PreferredUsername)
-}
-
-func rolesFromJWT(tokenStr, clientID string) []string {
-	parser := jwt.NewParser()
-	token, _, err := parser.ParseUnverified(tokenStr, jwt.MapClaims{})
-	if err != nil {
-		return nil
-	}
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil
-	}
-	ra, ok := claims["resource_access"].(map[string]interface{})
-	if !ok {
-		return nil
-	}
-	ca, ok := ra[clientID].(map[string]interface{})
-	if !ok {
-		return nil
-	}
-	rolesRaw, ok := ca["roles"].([]interface{})
-	if !ok {
-		return nil
-	}
-	roles := make([]string, 0, len(rolesRaw))
-	for _, r := range rolesRaw {
-		if s, ok := r.(string); ok {
-			roles = append(roles, s)
-		}
-	}
-	return roles
+	return strings.TrimSpace(claims.String("preferred_username"))
 }
 
 func (a *authMiddlewareImpl) RequireAnyPermission(permissions ...string) func(c fiber.Ctx) error {
@@ -401,4 +312,33 @@ func (a *authMiddlewareImpl) RequireAnyPermission(permissions ...string) func(c 
 
 		return apperrors.ErrForbidden
 	}
+}
+
+// IssuerMismatchEvent is the event of the error line written when the
+// realm's discovery document names another issuer than KEYCLOAK_REALM_URL:
+// every token would be refused, and the task is kept not ready.
+const IssuerMismatchEvent = "v1_token_issuer_mismatch"
+
+// IssuerUncheckedEvent is the event of the line written while the realm's
+// discovery document cannot be read (the check is asked again, from a second
+// up to a minute apart); the task stays ready meanwhile.
+const IssuerUncheckedEvent = "v1_token_issuer_unchecked"
+
+// StartIssuerCheck compares realmURL with the issuer the realm's discovery
+// document names (OpenID Connect Discovery 1.0 §4.3), in the background until
+// the realm answers or ctx ends, and returns readiness's gate: nil until a
+// mismatch, the mismatch after (health.Options.Gate). A realm that is down at
+// start blocks nothing.
+func StartIssuerCheck(ctx context.Context, realmURL string) func() error {
+	check := oidc.NewIssuerCheck(oidc.Config{Issuer: strings.TrimRight(realmURL, "/")})
+	logger := log.Logger.With().Str("service", "auth").Logger()
+	go check.Run(ctx, func(err error) {
+		if errors.Is(err, oidc.ErrIssuerMismatch) {
+			logger.Error().Err(err).Str("event", IssuerMismatchEvent).
+				Msg("KEYCLOAK_REALM_URL is not the realm's issuer: every token would be refused; the task is not ready")
+			return
+		}
+		logger.Warn().Err(err).Str("event", IssuerUncheckedEvent).Msg("the realm's discovery document could not be read; asked again")
+	})
+	return check.Err
 }

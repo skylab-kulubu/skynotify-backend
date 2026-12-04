@@ -214,6 +214,13 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           go test -count=1 -timeout 15m -v $packages 2>&1 | tee "$RUNNER_TEMP/test.log"
 
+      # internal/oidc's key cache and issuer check run goroutines of their own
+      # (a background key read, the waiters of one read): their tests run
+      # again under the race detector, in the shard that holds them.
+      - name: go test -race (internal/oidc)
+        if: matrix.shard == 'rest'
+        run: go test -race -count=1 -timeout 5m ./internal/oidc/...
+
       # A test that cannot reach Docker skips itself and the run stays green,
       # which would mean the database tests did not run. Fail on any skip.
       - name: No test may skip

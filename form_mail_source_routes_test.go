@@ -40,7 +40,7 @@ func formSourcePerson(key string) (approvalPerson, bool) {
 
 // These tests use the real stores, transactions, renderer and bulk queue;
 // no dispatcher is started and no SMTP connection is made. Authentication
-// stands in for the already-tested userinfo/service guard.
+// stands in for the already-tested token/service guard.
 func newFormSourceWorld(t *testing.T, opts ...mailer.Option) *approvalWorld {
 	t.Helper()
 	w := newApprovalWorldWithPool(t, 2, opts...)

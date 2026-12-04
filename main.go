@@ -296,6 +296,10 @@ func main() {
 	}
 	readiness := health.NewReadiness(readinessDatabase, health.Options{
 		Logf: func(format string, args ...any) { log.Warn().Msgf(format, args...) },
+		// KEYCLOAK_REALM_URL must be the realm's issuer (/v1 checks every
+		// token's iss against it): a mismatch keeps the task not ready, the
+		// container's health check included.
+		Gate: middlewares.StartIssuerCheck(context.Background(), cfg.KeycloakRealmURL),
 	})
 	// Closed in this order once shutdown has stopped everything else.
 	var closers []closing
@@ -1244,8 +1248,8 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 // checks its own token locally (account erasure spec §2.5): the calling
 // client's service account (client_id = azp, never a person's token whatever
 // its roles), for SkyNotify, with the route's role; then a budget per caller.
-// They run no userinfo and have no skynotify:access, so they are registered
-// before /v1's chain: a route ends its chain, and /v1's never runs for them.
+// They take no person's token and have no skynotify:access, so they are
+// registered before /v1's chain: a route ends its chain, and /v1's never runs for them.
 // Until 2026-12 they were /internal/v1/..., on the Docker network only; core
 // still calls them over the Docker network (ADR-0016), the path alone changed.
 func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandler, withdrawal handlers.TrackingWithdrawalHandler) {

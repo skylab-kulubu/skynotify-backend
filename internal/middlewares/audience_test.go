@@ -2,14 +2,13 @@ package middlewares
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog"
+	"github.com/skylab-kulubu/skynotify-backend/internal/oidc/oidctest"
 )
 
 const (
@@ -17,30 +16,15 @@ const (
 	audienceTestEmail   = "ada@yildizskylab.com"
 )
 
-// accessToken is a Keycloak-shaped access token with claims. Its signature is
-// not real: the userinfo stub stands in for Keycloak, which is what proves a
-// token in /v1, so the middleware only reads what Keycloak has accepted.
-func accessToken(t *testing.T, claims map[string]any) string {
-	t.Helper()
-	segment := func(v any) string {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-	return segment(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "k1"}) + "." + segment(claims) + ".c2lnbmF0dXJl"
-}
-
-// audienceApp is /v1's authentication in mode, with its log written to logs.
-func audienceApp(t *testing.T, mode AudienceMode, userinfoBody string) (*fiber.App, *int, *bytes.Buffer) {
+// audienceApp is /v1's authentication in mode, with its log written to logs,
+// taking the tokens realm signs.
+func audienceApp(t *testing.T, realm *oidctest.Realm, mode AudienceMode) (*fiber.App, *int, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
 	logger := zerolog.New(&logs).Level(zerolog.DebugLevel)
-	realmURL := userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, userinfoBody)
 	reached := 0
 	app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-	app.Use(newAuthMiddleware("skynotify", realmURL, mode, &logger).Authenticate)
+	app.Use(newAuthMiddleware("skynotify", realm.URL, mode, &logger).Authenticate)
 	app.Get("/probe", func(c fiber.Ctx) error {
 		reached++
 		return c.SendStatus(fiber.StatusNoContent)
@@ -48,18 +32,19 @@ func audienceApp(t *testing.T, mode AudienceMode, userinfoBody string) (*fiber.A
 	return app, &reached, &logs
 }
 
-const skynotifyUserinfo = `{"sub":"` + audienceTestSubject + `","email":"` + audienceTestEmail + `","email_verified":true,` +
-	`"preferred_username":"ada.yilmaz","resource_access":{"skynotify":{"roles":["skynotify:access"]}}}`
-
-func formsToken(t *testing.T, aud any) string {
+// formsToken is Forms' service account's token with skynotify:access, aud
+// as given (nil: none).
+func formsToken(t *testing.T, realm *oidctest.Realm, aud any) string {
+	t.Helper()
 	claims := map[string]any{
-		"iss": "https://e.yildizskylab.com/realms/e-skylab", "sub": audienceTestSubject, "azp": "forms",
-		"email": audienceTestEmail, "resource_access": map[string]any{"skynotify": map[string]any{"roles": []string{"skynotify:access"}}},
+		"sub": audienceTestSubject, "azp": "forms", "client_id": "forms", "preferred_username": "ada.yilmaz",
+		"email": audienceTestEmail, "email_verified": true,
+		"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access"}}},
 	}
 	if aud != nil {
 		claims["aud"] = aud
 	}
-	return accessToken(t, claims)
+	return realm.Token(t, claims)
 }
 
 func audienceLines(logs *bytes.Buffer) []map[string]any {
@@ -106,14 +91,14 @@ func TestAudienceModeFromEnv(t *testing.T) {
 func TestAudienceOffAcceptsAndWritesNothing(t *testing.T) {
 	t.Parallel()
 
+	realm := oidctest.NewRealm(t, "e-skylab")
 	for name, token := range map[string]string{
-		"no aud":        formsToken(t, nil),
-		"other aud":     formsToken(t, []string{"core", "account"}),
-		"not a JWT":     "opaque.token.value",
-		"skynotify aud": formsToken(t, "skynotify"),
+		"no aud":        formsToken(t, realm, nil),
+		"other aud":     formsToken(t, realm, []string{"core", "account"}),
+		"skynotify aud": formsToken(t, realm, "skynotify"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, reached, logs := audienceApp(t, AudienceOff, skynotifyUserinfo)
+			app, reached, logs := audienceApp(t, realm, AudienceOff)
 
 			if response := requestWithToken(t, app, token); response.StatusCode != fiber.StatusNoContent || *reached != 1 {
 				t.Fatalf("status = %d, handler = %d; want 204, 1", response.StatusCode, *reached)
@@ -125,27 +110,29 @@ func TestAudienceOffAcceptsAndWritesNothing(t *testing.T) {
 	}
 }
 
-// log accepts every token userinfo accepts, and writes one line per accepted
+// log accepts every token the token check accepts, and writes one line per accepted
 // request whose aud does not name SkyNotify: the caller's client and the mode,
 // nothing that identifies a person or carries the token.
 func TestAudienceLogAcceptsAndCountsTheMissingAudience(t *testing.T) {
 	t.Parallel()
 
+	realm := oidctest.NewRealm(t, "e-skylab")
+	noAzp := realm.Token(t, map[string]any{"sub": audienceTestSubject, "aud": "account",
+		"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access"}}}})
 	for name, tc := range map[string]struct {
 		token  string
 		logged bool
 		azp    string
 	}{
-		"no aud":                  {formsToken(t, nil), true, "forms"},
-		"other aud":               {formsToken(t, []string{"core", "account"}), true, "forms"},
-		"aud string, not ours":    {formsToken(t, "core"), true, "forms"},
-		"not a JWT":               {"opaque.token.value", true, "none"},
-		"no azp":                  {accessToken(t, map[string]any{"sub": audienceTestSubject, "aud": "account"}), true, "none"},
-		"aud string skynotify":    {formsToken(t, "skynotify"), false, ""},
-		"aud array has skynotify": {formsToken(t, []string{"core", "skynotify"}), false, ""},
+		"no aud":                  {formsToken(t, realm, nil), true, "forms"},
+		"other aud":               {formsToken(t, realm, []string{"core", "account"}), true, "forms"},
+		"aud string, not ours":    {formsToken(t, realm, "core"), true, "forms"},
+		"no azp":                  {noAzp, true, "none"},
+		"aud string skynotify":    {formsToken(t, realm, "skynotify"), false, ""},
+		"aud array has skynotify": {formsToken(t, realm, []string{"core", "skynotify"}), false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, reached, logs := audienceApp(t, AudienceLog, skynotifyUserinfo)
+			app, reached, logs := audienceApp(t, realm, AudienceLog)
 
 			if response := requestWithToken(t, app, tc.token); response.StatusCode != fiber.StatusNoContent || *reached != 1 {
 				t.Fatalf("status = %d, handler = %d; want 204, 1", response.StatusCode, *reached)
@@ -179,18 +166,32 @@ func TestAudienceLogAcceptsAndCountsTheMissingAudience(t *testing.T) {
 	}
 }
 
-// A request userinfo or the role check refuses was never accepted, so log
-// mode does not count it.
+// A request the token check or the role check refuses was never accepted, so
+// log mode does not count it.
 func TestAudienceLogCountsOnlyAcceptedRequests(t *testing.T) {
 	t.Parallel()
 
-	app, reached, logs := audienceApp(t, AudienceLog, `{"sub":"`+audienceTestSubject+`","resource_access":{"core":{"roles":["x"]}}}`)
+	realm := oidctest.NewRealm(t, "e-skylab")
+	for name, tc := range map[string]struct {
+		token  string
+		status int
+	}{
+		"no SkyNotify role": {realm.Token(t, map[string]any{"sub": audienceTestSubject, "azp": "core", "aud": "core",
+			"resource_access": map[string]any{"core": map[string]any{"roles": []any{"x"}}}}), fiber.StatusForbidden},
+		"not a JWT": {"opaque.token.value", fiber.StatusUnauthorized},
+		"forged": {realm.Forged(t, map[string]any{"sub": audienceTestSubject, "azp": "core", "aud": "core",
+			"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:access"}}}}), fiber.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, reached, logs := audienceApp(t, realm, AudienceLog)
 
-	if response := requestWithToken(t, app, accessToken(t, map[string]any{"azp": "core", "aud": "core"})); response.StatusCode != fiber.StatusForbidden || *reached != 0 {
-		t.Fatalf("status = %d, handler = %d; want 403, 0", response.StatusCode, *reached)
-	}
-	if logs.Len() != 0 {
-		t.Fatalf("a refused request was counted: %s", logs.String())
+			if response := requestWithToken(t, app, tc.token); response.StatusCode != tc.status || *reached != 0 {
+				t.Fatalf("status = %d, handler = %d; want %d, 0", response.StatusCode, *reached, tc.status)
+			}
+			if len(audienceLines(logs)) != 0 {
+				t.Fatalf("a refused request was counted: %s", logs.String())
+			}
+		})
 	}
 }
 
@@ -199,19 +200,19 @@ func TestAudienceLogCountsOnlyAcceptedRequests(t *testing.T) {
 func TestAudienceEnforceRefusesTheMissingAudience(t *testing.T) {
 	t.Parallel()
 
+	realm := oidctest.NewRealm(t, "e-skylab")
 	for name, tc := range map[string]struct {
 		token  string
 		status int
 		azp    string
 	}{
-		"no aud":                  {formsToken(t, nil), fiber.StatusUnauthorized, "forms"},
-		"other aud":               {formsToken(t, []string{"core", "account"}), fiber.StatusUnauthorized, "forms"},
-		"not a JWT":               {"opaque.token.value", fiber.StatusUnauthorized, "none"},
-		"aud string skynotify":    {formsToken(t, "skynotify"), fiber.StatusNoContent, ""},
-		"aud array has skynotify": {formsToken(t, []string{"core", "skynotify"}), fiber.StatusNoContent, ""},
+		"no aud":                  {formsToken(t, realm, nil), fiber.StatusUnauthorized, "forms"},
+		"other aud":               {formsToken(t, realm, []string{"core", "account"}), fiber.StatusUnauthorized, "forms"},
+		"aud string skynotify":    {formsToken(t, realm, "skynotify"), fiber.StatusNoContent, ""},
+		"aud array has skynotify": {formsToken(t, realm, []string{"core", "skynotify"}), fiber.StatusNoContent, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, reached, logs := audienceApp(t, AudienceEnforce, skynotifyUserinfo)
+			app, reached, logs := audienceApp(t, realm, AudienceEnforce)
 
 			response := requestWithToken(t, app, tc.token)
 			if response.StatusCode != tc.status {
@@ -245,9 +246,10 @@ func TestAudienceEnforceRefusesTheMissingAudience(t *testing.T) {
 func TestAudienceEnforceComesBeforeTheRoleCheck(t *testing.T) {
 	t.Parallel()
 
-	app, _, _ := audienceApp(t, AudienceEnforce, `{"sub":"`+audienceTestSubject+`"}`)
+	realm := oidctest.NewRealm(t, "e-skylab")
+	app, _, _ := audienceApp(t, realm, AudienceEnforce)
 
-	if response := requestWithToken(t, app, accessToken(t, map[string]any{"azp": "core", "aud": "core"})); response.StatusCode != fiber.StatusUnauthorized {
+	if response := requestWithToken(t, app, realm.Token(t, map[string]any{"sub": audienceTestSubject, "azp": "core", "aud": "core"})); response.StatusCode != fiber.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", response.StatusCode)
 	}
 }
@@ -259,15 +261,19 @@ func TestAudienceIsTheConfiguredClient(t *testing.T) {
 
 	var logs bytes.Buffer
 	logger := zerolog.New(&logs)
+	realm := oidctest.NewRealm(t, "e-skylab")
 	app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-	body := `{"sub":"` + audienceTestSubject + `","resource_access":{"skynotify-dev":{"roles":["skynotify:access"]}}}`
-	app.Use(newAuthMiddleware("skynotify-dev", userinfoStub(t, http.StatusOK, fiber.MIMEApplicationJSON, body), AudienceEnforce, &logger).Authenticate)
+	app.Use(newAuthMiddleware("skynotify-dev", realm.URL, AudienceEnforce, &logger).Authenticate)
 	app.Get("/probe", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
+	token := func(aud string) string {
+		return realm.Token(t, map[string]any{"sub": audienceTestSubject, "azp": "x", "aud": aud,
+			"resource_access": map[string]any{"skynotify-dev": map[string]any{"roles": []any{"skynotify:access"}}}})
+	}
 
-	if response := requestWithToken(t, app, accessToken(t, map[string]any{"azp": "x", "aud": "skynotify-dev"})); response.StatusCode != fiber.StatusNoContent {
+	if response := requestWithToken(t, app, token("skynotify-dev")); response.StatusCode != fiber.StatusNoContent {
 		t.Fatalf("aud skynotify-dev: status = %d, want 204", response.StatusCode)
 	}
-	if response := requestWithToken(t, app, accessToken(t, map[string]any{"azp": "x", "aud": "skynotify"})); response.StatusCode != fiber.StatusUnauthorized {
+	if response := requestWithToken(t, app, token("skynotify")); response.StatusCode != fiber.StatusUnauthorized {
 		t.Fatalf("aud skynotify: status = %d, want 401", response.StatusCode)
 	}
 }
