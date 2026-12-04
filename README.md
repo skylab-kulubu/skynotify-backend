@@ -8,7 +8,7 @@
     <code>skynotify-backend</code>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white" alt="Go 1.25">
+    <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
     <img src="https://img.shields.io/badge/Fiber-v3-00ACD7" alt="Fiber v3">
     <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 17">
     <img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white" alt="OpenAPI 3.1">
@@ -156,7 +156,7 @@ flowchart LR
 
 | Katman | Teknoloji |
 |---|---|
-| Dil | Go 1.25 (imaj `golang:1.25-alpine` ile derlenir, `alpine` üzerinde koşar) |
+| Dil | Go 1.27 (imaj `golang:1.27.4-alpine` ile derlenir, `alpine` üzerinde koşar) |
 | HTTP | Fiber v3 |
 | Veritabanı | PostgreSQL (testlerde 17), pgx v5, sorgular sqlc 1.31 ile üretilir (`query.sql` → `internal/database`) |
 | Göçler | golang-migrate v4, binary'ye gömülü (`db/migrations`) |
@@ -297,7 +297,7 @@ tüketmez. Servisler onu HTTP ile çağırır (`POST /v1/notifications`,
 
 ## Yerel geliştirme
 
-Araçlar: Go 1.25, Docker (veritabanı ve testler için), isteğe bağlı sqlc 1.31.1
+Araçlar: Go 1.27, Docker (veritabanı ve testler için), isteğe bağlı sqlc 1.31.1
 ve golang-migrate CLI (`make deps` kurar). OpenAPI üretici `swag` `go tool`
 ile gelir.
 
