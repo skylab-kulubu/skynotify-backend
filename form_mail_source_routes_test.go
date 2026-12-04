@@ -22,6 +22,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
+	"github.com/valyala/fasthttp"
 )
 
 // source-sender sends to Forms respondents directly (skynotify:mails:write, as
@@ -146,7 +147,7 @@ func TestFormSourceIntegrationOwnerBodyAndIndependentLimit(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	response, err := w.app.Test(req)
 	if err != nil {
-		if err.Error() != "body size exceeds the given limit" {
+		if !errors.Is(err, fasthttp.ErrBodyTooLarge) {
 			t.Fatal("unexpected body-limit transport error")
 		}
 	} else {
