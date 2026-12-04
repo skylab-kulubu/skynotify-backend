@@ -35,7 +35,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       go: ${{ steps.scope.outputs.go }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # A pull request checks out GitHub's merge commit: HEAD^1 is the base it merges into.
           fetch-depth: 2
@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # go.mod's toolchain line (go1.27.4), the Go the Dockerfile's golang
       # image builds with; go.mod's `go 1.27.0` is only the minimum.
@@ -151,7 +151,7 @@ jobs:
       # internal/database is generated from query.sql and db/migrations by the
       # sqlc the generated files name; a change to one without the other fails
       # here.
-      - uses: sqlc-dev/setup-sqlc@v4
+      - uses: sqlc-dev/setup-sqlc@v5
         with:
           sqlc-version: "1.31.1"
 
@@ -189,7 +189,7 @@ jobs:
             nohup docker pull --quiet "$image" >/dev/null 2>&1 &
           done
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
@@ -246,14 +246,14 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6
+      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@f85d49f671559cd3a573cc9a8abb33c57d15d219
         with:
           document: docs/openapi.json
           generate: make docs
