@@ -309,10 +309,10 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 
 ADR-0062: a recipient's row lives with the member's account, and a guest's
 for the guest's time; a manual list's people a year after it was archived
-(hub sector audit 2026-11-24, 06 fix 3; README, "Hesapsız alıcıların
+(README, "Hesapsız alıcıların
 saklaması"). A guest's time is the send's content time here,
-`MAIL_CONTENT_RETENTION_DAYS` (365 days by default; Yusuf, 2026-11-24). A
-list's archive does not touch accounts or members (Yusuf, 2026-11-24): a year
+`MAIL_CONTENT_RETENTION_DAYS` (365 days by default). A
+list's archive does not touch accounts or members: a year
 on, only the memberships of people without an account go. The recipient retention run (`SKYNOTIFY_RECIPIENT_RETENTION`,
 `dry-run` by default) runs daily under an advisory lock, one transaction per
 list, send or request, with a brake and a receipt, as the tracking retention
@@ -348,14 +348,14 @@ first; what it finds stays on the rows, so the next run reaches new ones.
 
 What a delivery status notification (an NDR, RFC 3464) or a relay's
 permanent refusal said about a queue row (README, "Geri dönen posta ve
-bastırma listesi"; hub spec skynotify-bounce-isleme §5):
+bastırma listesi"):
 
 | What | Kept | Then |
 |---|---|---|
 | the report itself (addresses, the returned headers) | never in SkyNotify: read in memory and dropped; in the sender mailbox, 30 days (Exchange retention, not SkyNotify's) | — |
 | `mail_bounces` (queue row, `source`, `kind`, `action`, enhanced code, SMTP code, Exchange's `AS(…)` token, `recipient_matched`, the SHA-256 of the report's id, `received_at`) — no address, no text | **one year** from `received_at` | deleted by the content sweep (every 5 minutes); with its queue row (`ON DELETE CASCADE`) |
-| `mail_suppressions` (lower-cased address, `recipient_sub`, `source`, `reason_code` — codes only —, first and last seen, count, last queue row, `exempt_flagged_at`) | until an operator removes it (`DELETE /v1/suppressions/{id}`) or the person is erased: nothing removes it by itself (Yusuf, 2026-10-20) | Account erasure deletes the person's |
-| `mail_suppression_removals` (who, when, the removed row's source, code, count and first seen) — no address | **three years** from `removed_at`, as the record of a reversed unsubscribe (Yusuf, 2026-10-27), then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı |
+| `mail_suppressions` (lower-cased address, `recipient_sub`, `source`, `reason_code` — codes only —, first and last seen, count, last queue row, `exempt_flagged_at`) | until an operator removes it (`DELETE /v1/suppressions/{id}`) or the person is erased: nothing removes it by itself | Account erasure deletes the person's |
+| `mail_suppression_removals` (who, when, the removed row's source, code, count and first seen) — no address | **three years** from `removed_at`, as the record of a reversed unsubscribe, then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı |
 | `mail_queue.suppressed_but_sent` | with the row | — |
 | `mail_bounce_reader_state` (a sender mailbox — the club's, not a person's —, the reader's mode, Graph's delta link, last poll, its error as Graph's status and code, counts) — no personal data | while the reader reads the mailbox | — |
 
@@ -370,15 +370,12 @@ or a report's text.
 ## Unsubscribe record
 
 An address that left the duyuru stream through SkyNotify's own one-click link
-(README, "Tek tık çıkış ucu"; ADR 0072 decisions 4–9; hub ticket
-abonelik-cikisi 02). Purpose: not to mail it again from that stream (KVKK
-md. 5/2-f, legitimate interest; the one-click link is the balance's
-safeguard).
+(README, "Tek tık çıkış ucu"; ADR 0072 decisions 4–9). Purpose: not to mail it again from that stream.
 
 | What | Kept | Then |
 |---|---|---|
 | `mail_unsubscribes` (lower-cased address, `stream` — `duyuru` —, `source` — `link` —, `created_at`) | until the person resubscribes (the link's page), an operator with `skynotify:unsubscribes:reactivate` reverses it at the person's request or after a mistake, or the person is erased: nothing removes it by itself | Account erasure deletes the person's addresses' |
-| `mail_unsubscribe_reactivations` (when, `actor` — `recipient` or `operator` —, the operator's `actor_sub` and `reason`, the record's stream, source and date) — no address | **three years** from `reactivated_at` (KVKK notice s6), then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı, and clears a reason that names the person |
+| `mail_unsubscribe_reactivations` (when, `actor` — `recipient` or `operator` —, the operator's `actor_sub` and `reason`, the record's stream, source and date) — no address | **three years** from `reactivated_at`, then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı, and clears a reason that names the person |
 | the link's token | never stored: it is sealed (XChaCha20-Poly1305) from the stream and the address, carries its key's version, and does not expire; it stops opening only when its key version is taken out of the ring after a leak | — |
 
 A recipient of a duyuru send whose address is in the record is written
@@ -389,8 +386,7 @@ before. The record is applied whatever `SKYNOTIFY_UNSUBSCRIBE_LINK` says.
 
 The `/u/` endpoint keeps no IP address (its per-client limit counts in
 memory only), sets no cookie, and logs neither the path, the token nor the
-address. The edge's access log must not keep `/api/skynotify/u/` paths (hub
-ticket abonelik-cikisi 06).
+address. The edge's access log must not keep `/api/skynotify/u/` paths.
 
 The migration's `down` drops both tables: every unsubscribe would be lost.
 It is not run in production once the link has been on.
@@ -405,15 +401,14 @@ erasure:
 
 ## Open and click tracking
 
-Off unless `SKYNOTIFY_TRACKING=on` (hub ticket iletisim-servisi 14; design note
-07; README, "Açılma ve tıklama takibi"). What it keeps and for how long:
+Off unless `SKYNOTIFY_TRACKING=on` (README, "Açılma ve tıklama takibi"). What it keeps and for how long:
 
 | What | Kept | Then |
 |---|---|---|
 | `mail_queue.tracking_token` | 90 days from `sent_at`, then dropped (NULL; `tracking_disabled_at` says when): nothing ties the addresses of the recipient's old mail to them, and the links still redirect by their own token | dropped by the retention run, and at once on withdrawal and Account erasure |
 | `mail_queue.tracking_skip_reason`, `tracking_disabled_at`, `sent_at` | with the row | — |
-| `mail_tracking_events` | **90 days** from the recipient's `sent_at` (`tracking.EventRetentionDays` = 90; KVKK notice s6, 2026-10-23, replacing Yusuf's 2026-10-19 year). Past it no event is written or shown, and once the run has deleted them nothing ties an opening or a click to a person (no IP address is ever read) | deleted by the retention run; withdrawal (core, my.) and Account erasure delete the person's at once |
-| `mail_task_tracking_totals` | every send's counts without people (KVKK notice s6): without end with ≥10 tracked recipients (T4); with fewer, one year from the send's `created_at`, as its content; written by the retention run, from all the send's events, before the first of them goes | the retention run deletes a send's counts of fewer than 10 a year on; the reports show them to anyone with `skynotify:mails:read` (Yusuf, 2026-11-24, K6), a system-lane send's only to who may read its people |
+| `mail_tracking_events` | **90 days** from the recipient's `sent_at` (`tracking.EventRetentionDays` = 90). Past it no event is written or shown, and once the run has deleted them nothing ties an opening or a click to a person (no IP address is ever read) | deleted by the retention run; withdrawal (core, my.) and Account erasure delete the person's at once |
+| `mail_task_tracking_totals` | every send's counts without people: without end with ≥10 tracked recipients (T4); with fewer, one year from the send's `created_at`, as its content; written by the retention run, from all the send's events, before the first of them goes | the retention run deletes a send's counts of fewer than 10 a year on; the reports show them to anyone with `skynotify:mails:read` , a system-lane send's only to who may read its people |
 | `mail_task_links.url` | one year from the link's `created_at` (T3) | emptied by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out (review D7) and Account erasure of a person it names: emptied (`erased`) |
 | `tracking_retention_runs` | without end: one row per run, counts and times only | — |
 
@@ -440,8 +435,8 @@ The mail kept (`body_html`) never holds the pixel or a click address: they
 are put in as the mail goes to the relay, so the content panel shows the
 mail as rendered and looking at it is never an opening. A person's single
 mail that does not ask, System templates and sensitive templates are never
-tracked as asked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default; Yusuf,
-2026-10-21) the mail services send — account and transaction mail, Forms
+tracked as asked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default) the
+mail services send — account and transaction mail, Forms
 confirmations, core's notifications, SkyNotify's approval notices — is tracked
 too, with the same tables, retention and withdrawal: the pixel always, a
 click address only on a link its template writes out as it is, none at all in
@@ -450,7 +445,7 @@ variable put in a link (a reset, verification or login link).
 
 ## In-app inbox
 
-Hub ticket iletisim-servisi 05; ADR 0070. Contract: [`inbox.md`](inbox.md).
+ADR 0070. Contract: [`inbox.md`](inbox.md).
 
 - **What is kept.** One row per person per notification whose type goes to
   the inbox: the type's inbox text rendered once for the notification (a
@@ -479,9 +474,8 @@ Hub ticket iletisim-servisi 05; ADR 0070. Contract: [`inbox.md`](inbox.md).
 Every queue row holds its recipient's mail: `subject`, `body` (plain text)
 and `body_html`. A send's page shows it, recipient by recipient, through
 `GET /v1/mail_tasks/{id}/queue/{itemId}/content` (`Cache-Control: no-store`).
-Yusuf, 2026-10-12: shown; 2026-10-13: the sensitive ones too, their codes and
-one-time links masked when stored; 2026-11-24 (ADR-0074 addendum 2026-11-24
-item 3), in force since masking stopped (skynotify-backend B8): **nothing is
+Shown, the sensitive ones too; since masking stopped (ADR-0074 addendum
+2026-11-24 item 3): **nothing is
 masked**. Whoever holds
 `skynotify:mails:read` sees every send's content as sent, a login code, a
 one-time link and an IP address included.
@@ -561,14 +555,14 @@ recipient; Account erasure replaces the actor; it is deleted after
 `SENT_CONTENT_VIEWS_RETENTION_DAYS` (two years by default, below).
 `GET /v1/mail_tasks/{id}/content-views` reads it, newest first, paged with
 `X-Total-Count`, never the recipient, and only for holders of
-`skynotify:audit:read` (DK; Yusuf, 2026-11-22). The role that opens the
+`skynotify:audit:read` (DK). The role that opens the
 content, `skynotify:mails:read`, does not give it: ADMIN and YK do not read
 the record. The split is by role, not by person: DK holds both and reads the
 record of its own openings too.
 
 **Who sees it.** The route takes `skynotify:mails:read`, and that is the one
 rule: every send's content, whoever sent it, whatever its kind, sensitive or
-not (Yusuf, 2026-11-24). The same role reads every send's recipients
+not. The same role reads every send's recipients
 (`GET /v1/mail_tasks/{id}/queue`) and its tracking, person by person
 included. A send's own sender without it reads the person list of that send
 alone (`GET /v1/mail_tasks/{id}/tracking/recipients`), not its counts, queue
@@ -597,11 +591,9 @@ masks the sensitive sends kept as sent since, and they stay masked. It reads
 `20261013140000`: it drops `sent_content_views`, the record of who opened
 what. The down of `20261202170000` keeps the `none` records.
 
-The default is a year, what production is set to (KVKK notice s6, the
-lawyer's answer 12; it replaces Yusuf's 2026-10-12 "the longest allowed"):
-the content names and addresses people, and KVKK's storage limitation
-principle (Law 6698, art. 4(2)(d): kept only as long as needed for its
-purpose) asks for no more. Another period is set with the variable alone.
+The default is a year, what production is set to (it replaces an earlier "the longest allowed"):
+the content names and addresses people, so it is kept only as long as its
+purpose needs. Another period is set with the variable alone.
 `sent_content_views` has its own period: `SENT_CONTENT_VIEWS_RETENTION_DAYS`
 (below).
 
@@ -620,9 +612,8 @@ The live rows hold each mail, a code or a link included, for the retention
 period. Besides them:
 
 - **The nightly dump.** The production backup dumps the database every night
-  (encrypted, off the server; object lock 30 days, deleted on day 31: hub
-  ticket account-erasure 19). A dump holds the mail its rows held then until
-  the dump is deleted. Manual dumps (`skynotify-production-dump-wizard.sh`)
+  (encrypted, off the server; object lock 30 days, deleted on day 31). A dump holds the mail its rows held then until
+  the dump is deleted. Manual dumps
   are kept at most `PERIODIC_DESTRUCTION_INTERVAL` (90 days).
 - **PostgreSQL's dead row versions.** An `UPDATE` writes a new row version;
   the old one, with the mail, stays in the table's pages until `VACUUM`
@@ -637,7 +628,7 @@ period. Besides them:
   its segment is removed or recycled after a later checkpoint (every five
   minutes on PostgreSQL's defaults), unless a replication slot or
   `wal_keep_size` holds it. WAL archiving is off in production, so no
-  point-in-time recovery archive holds it (hub ticket account-erasure 19).
+  point-in-time recovery archive holds it.
   Turning archiving on would keep mail in the archive as long as the
   archive; this page must then say how long.
 - **`mail_approvals.body_variables`.** A Mail onayı request keeps the values it
@@ -646,21 +637,21 @@ period. Besides them:
   over SMTP into the sending mailbox's Sent Items: the off path (SMTP AUTH
   from `SMTP_FROM`) and a lane sent with `xoauth2` (README, "Gönderen
   şeritleri"; the duyuru mailbox keeps it one day by its Exchange retention
-  policy, hub ticket skynotify-bounce-isleme 02). A lane sent through Graph
+  policy). A lane sent through Graph
   (`graph`, decided for hesap and bilgi: login codes, resets, transactional
   mail) sets `saveToSentItems` false, and no copy is made.
 - Not kept elsewhere: `mail_queue.error` holds the SMTP, Graph or render
   error (codes, not the relay's text), not the mail; the logs carry ids and
   counts, never a subject or a body.
 
-**`sent_content_views` period (Yusuf, 2026-10-14: two years).** A record of
+**`sent_content_views` period (two years).** A record of
 who opened a sensitive mail is deleted `SENT_CONTENT_VIEWS_RETENTION_DAYS` after
 `created_at` (unset: 730, two years; a whole number from 1 to 3650, anything
 else stops startup), by the same sweep, after the content, 500 rows a
 statement.
 The rows are an access log of who opened a person's sensitive mail, there to
-answer "who saw my mail" and to review an operator's use. KVKK fixes no
-period for such a log; it asks for one tied to its purpose (art. 4(2)(d)).
+answer "who saw my mail" and to review an operator's use. Its period is
+tied to that purpose.
 Two years covers a full board term and the one after it: a question about
 how the previous board used the panel can still be answered after the
 handover. What matches Microsoft 365: its audit log, which records who
@@ -811,7 +802,7 @@ on restore. That includes the mail queue: mail still `pending` or `processing`
 in the dump would go out to the person, and another person's queued mail
 could still name them. So SkyNotify restores with its sender paused, closes the
 queue the dump brought back without sending it, and only then lets core
-replay its erasures (account erasure spec §8) and turns the sender back on.
+replay its erasures (ADR-0053) and turns the sender back on.
 
 `MAIL_SENDER` is `on` (the default, also when unset) or `paused`. Any other
 value stops startup. It is a plain environment value, not a secret. It is not a
@@ -843,8 +834,7 @@ between two backups is still missed. The person's queued mail to an address the
 replay does not have would stay `pending` and go out when the sender comes
 back on. Another person's queued mail that names them would keep the replay at
 `202`, because only a sent or failed mail's body is cleared. Core cannot say
-who the mail was for, so the restored queue is closed by time, not by person
-(account erasure ticket 16).
+who the mail was for, so the restored queue is closed by time, not by person.
 
 A SkyNotify dump can be restored only together with a core and a Keycloak dump
 taken at the same time: without them the replay has no addresses. The SKY LAB
@@ -881,7 +871,7 @@ one run.
    ```
 
    See below for what it prints.
-5. **Replay.** Core replays its erasures (spec §8, ADR-0053) with its own
+5. **Replay.** Core replays its erasures (ADR-0053) with its own
    tool, `core-backend replay-from-backup` (core #138): every request
    completed after the dump was taken. Core keeps no address of an erased
    person, so the tool reads each person's addresses from the matching core

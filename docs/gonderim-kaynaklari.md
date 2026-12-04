@@ -1,6 +1,6 @@
 # Gönderim kaynakları: haber, ekip postası, Forms kaynağı ve alıcının adı
 
-Bu belgedeki bölümler eskiden README'deydi; metin aynen taşındı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
+Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atıflar çıkarıldı. Metnin andığı öbür bölümlerin (ör. "Gönderen şeritleri", "Toplu postada tercih") hangi belgede olduğunu README'nin [bölüm dizini](../README.md#bölüm-dizini) gösterir; kod ve göç yorumlarındaki `README, "…"` göndermeleri de oradan bulunur.
 
 ## Haberden gönderim (`POST /v1/news_sends`, `SKYNOTIFY_NEWS_SEND`)
 
@@ -13,7 +13,7 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
 | `SKYNOTIFY_NEWS_SEND` | `off` (varsayılan) ya da `on`. `on` iken `SKYNOTIFY_NEWS_CMS_URL`, `CORE_URL`, `SKYNOTIFY_LIST_UNSUBSCRIBE=on` ve `SKYNOTIFY_MAIL_PURPOSE=on` zorunlu; biri eksikse açılış durur (haber postası tek tık çıkış başlığı ya da amacı, kategorisi ve beyanı olmadan gitmez) |
 | `SKYNOTIFY_NEWS_CMS_URL` | inscribed'ın adresi, `/cms` yolu olmadan (`http://inscribed:8080` ya da `https://api.yildizskylab.com/api`) |
 | `SKYNOTIFY_NEWS_IMAGE_HOSTS` | kapak görselinin gelebileceği hostlar, virgülle; her biri alt alan adlarını da kapsar. Varsayılan `yildizskylab.com`. Kapak yalnız `https` ve bu hostlardan gösterilir, öteki atlanır (üçüncü taraf görseli fiilen bir açılma pikseli olur) |
-| `SKYNOTIFY_NEWS_READ_MORE` | "Devamını oku" nereye gider: `home` (varsayılan, sitenin ana sayfası; sitenin haber sayfaları gelene kadar, bilet 11) ya da `pages` (`/haberler/<slug>`, `/duyurular/<slug>`) |
+| `SKYNOTIFY_NEWS_READ_MORE` | "Devamını oku" nereye gider: `home` (varsayılan, sitenin ana sayfası; sitenin haber sayfaları gelene kadar) ya da `pages` (`/haberler/<slug>`, `/duyurular/<slug>`) |
 
 - **Yetki.** Yalnız `skynotify:announcements:send` (ADMIN, YK; Karar D4)
   doğrudan gönderir. Öteki kişilerin Mail onayına sunması sonraki dilimde.
@@ -58,7 +58,7 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
   SkyNotify'ın çıkış kaydı (`mail_unsubscribes`) kuyruğa alırken uygulanır.
 - **Günlük.** Yalnız sayılar (`news_send_queued`): kişi, adres, bağlantı ve
   kaydın metni yazılmaz.
-- **Önizleme, deneme, canlı sayı (bilet 07, 08).** `skynotify:announcements:send`
+- **Önizleme, deneme, canlı sayı.** `skynotify:announcements:send`
   ya da `skynotify:mails:write` ile:
   - `POST /v1/news_sends/preview`: gönderimin kuyruğa alacağı konu, HTML ve
     düz metin, çağıran okur olarak (örnek çıkış bağlantısı: tercihler sayfası;
@@ -76,7 +76,7 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta
-gönderir (ADR-0067 eki 2026-11-08; hub biletleri ekip-postasi 03 ve 04).
+gönderir (ADR-0067 eki 2026-11-08).
 `TEAM_DELEGATION`'a bağlı değildir; SkyNotify'ın kendi anahtarıyla açılır.
 
 | Değişken | Değer |
@@ -207,7 +207,7 @@ verisi varken migration down veri silerek geri dönmez; uyumlu binary kullanıl�
 Gönderimin kendi değişkenleri veridir, şablon değildir: serbest duyurunun
 gövdesine yazılan `{{.Email}}` metin olarak gider. Bunun tek istisnası
 alıcının adıdır (sektörün "merge tag"i: Mailchimp `*|FNAME|*`, SendGrid
-`{{first_name}}`; hub bileti `skynotify-serbest-duyuru-alici-adi` 01). Tam
+`{{first_name}}`). Tam
 olarak iki etiket, yazıldığı gibi tanınır (`internal/mailer/recipient_name.go`):
 
 - `{{.FullName}}`: alıcının adı;
