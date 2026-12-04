@@ -15,7 +15,7 @@ import (
 // The service routes core calls (account erasure, tracking withdrawal) are
 // public /v1 routes guarded by an application permission: a service
 // account's token with the route's role. They have no skynotify:access and
-// no userinfo, so they must answer before /v1's chain runs.
+// their own token rules, so they must answer before /v1's chain runs.
 
 type serviceRoutes struct {
 	route      *erasureRoute
@@ -54,7 +54,7 @@ func (s *serviceRoutes) withdraw(t *testing.T) erasureAnswer {
 
 // main registers the service routes before /v1's skynotify:access chain;
 // registered after it, core-erasure's and core's calls would never reach
-// them (here the chain's userinfo does not even answer).
+// them (here the chain's realm does not even answer).
 func TestServiceRoutesAnswerBeforeTheV1Chain(t *testing.T) {
 	captureLogs(t)
 	auth := middlewares.NewAuthMiddleware("skynotify", "http://userinfo.invalid", middlewares.AudienceOff)

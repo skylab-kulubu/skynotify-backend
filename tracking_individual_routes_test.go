@@ -331,7 +331,7 @@ func TestARequestToPeopleGoesOnWhenKeycloakDoesNotAnswer(t *testing.T) {
 }
 
 // singleSendWorld is POST /v1/mail_tasks/single through the chain production
-// registers — userinfo, skynotify:access, the role, the handler — with tracking
+// registers — the token check, skynotify:access, the role, the handler — with tracking
 // on, so a service's token and a person's are told apart as Authenticate
 // accepted them.
 func singleSendWorld(t *testing.T) (*fiber.App, *approvalWorld) {

@@ -684,7 +684,7 @@ contract; this section is SkyNotify's part of it.
   network (ADR-0016). Until 2026-12 it was
   `/internal/v1/account-erasures/{request_id}`, reachable on the Docker
   network only; that path is gone (`404`). The route is registered before
-  `/v1`'s `skynotify:access` chain and does not go through `userinfo`.
+  `/v1`'s `skynotify:access` chain and does not go through its token check.
 - **Token.** Checked locally against the realm's JWKS: signature (RS, PS or
   ES; never HMAC or unsigned), `iss` exactly `KEYCLOAK_REALM_URL`, `exp`
   required. Then `azp` = `core-erasure`, `client_id` = `azp` (a service

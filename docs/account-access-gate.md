@@ -1,7 +1,11 @@
 # SkyNotify account-access gate
 
-SkyNotify checks the shared permanent account denylist after Keycloak `userinfo`
-authentication and before any permission middleware or `/v1` handler. This
+SkyNotify checks the shared permanent account denylist after the bearer's
+local verification (`internal/oidc`: signature against the realm's cached
+JWKS, `iss`, `exp`; no call to Keycloak per request) and before any permission
+middleware or `/v1` handler. The token alone stays good until its `exp`
+(at most 300 seconds after Keycloak issued it): this gate is what cuts a
+blocked account off at once. This
 applies equally to human and client-credentials subjects. A blocked subject gets
 a generic `401`. Redis, timeout, missing or mismatched contract, and malformed
 marker failures get `503`, `Cache-Control: no-store`, and `Retry-After: 1`.
@@ -36,7 +40,7 @@ correlation ID and `allowed`, `blocked`, or `unavailable`.
 ## Account erasure
 
 The erase route, `PUT /v1/account-erasures/{request_id}`, is registered
-before `/v1`'s `skynotify:access` chain and does not use `userinfo`, but it reads the same Redis through the same
+before `/v1`'s `skynotify:access` chain and has its own token rules, but it reads the same Redis through the same
 reader twice: the caller's own marker (`core-erasure`'s service account, never
 blocked: `401` if it is, `503 access_gate_unavailable` on failure), and the
 marker of the subject to erase, which must be there (`409
