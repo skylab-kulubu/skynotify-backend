@@ -7251,7 +7251,9 @@ paths:
         (or an operator with skynotify:unsubscribes:reactivate, at their request)
         reverses an unsubscribe, or Account erasure does. reason keeps one of the
         two; q keeps the addresses that contain it, case-insensitively; X-Total-Count
-        counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.'
+        counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate
+        or skynotify:mails:read (who reads the sends reads this and writes nothing:
+        DK, ADR-0077).'
       operationId: listSuppressions
       parameters:
       - description: Only bounce or only unsubscribed rows
@@ -7436,8 +7438,8 @@ paths:
         how many a delivery status notification later said did not reach their address
         (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent.
         reader is each sender mailbox's last poll and counts, without the reader's
-        place in the mailbox. Needs skynotify:suppressions:manage. No address of a
-        person.
+        place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read
+        (reads only). No address of a person.
       operationId: listBounces
       parameters:
       - description: The window, in days (1 to 90)
@@ -7479,7 +7481,8 @@ paths:
     get:
       description: Who reversed an unsubscribe and when — the person themself, or
         an operator with the reason they gave — newest first, without the address.
-        Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.
+        Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only).
+        X-Total-Count counts them.
       operationId: listSuppressionReactivations
       parameters:
       - description: Start index
@@ -7533,7 +7536,8 @@ paths:
         goes to them; an address already suppressed is left out. A mail counts once
         however many reports it had; only reports that named the mail''s own address
         count. The window and the threshold are fixed. q keeps the addresses that
-        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.'
+        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage
+        or skynotify:mails:read (reads only).'
       operationId: listSoftBounces
       parameters:
       - description: Part of an address
