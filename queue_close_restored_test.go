@@ -391,7 +391,7 @@ func TestErasureReplayFinishesOnceTheRestoredQueueIsClosed(t *testing.T) {
 	}
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
-	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, time.Second))
+	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))
 
 	// Deniz Yılmaz, since erased, wrote a template version: his subject keeps
 	// his full name, which is how a replay without addresses finds it. The

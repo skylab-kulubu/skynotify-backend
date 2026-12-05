@@ -385,7 +385,7 @@ func main() {
 			log.Fatal().Err(redisErr).Msg("error configuring account access gate")
 		}
 		closers = append(closers, closing{name: "the account access gate's Redis client", close: func() { _ = redisClient.Close() }})
-		gateSource = accessgate.NewRedisGate(redisClient, gateConfig.OperationTimeout)
+		gateSource = accessgate.NewRedisGate(redisClient, gateConfig.Issuer, gateConfig.OperationTimeout)
 		if gateConfig.Source == accessgate.SourceCompare {
 			gateSource = accessgate.NewCompareGate(gateSource, ownRecord, gateMetrics, log.Logger)
 		}
