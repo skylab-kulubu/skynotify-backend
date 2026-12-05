@@ -701,6 +701,23 @@ FROM recipients r
 WHERE mlr.mail_list_id = $1
   AND ml.archived_at IS NULL;
 
+-- An archived list's recipients too, read as they were (GET
+-- /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+-- reads the current list only.
+-- name: GetRecipientsByMailingListIdIncludingArchived :many
+SELECT r.*
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+ORDER BY r.created_at DESC
+LIMIT $2 OFFSET $3;
+
+-- name: CountRecipientsByMailingListIdIncludingArchived :one
+SELECT count(*)
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1;
+
 -- name: GetRecipients :many
 SELECT *
 FROM recipients
