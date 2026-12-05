@@ -135,7 +135,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 //	@Param			send	body		requests.SendNews	true	"The record and the mail, as POST /news_sends takes them"
 //	@Success		201		{object}	handlers.CreatedMailTask
 //	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid"
-//	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:announcements:send or skynotify:mails:write"
+//	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:mails:write"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
 //	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited"

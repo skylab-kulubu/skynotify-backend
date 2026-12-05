@@ -141,7 +141,7 @@ for. `round` is `mail_tasks.retry_rounds`. Refusals (problem+json):
 
 | Status | Code | When |
 |---|---|---|
-| 403 | `server.forbidden` | Neither the send's sender (with `skynotify:mails:write`) nor who oversees every send (`skynotify:mails:approve`, in transition also `skynotify:announcements:send`) |
+| 403 | `server.forbidden` | Neither the send's sender (with `skynotify:mails:write`) nor who oversees every send (`skynotify:mails:approve`, or a direct sender: a person with `skynotify:mails:write` and `skynotify:mails:send`) |
 | 403 | `mail_task.retry_uncertain_forbidden` | `include_uncertain` without `skynotify:mails:approve` (MK5) |
 | 409 | `mail_task.not_bulk` | A single mail (the system lane) |
 | 409 | `mail_task.cancelled` | The send was cancelled |

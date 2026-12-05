@@ -26,12 +26,14 @@ import (
 )
 
 // POST /v1/news_sends through the chain production registers (the token check
-// against testRealm, skynotify:access, skynotify:announcements:send), the handler, the real
+// against testRealm, skynotify:access, skynotify:mails:write, the handler's
+// direct sender check: a person with mails:write and mails:send), the handler, the real
 // database and queue, with an in-memory CMS and core. No dispatcher runs.
 
 const yk = "0c0c0c0c-0000-4000-8000-0000000000aa"
 
-var announcerRoles = []string{"skynotify:access", handlers.AnnouncementsSendRole}
+// YK's: Keycloak maps skynotify:mails:write and skynotify:mails:send together to ADMIN and YK only.
+var announcerRoles = []string{"skynotify:access", "skynotify:mails:write", handlers.MailsSendRole}
 
 type fakeCMS struct {
 	mu      sync.Mutex
@@ -343,6 +345,10 @@ func TestNewsSendRefusals(t *testing.T) {
 		code   string
 	}{
 		"no role":            {bearer(t, yk, false, "skynotify:access", "skynotify:mails:write"), newsSend("kayitlar", "members"), fiber.StatusForbidden, ""},
+		"mails:send alone":   {bearer(t, yk, false, "skynotify:access", handlers.MailsSendRole), newsSend("kayitlar", "members"), fiber.StatusForbidden, ""},
+		"the old role":       {bearer(t, yk, false, "skynotify:access", "skynotify:announcements:send"), newsSend("kayitlar", "members"), fiber.StatusForbidden, ""},
+		"DK":                 {bearer(t, yk, false, "skynotify:access", "skynotify:mails:read", "skynotify:system-mails:read", "skynotify:audit:read"), newsSend("kayitlar", "members"), fiber.StatusForbidden, ""},
+		"a service account":  {bearer(t, yk, true, announcerRoles...), newsSend("kayitlar", "members"), fiber.StatusForbidden, ""},
 		"no statement":       {token, statement, fiber.StatusBadRequest, "news_send.commercial_statement_required"},
 		"false statement":    {token, falseStatement, fiber.StatusBadRequest, "news_send.commercial_statement_required"},
 		"members with teams": {token, membersWithTeams, fiber.StatusBadRequest, "news_send.teams_invalid"},
