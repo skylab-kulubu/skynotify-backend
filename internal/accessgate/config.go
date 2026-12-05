@@ -51,8 +51,12 @@ const (
 )
 
 type Config struct {
-	Mode             Mode
-	Source           Source
+	Mode   Mode
+	Source Source
+	// Issuer is the realm's issuer (KEYCLOAK_REALM_URL without a trailing
+	// slash, as /v1 checks the tokens' iss): core hashes it with the subject
+	// in a marker's key, so the gate reads the markers of its own realm.
+	Issuer           string
 	Address          string
 	Username         string
 	Password         string
@@ -72,7 +76,8 @@ func (c Config) NeedsRedis() bool {
 
 // ConfigFromEnv reads ACCOUNT_ACCESS_GATE_MODE (off, the default; log;
 // enforce) and ACCOUNT_ACCESS_GATE_SOURCE (redis, the default; compare;
-// postgres), and the Redis settings when the gate reads Redis.
+// postgres), and the Redis settings when the gate reads Redis. The markers
+// are keyed by keycloakRealmURL's issuer (Config.Issuer).
 func ConfigFromEnv(getenv func(string) string, keycloakRealmURL string) (Config, error) {
 	mode := Mode(strings.TrimSpace(getenv(EnvMode)))
 	if mode == "" {
@@ -92,9 +97,11 @@ func ConfigFromEnv(getenv func(string) string, keycloakRealmURL string) (Config,
 	if !config.NeedsRedis() {
 		return config, nil
 	}
-	// core's markers are keyed by the exact issuer and the subject.
-	if keycloakRealmURL != Issuer {
-		return Config{}, errors.New("account access gate requires the exact v1 issuer")
+	// core's markers are keyed by the exact issuer and the subject: the
+	// issuer /v1 checks the tokens against.
+	config.Issuer = strings.TrimRight(strings.TrimSpace(keycloakRealmURL), "/")
+	if config.Issuer == "" {
+		return Config{}, errors.New("account access gate requires the realm's issuer (KEYCLOAK_REALM_URL)")
 	}
 
 	required := []struct {
