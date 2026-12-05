@@ -269,7 +269,7 @@ func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 			return c.JSON(dbListToItem(archived))
 		}
 		if lifecycle == lifecycleInactive {
-			return fiber.ErrNotFound
+			return pgx.ErrNoRows
 		}
 	}
 
@@ -493,10 +493,10 @@ func (h *listHandlerImpl) GetRecipients(c fiber.Ctx) error {
 			return err
 		}
 		if found {
-			return h.internalRecipients(c, id)
+			return h.archivedRecipients(c, id)
 		}
 		if lifecycle == lifecycleInactive {
-			return fiber.ErrNotFound
+			return pgx.ErrNoRows
 		}
 	}
 
@@ -513,7 +513,27 @@ func (h *listHandlerImpl) GetRecipients(c fiber.Ctx) error {
 	return h.internalRecipients(c, id)
 }
 
-// internalRecipients serves a page of an internal list's recipients.
+// archivedRecipients serves a page of an archived internal list's
+// recipients, read as they were.
+func (h *listHandlerImpl) archivedRecipients(c fiber.Ctx, id uuid.UUID) error {
+	limit, offset := getPaginationParams(c)
+	recipients, err := h.db.GetRecipientsByMailingListIdIncludingArchived(c.Context(), database.GetRecipientsByMailingListIdIncludingArchivedParams{
+		MailListID: id,
+		Limit:      limit,
+		Offset:     offset,
+	})
+	if err != nil {
+		return err
+	}
+	count, err := h.db.CountRecipientsByMailingListIdIncludingArchived(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(count, 10))
+	return c.JSON(recipients)
+}
+
+// internalRecipients serves a page of a current internal list's recipients.
 func (h *listHandlerImpl) internalRecipients(c fiber.Ctx, id uuid.UUID) error {
 	limit, offset := getPaginationParams(c)
 

@@ -112,6 +112,7 @@ type Querier interface {
 	CountRecipientHistory(ctx context.Context, email string) (int64, error)
 	CountRecipients(ctx context.Context) (int64, error)
 	CountRecipientsByMailingListId(ctx context.Context, mailListID uuid.UUID) (int64, error)
+	CountRecipientsByMailingListIdIncludingArchived(ctx context.Context, mailListID uuid.UUID) (int64, error)
 	// After a restore from backup (docs/data-lifecycle.md, Backup and restore),
 	// the queue as the dump held it: the rows still to go out, pending or
 	// processing, that were queued before the restore instant. A row without
@@ -380,6 +381,10 @@ type Querier interface {
 	GetRecipientByEmail(ctx context.Context, email string) (Recipient, error)
 	GetRecipients(ctx context.Context, arg GetRecipientsParams) ([]Recipient, error)
 	GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error)
+	// An archived list's recipients too, read as they were (GET
+	// /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+	// reads the current list only.
+	GetRecipientsByMailingListIdIncludingArchived(ctx context.Context, arg GetRecipientsByMailingListIdIncludingArchivedParams) ([]Recipient, error)
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
