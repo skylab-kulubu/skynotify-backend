@@ -36,8 +36,12 @@ The own record is written whatever the mode and source.
 In `log` and `enforce` mode these sources require every Redis, auth, mTLS
 and timeout setting in `.env.example`. The operation timeout must be between
 50 ms and 2 seconds; use 200 ms unless the production network is proven to
-need a different bound. The Keycloak realm URL must be exactly
-`https://e.yildizskylab.com/realms/e-skylab`.
+need a different bound. A marker's key hashes the issuer with the subject:
+the gate takes the issuer from `KEYCLOAK_REALM_URL` (without a trailing
+slash, the issuer `/v1` checks tokens against), so production
+(`https://e.yildizskylab.com/realms/e-skylab`) reads the keys core writes
+today, and a sandbox on another realm reads that realm's markers with the
+same image.
 
 Use the shared dedicated Redis deployment, never the CMS or Forms cache. It
 must run a pinned Redis version with `maxmemory-policy noeviction`, AOF

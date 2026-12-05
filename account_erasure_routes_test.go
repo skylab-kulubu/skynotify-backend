@@ -458,7 +458,7 @@ func TestErasureRouteNeedsTheSubjectBlocked(t *testing.T) {
 		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialTimeout: 100 * time.Millisecond})
 		t.Cleanup(func() { _ = client.Close() })
 		store := &erasureStoreStub{}
-		route := newErasureRoute(t, store, accessgate.NewRedisGate(client, 100*time.Millisecond))
+		route := newErasureRoute(t, store, accessgate.NewRedisGate(client, accessgate.Issuer, 100*time.Millisecond))
 		answer := route.command(t, requestID)
 		// The caller's own marker is read first, from the same Redis.
 		assertErasureProblem(t, answer, fiber.StatusServiceUnavailable, "access_gate_unavailable")
@@ -674,7 +674,7 @@ func TestErasureRouteErasesOnceAndRepeatsItsAnswer(t *testing.T) {
 	}
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
-	redisGate := accessgate.NewRedisGate(reader, time.Second)
+	redisGate := accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second)
 	route := newErasureRouteChecking(t, store, redisGate, accessgate.NewErasureCheck(redisGate, postgres.Pool, nil))
 
 	if _, err := postgres.Pool.Exec(ctx, `
@@ -830,7 +830,7 @@ func TestErasureReplayAfterARestoreCompletesWithTheSenderPaused(t *testing.T) {
 	}
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
-	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, time.Second))
+	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))
 
 	if _, err := postgres.Pool.Exec(ctx, `
 		INSERT INTO templates (id, name, subject, html_content, plain_text_content, react_email_content)
@@ -917,7 +917,7 @@ func TestErasureReplayWithTheSenderPausedWaitsOnlyOnOthersMailNamingThePerson(t 
 	}
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
-	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, time.Second))
+	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))
 
 	if _, err := postgres.Pool.Exec(ctx, `
 		INSERT INTO recipients (id, full_name, email) VALUES
