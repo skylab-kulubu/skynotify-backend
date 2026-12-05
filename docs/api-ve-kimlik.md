@@ -44,7 +44,7 @@ ve `@Security` vardır: kişi uçları `keycloak`, core'un çağırdığı servi
 (`@x-badges`). Etiketler Türkçedir ve `main.go`'daki `@tag.name` bloklarında
 açıklamasıyla tanımlıdır. Hata gövdeleri `apperrors.Problem`'dır; belgede
 `Problem` şeması ve `application/problem+json` olarak görünür
-(`internal/apidoc`). CI (`checks.yml` `openapi`) belgeyi yeniden üretip farkı
+(`internal/apidoc`). CI (`checks.yml` `static` işi) belgeyi yeniden üretip farkı
 kırmızı sayar, e-skylab'ın OpenAPI kapısıyla sözleşmeyi denetler ve hedef
 dala göre kırılan değişikliği uyarı olarak yazar. `TestEveryRouteIsDocumented`
 her kayıtlı rotanın belgede olduğunu denetler; `/docs/openapi.json`'ın
