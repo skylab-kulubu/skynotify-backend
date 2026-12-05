@@ -149,7 +149,6 @@
                 ]
             },
             "database.VersionAuthor": {
-                "description": "Who: an operator in the panel, or the Template seed; sub and name as their token carried them.",
                 "properties": {
                     "kind": {
                         "description": "operator: written in SkyNotify; template_seed: written by the Template seed from the repo.",
@@ -356,22 +355,12 @@
                 "type": "object"
             },
             "handlers.ContentAccess": {
-                "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
                 "enum": [
                     "available",
                     "masked",
                     "pending",
                     "sensitive",
                     "restricted",
-                    "expired",
-                    "not_kept",
-                    "unavailable",
-                    "available",
-                    "masked",
-                    "expired",
-                    "not_kept",
-                    "available",
-                    "masked",
                     "expired",
                     "not_kept",
                     "unavailable"
@@ -391,7 +380,8 @@
             "handlers.ContentSensitiveEvent": {
                 "properties": {
                     "actor": {
-                        "$ref": "#/components/schemas/database.VersionAuthor"
+                        "$ref": "#/components/schemas/database.VersionAuthor",
+                        "description": "Who: an operator in the panel, or the Template seed; sub and name as their token carried them."
                     },
                     "created_at": {
                         "type": "string"
@@ -455,7 +445,8 @@
             "handlers.DailySent": {
                 "properties": {
                     "by_stream": {
-                        "$ref": "#/components/schemas/handlers.StreamCounts"
+                        "$ref": "#/components/schemas/handlers.StreamCounts",
+                        "description": "The day's sent mail by stream; the three add up to sent."
                     },
                     "date": {
                         "example": "2026-09-22",
@@ -480,7 +471,6 @@
                 "type": "object"
             },
             "handlers.FailureCounts": {
-                "description": "The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included.",
                 "properties": {
                     "cancelled": {
                         "description": "The send was cancelled while the recipient was pending.",
@@ -633,7 +623,6 @@
                 "type": "object"
             },
             "handlers.InboxVariant": {
-                "description": "The type's inbox text; null when the type does not go to the inbox.",
                 "properties": {
                     "link": {
                         "type": "string"
@@ -682,17 +671,20 @@
                         "type": "string"
                     },
                     "last_event": {
-                        "$ref": "#/components/schemas/handlers.MailApprovalEvent"
+                        "$ref": "#/components/schemas/handlers.MailApprovalEvent",
+                        "description": "What happened to it last."
                     },
                     "notification": {
-                        "$ref": "#/components/schemas/handlers.MailApprovalNotification"
+                        "$ref": "#/components/schemas/handlers.MailApprovalNotification",
+                        "description": "On the answer to an action: the mail it sent about itself. Absent when it sent none."
                     },
                     "own_event_statement": {
                         "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
                         "type": "boolean"
                     },
                     "preview": {
-                        "$ref": "#/components/schemas/handlers.MailApprovalPreview"
+                        "$ref": "#/components/schemas/handlers.MailApprovalPreview",
+                        "description": "Null when it does not render; preview_error says why."
                     },
                     "preview_error": {
                         "type": "string"
@@ -802,10 +794,10 @@
                 "type": "object"
             },
             "handlers.MailApprovalEvent": {
-                "description": "What happened to it last.",
                 "properties": {
                     "actor": {
-                        "$ref": "#/components/schemas/handlers.MailApprovalPerson"
+                        "$ref": "#/components/schemas/handlers.MailApprovalPerson",
+                        "description": "Who did it; null when SkyNotify expired the request."
                     },
                     "at": {
                         "type": "string"
@@ -876,7 +868,8 @@
                         "type": "string"
                     },
                     "last_event": {
-                        "$ref": "#/components/schemas/handlers.MailApprovalEvent"
+                        "$ref": "#/components/schemas/handlers.MailApprovalEvent",
+                        "description": "What happened to it last."
                     },
                     "own_event_statement": {
                         "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
@@ -951,7 +944,6 @@
                 "type": "object"
             },
             "handlers.MailApprovalNotification": {
-                "description": "On the answer to an action: the mail it sent about itself. Absent when it sent none.",
                 "properties": {
                     "notified": {
                         "description": "How many people it was queued to.",
@@ -981,7 +973,6 @@
                 "type": "object"
             },
             "handlers.MailApprovalPerson": {
-                "description": "Who did it; null when SkyNotify expired the request.",
                 "properties": {
                     "name": {
                         "type": "string"
@@ -993,7 +984,6 @@
                 "type": "object"
             },
             "handlers.MailApprovalPreview": {
-                "description": "Null when it does not render; preview_error says why.",
                 "properties": {
                     "html": {
                         "description": "The whole mail as HTML: operators' template markup with the submitted values. Show it only in a sandboxed iframe (sandbox with no allow-scripts or allow-same-origin), never in the page itself.",
@@ -1128,7 +1118,14 @@
                         "type": "boolean"
                     },
                     "content_access": {
-                        "$ref": "#/components/schemas/handlers.ContentAccess"
+                        "$ref": "#/components/schemas/handlers.ContentAccess",
+                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
+                        "enum": [
+                            "available",
+                            "masked",
+                            "expired",
+                            "not_kept"
+                        ]
                     },
                     "content_expires_at": {
                         "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
@@ -1142,7 +1139,8 @@
                         "type": "string"
                     },
                     "failures": {
-                        "$ref": "#/components/schemas/handlers.FailureCounts"
+                        "$ref": "#/components/schemas/handlers.FailureCounts",
+                        "description": "The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included."
                     },
                     "id": {
                         "type": "string"
@@ -1234,7 +1232,8 @@
             "handlers.MailTaskEvent": {
                 "properties": {
                     "actor": {
-                        "$ref": "#/components/schemas/handlers.MailTaskEventActor"
+                        "$ref": "#/components/schemas/handlers.MailTaskEventActor",
+                        "description": "Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate)."
                     },
                     "approval_id": {
                         "description": "approval_*: the request.",
@@ -1245,7 +1244,8 @@
                         "type": "string"
                     },
                     "counts": {
-                        "$ref": "#/components/schemas/handlers.MailTaskEventCounts"
+                        "$ref": "#/components/schemas/handlers.MailTaskEventCounts",
+                        "description": "The numbers the event tells; null on an event that tells none."
                     },
                     "kind": {
                         "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
@@ -1292,7 +1292,6 @@
                 "type": "object"
             },
             "handlers.MailTaskEventActor": {
-                "description": "Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).",
                 "properties": {
                     "deleted": {
                         "description": "The account was erased or is no longer in Keycloak.",
@@ -1319,7 +1318,6 @@
                 "type": "object"
             },
             "handlers.MailTaskEventCounts": {
-                "description": "The numbers the event tells; null on an event that tells none.",
                 "properties": {
                     "bounced": {
                         "description": "bounced: the recipients a report said do not exist (a hard bounce naming the row's own address), after their mail was sent.",
@@ -1381,7 +1379,14 @@
                         "type": "boolean"
                     },
                     "content_access": {
-                        "$ref": "#/components/schemas/handlers.ContentAccess"
+                        "$ref": "#/components/schemas/handlers.ContentAccess",
+                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
+                        "enum": [
+                            "available",
+                            "masked",
+                            "expired",
+                            "not_kept"
+                        ]
                     },
                     "content_expires_at": {
                         "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
@@ -1518,7 +1523,8 @@
                         "type": "string"
                     },
                     "counts": {
-                        "$ref": "#/components/schemas/handlers.NewsSendCounts"
+                        "$ref": "#/components/schemas/handlers.NewsSendCounts",
+                        "description": "core's numbers for the audience (countOnly: no address is read). already_received is how many mailboxes this record's mail already went to, by any send of it: a send to this audience leaves out those among its people, so at most this many. no_unsubscribe_url is known only when sending (0 here)."
                     },
                     "source": {
                         "$ref": "#/components/schemas/handlers.NewsSendSource"
@@ -1527,7 +1533,6 @@
                 "type": "object"
             },
             "handlers.NewsSendCounts": {
-                "description": "core's numbers for the audience (countOnly: no address is read). already_received is how many mailboxes this record's mail already went to, by any send of it: a send to this audience leaves out those among its people, so at most this many. no_unsubscribe_url is known only when sending (0 here).",
                 "properties": {
                     "already_received": {
                         "description": "Recipients left out because a row of this record already went to their mailbox (from an earlier send of it to another audience).",
@@ -1691,7 +1696,8 @@
                         "uniqueItems": false
                     },
                     "inbox": {
-                        "$ref": "#/components/schemas/handlers.InboxVariant"
+                        "$ref": "#/components/schemas/handlers.InboxVariant",
+                        "description": "The type's inbox text; null when the type does not go to the inbox."
                     },
                     "key": {
                         "type": "string"
@@ -1930,7 +1936,8 @@
                         "type": "string"
                     },
                     "send": {
-                        "$ref": "#/components/schemas/handlers.RecipientHistorySend"
+                        "$ref": "#/components/schemas/handlers.RecipientHistorySend",
+                        "description": "The send the mail was part of."
                     },
                     "sent_at": {
                         "description": "When the relay took it; null when not sent (or sent by an image from before sent_at).",
@@ -1963,7 +1970,8 @@
                         "type": "string"
                     },
                     "tracking": {
-                        "$ref": "#/components/schemas/handlers.RecipientHistoryTracking"
+                        "$ref": "#/components/schemas/handlers.RecipientHistoryTracking",
+                        "description": "Openings and clicks."
                     },
                     "undelivered": {
                         "description": "Sent, then a report said the address does not exist (a hard bounce naming the row's own address).",
@@ -1973,7 +1981,6 @@
                 "type": "object"
             },
             "handlers.RecipientHistorySend": {
-                "description": "The send the mail was part of.",
                 "properties": {
                     "category": {
                         "type": "string"
@@ -2020,7 +2027,6 @@
                 "type": "object"
             },
             "handlers.RecipientHistoryTracking": {
-                "description": "Openings and clicks.",
                 "properties": {
                     "clicks": {
                         "type": "integer"
@@ -2062,7 +2068,8 @@
             "handlers.RetryFailedResult": {
                 "properties": {
                     "left": {
-                        "$ref": "#/components/schemas/handlers.RetryLeft"
+                        "$ref": "#/components/schemas/handlers.RetryLeft",
+                        "description": "The failed recipients left, each counted once."
                     },
                     "paused": {
                         "description": "The send is paused: the recipients put back wait until it is resumed.",
@@ -2080,7 +2087,6 @@
                 "type": "object"
             },
             "handlers.RetryLeft": {
-                "description": "The failed recipients left, each counted once.",
                 "properties": {
                     "attachment_gone": {
                         "description": "It carried a Mail attachment, whose file is not kept once the recipient fails: it would go without it.",
@@ -2126,7 +2132,6 @@
                 "type": "object"
             },
             "handlers.SeedOverride": {
-                "description": "What a forced seed wrote over: the rules that held, the version that was sent and the operator's versions after the last seed — what an unforced seed's 409 names. Left out when the seed overrode nothing, forced or not.",
                 "properties": {
                     "operator_versions": {
                         "description": "The operator's versions after the last seed, oldest first, discarded drafts left out.",
@@ -2137,7 +2142,8 @@
                         "uniqueItems": false
                     },
                     "published_version": {
-                        "$ref": "#/components/schemas/handlers.TemplateVersionSummary"
+                        "$ref": "#/components/schemas/handlers.TemplateVersionSummary",
+                        "description": "The version the template sent before the seed; null when it had none."
                     },
                     "rules": {
                         "description": "The conflict rules that held, as template.seed_conflict names them.",
@@ -2151,7 +2157,6 @@
                 "type": "object"
             },
             "handlers.SeedRefusal": {
-                "description": "The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused.",
                 "properties": {
                     "payload_sha256": {
                         "description": "A SHA-256 of what the seed asked to write, in hex: the same content refused again has the same one.",
@@ -2241,7 +2246,8 @@
                         "uniqueItems": false
                     },
                     "overrode": {
-                        "$ref": "#/components/schemas/handlers.SeedOverride"
+                        "$ref": "#/components/schemas/handlers.SeedOverride",
+                        "description": "What a forced seed wrote over: the rules that held, the version that was sent and the operator's versions after the last seed — what an unforced seed's 409 names. Left out when the seed overrode nothing, forced or not."
                     },
                     "plain_text_content": {
                         "type": "string"
@@ -2253,7 +2259,8 @@
                         "type": "string"
                     },
                     "seed_refusal": {
-                        "$ref": "#/components/schemas/handlers.SeedRefusal"
+                        "$ref": "#/components/schemas/handlers.SeedRefusal",
+                        "description": "The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused."
                     },
                     "sensitive_variables": {
                         "description": "The top-level variables whose values the content sweep masks whole in a sensitive send, as the Template seed states them; null: by name and shape only.",
@@ -2450,7 +2457,14 @@
             "handlers.SentMailContent": {
                 "properties": {
                     "access": {
-                        "$ref": "#/components/schemas/handlers.ContentAccess"
+                        "$ref": "#/components/schemas/handlers.ContentAccess",
+                        "enum": [
+                            "available",
+                            "masked",
+                            "expired",
+                            "not_kept",
+                            "unavailable"
+                        ]
                     },
                     "expires_at": {
                         "description": "When the content sweep empties it; null when it is not shown.",
@@ -2549,7 +2563,6 @@
                 "type": "object"
             },
             "handlers.StreamCounts": {
-                "description": "The day's sent mail by stream; the three add up to sent.",
                 "properties": {
                     "duyuru": {
                         "type": "integer"
@@ -2755,7 +2768,8 @@
                         "type": "string"
                     },
                     "seed_refusal": {
-                        "$ref": "#/components/schemas/handlers.SeedRefusal"
+                        "$ref": "#/components/schemas/handlers.SeedRefusal",
+                        "description": "The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused."
                     },
                     "sensitive_variables": {
                         "description": "The top-level variables whose values the content sweep masks whole in a sensitive send, as the Template seed states them; null: by name and shape only.",
@@ -2863,7 +2877,6 @@
                 "type": "object"
             },
             "handlers.TemplateVersionSummary": {
-                "description": "The version the template sent before the seed; null when it had none.",
                 "properties": {
                     "author": {
                         "$ref": "#/components/schemas/database.VersionAuthor"
@@ -3431,7 +3444,6 @@
                 "type": "object"
             },
             "requests.InboxVariant": {
-                "description": "The type's inbox text: required when default_channels holds inbox, refused otherwise.",
                 "properties": {
                     "link": {
                         "description": "What the item opens: an in-app path (/events/..., /news/...; one / first) or an https address on yildizskylab.com or a subdomain, its host written out (a variable may fill the path, never the host). Empty: no link.",
@@ -3562,7 +3574,6 @@
                 "type": "object"
             },
             "requests.NotificationSource": {
-                "description": "Where the notification came from, kept with it.",
                 "properties": {
                     "kind": {
                         "example": "event",
@@ -3581,7 +3592,6 @@
                 "type": "object"
             },
             "requests.PublishOver": {
-                "description": "Publish a stale draft anyway, replacing the version named. Left out: a stale draft is refused.",
                 "properties": {
                     "over_version_id": {
                         "description": "The published_version_id of the template.stale_base conflict: the version the operator saw and chose to replace. If another has been published since, the publish is refused again, naming it. The replaced version stays in the history.",
@@ -3596,7 +3606,8 @@
             "requests.PublishTemplateVersion": {
                 "properties": {
                     "force": {
-                        "$ref": "#/components/schemas/requests.PublishOver"
+                        "$ref": "#/components/schemas/requests.PublishOver",
+                        "description": "Publish a stale draft anyway, replacing the version named. Left out: a stale draft is refused."
                     }
                 },
                 "type": "object"
@@ -3623,7 +3634,8 @@
                         "uniqueItems": true
                     },
                     "inbox": {
-                        "$ref": "#/components/schemas/requests.InboxVariant"
+                        "$ref": "#/components/schemas/requests.InboxVariant",
+                        "description": "The type's inbox text: required when default_channels holds inbox, refused otherwise."
                     },
                     "lane": {
                         "description": "The queue lane: system (never waits behind a bulk send) or bulk.",
@@ -3844,7 +3856,8 @@
                         "uniqueItems": false
                     },
                     "source": {
-                        "$ref": "#/components/schemas/requests.NotificationSource"
+                        "$ref": "#/components/schemas/requests.NotificationSource",
+                        "description": "Where the notification came from, kept with it."
                     },
                     "type": {
                         "description": "The notification type's key (GET /notification_types), the Template key's alphabet.",
@@ -4275,7 +4288,7 @@
     "paths": {
         "/account-erasures/{request_id}": {
             "put": {
-                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). The person must already be blocked (account access gate), or nothing is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Core must be erasing the person (core's account access marker while the gate reads Redis; otherwise SkyNotify's own record from core.account.erasure_started, or core's member read), or nothing is erased; the person is then blocked on /v1 before anything is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
                 "operationId": "eraseAccount",
                 "parameters": [
                     {
@@ -4292,16 +4305,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/handlers.AccountErasureCommand",
-                                        "description": "The command",
-                                        "summary": "command"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/handlers.AccountErasureCommand",
+                                "description": "The command",
+                                "summary": "command"
                             }
                         }
                     },
@@ -4367,7 +4373,7 @@
                                 }
                             }
                         },
-                        "description": "subject_not_blocked"
+                        "description": "subject_not_blocked: core says the account is live"
                     },
                     "429": {
                         "content": {
@@ -4736,16 +4742,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SubmitMailApproval",
-                                        "description": "The send",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SubmitMailApproval",
+                                "description": "The send",
+                                "summary": "send"
                             }
                         }
                     },
@@ -5020,16 +5019,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.ApproveMailApproval",
-                                        "description": "An edit and a note, both optional",
-                                        "summary": "approval"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.ApproveMailApproval",
+                                "description": "An edit and a note, both optional",
+                                "summary": "approval"
                             }
                         }
                     },
@@ -5147,16 +5139,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.DeclineMailApproval",
-                                        "description": "A note",
-                                        "summary": "decline"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.DeclineMailApproval",
+                                "description": "A note",
+                                "summary": "decline"
                             }
                         }
                     },
@@ -5254,16 +5239,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.RejectMailApproval",
-                                        "description": "The reason",
-                                        "summary": "rejection"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.RejectMailApproval",
+                                "description": "The reason",
+                                "summary": "rejection"
                             }
                         }
                     },
@@ -5362,16 +5340,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SubmitMailApproval",
-                                        "description": "The send",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SubmitMailApproval",
+                                "description": "The send",
+                                "summary": "send"
                             }
                         }
                     },
@@ -5480,16 +5451,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.ReturnMailApproval",
-                                        "description": "The edit and a note",
-                                        "summary": "edit"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.ReturnMailApproval",
+                                "description": "The edit and a note",
+                                "summary": "edit"
                             }
                         }
                     },
@@ -5777,16 +5741,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.CreateMailTask",
-                                        "description": "Mail task details",
-                                        "summary": "task"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.CreateMailTask",
+                                "description": "Mail task details",
+                                "summary": "task"
                             }
                         }
                     },
@@ -5994,16 +5951,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SendSingleMail",
-                                        "description": "Mail details",
-                                        "summary": "mail"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SendSingleMail",
+                                "description": "Mail details",
+                                "summary": "mail"
                             }
                         }
                     },
@@ -6089,16 +6039,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SkipCount",
-                                        "description": "The send as it would go",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SkipCount",
+                                "description": "The send as it would go",
+                                "summary": "send"
                             }
                         }
                     },
@@ -7001,16 +6944,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/handlers.RetryFailedRequest",
-                                        "description": "Optional; an empty body retries the transient failures only",
-                                        "summary": "request"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/handlers.RetryFailedRequest",
+                                "description": "Optional; an empty body retries the transient failures only",
+                                "summary": "request"
                             }
                         }
                     },
@@ -7325,16 +7261,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.CreateMailingList",
-                                        "description": "List details",
-                                        "summary": "list"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.CreateMailingList",
+                                "description": "List details",
+                                "summary": "list"
                             }
                         }
                     },
@@ -7528,16 +7457,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.UpdateMailingList",
-                                        "description": "List details",
-                                        "summary": "list"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.UpdateMailingList",
+                                "description": "List details",
+                                "summary": "list"
                             }
                         }
                     },
@@ -7701,16 +7623,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.AddRecipient",
-                                        "description": "Recipient details",
-                                        "summary": "recipient"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.AddRecipient",
+                                "description": "Recipient details",
+                                "summary": "recipient"
                             }
                         }
                     },
@@ -8498,16 +8413,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SendNews",
-                                        "description": "The record, the audience and the mail",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SendNews",
+                                "description": "The record, the audience and the mail",
+                                "summary": "send"
                             }
                         }
                     },
@@ -8642,16 +8550,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.CountNewsSend",
-                                        "description": "The record and the audience",
-                                        "summary": "count"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.CountNewsSend",
+                                "description": "The record and the audience",
+                                "summary": "count"
                             }
                         }
                     },
@@ -8739,16 +8640,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SendNews",
-                                        "description": "The record and the mail, as POST /news_sends takes them",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SendNews",
+                                "description": "The record and the mail, as POST /news_sends takes them",
+                                "summary": "send"
                             }
                         }
                     },
@@ -8836,16 +8730,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SendNews",
-                                        "description": "The record and the mail, as POST /news_sends takes them",
-                                        "summary": "send"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SendNews",
+                                "description": "The record and the mail, as POST /news_sends takes them",
+                                "summary": "send"
                             }
                         }
                     },
@@ -9049,16 +8936,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.PutNotificationType",
-                                        "description": "The type",
-                                        "summary": "body"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.PutNotificationType",
+                                "description": "The type",
+                                "summary": "body"
                             }
                         }
                     },
@@ -9127,16 +9007,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SendNotification",
-                                        "description": "The notification",
-                                        "summary": "notification"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SendNotification",
+                                "description": "The notification",
+                                "summary": "notification"
                             }
                         }
                     },
@@ -9807,16 +9680,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/handlers.ReactivateRequest",
-                                        "description": "Why",
-                                        "summary": "body"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/handlers.ReactivateRequest",
+                                "description": "Why",
+                                "summary": "body"
                             }
                         }
                     },
@@ -10125,16 +9991,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.CreateTemplate",
-                                        "description": "Template details",
-                                        "summary": "template"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.CreateTemplate",
+                                "description": "Template details",
+                                "summary": "template"
                             }
                         }
                     },
@@ -10267,16 +10126,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.UpsertTemplateByKey",
-                                        "description": "Template details",
-                                        "summary": "template"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.UpsertTemplateByKey",
+                                "description": "Template details",
+                                "summary": "template"
                             }
                         }
                     },
@@ -10500,16 +10352,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.UpdateTemplate",
-                                        "description": "Template details",
-                                        "summary": "template"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.UpdateTemplate",
+                                "description": "Template details",
+                                "summary": "template"
                             }
                         }
                     },
@@ -10608,16 +10453,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SetContentSensitive",
-                                        "description": "The new value",
-                                        "summary": "body"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SetContentSensitive",
+                                "description": "The new value",
+                                "summary": "body"
                             }
                         }
                     },
@@ -10801,16 +10639,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SaveTemplateDraft",
-                                        "description": "The draft",
-                                        "summary": "draft"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SaveTemplateDraft",
+                                "description": "The draft",
+                                "summary": "draft"
                             }
                         }
                     },
@@ -10919,16 +10750,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.AddRequiredVariable",
-                                        "description": "The variable to require",
-                                        "summary": "variable"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.AddRequiredVariable",
+                                "description": "The variable to require",
+                                "summary": "variable"
                             }
                         }
                     },
@@ -11276,16 +11100,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.SetVariableLabel",
-                                        "description": "The label",
-                                        "summary": "label"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.SetVariableLabel",
+                                "description": "The label",
+                                "summary": "label"
                             }
                         }
                     },
@@ -11666,16 +11483,9 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "oneOf": [
-                                    {
-                                        "type": "object"
-                                    },
-                                    {
-                                        "$ref": "#/components/schemas/requests.PublishTemplateVersion",
-                                        "description": "The version a stale draft is published over",
-                                        "summary": "publish"
-                                    }
-                                ]
+                                "$ref": "#/components/schemas/requests.PublishTemplateVersion",
+                                "description": "The version a stale draft is published over",
+                                "summary": "publish"
                             }
                         }
                     },

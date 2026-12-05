@@ -7,7 +7,7 @@ name: Checks
 # - fast: pull requests into main. The jobs run unless only Markdown (or LICENSE) changed.
 # - tested: the push to production and pull requests into production whose tree a push to main has
 #   already tested green (production is a squash of main, so the tree is compared, not the commit).
-#   Nothing runs again; release.yml promotes that tree's main image instead of rebuilding it.
+#   Nothing runs again; ghcr.yml promotes that tree's main image instead of rebuilding it.
 # The tests run in three parallel jobs, split by package. One required check: gate.
 on:
   pull_request:
@@ -87,9 +87,11 @@ jobs:
                 echo "$head_sha"
                 return 0
               fi
+              # Success is filtered with jq, not the API's status= filter: that list leaves some green runs out
+              # for hours (2026-12-04: a tested main run was missing, so a production push rebuilt instead of promoting).
             done < <(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
-              -f branch=main -f event=push -f status=success -f per_page=50 \
-              --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+              -f branch=main -f event=push -f per_page=50 \
+              --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success") | "\(.id) \(.head_sha)"')
             return 1
           }
 
@@ -126,12 +128,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The newest 1.25 patch release, which is what the Dockerfile builds
-      # with (golang:1.25-alpine). go.mod's `go 1.25.0` is only the minimum.
-      - uses: actions/setup-go@v5
+      # go.mod's toolchain line (go1.27.4), the Go the Dockerfile's golang
+      # image builds with; go.mod's `go 1.27.0` is only the minimum.
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25"
-          check-latest: true
+          go-version-file: go.mod
           cache: true
 
       - name: gofmt
@@ -146,6 +147,23 @@ jobs:
 
       - name: go vet
         run: go vet ./...
+
+      # The RabbitMQ event catalogue (ADR-0071, 2026-12-04 addenda): what
+      # SkyNotify reads (skynotify.core) and the copies its delayed retries
+      # send; the document, every example against its schemas and the
+      # CloudEvents rule. internal/coreevents' tests read every example
+      # through SkyNotify's decoder and handler, and core's too (contracts/,
+      # the producer's copy pinned by SHA-256). scripts/asyncapi is e-skylab's
+      # tools/asyncapi, byte for byte.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.22.1
+
+      - name: Event contract (asyncapi.json)
+        run: |
+          npm ci --prefix scripts/asyncapi --ignore-scripts --no-audit --no-fund --loglevel=error
+          node scripts/asyncapi/check.cjs asyncapi.json
+          node scripts/asyncapi/upstream.cjs contracts/producers.json
 
       # internal/database is generated from query.sql and db/migrations by the
       # sqlc the generated files name; a change to one without the other fails
@@ -190,10 +208,9 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25"
-          check-latest: true
+          go-version-file: go.mod
           cache: true
 
       # The runner's clock is UTC; the tests must pass there as well as in
@@ -248,10 +265,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25"
-          check-latest: true
+          go-version-file: go.mod
           cache: true
 
       - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6

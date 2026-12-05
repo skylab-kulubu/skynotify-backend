@@ -145,6 +145,15 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
   değiştirmeden reddeder (test bunu da dener). Bundan sonra geri dönüş
   sonraki göçlerin down'larıyla olur.
 
+## lock_timeout
+
+`20261203120000`'den sonraki her `.up.sql` ve `.down.sql` kilit almadan önce
+`SET lock_timeout = '5s';` ile başlar, `RESET lock_timeout;` ile biter: uzun
+bir işlemin arkasında sıraya giren `ALTER TABLE` tablonun bütün okuma ve
+yazmalarını bekletmez, 5 saniyede düşer ve görev yeniden başlar. Bunu
+taşımayan yeni bir dosya CI'da kırmızıdır
+(`internal/migrations/lock_timeout_test.go`).
+
 ## Kirli (dirty) sürüm
 
 Bir migration yarıda kalırsa golang-migrate sürümü `dirty` bırakır ve servis

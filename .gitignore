@@ -27,3 +27,6 @@ go.work.sum
 # env file
 .env
 notes/
+
+# The AsyncAPI checker's packages (npm ci --prefix scripts/asyncapi).
+scripts/asyncapi/node_modules/

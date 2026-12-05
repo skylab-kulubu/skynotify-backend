@@ -1,0 +1,40 @@
+# Weekly, one grouped pull request per ecosystem (ADR-0064, karar 4: the
+# update bot is Dependabot). docker covers the golang builder image (tag and
+# digest) and the runtime image. PR titles follow Conventional Commits (pr.yml,
+# ADR 0103): build(deps) for modules and images, ci for actions. The shared
+# e-skylab workflows are pinned by commit SHA; Dependabot moves such a pin only
+# to a tagged release of e-skylab.
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "build"
+      include: "scope"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-images:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "build"
+      include: "scope"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
