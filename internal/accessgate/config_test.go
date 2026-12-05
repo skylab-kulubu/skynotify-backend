@@ -8,7 +8,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 )
 
-func TestEnforceConfigurationRequiresExactIssuerAndExplicitTLSAuthentication(t *testing.T) {
+func TestEnforceConfigurationRequiresIssuerAndExplicitTLSAuthentication(t *testing.T) {
 	t.Parallel()
 
 	valid := map[string]string{
@@ -40,7 +40,8 @@ func TestEnforceConfigurationRequiresExactIssuerAndExplicitTLSAuthentication(t *
 		key    string
 		value  string
 	}{
-		{name: "wrong issuer", issuer: accessgate.Issuer + "/"},
+		{name: "missing issuer", issuer: ""},
+		{name: "blank issuer", issuer: " / "},
 		{name: "missing address", issuer: accessgate.Issuer, key: "ACCOUNT_ACCESS_REDIS_ADDR"},
 		{name: "missing username", issuer: accessgate.Issuer, key: "ACCOUNT_ACCESS_REDIS_USERNAME"},
 		{name: "missing password", issuer: accessgate.Issuer, key: "ACCOUNT_ACCESS_REDIS_PASSWORD"},
@@ -70,6 +71,52 @@ func TestEnforceConfigurationRequiresExactIssuerAndExplicitTLSAuthentication(t *
 				t.Fatal("configuration error exposed a secret")
 			}
 		})
+	}
+}
+
+// The issuer comes from KEYCLOAK_REALM_URL: production keeps core's markers
+// of its realm, a sandbox (another realm, same image) reads its own.
+func TestRedisConfigurationTakesTheIssuerFromTheRealmURL(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"ACCOUNT_ACCESS_GATE_MODE":               "log",
+		"ACCOUNT_ACCESS_REDIS_ADDR":              "access-gate.internal:6379",
+		"ACCOUNT_ACCESS_REDIS_USERNAME":          "skynotify-reader",
+		"ACCOUNT_ACCESS_REDIS_PASSWORD":          "secret",
+		"ACCOUNT_ACCESS_REDIS_DB":                "0",
+		"ACCOUNT_ACCESS_REDIS_TLS":               "true",
+		"ACCOUNT_ACCESS_REDIS_TLS_SERVER_NAME":   "access-gate.internal",
+		"ACCOUNT_ACCESS_REDIS_TLS_CERT_FILE":     "/run/secrets/skynotify-reader.crt",
+		"ACCOUNT_ACCESS_REDIS_TLS_KEY_FILE":      "/run/secrets/skynotify-reader.key",
+		"ACCOUNT_ACCESS_REDIS_CA_CERT_FILE":      "/run/secrets/ca.crt",
+		"ACCOUNT_ACCESS_REDIS_OPERATION_TIMEOUT": "200ms",
+	}
+	const sandbox = "https://e.yildizskylab.com/realms/e-skylab-sandbox"
+	for _, test := range []struct {
+		realmURL string
+		want     string
+	}{
+		{realmURL: accessgate.Issuer, want: accessgate.Issuer},
+		{realmURL: accessgate.Issuer + "/", want: accessgate.Issuer},
+		{realmURL: sandbox, want: sandbox},
+	} {
+		for _, source := range []string{"redis", "compare"} {
+			t.Run(source+" "+test.realmURL, func(t *testing.T) {
+				config, err := accessgate.ConfigFromEnv(func(key string) string {
+					if key == "ACCOUNT_ACCESS_GATE_SOURCE" {
+						return source
+					}
+					return env[key]
+				}, test.realmURL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if config.Issuer != test.want {
+					t.Fatalf("issuer = %q, want %q", config.Issuer, test.want)
+				}
+			})
+		}
 	}
 }
 

@@ -1,14 +1,19 @@
 name: Checks
 
 # The scope job picks one of three modes:
-# - full: pushes to main, a manual run (gh workflow run checks.yml --ref <branch>), pull requests
-#   into anything but main whose tree main has not tested, and pull requests into main labelled
-#   full-ci. Every job runs.
+# - full: pushes to main whose tree no run has tested yet, a manual run (gh workflow run checks.yml
+#   --ref <branch>), pull requests into anything but main whose tree main has not tested, and pull
+#   requests into main labelled full-ci. Every job runs.
 # - fast: pull requests into main. The jobs run unless only Markdown (or LICENSE) changed.
-# - tested: the push to production and pull requests into production whose tree a push to main has
-#   already tested green (production is a squash of main, so the tree is compared, not the commit).
-#   Nothing runs again; ghcr.yml promotes that tree's main image instead of rebuilding it.
-# The tests run in three parallel jobs, split by package. One required check: gate.
+# - tested: nothing runs again.
+#   - The push to production and pull requests into production whose tree a push to main has
+#     already tested green (production is a squash of main, so the tree is compared, not the
+#     commit); ghcr.yml promotes that tree's main image instead of rebuilding it.
+#   - A push to main whose tree a green run already tested with every job: a pull request run whose
+#     head was the tree it tested (the branch was up to date with main, so GitHub's merge commit is
+#     the head's tree, and the squash onto main is that tree too), or a manual run of a branch.
+# The tests run in three parallel jobs, split by package; the static checks and the OpenAPI
+# document share one job. One required check: gate.
 on:
   pull_request:
   push:
@@ -18,11 +23,13 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels that PR's older run; pushes and manual runs are never cancelled (every
-# main and production commit keeps its own run).
+# A new push to a PR cancels that PR's older run, and a new manual run of a branch other than main
+# and production cancels that branch's older manual run (it tests the branch's newer head). Pushes
+# and the manual runs of main and production are never cancelled (every main and production commit
+# keeps its own run: a release waits for that commit's run).
 concurrency:
-  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/production') && format('dispatch-{0}', github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/production') }}
 
 jobs:
   scope:
@@ -37,8 +44,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # A pull request checks out GitHub's merge commit: HEAD^1 is the base it merges into.
+          # A pull request checks out GitHub's merge commit: HEAD^1 is the base it merges into,
+          # HEAD^2 the pull request's head.
           fetch-depth: 2
+
+      # A pull request run tests GitHub's merge commit. When its tree is the head's (the branch is
+      # up to date with its base), the run tested the head's tree, and main's push of that branch
+      # squashed unchanged need not test it again (tested_before below reads this step).
+      - name: Compare the tested tree with the pull request's head
+        id: head
+        if: github.event_name == 'pull_request'
+        run: |
+          if [[ $(git rev-parse 'HEAD^{tree}') == "$(git rev-parse 'HEAD^2^{tree}')" ]]; then
+            echo same=true >> "$GITHUB_OUTPUT"
+          else
+            echo same=false >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The pull request's head is the tested tree
+        if: steps.head.outputs.same == 'true'
+        run: echo "GitHub's merge commit has the tree of the pull request's head"
 
       - name: Choose the mode and the jobs
         id: scope
@@ -95,8 +120,41 @@ jobs:
             return 1
           }
 
+          # A green run that tested this tree with every job: a pull request run whose head was the
+          # tree it tested (its scope step "The pull request's head is the tested tree" passed) or a
+          # manual run. Prints the run's id.
+          tested_before() {
+            local tree run_id event jobs
+            tree=$(git rev-parse 'HEAD^{tree}')
+            while read -r run_id event; do
+              [[ $run_id =~ ^[0-9]+$ && $run_id != "$GITHUB_RUN_ID" ]] || continue
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
+                --jq '.jobs[] | "\(.conclusion) \(.name)", (select(.name == "scope") | .steps[] | "step \(.conclusion) \(.name)")')
+              for need in 'success gate' 'success static' 'success test (handlers)' 'success test (root)' 'success test (rest)'; do
+                grep -qxF "$need" <<<"$jobs" || continue 2
+              done
+              if [[ $event == pull_request ]]; then
+                grep -qxF "step success The pull request's head is the tested tree" <<<"$jobs" || continue
+              fi
+              echo "$run_id"
+              return 0
+              # Success is filtered with jq, not the API's status= filter (it leaves green runs out).
+            done < <(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" -f per_page=100 \
+              --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success")
+                | select(.event == "pull_request" or .event == "workflow_dispatch")
+                | "\(.id) \(.event) \(.head_commit.tree_id)"' | awk -v tree="$tree" '$3 == tree { print $1, $2 }')
+            return 1
+          }
+
           if [[ $EVENT == pull_request && $BASE_REF == main ]]; then
             [[ $FULL_CI_LABEL == true ]] && select_all full
+          elif [[ $EVENT == push && $REF == refs/heads/main ]]; then
+            if tested_run=$(tested_before); then
+              printf 'mode=tested\ngo=false\n' >> "$GITHUB_OUTPUT"
+              echo "mode tested: run $tested_run already tested this tree with every job; nothing runs again" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            select_all full
           elif [[ ($EVENT == push && $REF == refs/heads/production) || $EVENT == pull_request ]]; then
             if tested_sha=$(tested_on_main); then
               printf 'mode=tested\ngo=false\n' >> "$GITHUB_OUTPUT"
@@ -120,11 +178,19 @@ jobs:
           printf 'mode=fast\ngo=%s\n' "$go" >> "$GITHUB_OUTPUT"
           echo "mode fast: static and test=$go" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The static checks and the OpenAPI document: one job (one runner, one checkout and Go setup).
   static:
     needs: scope
     if: needs.scope.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The OpenAPI gate's comment on a breaking change.
+      pull-requests: write
+    env:
+      # main's pushes save the caches every job restores.
+      SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -133,7 +199,21 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # The module and build caches: main's newest, the nearest one when go.sum changed.
+      - id: mod-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: go-build-${{ runner.os }}-
 
       - name: gofmt
         run: |
@@ -182,6 +262,37 @@ jobs:
           GOOS: linux
         run: go build -o "$RUNNER_TEMP/skynotify-backend" .
 
+      # The OpenAPI document (ADR-0102): make docs rebuilds docs/ and nothing may
+      # change; the document follows SKY LAB's contract (operationId, security,
+      # Application permission badge, relative servers, defined tags, Problem
+      # errors); a breaking change against the base branch is reported as a
+      # warning and a PR comment, never red. The rules are e-skylab's, pinned to
+      # a commit. Route coverage is TestEveryRouteIsDocumented in the root shard.
+      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6
+        with:
+          document: docs/openapi.json
+          generate: make docs
+          generated: docs
+
+      # What the test jobs compile, so the saved build cache spares them that.
+      - name: Build the tests
+        if: env.SAVE_CACHE == 'true'
+        run: |
+          go test -count=1 -run '^$' ./... > /dev/null
+          go test -race -count=1 -run '^$' ./internal/oidc/... > /dev/null
+
+      - if: env.SAVE_CACHE == 'true' && steps.mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+
+      - if: env.SAVE_CACHE == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ github.run_id }}
+
   # go test in three jobs: internal/handlers, the root package, and every other package (on
   # 2026-10-19 they took about 220, 175 and 130 seconds of a 290-second single job). "rest" is
   # every package the other two do not name, so a new package is always tested.
@@ -211,7 +322,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: go-build-${{ runner.os }}-
 
       # The runner's clock is UTC; the tests must pass there as well as in
       # Europe/Istanbul.
@@ -247,40 +370,11 @@ jobs:
             exit 1
           fi
 
-  # The OpenAPI document (ADR-0102): make docs rebuilds docs/ and nothing may
-  # change; the document follows SKY LAB's contract (operationId, security,
-  # Application permission badge, relative servers, defined tags, Problem
-  # errors); a breaking change against
-  # the base branch is reported as a warning and a PR comment, never red. The
-  # rules are e-skylab's, pinned to a commit. Route coverage is
-  # TestEveryRouteIsDocumented in the root shard.
-  openapi:
-    needs: scope
-    if: needs.scope.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@3f556d29d730646e5f48892920becd577068b6c6
-        with:
-          document: docs/openapi.json
-          generate: make docs
-          generated: docs
-
   # The one required check. Fails when a job failed or was cancelled; in full mode every job must
   # have passed.
   gate:
     if: always()
-    needs: [scope, static, test, openapi]
+    needs: [scope, static, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

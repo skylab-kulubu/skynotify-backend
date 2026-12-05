@@ -28,24 +28,26 @@ type redisReader interface {
 
 type RedisGate struct {
 	client   redisReader
+	issuer   string
 	deadline time.Duration
 }
 
-func NewRedisGate(client redisReader, deadline time.Duration) *RedisGate {
+// NewRedisGate reads core's markers for the subjects of issuer (Config.Issuer).
+func NewRedisGate(client redisReader, issuer string, deadline time.Duration) *RedisGate {
 	if deadline <= 0 {
 		deadline = 200 * time.Millisecond
 	}
-	return &RedisGate{client: client, deadline: deadline}
+	return &RedisGate{client: client, issuer: issuer, deadline: deadline}
 }
 
 func (g *RedisGate) Check(ctx context.Context, subject string) Decision {
-	if g == nil || g.client == nil || subject == "" {
+	if g == nil || g.client == nil || g.issuer == "" || subject == "" {
 		return Unavailable
 	}
 	opCtx, cancel := context.WithTimeout(ctx, g.deadline)
 	defer cancel()
 
-	values, err := g.client.MGet(opCtx, ContractKey, MarkerKey(subject)).Result()
+	values, err := g.client.MGet(opCtx, ContractKey, MarkerKeyForIssuer(g.issuer, subject)).Result()
 	if err != nil || len(values) != 2 {
 		return Unavailable
 	}
