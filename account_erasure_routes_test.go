@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -24,6 +25,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -180,7 +183,67 @@ type erasureRoute struct {
 	keycloak *erasureKeycloak
 }
 
+// erasureRecord stands in for account_blocks where a test has no
+// Postgres: it keeps the digests of the blocks written, and reads no row.
+type erasureRecord struct {
+	mu      sync.Mutex
+	blocked [][]byte
+	fail    bool
+	// recorded: the record holds the person's erasure (from core's event).
+	recorded bool
+}
+
+func (r *erasureRecord) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fail {
+		return pgconn.CommandTag{}, errors.New("database down")
+	}
+	r.blocked = append(r.blocked, args[0].([]byte))
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func (r *erasureRecord) QueryRow(context.Context, string, ...any) pgx.Row {
+	return existsRow(r.recorded)
+}
+
+// existsRow is EXISTS's answer.
+type existsRow bool
+
+func (e existsRow) Scan(dest ...any) error {
+	*dest[0].(*bool) = bool(e)
+	return nil
+}
+
+// erasureCore stands in for core's member read.
+type erasureCore struct {
+	member accessgate.Member
+	err    error
+	asked  atomic.Int32
+}
+
+func (c *erasureCore) Member(_ context.Context, sub string) (accessgate.Member, error) {
+	c.asked.Add(1)
+	if sub != erasureSubject {
+		return accessgate.Member{}, errors.New("asked about someone else")
+	}
+	return c.member, c.err
+}
+
+func (r *erasureRecord) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.blocked)
+}
+
+// newErasureRoute serves the route with gate as the account access gate
+// and, as while the gate reads Redis, as core's marker of the person.
 func newErasureRoute(t *testing.T, store handlers.AccountErasureStore, gate accessgate.Reader) *erasureRoute {
+	t.Helper()
+	return newErasureRouteChecking(t, store, gate, accessgate.NewErasureCheck(gate, &erasureRecord{}, nil))
+}
+
+func newErasureRouteChecking(t *testing.T, store handlers.AccountErasureStore, gate accessgate.Reader, subjects handlers.ErasureSubjects) *erasureRoute {
 	t.Helper()
 	keycloak := newErasureKeycloak(t)
 	verifier := erasuretoken.NewVerifier(erasuretoken.Config{
@@ -189,7 +252,7 @@ func newErasureRoute(t *testing.T, store handlers.AccountErasureStore, gate acce
 		ResourceClient: "skynotify",
 	})
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
-	registerServiceRoutes(app, handlers.NewAccountErasureHandler(store, verifier, gate), handlers.TrackingWithdrawalHandler{})
+	registerServiceRoutes(app, handlers.NewAccountErasureHandler(store, verifier, gate, subjects), handlers.TrackingWithdrawalHandler{})
 	return &erasureRoute{app: app, keycloak: keycloak}
 }
 
@@ -362,13 +425,33 @@ func TestErasureRouteNeedsTheSubjectBlocked(t *testing.T) {
 			t.Fatalf("Retry-After %q, erased %d", answer.header.Get(fiber.HeaderRetryAfter), store.erased.Load())
 		}
 	})
-	t.Run("gate off, as in sandbox, cannot prove the block: 503, not 409", func(t *testing.T) {
+	t.Run("gate off, no row in the own record and core not asked: 503, not 409", func(t *testing.T) {
 		store := &erasureStoreStub{}
-		route := newErasureRoute(t, store, nil)
+		record := &erasureRecord{}
+		route := newErasureRouteChecking(t, store, nil, accessgate.NewErasureCheck(nil, record, nil))
+		answer := route.command(t, requestID)
+		assertErasureProblem(t, answer, fiber.StatusServiceUnavailable, "subject_block_unverifiable")
+		if answer.header.Get(fiber.HeaderRetryAfter) != "30" || store.erased.Load() != 0 || record.count() != 0 {
+			t.Fatalf("Retry-After %q, erased %d, blocked %d", answer.header.Get(fiber.HeaderRetryAfter), store.erased.Load(), record.count())
+		}
+	})
+	t.Run("no source at all: 503 Retry-After 300", func(t *testing.T) {
+		store := &erasureStoreStub{}
+		route := newErasureRouteChecking(t, store, nil, nil)
 		answer := route.command(t, requestID)
 		assertErasureProblem(t, answer, fiber.StatusServiceUnavailable, "subject_block_unverifiable")
 		if answer.header.Get(fiber.HeaderRetryAfter) != "300" || store.erased.Load() != 0 {
 			t.Fatalf("Retry-After %q, erased %d", answer.header.Get(fiber.HeaderRetryAfter), store.erased.Load())
+		}
+	})
+	t.Run("the block cannot be recorded: 503, nothing erased", func(t *testing.T) {
+		store := &erasureStoreStub{}
+		gate := &erasureGate{decisions: map[string]accessgate.Decision{erasureSubject: accessgate.Blocked}}
+		route := newErasureRouteChecking(t, store, gate, accessgate.NewErasureCheck(gate, &erasureRecord{fail: true}, nil))
+		answer := route.command(t, requestID)
+		assertErasureProblem(t, answer, fiber.StatusServiceUnavailable, "erasure_store_unavailable")
+		if store.erased.Load() != 0 {
+			t.Fatal("erased without the block")
 		}
 	})
 	t.Run("account access Redis down is 503", func(t *testing.T) {
@@ -419,6 +502,57 @@ func TestErasureRouteNeedsTheSubjectBlocked(t *testing.T) {
 			t.Fatalf("erased %d, checked %v: want only the caller's marker read", store.erased.Load(), gate.checked)
 		}
 	})
+}
+
+// With the gate on SkyNotify's own record (or off), Redis is not read: the
+// record's row from core.account.erasure_started says core is erasing the
+// person; without one core is asked (POST /v1/members/resolve). Erasing, or
+// unknown to core, erases and blocks the person first; a live account is
+// 409; core not answering (403 without members:read included) is 503.
+func TestErasureRouteOnTheOwnRecord(t *testing.T) {
+	captureLogs(t)
+	for name, tc := range map[string]struct {
+		recorded bool
+		core     *erasureCore
+		status   int
+		code     string
+		asked    int32
+	}{
+		"the event came first":          {recorded: true, core: &erasureCore{}, status: fiber.StatusOK, asked: 0},
+		"core says it is erasing":       {core: &erasureCore{member: accessgate.Member{Found: true, Erasing: true}}, status: fiber.StatusOK, asked: 1},
+		"core no longer knows them":     {core: &erasureCore{member: accessgate.Member{Found: false}}, status: fiber.StatusOK, asked: 1},
+		"core says the account is live": {core: &erasureCore{member: accessgate.Member{Found: true}}, status: fiber.StatusConflict, code: "subject_not_blocked", asked: 1},
+		"core refuses or is down":       {core: &erasureCore{err: errors.New("members resolve: core answered 403 members_role_missing")}, status: fiber.StatusServiceUnavailable, code: "subject_block_unverifiable", asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &erasureStoreStub{}
+			record := &erasureRecord{recorded: tc.recorded}
+			gate := &erasureGate{}
+			route := newErasureRouteChecking(t, store, gate, accessgate.NewErasureCheck(nil, record, tc.core))
+			answer := route.command(t, uuid.New())
+			if tc.code != "" {
+				assertErasureProblem(t, answer, tc.status, tc.code)
+			} else if answer.status != tc.status {
+				t.Fatalf("status = %d %s", answer.status, answer.body)
+			}
+			erased := tc.status == fiber.StatusOK
+			if got := store.erased.Load() == 1; got != erased {
+				t.Fatalf("erased %d", store.erased.Load())
+			}
+			// Blocked (by digest) before anything was erased, only when erased.
+			if got := record.count() == 1 && bytes.Equal(record.blocked[0], accessgate.Digest(erasureSubject)); got != erased {
+				t.Fatalf("blocked %d", record.count())
+			}
+			if tc.core.asked.Load() != tc.asked {
+				t.Fatalf("core asked %d times, want %d", tc.core.asked.Load(), tc.asked)
+			}
+			for _, subject := range gate.checked {
+				if subject == erasureSubject {
+					t.Fatal("the gate was asked about the person: Redis decided")
+				}
+			}
+		})
+	}
 }
 
 func TestErasureRouteRefusesAMalformedCommandWithoutEchoingIt(t *testing.T) {
@@ -540,7 +674,8 @@ func TestErasureRouteErasesOnceAndRepeatsItsAnswer(t *testing.T) {
 	}
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
-	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, time.Second))
+	redisGate := accessgate.NewRedisGate(reader, time.Second)
+	route := newErasureRouteChecking(t, store, redisGate, accessgate.NewErasureCheck(redisGate, postgres.Pool, nil))
 
 	if _, err := postgres.Pool.Exec(ctx, `
 		INSERT INTO templates (id, name, subject, html_content, plain_text_content, react_email_content)
@@ -637,6 +772,13 @@ func TestErasureRouteErasesOnceAndRepeatsItsAnswer(t *testing.T) {
 	var left int
 	if err := postgres.Pool.QueryRow(ctx, `SELECT count(*) FROM recipients WHERE lower(email) = 'deniz@example.com'`).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("recipient left: %d %v", left, err)
+	}
+
+	// The person is blocked in the own record, from the command, by digest.
+	var source string
+	if err := postgres.Pool.QueryRow(ctx, `SELECT reason || ' ' || source FROM account_blocks WHERE sub_digest = $1`,
+		accessgate.Digest(erasureSubject)).Scan(&source); err != nil || source != "erasure erasure_command" {
+		t.Fatalf("account_blocks = %q %v", source, err)
 	}
 
 	if !strings.Contains(logs.String(), requestID.String()) {

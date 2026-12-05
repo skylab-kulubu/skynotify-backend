@@ -16,12 +16,43 @@ import (
 type Mode string
 
 const (
-	ModeOff     Mode = "off"
+	// ModeOff reads nothing: /v1 lets every verified token through.
+	ModeOff Mode = "off"
+	// ModeLog reads and counts, refuses nobody (a source's dry run).
+	ModeLog Mode = "log"
+	// ModeEnforce refuses a blocked caller (401) and answers 503 when the
+	// source cannot be read.
 	ModeEnforce Mode = "enforce"
+)
+
+// Source is what the gate on /v1 reads (ACCOUNT_ACCESS_GATE_SOURCE): the
+// shared Redis core writes, SkyNotify's own record (account_blocks, fed by
+// core's events and the Erasure command; docs/account-access-gate.md), or
+// both side by side while SkyNotify moves from the first to the second.
+type Source string
+
+const (
+	// SourceRedis reads core's markers in the shared Redis (the default:
+	// SkyNotify's gate before its own record).
+	SourceRedis Source = "redis"
+	// SourceCompare decides on Redis as SourceRedis does and reads the own
+	// record next to it: every check counts whether the two agree
+	// (skynotify_account_access_gate_compare_total). The step before
+	// SourcePostgres.
+	SourceCompare Source = "compare"
+	// SourcePostgres reads the own record alone; Redis is not configured.
+	SourcePostgres Source = "postgres"
+)
+
+// The variables of the gate.
+const (
+	EnvMode   = "ACCOUNT_ACCESS_GATE_MODE"
+	EnvSource = "ACCOUNT_ACCESS_GATE_SOURCE"
 )
 
 type Config struct {
 	Mode             Mode
+	Source           Source
 	Address          string
 	Username         string
 	Password         string
@@ -33,18 +64,35 @@ type Config struct {
 	OperationTimeout time.Duration
 }
 
+// NeedsRedis says whether the gate reads core's Redis: in log or enforce
+// mode, from the redis or compare source. Its settings are then required.
+func (c Config) NeedsRedis() bool {
+	return c.Mode != ModeOff && c.Source != SourcePostgres
+}
+
+// ConfigFromEnv reads ACCOUNT_ACCESS_GATE_MODE (off, the default; log;
+// enforce) and ACCOUNT_ACCESS_GATE_SOURCE (redis, the default; compare;
+// postgres), and the Redis settings when the gate reads Redis.
 func ConfigFromEnv(getenv func(string) string, keycloakRealmURL string) (Config, error) {
-	mode := Mode(strings.TrimSpace(getenv("ACCOUNT_ACCESS_GATE_MODE")))
+	mode := Mode(strings.TrimSpace(getenv(EnvMode)))
 	if mode == "" {
 		mode = ModeOff
 	}
-	config := Config{Mode: mode}
-	if mode == ModeOff {
+	if mode != ModeOff && mode != ModeLog && mode != ModeEnforce {
+		return Config{}, errors.New("ACCOUNT_ACCESS_GATE_MODE must be off, log or enforce")
+	}
+	source := Source(strings.TrimSpace(getenv(EnvSource)))
+	if source == "" {
+		source = SourceRedis
+	}
+	if source != SourceRedis && source != SourceCompare && source != SourcePostgres {
+		return Config{}, errors.New("ACCOUNT_ACCESS_GATE_SOURCE must be redis, compare or postgres")
+	}
+	config := Config{Mode: mode, Source: source}
+	if !config.NeedsRedis() {
 		return config, nil
 	}
-	if mode != ModeEnforce {
-		return Config{}, errors.New("ACCOUNT_ACCESS_GATE_MODE must be off or enforce")
-	}
+	// core's markers are keyed by the exact issuer and the subject.
 	if keycloakRealmURL != Issuer {
 		return Config{}, errors.New("account access gate requires the exact v1 issuer")
 	}
@@ -64,11 +112,11 @@ func ConfigFromEnv(getenv func(string) string, keycloakRealmURL string) (Config,
 	for _, item := range required {
 		*item.dest = strings.TrimSpace(getenv(item.key))
 		if *item.dest == "" {
-			return Config{}, fmt.Errorf("%s is required in enforce mode", item.key)
+			return Config{}, fmt.Errorf("%s is required when the gate reads Redis", item.key)
 		}
 	}
 	if strings.TrimSpace(getenv("ACCOUNT_ACCESS_REDIS_TLS")) != "true" {
-		return Config{}, errors.New("ACCOUNT_ACCESS_REDIS_TLS must be true in enforce mode")
+		return Config{}, errors.New("ACCOUNT_ACCESS_REDIS_TLS must be true when the gate reads Redis")
 	}
 
 	var err error
@@ -87,8 +135,8 @@ func ConfigFromEnv(getenv func(string) string, keycloakRealmURL string) (Config,
 }
 
 func NewRedisClient(config Config) (*redis.Client, error) {
-	if config.Mode != ModeEnforce {
-		return nil, errors.New("account access Redis client requires enforce mode")
+	if !config.NeedsRedis() {
+		return nil, errors.New("account access Redis client: the gate does not read Redis")
 	}
 
 	clientCertificate, err := tls.LoadX509KeyPair(config.TLSCertFile, config.TLSKeyFile)
@@ -126,7 +174,7 @@ func NewRedisClient(config Config) (*redis.Client, error) {
 func requiredNonNegativeInt(getenv func(string) string, key string) (int, error) {
 	raw := strings.TrimSpace(getenv(key))
 	if raw == "" {
-		return 0, fmt.Errorf("%s is required in enforce mode", key)
+		return 0, fmt.Errorf("%s is required when the gate reads Redis", key)
 	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < 0 {
@@ -138,7 +186,7 @@ func requiredNonNegativeInt(getenv func(string) string, key string) (int, error)
 func requiredPositiveDuration(getenv func(string) string, key string) (time.Duration, error) {
 	raw := strings.TrimSpace(getenv(key))
 	if raw == "" {
-		return 0, fmt.Errorf("%s is required in enforce mode", key)
+		return 0, fmt.Errorf("%s is required when the gate reads Redis", key)
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {

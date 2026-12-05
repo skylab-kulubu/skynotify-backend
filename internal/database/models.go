@@ -237,10 +237,24 @@ func (ns NullTemplateAuthorKind) Value() (driver.Value, error) {
 	return string(ns.TemplateAuthorKind), nil
 }
 
+type AccountBlock struct {
+	SubDigest []byte    `json:"sub_digest"`
+	Reason    string    `json:"reason"`
+	Source    string    `json:"source"`
+	BlockedAt time.Time `json:"blocked_at"`
+}
+
 type AccountErasureReceipt struct {
 	RequestID   uuid.UUID `json:"request_id"`
 	CompletedAt time.Time `json:"completed_at"`
 	Counts      []byte    `json:"counts"`
+}
+
+type ConsumedEvent struct {
+	Consumer    string    `json:"consumer"`
+	Source      string    `json:"source"`
+	EventID     string    `json:"event_id"`
+	ProcessedAt time.Time `json:"processed_at"`
 }
 
 // One item in one person's in-app inbox: the type's inbox variant rendered for one notification, the person's seen/read/archived marks; gone at expires_at (at most 90 days) or with the person's account erasure.

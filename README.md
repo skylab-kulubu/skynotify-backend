@@ -8,7 +8,7 @@
     <code>skynotify-backend</code>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white" alt="Go 1.25">
+    <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
     <img src="https://img.shields.io/badge/Fiber-v3-00ACD7" alt="Fiber v3">
     <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 17">
     <img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white" alt="OpenAPI 3.1">
@@ -29,15 +29,22 @@ servisle ilgisi yoktur.
 Hazır imaj GHCR'de herkese açıktır, giriş gerekmez:
 
 ```bash
-docker pull ghcr.io/skylab-kulubu/skynotify-backend:production
+docker pull ghcr.io/skylab-kulubu/skynotify-backend:latest
 ```
+
+İmajlar linux/amd64 ve linux/arm64 içindir (tek OCI dizini; Apple Silicon'da emülasyonsuz),
+SBOM ve kaynak kanıtı (provenance) imajın yanındadır. İstisna: ilk sürüm `v1.3.0` bu düzenden
+önce derlendi; yalnız linux/amd64'tür ve SBOM'u yoktur. Bir sonraki sürümden itibaren hepsi
+iki platformludur.
+Sürümler SemVer'dir; her yayın bir `vX.Y.Z` GitHub Release'idir ve değişiklik notu oradadır.
 
 | Etiket | Ne |
 |---|---|
-| `production` | yayındaki sürüm (`production` dalı; main'de test edilmiş imajın kendisi, yeniden derlenmez) |
-| `latest`, `sandbox` | `main`'in son hali (her main push'unda) |
+| `vX.Y.Z` | bir yayın; değişmez (main'de bir kez derlenen imaja eklenir, yeniden derlenmez) |
+| `vX.Y`, `vX`, `latest` | o dizideki son yayın / son kararlı yayın |
 | `sha-<7 haneli commit>` | tek bir commit'in imajı |
-| `<x.y.z>`, `<x.y>` | `v*.*.*` etiketi atılırsa |
+| `sandbox` | `main`'in son hali (her main push'unda); dış kurulum için değil |
+| `production` | platformun production'ında koşan; dış kurulum için değil |
 
 En kısa yol, PostgreSQL 17 ile birlikte gelen örnek compose dosyasıdır
 ([`examples/docker-compose.yml`](examples/docker-compose.yml)):
@@ -81,7 +88,9 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | `KEYCLOAK_CLIENT_ID` | `skynotify` | rolleri Notify'ın izinleri olan istemci |
 | `KEYCLOAK_ADMIN_URL` | yok | Admin REST çağrılarının gideceği iç adres |
 | `TRUSTED_PROXY_RANGES` | özel ağlar | `X-Forwarded-For`'u okunan proxy aralıkları |
-| `ACCOUNT_ACCESS_GATE_MODE` | `off` | paylaşılan hesap erişim kapısı ([`docs/account-access-gate.md`](docs/account-access-gate.md)) |
+| `ACCOUNT_ACCESS_GATE_MODE` | `off` | hesap erişim kapısı: `off`, `log`, `enforce` ([`docs/account-access-gate.md`](docs/account-access-gate.md)) |
+| `ACCOUNT_ACCESS_GATE_SOURCE` | `redis` | kapının okuduğu kaynak: core'un Redis'i, `compare` (Redis karar verir, kendi kayıt karşılaştırılır), `postgres` (kendi kayıt) |
+| `EVENTS_ENABLED` | `false` | `true`: core'un olaylarının tüketicisi (`skynotify.core`, [Olaylar](#olaylar)); `RABBITMQ_*` ister |
 
 Bütün değişkenler [`.env.example`](.env.example)'da açıklamalarıyla durur;
 özelliklerin bayrakları (`SKYNOTIFY_*`) varsayılan olarak kapalıdır ve
@@ -92,7 +101,7 @@ belgeleri aşağıdaki [bölüm dizininde](#bölüm-dizini).
 | Uç | Yanıt |
 |---|---|
 | `GET /health` | süreç ayaktaysa her zaman `204` (liveness) |
-| `GET /ready` | `204`; kapanırken, `KEYCLOAK_REALM_URL` realm'in bildirdiği issuer değilse (realm yanıt verdiyse), veritabanı yanıt vermezken ya da erişim kapısı `enforce` iken sözleşmesi tutmazsa `503` |
+| `GET /ready` | `204`; kapanırken, `KEYCLOAK_REALM_URL` realm'in bildirdiği issuer değilse (realm yanıt verdiyse), veritabanı yanıt vermezken ya da erişim kapısı `enforce` iken Redis kaynağının sözleşmesi tutmazsa `503` |
 | `GET /ready?gate=skip` | aynısı, erişim kapısı hariç; imajın `HEALTHCHECK`'i (`skynotify-backend healthcheck`) bunu sorar |
 
 SIGTERM'de servis HTTP'yi boşaltır, aldığı ama başlamadığı kuyruk satırlarını
@@ -156,14 +165,15 @@ flowchart LR
 
 | Katman | Teknoloji |
 |---|---|
-| Dil | Go 1.25 (imaj `golang:1.25-alpine` ile derlenir, `alpine` üzerinde koşar) |
+| Dil | Go 1.27 (imaj `golang:1.27.4-alpine` ile derlenir, `alpine` üzerinde koşar) |
 | HTTP | Fiber v3 |
 | Veritabanı | PostgreSQL (testlerde 17), pgx v5, sorgular sqlc 1.31 ile üretilir (`query.sql` → `internal/database`) |
 | Göçler | golang-migrate v4, binary'ye gömülü (`db/migrations`) |
 | Posta | go-mail (SMTP, STARTTLS), Microsoft Graph `sendMail`, Entra sertifikalı istemci (`internal/msauth`) |
 | Kimlik | Keycloak: token yerelde doğrulanır (`internal/oidc`, JWKS önbelleği), Admin REST: gocloak v13; golang-jwt v5 |
 | HTML | `html/template`, bluemonday (gövde temizleme) |
-| Erişim kapısı | Redis (go-redis v9), yalnız `ACCOUNT_ACCESS_GATE_MODE` açıkken |
+| Erişim kapısı | kendi kaydı (`account_blocks`, PostgreSQL) ya da core'un Redis'i (go-redis v9), `ACCOUNT_ACCESS_GATE_SOURCE`'a göre |
+| Olaylar | RabbitMQ 4, [skykit-go](https://github.com/skylab-kulubu/skykit-go) `events` (CloudEvents, tekrar eleme, gecikmeli yeniden deneme, DLQ) |
 | Yapılandırma ve günlük | viper, zerolog (JSON) |
 | API belgesi | swag v2 (OpenAPI 3.1), Scalar arayüzü |
 | Kapsayıcı | Docker çok aşamalı derleme, GHCR, Dokploy (Docker Swarm) |
@@ -290,14 +300,47 @@ proxy ve IP, Keycloak rolleri, `/v1` token audience'ı).
 
 ## Olaylar
 
-Notify RabbitMQ ya da başka bir mesaj kuyruğu kullanmaz; olay yayımlamaz ve
-tüketmez. Servisler onu HTTP ile çağırır (`POST /v1/notifications`,
-`POST /v1/mail_tasks/single`); kendi iş kuyruğu PostgreSQL'dedir
-(`mail_queue`). AsyncAPI belgesi yoktur.
+Notify olay yayımlamaz; servisler onu HTTP ile çağırır (`POST /v1/notifications`,
+`POST /v1/mail_tasks/single`) ve kendi iş kuyruğu PostgreSQL'dedir
+(`mail_queue`). Okuduğu tek olay akışı core'unkidir (ADR-0071'in 2026-12-04
+ekleri, core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
+(`receive`).
+
+- **Kuyruk:** `skynotify.core`, `core.events`'e yalnız `core.account.*` ile
+  bağlı; quorum, teslim sınırı 5, DLQ `skynotify.core.dlq`, bekleme kuyrukları
+  `skynotify.core.retry.10s|1m|10m|1h`, yeniden deneme exchange'i
+  `skynotify.retry`. Topolojiyi ops kurar; Notify'ın RabbitMQ kullanıcısı
+  (`skynotify_a`/`skynotify_b`, gece döner) yalnız `skynotify.core`'u okur,
+  yalnız `skynotify.retry`'a yazar, hiçbir şey kurmaz.
+- **Tüketici:** [skykit-go](https://github.com/skylab-kulubu/skykit-go)
+  `events` (core ve SkyMail'inkiyle aynı): CloudEvents 1.0'ı iki AMQP kipinde de
+  okur (yapılı ve ikili), olayı `consumed_events`'e işleyicinin işlemiyle
+  aynı veritabanı işleminde yazar (aynı `source` + `id` ikinci kez etki
+  yapmaz; kayıt 30 gün), geçici hatayı süreç içinde 1 ve 5 sn sonra, sonra
+  bekleme kuyruklarıyla dener, kalıcı hatayı hemen DLQ'ya yollar. Elle ack.
+- **Ne yapılır:** `core.account.erasure_started` kişiyi hesap erişim
+  kapısının kendi kaydına yazar (`account_blocks`, olayın işleminde; kim
+  olursa olsun, kapının kipi ne olursa olsun;
+  [`docs/account-access-gate.md`](docs/account-access-gate.md)). Bağın
+  altına gelen başka bir `core.account` türü (core yayımlayınca
+  `disabled`/`enabled`) Notify onu tanıyana dek ack'lenir ve `unknown_type`
+  sayılır. Başka kaynak, başka şema sürümü ya da kişisiz veri DLQ'ya gider.
+- **Açma:** `EVENTS_ENABLED=true` ve `RABBITMQ_HOST`, `RABBITMQ_PORT`,
+  `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`
+  (`RABBITMQ_TLS`, `RABBITMQ_CA_CERT_FILE`); dağıtımda OpenBao referansları.
+  Broker düşükken servis çalışır, tüketici arkada yeniden bağlanır.
+- **Ölçüler:** `GET /v1/metrics` (yalnız Docker ağı): tüketicinin
+  `skylab_events_*` aileleri, `skynotify_core_events_total{type,result}`,
+  erişim kapısının sayaçları.
+- **Sözleşme testi:** `contracts/core.asyncapi.json` core'un belgesinin
+  kopyasıdır, özeti `contracts/producers.json`'da sabittir;
+  `TestProducerExamplesAreReadBySkyNotify` core'un `core.account.*`
+  örneklerini Notify'ın çözücüsünden ve işleyicisinden geçirir. CI belgeyi
+  `scripts/asyncapi` (e-skylab `tools/asyncapi` kopyası) ile denetler.
 
 ## Yerel geliştirme
 
-Araçlar: Go 1.25, Docker (veritabanı ve testler için), isteğe bağlı sqlc 1.31.1
+Araçlar: Go 1.27, Docker (veritabanı ve testler için), isteğe bağlı sqlc 1.31.1
 ve golang-migrate CLI (`make deps` kurar). OpenAPI üretici `swag` `go tool`
 ile gelir.
 
@@ -334,7 +377,8 @@ belgeleriyle:
 | İçerik ve saklama | `MAIL_CONTENT_RETENTION_DAYS`, `SENT_CONTENT_VIEWS_RETENTION_DAYS`, `SKYNOTIFY_RECIPIENT_RETENTION*` | [icerik-ve-saklama](docs/icerik-ve-saklama.md) |
 | Takip | `SKYNOTIFY_TRACKING*` | [takip](docs/takip.md) |
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
-| Erişim kapısı | `ACCOUNT_ACCESS_GATE_MODE`, `ACCOUNT_ACCESS_REDIS_*` | [account-access-gate](docs/account-access-gate.md) |
+| Erişim kapısı | `ACCOUNT_ACCESS_GATE_MODE`, `ACCOUNT_ACCESS_GATE_SOURCE`, `ACCOUNT_ACCESS_REDIS_*` | [account-access-gate](docs/account-access-gate.md) |
+| Olaylar | `EVENTS_ENABLED`, `RABBITMQ_*` | [Olaylar](#olaylar) |
 | Göçler | `DATABASE_MIGRATIONS_MODE`, `DATABASE_MIGRATIONS_BASELINE_VERSION` | [database-migrations](docs/database-migrations.md) |
 
 Geçersiz değer açılışı durdurur; hata değeri değil değişkenin adını yazar.
@@ -356,6 +400,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 - `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`.
 - `openapi`: belgeyi yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
+- `events`: `asyncapi.json`'u AsyncAPI ayrıştırıcısıyla ve örneklerini şemalarına karşı denetler, core'un belgesinin kopyasını sabit özetiyle karşılaştırır.
 - `test`: `go test` üç paralel işte (`handlers`, kök paket, geri kalan);
   atlanan tek bir test bile işi düşürür (Docker'sız kalan test yeşil görünmesin).
 - Kipler: main'e PR **fast** (yalnız Markdown ya da `LICENSE` değiştiyse Go işleri
@@ -367,11 +412,18 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 - **Dal modeli:** iş `main`'e PR ile girer; yayın `main` → `production` tek squash
   commit'tir.
-- **İmaj:** [`release.yml`](.github/workflows/release.yml) main push'unda imajı
-  derler (`latest`, `sandbox`, `sha-<7>`) ve sandbox'ı Dokploy'a dağıtır.
+- **İmaj:** [`ghcr.yml`](.github/workflows/ghcr.yml) e-skylab'ın ortak iş akışını
+  (ADR 0103) çağırır: main push'unda imajı iki platform için bir kez derler
+  (`sandbox`, `sha-<7>`; SBOM ve provenance) ve sandbox'ı Dokploy'a dağıtır.
   `production` push'unda aynı ağacı yeşil test etmiş main imajını yeniden
-  derlemeden `production` ve `sha-<7>` olarak etiketler, sonra production'ı
-  dağıtır; böyle bir imaj yoksa (doğrudan production'a hotfix) derler.
+  derlemeden `production` ve `sha-<7>` olarak etiketler; böyle bir imaj yoksa
+  (doğrudan production'a hotfix) derler. production'ın imaj alanı özete
+  sabittir; dağıtımı yayın sihirbazı yapar.
+- **Sürüm:** yayın sihirbazı production'da koşan özeti doğruladıktan sonra
+  `vX.Y.Z` Release'ini açar; [`surum.yml`](.github/workflows/surum.yml) aynı
+  imaja `vX.Y.Z` (ve `vX.Y`, `vX`, `latest`) ekler. PR başlıkları Conventional
+  Commits biçimindedir ([`pr.yml`](.github/workflows/pr.yml)); not ve sürüm
+  bunlardan hesaplanır.
 - **Çalışma:** Dokploy (Docker Swarm) start-first günceller: yeni görev açılır,
   sağlıklı olunca eski durur. Kuyruk kirası çift gönderimi önler; göçler
   expand/contract kuralına uyar ([`docs/database-migrations.md`](docs/database-migrations.md)).
@@ -443,7 +495,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/data-lifecycle.md`](docs/data-lifecycle.md) | şablon ve liste yaşam döngüsü, kişisel veri, hesap silme, yedek ve geri yükleme |
 | [`docs/database-migrations.md`](docs/database-migrations.md) | göçler, expand/contract, baseline, ad taşıması, `DATABASE_URL` havuzu |
 | [`docs/health-and-shutdown.md`](docs/health-and-shutdown.md) | sağlık uçları, Swarm health check, kapanış |
-| [`docs/account-access-gate.md`](docs/account-access-gate.md) | paylaşılan hesap erişim kapısı |
+| [`docs/account-access-gate.md`](docs/account-access-gate.md) | hesap erişim kapısı: kip, kaynak (Redis, kendi kayıt), hesap silmede kişinin doğrulanması, Redis'ten geçiş |
 
 ### Bölüm dizini
 

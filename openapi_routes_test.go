@@ -20,9 +20,12 @@ import (
 const edgePrefix = "/api/skynotify"
 
 // undocumentedRoutes are the routes the API reference leaves out on purpose
-// (ADR-0102 decision 7.7), each by name; today none: the document itself is
-// in it, under Durum, as core's is. Every other route is in docs/openapi.json.
-var undocumentedRoutes = map[string]bool{}
+// (ADR-0102 decision 7.7), each by name: Prometheus' metrics, on the Docker
+// network alone, as core's. The document itself is in the reference, under
+// Durum, as core's is. Every other route is in docs/openapi.json.
+var undocumentedRoutes = map[string]bool{
+	"GET /v1/metrics": true,
+}
 
 // allRoutes registers every route main registers, with handlers that are
 // never called.
@@ -33,6 +36,7 @@ func allRoutes(t *testing.T) *fiber.App {
 	handlers.NewTrackingPublicHandler(nil, tracking.Config{}).Register(app)
 	handlers.NewUnsubscribePublicHandler(nil, unsubscribe.Config{}).Register(app)
 	registerPublicRoutes(app, nil, nil)
+	registerMetricsRoute(app)
 	registerServiceRoutes(app, handlers.AccountErasureHandler{}, handlers.TrackingWithdrawalHandler{})
 	registerPersonAndAPIRoutes(app, auth, nil, nil, apiHandlers{
 		inbox:         handlers.NewInboxHandler(nil),
