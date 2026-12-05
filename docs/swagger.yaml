@@ -5060,11 +5060,12 @@ paths:
       - Mail gönderimleri
   /mail_tasks/{id}/pause:
     post:
-      description: The bulk lane takes none of the send's rows until it is resumed;
-        rows being sent finish. A paused send stays paused (200). The send's own sender
-        with skynotify:mails:write, or anyone with skynotify:announcements:send. A
-        send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT
-        and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).
+      description: 'The bulk lane takes none of the send''s rows until it is resumed;
+        rows being sent finish. A paused send stays paused (200). The send''s own
+        sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write
+        and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its
+        recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT
+        (paused_reason failure_rate).'
       operationId: pauseMailTask
       parameters:
       - description: Task ID
@@ -5085,8 +5086,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'Forbidden: neither skynotify:announcements:send nor the send''s
-            sender'
+          description: 'Forbidden: neither a direct sender (skynotify:mails:write
+            and skynotify:mails:send) nor the send''s sender'
         "404":
           content:
             application/json:
@@ -5319,7 +5320,7 @@ paths:
         the rows back once: the second finds nothing to retry. Each retry is written
         to the send''s events (retry_requested), by whoever asked. The send''s own
         sender with skynotify:mails:write, or anyone with skynotify:mails:approve
-        (or, in transition, skynotify:announcements:send).'
+        (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).'
       operationId: retryFailedSends
       parameters:
       - description: Task ID
@@ -6686,8 +6687,9 @@ paths:
         to the same audience again is 409 news_send.already_sent with that send''s
         id. A cancelled send holds nothing back: its recipients who never got the
         mail get it when the record is sent again (409 news_send.cancel_finishing
-        while its rows being sent finish). Only a person with skynotify:announcements:send
-        sends directly; Mail onayı for the others comes with a later version. Off
+        while its rows being sent finish). Only a direct sender sends: a person with
+        both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service
+        account never); Mail onayı for the others comes with a later version. Off
         unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
       operationId: sendNews
       requestBody:
@@ -6719,7 +6721,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send'
+          description: 'server.forbidden: not a person with skynotify:mails:write
+            and skynotify:mails:send'
         "404":
           content:
             application/json:
@@ -6933,7 +6936,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send or skynotify:mails:write'
+          description: 'server.forbidden: no skynotify:mails:write'
         "404":
           content:
             application/json:
