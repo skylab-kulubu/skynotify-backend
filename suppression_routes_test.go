@@ -79,9 +79,10 @@ func call(t *testing.T, app *fiber.App, method, target string) (*http.Response, 
 	return response, string(body)
 }
 
-// Only skynotify:suppressions:manage reads or changes the list.
+// The list is read with a suppression role or skynotify:mails:read (DK,
+// dk_read_routes_test.go); a sender's other roles open none of it.
 func TestTheSuppressionListNeedsItsRole(t *testing.T) {
-	app, _ := suppressionApp(t, "skynotify:access", "skynotify:mails:read", "skynotify:mails:write")
+	app, _ := suppressionApp(t, "skynotify:access", "skynotify:mails:write", "skynotify:templates:write", "skynotify:lists:write")
 	for _, request := range [][2]string{
 		{fiber.MethodGet, "/v1/suppressions"},
 		{fiber.MethodDelete, "/v1/suppressions/60000000-0000-4000-8000-000000000001"},
