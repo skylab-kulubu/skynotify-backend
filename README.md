@@ -285,12 +285,12 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 |---|---|
 | Şablonlar | `/v1/templates`, `/v1/templates/by-key/{key}`, sürümler, taslaklar, zorunlu değişkenler |
 | Listeler | `/v1/mailing_lists` |
-| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
+| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
 | Mail onayı | `/v1/mail_approvals` |
 | Kaynaklar | `/v1/form_mail_sources`, `/v1/news_sends`, `/v1/me/team_audiences` |
 | Bildirimler | `/v1/notifications`, `/v1/notification_types` |
 | Kişinin kendi uçları | `/v1/me/inbox`, `/v1/me/email-delivery` |
-| Bastırma ve kişi geçmişi | `/v1/suppressions`, `/v1/recipients/history` |
+| Bastırma, kişi geçmişi ve posta takibi | `/v1/suppressions`, `/v1/recipients/history`, `/v1/mail_queue/{itemId}` |
 | Servis uçları | `/v1/account-erasures/{request_id}`, `/v1/tracking-withdrawals/{sub}` |
 | Kimliksiz | `/health`, `/ready`, `/docs`, `/t/o/{rt}`, `/t/c/{rt}/{lt}`, `/u/{belirteç}` |
 

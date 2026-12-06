@@ -264,7 +264,23 @@ func TestRecipientRetentionEmptiesOnlyRowsOfPeopleWithoutAnAccount(t *testing.T)
 		t.Errorf("Keycloak asked about %v, want %v", got, wantAsked)
 	}
 
+	// The error before a retry put the guest's row back (last_failure) is
+	// masked as its error is.
+	if _, err := s.Conn.Exec(context.Background(), `UPDATE mail_queue SET last_failure = '421 4.2.2 <konuk2@guest.example> over quota'
+		WHERE task_id = $1 AND recipient_email = 'konuk2@guest.example' AND source_ref IS NULL`, rrClearedSend); err != nil {
+		t.Fatal(err)
+	}
 	apply := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
+	var lastFailures []string
+	if rows, err := s.Conn.Query(context.Background(), `SELECT recipient_email || ' ' || last_failure FROM mail_queue
+		WHERE task_id = $1 AND last_failure IS NOT NULL ORDER BY 1`, rrClearedSend); err != nil {
+		t.Fatal(err)
+	} else if lastFailures, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		t.Fatal(err)
+	}
+	if len(lastFailures) != 1 || lastFailures[0] != " 421 4.2.2 <••••••> over quota" {
+		t.Errorf("last_failure after retention = %q, want the guest's, its address masked", lastFailures)
+	}
 	if apply.Counts != want {
 		t.Errorf("apply counts\n got %+v\nwant %+v", apply.Counts, want)
 	}
