@@ -2299,16 +2299,16 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "label": {
-                        "description": "The link's text in the mail, its image's alt text, or null (hub ticket skynotify-frontend-rewrite 22). Emptied with url.",
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
                         "type": "string"
                     },
                     "label_source": {
-                        "description": "Where label comes from: text, alt, personal (the text differed between recipients and is not kept), none (an image without alt text); null for a send from before links were named.",
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
                         "enum": [
                             "text",
                             "alt",
-                            "personal",
-                            "none"
+                            "none",
+                            "personal"
                         ],
                         "type": "string"
                     },
@@ -2316,7 +2316,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "role": {
-                        "description": "content (the mail's own link) or system; null for a send from before links were named, or one whose links could not be told apart.",
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
                         "enum": [
                             "content",
                             "system"
