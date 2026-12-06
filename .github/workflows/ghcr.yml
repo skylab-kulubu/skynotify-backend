@@ -27,7 +27,7 @@ jobs:
       packages: write
       actions: read
       security-events: write
-    uses: skylab-kulubu/e-skylab/.github/workflows/ghcr-yayin.yml@8b160969f3af950294cdb2d2c4e09e29487ac2ec
+    uses: skylab-kulubu/e-skylab/.github/workflows/ghcr-yayin.yml@8ba111c0fdb88ea1248419a498514563b2e305af # v2.0.0
     with:
       imaj: ghcr.io/skylab-kulubu/skynotify-backend
       kaynak_bulma: gate-kosusu
