@@ -77,9 +77,9 @@ func seedSend(t *testing.T, s *Store, template string, createdAgo int, linkAgo [
 		copy(token, send.task[:7])
 		token[7] = byte(i)
 		if err := s.Conn.QueryRow(ctx, `
-			INSERT INTO mail_task_links (task_id, link_token, url, position, created_at)
-			VALUES ($1, $2, $3, $4, now() - make_interval(days => $5::int)) RETURNING id`,
-			send.task, token, fmt.Sprintf("https://skylab.example/%d", i), i, ago).Scan(&id); err != nil {
+			INSERT INTO mail_task_links (task_id, link_token, url, position, created_at, label, label_source, role)
+			VALUES ($1, $2, $3, $4, now() - make_interval(days => $5::int), $6, 'text', 'content') RETURNING id`,
+			send.task, token, fmt.Sprintf("https://skylab.example/%d", i), i, ago, fmt.Sprintf("Düğme %d", i)).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		send.links = append(send.links, id)
@@ -427,11 +427,14 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 			t.Errorf("row %s keeps its token past the 90 days", row)
 		}
 	}
+	// The label goes with the address; the role stays (hub ticket
+	// skynotify-frontend-rewrite 22).
 	for id, wantState := range map[int64]string{
-		big.links[0]: "|expired", big.links[1]: "|expired", edge.links[0]: "https://skylab.example/0|",
-		masked.links[0]: "|erased", sensitive.links[0]: "|erased", recent.links[0]: "https://skylab.example/0|",
+		big.links[0]: "|expired||content", big.links[1]: "|expired||content", edge.links[0]: "https://skylab.example/0||Düğme 0|content",
+		masked.links[0]: "|erased||content", sensitive.links[0]: "|erased||content", recent.links[0]: "https://skylab.example/0||Düğme 0|content",
 	} {
-		if got := queryString(t, s, `SELECT COALESCE(url, '') || '|' || COALESCE(url_cleared_reason, '') FROM mail_task_links WHERE id = $1`, id); got == nil || *got != wantState {
+		if got := queryString(t, s, `SELECT COALESCE(url, '') || '|' || COALESCE(url_cleared_reason, '') || '|' || COALESCE(label, '') || '|' || COALESCE(role, '')
+			FROM mail_task_links WHERE id = $1`, id); got == nil || *got != wantState {
 			t.Errorf("link %d = %v, want %q", id, got, wantState)
 		}
 	}
@@ -460,8 +463,10 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 		"unique_likely_human_opens": float64(9),
 		"unique_clickers":           float64(5),
 		"clicks_by_link": []any{
-			map[string]any{"id": float64(big.links[0]), "position": float64(0), "clicks": float64(5), "unique_clickers": float64(5)},
-			map[string]any{"id": float64(big.links[1]), "position": float64(1), "clicks": float64(0), "unique_clickers": float64(0)},
+			map[string]any{"id": float64(big.links[0]), "position": float64(0), "clicks": float64(5), "unique_clickers": float64(5),
+				"role": "content", "label_source": "text"},
+			map[string]any{"id": float64(big.links[1]), "position": float64(1), "clicks": float64(0), "unique_clickers": float64(0),
+				"role": "content", "label_source": "text"},
 		},
 	}
 	if !reflect.DeepEqual(totals, wantTotals) {

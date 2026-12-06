@@ -205,12 +205,15 @@ func trackingRequested(t *testing.T, db *database.Store, task uuid.UUID) bool {
 type registeredLink struct {
 	url   string
 	token []byte
+	// label, label_source and role, "" for null.
+	label, source, role string
 }
 
 func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink {
 	t.Helper()
 	rows, err := db.Conn.Query(context.Background(), `
-		SELECT url, link_token FROM mail_task_links WHERE task_id = $1 ORDER BY position`, task)
+		SELECT url, link_token, COALESCE(label, ''), COALESCE(label_source, ''), COALESCE(role, '')
+		FROM mail_task_links WHERE task_id = $1 ORDER BY position`, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +221,7 @@ func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink 
 	var links []registeredLink
 	for rows.Next() {
 		var l registeredLink
-		if err := rows.Scan(&l.url, &l.token); err != nil {
+		if err := rows.Scan(&l.url, &l.token, &l.label, &l.source, &l.role); err != nil {
 			t.Fatal(err)
 		}
 		links = append(links, l)
@@ -275,9 +278,22 @@ func TestATrackedGroupSendGivesATokenToWhomCoreAllows(t *testing.T) {
 		t.Errorf("core was asked about %v, want the three with an id", asked[0])
 	}
 
+	// The two anchors to the shared address are two links, each named as
+	// the mail writes it (hub ticket skynotify-frontend-rewrite 22); the
+	// template has no theme, so both are the mail's own.
 	links := linksOf(t, db, task)
-	if len(links) != 1 || links[0].url != "https://skylab.example/etkinlik?gun=1&saat=2" || len(links[0].token) != tracking.LinkTokenBytes {
-		t.Fatalf("registered links = %+v, want the one every recipient has", links)
+	if len(links) != 2 {
+		t.Fatalf("registered links = %+v, want the two anchors every recipient has", links)
+	}
+	for i, label := range []string{"Etkinlik", "Yine etkinlik"} {
+		l := links[i]
+		if l.url != "https://skylab.example/etkinlik?gun=1&saat=2" || len(l.token) != tracking.LinkTokenBytes ||
+			l.label != label || l.source != tracking.LabelText || l.role != tracking.RoleContent {
+			t.Errorf("link %d = %+v, want %q, content", i, l, label)
+		}
+	}
+	if string(links[0].token) == string(links[1].token) {
+		t.Error("the two anchors share a token")
 	}
 }
 
@@ -448,8 +464,8 @@ func TestASendCoreCannotAnswerForTracksEveryoneAndGoesOut(t *testing.T) {
 			t.Errorf("%s: %s, token %x, reason %q; want pending, a token", email, row.status, row.token, row.reason)
 		}
 	}
-	if links := linksOf(t, db, task); len(links) != 1 {
-		t.Errorf("registered links %+v, want the one every recipient has", links)
+	if links := linksOf(t, db, task); len(links) != 2 {
+		t.Errorf("registered links %+v, want the two anchors every recipient has", links)
 	}
 	found := false
 	for _, line := range logs.lines(t) {
@@ -697,7 +713,7 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	}
 	before := trackedRows(t, db, task)
 	links := linksOf(t, db, task)
-	if len(links) != 1 {
+	if len(links) != 2 {
 		t.Fatalf("links %+v", links)
 	}
 
@@ -707,11 +723,13 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	ayseRow, ayseMail := after["ayse@example.com"], mails["ayse@example.com"]
 	pixel := tracking.PixelHTML(tracking.PixelURL(trackingBase, ayseRow.token))
 	click := tracking.ClickURL(trackingBase, ayseRow.token, links[0].token)
+	again := tracking.ClickURL(trackingBase, ayseRow.token, links[1].token)
 	if !strings.Contains(ayseMail.html, `<body style="margin:0">`+pixel) {
 		t.Errorf("Ayşe's mail has no pixel right after <body>:\n%s", ayseMail.html)
 	}
-	if n := strings.Count(ayseMail.html, `href="`+click+`"`); n != 2 {
-		t.Errorf("Ayşe's mail points %d links at %s, want both of the shared link's", n, click)
+	// Each anchor of the shared address has its own click address.
+	if !strings.Contains(ayseMail.html, `<a href="`+click+`">Etkinlik</a>`) || !strings.Contains(ayseMail.html, `<a href="`+again+`">Yine etkinlik</a>`) {
+		t.Errorf("Ayşe's mail does not point each anchor at its own link:\n%s", ayseMail.html)
 	}
 	for _, kept := range []string{
 		`<a href="https://skylab.example/form?e=ayse%40example.com">Sana özel</a>`,
@@ -725,7 +743,9 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	}
 	// Taken back out, the pixel and the click addresses leave the mail kept.
 	restored := strings.Replace(ayseMail.html, pixel, "", 1)
-	restored = strings.ReplaceAll(restored, `<a href="`+click+`">`, `<a href="https://skylab.example/etkinlik?gun=1&amp;saat=2">`)
+	for _, c := range []string{click, again} {
+		restored = strings.ReplaceAll(restored, `<a href="`+c+`">`, `<a href="https://skylab.example/etkinlik?gun=1&amp;saat=2">`)
+	}
 	if restored != ayseRow.bodyHTML {
 		t.Errorf("Ayşe's mail is more than the kept mail, the pixel and the links:\n got %q\nwant %q", restored, ayseRow.bodyHTML)
 	}

@@ -396,7 +396,7 @@ var trackingRetentionRules = []struct {
 		      ), events AS (
 		          SELECT e.queue_id, e.kind, e.link_id, e.automated_likely FROM mail_tracking_events e WHERE e.task_id = @task
 		      ), links AS (
-		          SELECT l.id, l.position, count(e.queue_id)::int AS clicks, count(DISTINCT e.queue_id)::int AS unique_clickers
+		          SELECT l.id, l.position, l.role, l.label_source, count(e.queue_id)::int AS clicks, count(DISTINCT e.queue_id)::int AS unique_clickers
 		          FROM mail_task_links l LEFT JOIN events e ON e.link_id = l.id
 		          WHERE l.task_id = @task GROUP BY l.id
 		      )
@@ -408,7 +408,8 @@ var trackingRetentionRules = []struct {
 		                       FROM (SELECT reason, count(*) AS n FROM people WHERE NOT tracked GROUP BY reason) r), '{}'::jsonb),
 		             (SELECT count(DISTINCT queue_id) FROM events WHERE kind = 'open'),
 		             (SELECT count(DISTINCT queue_id) FROM events WHERE NOT automated_likely),
-		             (SELECT count(DISTINCT queue_id) FROM events WHERE kind = 'click'),
+		             (SELECT count(DISTINCT e.queue_id) FROM events e JOIN links l ON l.id = e.link_id
+		              WHERE e.kind = 'click' AND l.role = 'content'),
 		             COALESCE((SELECT jsonb_agg(to_jsonb(links) ORDER BY links.position) FROM links), '[]'::jsonb),
 		             @now::timestamptz
 		      WHERE EXISTS (SELECT 1 FROM mail_tasks t WHERE t.id = @task AND t.tracking_closed_at IS NULL
@@ -432,7 +433,8 @@ var trackingRetentionRules = []struct {
 	},
 	{
 		// 3. Links a year old (T3; /t/c already answers 410 for them).
-		sql: `UPDATE mail_task_links SET url = NULL, url_cleared_reason = 'expired'
+		// The label goes with the address; the role stays.
+		sql: `UPDATE mail_task_links SET url = NULL, label = NULL, url_cleared_reason = 'expired'
 		      WHERE task_id = @task AND url IS NOT NULL AND created_at <= @now::timestamptz - interval '1 year'`,
 		count: func(c *TrackingRetentionCounts, n int64) { c.LinksExpired += n },
 	},
@@ -440,7 +442,7 @@ var trackingRetentionRules = []struct {
 		// 3. D7: a send masked, or whose content is sensitive now (its
 		// template was made so after it went out; a sensitive send is never
 		// tracked to begin with): its links may carry what masking hides.
-		sql: `UPDATE mail_task_links l SET url = NULL, url_cleared_reason = 'erased'
+		sql: `UPDATE mail_task_links l SET url = NULL, label = NULL, url_cleared_reason = 'erased'
 		      FROM mail_tasks t
 		      WHERE l.task_id = @task AND t.id = l.task_id AND l.url IS NOT NULL
 		        AND (t.content_masked_at IS NOT NULL OR mail_task_content_sensitive(t.id))`,

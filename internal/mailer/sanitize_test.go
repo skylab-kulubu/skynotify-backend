@@ -26,7 +26,8 @@ func TestSanitizeKeepsNoTrackOnALink(t *testing.T) {
 		if links := tracking.Links(got, notrackBase); len(links) != 0 {
 			t.Fatalf("Links(%q) = %v, want the marked link left out", got, links)
 		}
-		clicks := map[string]string{"https://zoom.example/j/1?pwd=kisisel": notrackBase + "/t/c/x"}
+		clicks := map[tracking.LinkKey]string{{Href: "https://zoom.example/j/1?pwd=kisisel"}: notrackBase + "/t/c/x",
+			{Href: "https://zoom.example/j/1?pwd=kisisel", N: -1}: notrackBase + "/t/c/x"}
 		if decorated := tracking.Decorate(got, "", clicks); strings.Contains(decorated, "/t/c/") {
 			t.Fatalf("Decorate(%q) = %q, want the marked link not rewritten", got, decorated)
 		}

@@ -62,13 +62,13 @@ func TestCommonLinksAreTheOnesEveryRecipientHas(t *testing.T) {
 		`<body><a href="https://skylab.example/b">B</a><a href="https://skylab.example/u?e=mehmet%40example.com">Sen</a><a href="https://skylab.example/a">A</a></body>`,
 		`<body><a href="https://skylab.example/a">A</a><a href="https://skylab.example/b">B</a><a href="https://skylab.example/c">C</a></body>`,
 	}
-	got := tracking.CommonLinks(mails, base)
+	got := hrefs(tracking.CommonLinks(mails, "", base))
 	want := []string{"https://skylab.example/a", "https://skylab.example/b"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("CommonLinks = %q, want %q", got, want)
 	}
-	if got := tracking.CommonLinks(nil, base); len(got) != 0 {
-		t.Fatalf("CommonLinks of no mail = %q", got)
+	if got := tracking.CommonLinks(nil, "", base); len(got) != 0 {
+		t.Fatalf("CommonLinks of no mail = %v", got)
 	}
 }
 
@@ -79,7 +79,7 @@ func TestCommonLinksStopAtTheLimit(t *testing.T) {
 	for i := 0; i < tracking.MaxLinksPerSend+20; i++ {
 		body.WriteString(`<a href="https://skylab.example/` + strings.Repeat("x", i+1) + `">x</a>`)
 	}
-	got := tracking.CommonLinks([]string{body.String()}, base)
+	got := hrefs(tracking.CommonLinks([]string{body.String()}, "", base))
 	if len(got) != tracking.MaxLinksPerSend || got[0] != "https://skylab.example/x" {
 		t.Fatalf("%d links, first %q; want the first %d", len(got), got[0], tracking.MaxLinksPerSend)
 	}
@@ -119,10 +119,10 @@ func TestLiteralLinksAreTheOnesTheTemplateWritesOut(t *testing.T) {
 func TestCommonLiteralLinksLeaveOutWhatAVariableMade(t *testing.T) {
 	template := `<body><a href="https://yildizskylab.com/">Site</a><a href="{{.link}}">Sıfırla</a><a href="https://yildizskylab.com/yardim">Yardım</a></body>`
 	mail := `<body><a href="https://yildizskylab.com/">Site</a><a href="https://e.yildizskylab.com/realms/e-skylab/login-actions/action-token?key=eyJhbGciOi.gizli">Sıfırla</a><a href="https://yildizskylab.com/yardim">Yardım</a></body>`
-	if got := tracking.CommonLinks([]string{mail}, base); len(got) != 3 {
-		t.Fatalf("CommonLinks of a single mail = %q, want all three", got)
+	if got := tracking.CommonLinks([]string{mail}, template, base); len(got) != 3 {
+		t.Fatalf("CommonLinks of a single mail = %v, want all three", got)
 	}
-	got := tracking.CommonLiteralLinks([]string{mail}, template, base)
+	got := hrefs(tracking.CommonLiteralLinks([]string{mail}, template, base))
 	want := []string{"https://yildizskylab.com/", "https://yildizskylab.com/yardim"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("CommonLiteralLinks = %q, want %q", got, want)
@@ -130,10 +130,18 @@ func TestCommonLiteralLinksLeaveOutWhatAVariableMade(t *testing.T) {
 	// A variable that happens to print a literal link's address is that
 	// address: nothing of its own goes to /t/.
 	same := `<body><a href="https://yildizskylab.com/">Site</a><a href="https://yildizskylab.com/yardim">Sıfırla</a></body>`
-	if got := tracking.CommonLiteralLinks([]string{same}, template, base); !slices.Equal(got, want) {
+	if got := hrefs(tracking.CommonLiteralLinks([]string{same}, template, base)); !slices.Equal(got, want) {
 		t.Fatalf("CommonLiteralLinks = %q, want %q", got, want)
 	}
 	if got := tracking.CommonLiteralLinks([]string{mail}, `<body>{{safeHTML .BodyHtml}}</body>`, base); len(got) != 0 {
-		t.Fatalf("a template that writes no link out counts %q", got)
+		t.Fatalf("a template that writes no link out counts %v", got)
 	}
+}
+
+func hrefs(links []tracking.SendLink) []string {
+	out := make([]string, len(links))
+	for i, l := range links {
+		out[i] = l.Key.Href
+	}
+	return out
 }

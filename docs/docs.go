@@ -1072,7 +1072,7 @@ const docTemplate = `{
             "handlers.MailApprovalTracking": {
                 "properties": {
                     "clicked": {
-                        "description": "Recipients who clicked a link (unique_clickers).",
+                        "description": "Recipients who clicked one of the mail's own links (unique_clickers); null when a send's links could not be told from the theme's (unique_clickers null).",
                         "type": "integer"
                     },
                     "opened": {
@@ -2022,6 +2022,7 @@ const docTemplate = `{
             "handlers.RecipientHistoryTracking": {
                 "properties": {
                     "clicks": {
+                        "description": "Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "first_likely_human_open_at": {
@@ -2033,6 +2034,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "last_clicked_at": {
+                        "description": "The last click on one of the mail's own links.",
                         "type": "string"
                     },
                     "opens": {
@@ -2932,6 +2934,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "clicks_by_link": {
+                        "description": "Every link of the send, with its role: show only content links.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.TrackingLinkCounts"
                         },
@@ -2952,6 +2955,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "unique_clickers": {
+                        "description": "Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "unique_likely_human_opens": {
@@ -2977,8 +2981,30 @@ const docTemplate = `{
                     "id": {
                         "type": "integer"
                     },
+                    "label": {
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "type": "string"
+                    },
+                    "label_source": {
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "enum": [
+                            "text",
+                            "alt",
+                            "none",
+                            "personal"
+                        ],
+                        "type": "string"
+                    },
                     "position": {
                         "type": "integer"
+                    },
+                    "role": {
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "enum": [
+                            "content",
+                            "system"
+                        ],
+                        "type": "string"
                     },
                     "unique_clickers": {
                         "type": "integer"
@@ -3032,6 +3058,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "likely_human_clicks": {
+                        "description": "Clicks on the mail's own links (role content); null as unique_clickers is.",
                         "type": "integer"
                     },
                     "likely_human_opens": {
@@ -3046,6 +3073,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "clicked_links": {
+                        "description": "Every link clicked, with its role: show only content links.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.TrackingRecipientLink"
                         },
@@ -3062,6 +3090,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "last_clicked_at": {
+                        "description": "The last click on one of the mail's own links (role content).",
                         "type": "string"
                     },
                     "likely_human_open_source": {
@@ -3100,6 +3129,20 @@ const docTemplate = `{
                     "clicks": {
                         "type": "integer"
                     },
+                    "label": {
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "type": "string"
+                    },
+                    "label_source": {
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "enum": [
+                            "text",
+                            "alt",
+                            "none",
+                            "personal"
+                        ],
+                        "type": "string"
+                    },
                     "last_clicked_at": {
                         "type": "string"
                     },
@@ -3108,6 +3151,14 @@ const docTemplate = `{
                     },
                     "position": {
                         "type": "integer"
+                    },
+                    "role": {
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "enum": [
+                            "content",
+                            "system"
+                        ],
+                        "type": "string"
                     },
                     "url": {
                         "type": "string"

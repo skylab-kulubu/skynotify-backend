@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/ptr"
 )
 
 // An approved request's opens and clicks are summed over its tracked sends
@@ -15,7 +16,7 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 	send := func(tracked, opened, clicked int) trackedSend {
 		return trackedSend{
 			task:   database.TrackingTaskAccessRow{SentBy: submitter},
-			report: &TrackingAggregate{TrackedRecipients: tracked, UniqueOpens: opened + 1, UniqueLikelyHumanOpens: opened, UniqueClickers: clicked},
+			report: &TrackingAggregate{TrackedRecipients: tracked, UniqueOpens: opened + 1, UniqueLikelyHumanOpens: opened, UniqueClickers: &clicked},
 		}
 	}
 	people := func(n int) []trackedSend {
@@ -29,6 +30,12 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 	system.task.SystemLane = true
 	gone := send(1, 0, 0)
 	gone.report = nil
+	// A send whose links could not be told from the theme's: no click sum.
+	unnamed := send(5, 2, 1)
+	unnamed.report.UniqueClickers = nil
+	want := func(tracked, opened, clicked int) *MailApprovalTracking {
+		return &MailApprovalTracking{TrackedRecipients: tracked, Opened: opened, Clicked: &clicked}
+	}
 
 	for _, tt := range []struct {
 		name  string
@@ -36,19 +43,21 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 		want  *MailApprovalTracking
 	}{
 		{"no tracked send", nil, nil},
-		{"one list send of 12", []trackedSend{send(12, 7, 3)}, &MailApprovalTracking{12, 7, 3}},
-		{"one list send of 9", []trackedSend{send(9, 7, 3)}, &MailApprovalTracking{9, 7, 3}},
-		{"one list send of 1", []trackedSend{send(1, 1, 0)}, &MailApprovalTracking{1, 1, 0}},
-		{"12 people, one send each", people(12), &MailApprovalTracking{12, 6, 4}},
-		{"9 people, one send each", people(9), &MailApprovalTracking{9, 4, 3}},
-		{"Teams of 20 and 3", []trackedSend{send(20, 8, 2), send(3, 1, 1)}, &MailApprovalTracking{23, 9, 3}},
-		{"Teams of 20, 5 and 5", []trackedSend{send(20, 8, 2), send(5, 1, 1), send(5, 2, 0)}, &MailApprovalTracking{30, 11, 3}},
-		{"system lane", []trackedSend{system}, &MailApprovalTracking{40, 20, 5}},
-		{"system lane among others", []trackedSend{send(20, 8, 2), system}, &MailApprovalTracking{60, 28, 7}},
+		{"one list send of 12", []trackedSend{send(12, 7, 3)}, want(12, 7, 3)},
+		{"one list send of 9", []trackedSend{send(9, 7, 3)}, want(9, 7, 3)},
+		{"one list send of 1", []trackedSend{send(1, 1, 0)}, want(1, 1, 0)},
+		{"12 people, one send each", people(12), want(12, 6, 4)},
+		{"9 people, one send each", people(9), want(9, 4, 3)},
+		{"Teams of 20 and 3", []trackedSend{send(20, 8, 2), send(3, 1, 1)}, want(23, 9, 3)},
+		{"Teams of 20, 5 and 5", []trackedSend{send(20, 8, 2), send(5, 1, 1), send(5, 2, 0)}, want(30, 11, 3)},
+		{"system lane", []trackedSend{system}, want(40, 20, 5)},
+		{"system lane among others", []trackedSend{send(20, 8, 2), system}, want(60, 28, 7)},
 		{"a send's totals are gone", []trackedSend{send(20, 8, 2), gone}, nil},
+		{"a send's links unnamed", []trackedSend{send(20, 8, 2), unnamed}, &MailApprovalTracking{TrackedRecipients: 25, Opened: 10}},
 	} {
 		got := approvalTracking(tt.sends)
-		if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+		if (got == nil) != (tt.want == nil) || (got != nil && (got.TrackedRecipients != tt.want.TrackedRecipients ||
+			got.Opened != tt.want.Opened || !ptr.Equal(got.Clicked, tt.want.Clicked))) {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
 		}
 	}

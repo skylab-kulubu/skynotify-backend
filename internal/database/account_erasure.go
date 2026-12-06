@@ -561,8 +561,9 @@ var keepNamesSteps = []erasureStep{
 	},
 }
 
-// clearTrackedLinks empties the address of every tracked link that names
-// the person or that only mail to them had (open and click tracking). A
+// clearTrackedLinks empties the address and the label of every tracked link
+// whose address or label names the person, or that only mail to them had
+// (open and click tracking); its role stays. A
 // tracked link is one every recipient of its send had, so it names the
 // person when a variable put them in it and the send went to them alone, or
 // when the send names them to everyone. Either way the link then says it was
@@ -573,6 +574,7 @@ func (e *eraser) clearTrackedLinks(ctx context.Context) error {
 	rows, err := e.tx.Query(ctx, `
 		SELECT l.id,
 		       l.url,
+		       COALESCE(l.label, ''),
 		       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = l.task_id)
 		           AND NOT EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = l.task_id AND NOT `+toPerson+`)
 		FROM mail_task_links l
@@ -584,13 +586,13 @@ func (e *eraser) clearTrackedLinks(ctx context.Context) error {
 	var cleared []int64
 	for rows.Next() {
 		var id int64
-		var link string
+		var link, label string
 		var alone bool
-		if err := rows.Scan(&id, &link, &alone); err != nil {
+		if err := rows.Scan(&id, &link, &label, &alone); err != nil {
 			rows.Close()
 			return fmt.Errorf("tracked links: %w", err)
 		}
-		if alone || linkNames(link, needles) {
+		if alone || linkNames(link, needles) || (label != "" && linkNames(label, needles)) {
 			cleared = append(cleared, id)
 		}
 	}
@@ -603,7 +605,7 @@ func (e *eraser) clearTrackedLinks(ctx context.Context) error {
 	}
 	tag, err := e.tx.Exec(ctx, `
 		UPDATE mail_task_links
-		SET url = NULL, url_cleared_reason = 'erased'
+		SET url = NULL, label = NULL, url_cleared_reason = 'erased'
 		WHERE id = ANY ($1::bigint[])`, cleared)
 	if err != nil {
 		return fmt.Errorf("tracked links: %w", err)
