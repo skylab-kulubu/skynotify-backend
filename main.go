@@ -699,16 +699,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 
 	registerTemplateRoutes(api, auth, h.template)
 
-	lists := api.Group("/mailing_lists")
-	lists.Post("/", auth.RequireAnyPermission("skynotify:lists:write"), h.list.CreateList)
-	lists.Get("/", auth.RequireAnyPermission("skynotify:lists:read"), h.list.GetLists)
-	lists.Get("/:id", auth.RequireAnyPermission("skynotify:lists:read"), h.list.GetList)
-	lists.Patch("/:id", auth.RequireAnyPermission("skynotify:lists:write"), h.list.UpdateList)
-	lists.Delete("/:id", auth.RequireAnyPermission("skynotify:lists:write"), h.list.DeleteList)
-	lists.Post("/:id/restore", auth.RequireAnyPermission("skynotify:lists:write"), h.list.RestoreList)
-	lists.Post("/:id/recipients", auth.RequireAnyPermission("skynotify:lists:write"), h.list.AddRecipient)
-	lists.Get("/:id/recipients", auth.RequireAnyPermission("skynotify:lists:read"), h.list.GetRecipients)
-	lists.Delete("/:id/recipients/:recipientId", auth.RequireAnyPermission("skynotify:lists:write"), h.list.RemoveRecipient)
+	registerListRoutes(api, auth, h.list)
 
 	registerFormMailSourceRoutes(api, auth, h.mail, h.formsSource)
 	registerMailTaskRoutes(api, auth, h.mail)
@@ -718,18 +709,44 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerNewsSendRoutes(api, auth, h.newsSend)
 }
 
+// registerListRoutes serves the mailing lists: written with
+// skynotify:lists:write, read with skynotify:lists:read or
+// skynotify:mails:read (DK reads them and writes nothing; see
+// registerTemplateRoutes).
+func registerListRoutes(api fiber.Router, auth middlewares.AuthMiddleware, list handlers.ListHandler) {
+	lists := api.Group("/mailing_lists")
+	lists.Post("/", auth.RequireAnyPermission("skynotify:lists:write"), list.CreateList)
+	lists.Get("/", auth.RequireAnyPermission("skynotify:lists:read", handlers.MailsReadRole), list.GetLists)
+	lists.Get("/:id", auth.RequireAnyPermission("skynotify:lists:read", handlers.MailsReadRole), list.GetList)
+	lists.Patch("/:id", auth.RequireAnyPermission("skynotify:lists:write"), list.UpdateList)
+	lists.Delete("/:id", auth.RequireAnyPermission("skynotify:lists:write"), list.DeleteList)
+	lists.Post("/:id/restore", auth.RequireAnyPermission("skynotify:lists:write"), list.RestoreList)
+	lists.Post("/:id/recipients", auth.RequireAnyPermission("skynotify:lists:write"), list.AddRecipient)
+	lists.Get("/:id/recipients", auth.RequireAnyPermission("skynotify:lists:read", handlers.MailsReadRole), list.GetRecipients)
+	lists.Delete("/:id/recipients/:recipientId", auth.RequireAnyPermission("skynotify:lists:write"), list.RemoveRecipient)
+}
+
+// registerTemplateRoutes serves the Mail templates: written with
+// skynotify:templates:write, read with skynotify:templates:read or
+// skynotify:mails:read. Who reads the sends reads what they are made of —
+// the templates, the notification types, the lists and their recipients and
+// the suppression list — and writes none of it: that is how DK reads
+// everything in SkyNotify and writes nothing (e-skylab ADR-0077; Yusuf
+// 2026-12-05). DK holds skynotify:mails:read and none of templates:read,
+// lists:read or the suppression roles, which open the send form or a write
+// (e-skylab-keycloak config/reconcile-account-center.sh, dk-read-only.sh).
 func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, template handlers.TemplateHandler) {
 	templates := api.Group("/templates")
 	templates.Post("/", auth.RequireAnyPermission("skynotify:templates:write"), template.CreateTemplate)
-	templates.Get("/", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplates)
-	templates.Get("/:id", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplate)
+	templates.Get("/", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.GetTemplates)
+	templates.Get("/:id", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.GetTemplate)
 	templates.Patch("/:id", auth.RequireAnyPermission("skynotify:templates:write"), template.UpdateTemplate)
 	templates.Delete("/:id", auth.RequireAnyPermission("skynotify:templates:write"), template.DeleteTemplate)
-	templates.Get("/by-key/:key", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplateByKey)
+	templates.Get("/by-key/:key", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.GetTemplateByKey)
 	templates.Put("/by-key/:key", auth.RequireAnyPermission("skynotify:templates:write"), template.UpsertTemplateByKey)
 	templates.Post("/:id/restore", auth.RequireAnyPermission("skynotify:templates:write"), template.RestoreTemplate)
-	templates.Get("/:id/versions", auth.RequireAnyPermission("skynotify:templates:read"), template.ListTemplateVersions)
-	templates.Get("/:id/versions/:versionId", auth.RequireAnyPermission("skynotify:templates:read"), template.GetTemplateVersion)
+	templates.Get("/:id/versions", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.ListTemplateVersions)
+	templates.Get("/:id/versions/:versionId", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.GetTemplateVersion)
 	templates.Post("/:id/required-variables", auth.RequireAnyPermission("skynotify:templates:write"), template.AddRequiredVariable)
 	templates.Delete("/:id/required-variables/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.RemoveRequiredVariable)
 	templates.Put("/:id/variable-labels/:name", auth.RequireAnyPermission("skynotify:templates:write"), template.SetVariableLabel)
@@ -739,7 +756,7 @@ func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, t
 	templates.Post("/:id/versions/:versionId/restore", auth.RequireAnyPermission("skynotify:templates:write"), template.RestoreTemplateVersion)
 	templates.Post("/:id/versions/:versionId/discard", auth.RequireAnyPermission("skynotify:templates:write"), template.DiscardTemplateVersion)
 	templates.Put("/:id/content-sensitive", auth.RequireAnyPermission("skynotify:templates:write"), template.SetContentSensitive)
-	templates.Get("/:id/content-sensitive/events", auth.RequireAnyPermission("skynotify:templates:read"), template.ListContentSensitiveEvents)
+	templates.Get("/:id/content-sensitive/events", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), template.ListContentSensitiveEvents)
 }
 
 func registerFormMailSourceRoutes(api fiber.Router, auth middlewares.AuthMiddleware, mail handlers.MailHandler, cfg middlewares.FormsSourceConfig) {
@@ -1032,13 +1049,14 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 // reads the bounce rate, the NDR reader's state and the addresses with
 // repeated soft bounces, an
 // unsubscribe reversed only with skynotify:unsubscribes:reactivate, which also
-// reads the reversals; either role reads the list.
+// reads the reversals; either role reads the list. skynotify:mails:read reads
+// all of it and writes none (DK, see registerTemplateRoutes).
 func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware, suppressions handlers.SuppressionHandler) {
 	group := api.Group("/suppressions")
-	group.Get("/", auth.RequireAnyPermission(handlers.SuppressionsManageRole, handlers.UnsubscribesReactivateRole), suppressions.List)
-	group.Get("/reactivations", auth.RequireAnyPermission(handlers.UnsubscribesReactivateRole), suppressions.Reactivations)
-	group.Get("/bounces", auth.RequireAnyPermission(handlers.SuppressionsManageRole), suppressions.Bounces)
-	group.Get("/soft-bounces", auth.RequireAnyPermission(handlers.SuppressionsManageRole), suppressions.SoftBounces)
+	group.Get("/", auth.RequireAnyPermission(handlers.SuppressionsManageRole, handlers.UnsubscribesReactivateRole, handlers.MailsReadRole), suppressions.List)
+	group.Get("/reactivations", auth.RequireAnyPermission(handlers.UnsubscribesReactivateRole, handlers.MailsReadRole), suppressions.Reactivations)
+	group.Get("/bounces", auth.RequireAnyPermission(handlers.SuppressionsManageRole, handlers.MailsReadRole), suppressions.Bounces)
+	group.Get("/soft-bounces", auth.RequireAnyPermission(handlers.SuppressionsManageRole, handlers.MailsReadRole), suppressions.SoftBounces)
 	group.Delete("/:id", auth.RequireAnyPermission(handlers.SuppressionsManageRole), suppressions.Delete)
 	group.Post("/:id/reactivate", auth.RequireAnyPermission(handlers.UnsubscribesReactivateRole), suppressions.Reactivate)
 }
@@ -1046,12 +1064,13 @@ func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware
 // registerNotificationRoutes serves POST /notifications to services (hub
 // ticket iletisim-servisi 03): a service account's token with
 // skynotify:notifications:send, never a person's. The notification types are
-// read as templates are and written by the Template seed.
+// read as templates are (skynotify:templates:read or skynotify:mails:read)
+// and written by the Template seed.
 func registerNotificationRoutes(api fiber.Router, auth middlewares.AuthMiddleware, notifications handlers.NotificationHandler) {
 	api.Post("/notifications", auth.RequireAnyPermission(handlers.NotificationsSendRole), middlewares.RequireServiceAccount(), notifications.Send)
 	types := api.Group("/notification_types")
-	types.Get("/", auth.RequireAnyPermission("skynotify:templates:read"), notifications.ListTypes)
-	types.Get("/:key", auth.RequireAnyPermission("skynotify:templates:read"), notifications.GetType)
+	types.Get("/", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), notifications.ListTypes)
+	types.Get("/:key", auth.RequireAnyPermission("skynotify:templates:read", handlers.MailsReadRole), notifications.GetType)
 	types.Put("/:key", auth.RequireAnyPermission("skynotify:templates:write"), notifications.PutType)
 }
 

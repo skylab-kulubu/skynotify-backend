@@ -7316,7 +7316,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups.",
+                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getMailingList",
                 "parameters": [
                     {
@@ -7325,6 +7325,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }
@@ -7472,6 +7486,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     },
@@ -9136,7 +9164,7 @@ const docTemplate = `{
         },
         "/suppressions": {
             "get": {
-                "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.",
+                "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read (who reads the sends reads this and writes nothing: DK, ADR-0077).",
                 "operationId": "listSuppressions",
                 "parameters": [
                     {
@@ -9242,7 +9270,7 @@ const docTemplate = `{
         },
         "/suppressions/bounces": {
             "get": {
-                "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage. No address of a person.",
+                "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only). No address of a person.",
                 "operationId": "listBounces",
                 "parameters": [
                     {
@@ -9309,7 +9337,7 @@ const docTemplate = `{
         },
         "/suppressions/reactivations": {
             "get": {
-                "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.",
+                "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only). X-Total-Count counts them.",
                 "operationId": "listSuppressionReactivations",
                 "parameters": [
                     {
@@ -9385,7 +9413,7 @@ const docTemplate = `{
         },
         "/suppressions/soft-bounces": {
             "get": {
-                "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.",
+                "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only).",
                 "operationId": "listSoftBounces",
                 "parameters": [
                     {
@@ -10026,7 +10054,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific email template by its ID.",
+                "description": "Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getTemplate",
                 "parameters": [
                     {
@@ -10035,6 +10063,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which templates it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }
