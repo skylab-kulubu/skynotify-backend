@@ -146,9 +146,11 @@ func commonLinks(bodies []string, templateHTML, baseURL string, only map[string]
 		byMail = append(byMail, has)
 	}
 	// An address whose anchors some mail has more or fewer of (a conditional
-	// block) has its N-th anchor be another button in another mail: such an
-	// anchor is counted only when it reads the same in every mail; one that
-	// does not could be two buttons, and is left out.
+	// block) has its N-th anchor be another button in another mail: its
+	// anchors are counted, in order, while they read the same in every mail;
+	// from the first that does not (it could be two buttons) none of the
+	// address's is. An address's links stay its anchors 0..k-1, which is how
+	// the mailer tells them apart when the mail goes out (outgoingHTML).
 	uneven := map[string]bool{}
 	if len(byMail) > 1 {
 		counts := anchorCounts(byMail[0])
@@ -161,11 +163,14 @@ func commonLinks(bodies []string, templateHTML, baseURL string, only map[string]
 		}
 	}
 	if len(uneven) > 0 {
+		stopped := map[string]bool{}
 		kept := first[:0]
 		for _, a := range first {
-			if !uneven[a.Key.Href] || sameInEveryMail(a.Key, byMail) {
-				kept = append(kept, a)
+			if uneven[a.Key.Href] && (stopped[a.Key.Href] || !sameInEveryMail(a.Key, byMail)) {
+				stopped[a.Key.Href] = true
+				continue
 			}
+			kept = append(kept, a)
 		}
 		first = kept
 	}

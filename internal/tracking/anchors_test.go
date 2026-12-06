@@ -221,9 +221,31 @@ func TestAnUnevenAddressCountsOnlyTheAnchorsThatReadTheSame(t *testing.T) {
 	if got := hrefs(links); len(got) != 1 || got[0] != "https://skylab.example/y" {
 		t.Errorf("links = %+v, want only /y", links)
 	}
+	// The anchors after the first that does not read the same are not
+	// counted either: an address's links stay its anchors 0..k-1, as the
+	// mailer numbers them when the mail goes out.
+	member = `<body><a href="https://skylab.example/x">Üye</a><a href="https://skylab.example/x">Detay</a><a href="https://skylab.example/x">Detay</a></body>`
+	guest = `<body><a href="https://skylab.example/x">Detay</a><a href="https://skylab.example/x">Detay</a><a href="https://skylab.example/y">Y</a></body>`
+	if links := tracking.CommonLinks([]string{member, guest}, "", base); len(links) != 0 {
+		t.Errorf("links = %+v, want none of /x past its first uneven anchor", links)
+	}
+	guest = `<body><a href="https://skylab.example/x">Kayıt ol</a><a href="https://skylab.example/y">Y</a></body>`
 	again := `<body><a href="https://skylab.example/x">Kayıt ol</a><a href="https://skylab.example/x">Bir daha</a><a href="https://skylab.example/y">Y</a></body>`
 	links = tracking.CommonLinks([]string{again, guest}, "", base)
 	if len(links) != 2 || labelOf(links[0]) != "Kayıt ol" || links[0].Key.N != 0 {
 		t.Errorf("links = %+v, want the first /x (the same in both) and /y", links)
+	}
+	assertPrefixes(t, links)
+}
+
+// assertPrefixes checks that each address's links are its anchors 0..k-1.
+func assertPrefixes(t *testing.T, links []tracking.SendLink) {
+	t.Helper()
+	next := map[string]int{}
+	for _, l := range links {
+		if l.Key.N != next[l.Key.Href] {
+			t.Errorf("%s: anchor %d after %d: the links are not the address's first anchors", l.Key.Href, l.Key.N, next[l.Key.Href]-1)
+		}
+		next[l.Key.Href] = l.Key.N + 1
 	}
 }
