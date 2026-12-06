@@ -461,7 +461,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 // List godoc
 //
 //	@Summary		List requests for approval
-//	@Description	An approver (skynotify:mails:approve) lists everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
+//	@Description	An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired)
@@ -487,7 +487,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 		return err
 	}
 	var submitter *string
-	if !caller.approver || c.Query("mine") == "true" {
+	if !caller.seesEveryRequest() || c.Query("mine") == "true" {
 		submitter = &caller.sub
 	}
 	search, ok := searchParam(c.Query("q"))
@@ -539,7 +539,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 // Get godoc
 //
 //	@Summary		Read a request for approval
-//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
+//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			id	path		string	true	"Request ID"
@@ -563,7 +563,7 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if !caller.approver && view.MailApproval.SubmitterSub != caller.sub {
+	if !caller.seesEveryRequest() && view.MailApproval.SubmitterSub != caller.sub {
 		return apperrors.ErrStatusNotFound
 	}
 	answer, err := h.approval(c.Context(), view)

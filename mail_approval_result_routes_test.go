@@ -107,7 +107,7 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 			t.Errorf("result %s names %s", raw, p.Email)
 		}
 	}
-	if status, _ := w.get("baska", request.ID); status != fiber.StatusNotFound {
+	if status, _ := w.get("uye", request.ID); status != fiber.StatusNotFound {
 		t.Errorf("another member reads the request: %d, want 404", status)
 	}
 

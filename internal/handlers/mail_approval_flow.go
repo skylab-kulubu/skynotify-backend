@@ -33,7 +33,11 @@ type approvalCaller struct {
 	// The token carried an address Keycloak had not verified; email is nil.
 	emailUnverified bool
 	approver        bool
-	roles           []string
+	// Reads every request, deciding none (skynotify:mails:read: DK, ADMIN,
+	// /ROLLER/SKYNOTIFY-MAILS-READ; Yusuf, 2026-12-06): who reads the sends
+	// reads the requests for them. Never a Team mail Leader's seat.
+	reader bool
+	roles  []string
 	// The caller reached a Team mail route without skynotify:access, as a
 	// Leader core named (middlewares.TeamSeat): Team mail only, the free
 	// announcement only.
@@ -56,6 +60,7 @@ func approvalCallerOf(c fiber.Ctx) (approvalCaller, error) {
 	caller.roles, _ = c.Locals("roles").([]string)
 	caller.approver = caller.has(MailApproverRole)
 	caller.teamSeat = middlewares.TeamSeat(c)
+	caller.reader = caller.has(MailsReadRole) && !caller.teamSeat
 	return caller, nil
 }
 
@@ -66,6 +71,11 @@ func (c approvalCaller) has(role string) bool {
 		}
 	}
 	return false
+}
+
+// seesEveryRequest: an approver, or a reader of every send.
+func (c approvalCaller) seesEveryRequest() bool {
+	return c.approver || c.reader
 }
 
 // mayRead lets the caller submit send only if they can read what it submits
@@ -746,12 +756,13 @@ func (h *mailApprovalHandlerImpl) approvalPreferences(ctx context.Context, view 
 // authorizeApproval lets an approver decide any request — their own too
 // (Yusuf, 2026-09-23): the history names who submitted and who decided, so a
 // self-approval shows as one — and a submitter act on their own. The route
-// has already required the approver's role. A request the caller may not even
-// see is not found.
+// has already required the approver's role. A request the caller may see but
+// not act on (an approver's, a reader's of another's) is forbidden; one the
+// caller may not even see is not found.
 func authorizeApproval(caller approvalCaller, submitter string, by approvalActor) error {
 	own := submitter == caller.sub
 	switch {
-	case by == bySubmitter && !own && caller.approver:
+	case by == bySubmitter && !own && (caller.approver || caller.reader):
 		return errApprovalNotSubmitter
 	case by == bySubmitter && !own:
 		return apperrors.ErrStatusNotFound

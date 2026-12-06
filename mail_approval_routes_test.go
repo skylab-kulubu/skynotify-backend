@@ -51,6 +51,13 @@ var (
 	// people, not to a list.
 	okur = approvalPerson{"77777777-7777-4777-8777-777777777777", "Şablon Okuru", "okur@yildizskylab.com",
 		[]string{"skynotify:access", "skynotify:templates:read"}}
+	// A member who neither sends nor reads the sends: sees their own
+	// requests only (baska reads every send, so every request).
+	uye = approvalPerson{"88888888-8888-4888-8888-888888888888", "Sade Üye", "uye@yildizskylab.com",
+		[]string{"skynotify:access"}}
+	// DK: reads everything, decides nothing (ADR-0077).
+	dk = approvalPerson{"99999999-9999-4999-8999-999999999999", "Denetim Kurulu", "dk@yildizskylab.com",
+		[]string{"skynotify:access", "skynotify:mails:read", "skynotify:system-mails:read", "skynotify:audit:read"}}
 )
 
 // A member whose token carries no e-mail address, and one whose token carries
@@ -65,6 +72,7 @@ var (
 
 var approvalPeople = map[string]approvalPerson{
 	"elif": elif, "fatih": fatih, "yusuf": yusuf, "baska": baska, "okur": okur, "adsiz": adsiz, "dogrulanmamis": dogrulanmamis,
+	"uye": uye, "dk": dk,
 }
 
 func (p approvalPerson) user() *gocloak.User {
@@ -1090,8 +1098,12 @@ func TestAReturnedEditGoesOutWhenTheSubmitterAcceptsIt(t *testing.T) {
 	if status, _, failure := w.act("yusuf", submitted.ID, "accept", nil); status != fiber.StatusForbidden || failure.Code != "mail_approval.not_submitter" {
 		t.Errorf("an approver accepting = %d %+v", status, failure)
 	}
-	if status, _, failure := w.act("baska", submitted.ID, "accept", nil); status != fiber.StatusNotFound {
+	if status, _, failure := w.act("uye", submitted.ID, "accept", nil); status != fiber.StatusNotFound {
 		t.Errorf("someone else accepting = %d %+v", status, failure)
+	}
+	// A reader of every send sees the request and may not answer it.
+	if status, _, failure := w.act("baska", submitted.ID, "accept", nil); status != fiber.StatusForbidden || failure.Code != "mail_approval.not_submitter" {
+		t.Errorf("a reader accepting = %d %+v", status, failure)
 	}
 	if status, _, failure := w.act("yusuf", submitted.ID, "approve", nil); status != fiber.StatusConflict || failure.Params["state"] != "returned" {
 		t.Errorf("approving a returned request = %d %+v", status, failure)
@@ -1433,7 +1445,10 @@ func TestTwoApproversAtOnceSendOnce(t *testing.T) {
 }
 
 // Deciding takes the approver's role. A submitter sees their own requests;
-// an approver sees all; a member who is neither sees none but their own.
+// an approver and whoever reads every send (skynotify:mails:read: DK, ADMIN,
+// /ROLLER/SKYNOTIFY-MAILS-READ; Yusuf, 2026-12-06) see all, the reader
+// deciding and answering none; a member who is neither sees none but their
+// own.
 func TestWhoMaySeeAndDecideARequest(t *testing.T) {
 	w := newApprovalWorld(t)
 	byElif := w.submit("elif", w.listSend())
@@ -1442,7 +1457,7 @@ func TestWhoMaySeeAndDecideARequest(t *testing.T) {
 
 	for _, action := range []string{"approve", "return", "reject"} {
 		body := map[string]any{"reason": "x", "body_variables": map[string]any{"Subject": "y", "BodyHtml": "z"}}
-		for _, who := range []string{"elif", "baska"} {
+		for _, who := range []string{"elif", "baska", "dk", "uye"} {
 			status, _, failure := w.act(who, byElif.ID, action, body)
 			if status != fiber.StatusForbidden || failure.Code != "server.forbidden" {
 				t.Errorf("%s %s = %d %+v, want 403", who, action, status, failure)
@@ -1450,13 +1465,23 @@ func TestWhoMaySeeAndDecideARequest(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"accept", "decline", "resubmit"} {
-		if status, _, _ := w.act("baska", byElif.ID, action, w.listSend()); status != fiber.StatusNotFound {
-			t.Errorf("baska %s = %d, want 404", action, status)
+		if status, _, _ := w.act("uye", byElif.ID, action, w.listSend()); status != fiber.StatusNotFound {
+			t.Errorf("uye %s = %d, want 404", action, status)
+		}
+		for _, who := range []string{"baska", "dk"} {
+			if status, _, failure := w.act(who, byElif.ID, action, w.listSend()); status != fiber.StatusForbidden || failure.Code != "mail_approval.not_submitter" {
+				t.Errorf("%s %s = %d %+v, want 403 not_submitter", who, action, status, failure)
+			}
 		}
 	}
 
-	if status, _ := w.get("baska", byElif.ID); status != fiber.StatusNotFound {
-		t.Errorf("baska reading elif's = %d, want 404", status)
+	if status, _ := w.get("uye", byElif.ID); status != fiber.StatusNotFound {
+		t.Errorf("uye reading elif's = %d, want 404", status)
+	}
+	for _, who := range []string{"baska", "dk"} {
+		if status, read := w.get(who, byElif.ID); status != fiber.StatusOK || read.Preview == nil || read.RecipientCount == nil || *read.RecipientCount != 2 {
+			t.Errorf("%s reading elif's = %d %+v, want it whole", who, status, read)
+		}
 	}
 	if status, _ := w.get("elif", byYusuf.ID); status != fiber.StatusNotFound {
 		t.Errorf("elif reading yusuf's = %d, want 404", status)
@@ -1500,7 +1525,10 @@ func TestWhoMaySeeAndDecideARequest(t *testing.T) {
 		{"yusuf", "?mine=true", []uuid.UUID{byYusuf.ID}},
 		{"elif", "", []uuid.UUID{later.ID, byElif.ID}},
 		{"elif", "?state=rejected", []uuid.UUID{byElif.ID}},
-		{"baska", "", nil},
+		{"uye", "", nil},
+		{"baska", "", []uuid.UUID{later.ID, byYusuf.ID, byElif.ID}},
+		{"dk", "?state=rejected", []uuid.UUID{byElif.ID}},
+		{"dk", "?mine=true", nil},
 		{"fatih", "?_start=1&_end=2", []uuid.UUID{byYusuf.ID}},
 	} {
 		got, total := list(tc.who, tc.query)
