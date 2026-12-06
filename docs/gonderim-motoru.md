@@ -424,8 +424,9 @@ olaylarıyla döner (`Cache-Control: no-store`). Satır başka gönderimdeyse 40
 - Elle yeniden deneme olay değildir (satır başına zamanı tutulmaz):
   `manual_retries` sayısı yeter. Deneme deneme geçmiş ve şikâyet (FBL) olayı
   tutulmaz.
-- Gönderimin son postası gittikten 90 gün sonra (ya da takip kapanınca) açılma
-  ve tıklama olayları verilmez, `tracking_expired: true`. Hesap silme alıcıyı
+- Gönderimin son postası gittikten 90 gün sonra, takip kapanınca ya da bu
+  postanın kendisi gittikten 90 gün sonra (saklama işi kişinin olaylarını o
+  zaman siler) açılma ve tıklama olayları verilmez, `tracking_expired: true`. Hesap silme alıcıyı
   `Silinmiş kullanıcı` yapar, adresi boşaltır; satır olduğu gibi döner.
 - Her okuma yanıt verilmeden önce Kişi geçmişi gibi `recipient_history_views`'a
   yazılır (`results` 1, satırın adresinin SHA-256'sı).

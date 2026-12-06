@@ -2129,7 +2129,7 @@
                         "type": "string"
                     },
                     "last_failure": {
-                        "description": "The row's error before a retry of its send's failures last put it back to pending; null for a row never put back.",
+                        "description": "The row's error before a retry of its send's failures last put it back to pending; null for a row never put back. Account erasure empties it; the recipient retention run masks any address in it.",
                         "type": "string"
                     },
                     "manual_retries": {
@@ -2189,7 +2189,7 @@
                         "type": "boolean"
                     },
                     "tracking_expired": {
-                        "description": "A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410). events then holds no open or click.",
+                        "description": "A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410), or 90 days after this row's own mail went out. events then holds no open or click.",
                         "type": "boolean"
                     },
                     "tracking_skip_reason": {

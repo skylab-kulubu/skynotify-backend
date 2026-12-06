@@ -34,6 +34,19 @@ const (
 	mailEda = "50000000-0000-4000-8000-0000000000d5"
 	// Fuat's row was pending when its send was cancelled.
 	mailFuat = "50000000-0000-4000-8000-0000000000d6"
+	// A send whose tracking retention closed, and one whose mail went out
+	// over more than 90 days.
+	mailClosed = "40000000-0000-4000-8000-0000000000d4"
+	mailLong   = "40000000-0000-4000-8000-0000000000d5"
+	// Gül's row of the closed send; Hale's mail went out 100 days ago, İpek's
+	// 10 days ago, both of the long send; İpek clicked a link whose address
+	// was erased since.
+	mailGul  = "50000000-0000-4000-8000-0000000000d7"
+	mailHale = "50000000-0000-4000-8000-0000000000d8"
+	mailIpek = "50000000-0000-4000-8000-0000000000d9"
+	// Jale's row waits for its next attempt; Kaan's is held (its send paused).
+	mailJale = "50000000-0000-4000-8000-0000000000da"
+	mailKaan = "50000000-0000-4000-8000-0000000000db"
 )
 
 // recipientMailApp serves the routes to a reader with roles, on a database
@@ -60,6 +73,17 @@ func recipientMailApp(t *testing.T, roles ...string) (*fiber.App, *database.Stor
 		    ('`+mailDeniz+`', '`+mailSend+`', 'Silinmiş kullanıcı', '', '', '', NULL, 'sent', 0, NULL, NULL, 1, now() - interval '2 days', now() - interval '2 days' + interval '50 seconds', NULL, NULL, 0, NULL),
 		    ('`+mailEda+`', '`+mailOldSend+`', 'Eda Su', 'eda@example.com', 'Bülten', 'x', '<p>x</p>', 'sent', 0, NULL, NULL, 1, now() - interval '100 days', now() - interval '100 days', decode(md5('d5'), 'hex'), NULL, 0, NULL),
 		    ('`+mailFuat+`', '`+mailCancel+`', 'Fuat Ok', 'fuat@example.com', 'Bülten', 'x', '<p>x</p>', 'failed', 0, 'cancelled', 'cancelled', 0, now() - interval '3 hours', NULL, NULL, NULL, 0, NULL);
+		INSERT INTO mail_tasks (id, sent_by, template_id, mail_list_id, body_variables, created_at, tracking_requested, tracking_closed_at) VALUES
+		    ('`+mailClosed+`', 'yk-sub', '10000000-0000-4000-8000-0000000000d1', '20000000-0000-4000-8000-0000000000d1', '{}', now() - interval '5 days', true, now()),
+		    ('`+mailLong+`', 'yk-sub', '10000000-0000-4000-8000-0000000000d1', '20000000-0000-4000-8000-0000000000d1', '{}', now() - interval '101 days', true, NULL);
+		INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, priority, attempts, created_at, sent_at, next_attempt_at, tracking_token) VALUES
+		    ('`+mailGul+`', '`+mailClosed+`', 'Gül Ak', 'gul@example.com', 'Bülten', 'x', '<p>x</p>', 'sent', 0, 1, now() - interval '5 days', now() - interval '5 days', now() - interval '5 days', decode(md5('d7'), 'hex')),
+		    ('`+mailHale+`', '`+mailLong+`', 'Hale Er', 'hale@example.com', 'Bülten', 'x', '<p>x</p>', 'sent', 0, 1, now() - interval '101 days', now() - interval '100 days', now() - interval '100 days', decode(md5('d8'), 'hex')),
+		    ('`+mailIpek+`', '`+mailLong+`', 'İpek Su', 'ipek@example.com', 'Bülten', 'x', '<p>x</p>', 'sent', 0, 1, now() - interval '101 days', now() - interval '10 days', now() - interval '10 days', decode(md5('d9'), 'hex')),
+		    ('`+mailJale+`', '`+mailSend+`', 'Jale Ok', 'jale@example.com', 'Bülten', 'x', '<p>x</p>', 'pending', 0, 1, now() - interval '2 days', NULL, now() + interval '1 hour', NULL),
+		    ('`+mailKaan+`', '`+mailSend+`', 'Kaan Ok', 'kaan@example.com', 'Bülten', 'x', '<p>x</p>', 'pending', 0, 0, now() - interval '2 days', NULL, TIMESTAMPTZ '2999-01-01 00:00:00+00', NULL);
+		INSERT INTO mail_task_links (id, task_id, link_token, position, url, url_cleared_reason) OVERRIDING SYSTEM VALUE VALUES
+		    (33, '`+mailLong+`', decode('0102030405060733', 'hex'), 0, NULL, 'erased');
 		INSERT INTO mail_task_links (id, task_id, link_token, position, url) OVERRIDING SYSTEM VALUE VALUES
 		    (31, '`+mailSend+`', decode('0102030405060731', 'hex'), 0, 'https://yildizskylab.com/haber/eylul'),
 		    (32, '`+mailOldSend+`', decode('0102030405060732', 'hex'), 0, 'https://yildizskylab.com/eski');
@@ -68,7 +92,10 @@ func recipientMailApp(t *testing.T, roles ...string) (*fiber.App, *database.Stor
 		    ('`+mailAyse+`', '`+mailSend+`', 'click', 31, 'browser', false, 1, now() - interval '2 days' + interval '2 hours'),
 		    ('`+mailAyse+`', '`+mailSend+`', 'open', NULL, 'browser', false, 1, now() - interval '2 days' + interval '1 hour'),
 		    ('`+mailEda+`', '`+mailOldSend+`', 'open', NULL, 'browser', false, 1, now() - interval '99 days'),
-		    ('`+mailEda+`', '`+mailOldSend+`', 'click', 32, 'browser', false, 1, now() - interval '99 days');
+		    ('`+mailEda+`', '`+mailOldSend+`', 'click', 32, 'browser', false, 1, now() - interval '99 days'),
+		    ('`+mailGul+`', '`+mailClosed+`', 'open', NULL, 'browser', false, 1, now() - interval '4 days'),
+		    ('`+mailHale+`', '`+mailLong+`', 'open', NULL, 'browser', false, 1, now() - interval '99 days'),
+		    ('`+mailIpek+`', '`+mailLong+`', 'click', 33, 'browser', false, 1, now() - interval '9 days');
 		INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code, recipient_matched, ndr_id_sha256, received_at) VALUES
 		    ('`+mailBora+`', 'dsn', 'delay', 'delayed', '4.4.7', NULL, true, encode(sha256('ndr-1'::bytea), 'hex'), now() - interval '2 days' + interval '10 minutes'),
 		    ('`+mailBora+`', 'dsn', 'hard', 'failed', '5.1.1', 550, true, encode(sha256('ndr-2'::bytea), 'hex'), now() - interval '2 days' + interval '20 minutes');
@@ -255,6 +282,45 @@ func TestAnOldMailsOpeningsAreGone(t *testing.T) {
 	}
 }
 
+// Tracking retention closed the send: its openings are gone however recent.
+// Hale's mail went out 100 days ago, though İpek's of the same send went 10
+// days ago: Hale's openings are gone, as retention deletes them; İpek's click
+// shows its link, whose address was erased, as such.
+func TestOpeningsGoWithTheSendsAndTheRowsRetention(t *testing.T) {
+	app, _ := recipientMailApp(t, "skynotify:access", "skynotify:mails:read")
+	var gul, hale, ipek handlers.RecipientMail
+	if status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailClosed+"/queue/"+mailGul, &gul); status != 200 ||
+		!gul.TrackingExpired || kindsOf(gul.Events) != "queued,sent" {
+		t.Errorf("closed send: %d %s", status, raw)
+	}
+	if status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailLong+"/queue/"+mailHale, &hale); status != 200 ||
+		!hale.TrackingExpired || kindsOf(hale.Events) != "queued,sent" {
+		t.Errorf("row past 90 days: %d %s", status, raw)
+	}
+	status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailLong+"/queue/"+mailIpek, &ipek)
+	if status != 200 || ipek.TrackingExpired || kindsOf(ipek.Events) != "queued,sent,click" {
+		t.Fatalf("row within 90 days: %d %s", status, raw)
+	}
+	if link := ipek.Events[2].Link; link == nil || link.ID != 33 || link.URL != nil || link.URLClearedReason == nil || *link.URLClearedReason != "erased" {
+		t.Errorf("erased link = %+v", link)
+	}
+}
+
+// A pending row says when it is tried next; a held one (its send paused) has
+// no attempt planned.
+func TestAPendingMailSaysItsNextAttempt(t *testing.T) {
+	app, _ := recipientMailApp(t, "skynotify:access", "skynotify:mails:read")
+	var jale, kaan handlers.RecipientMail
+	if status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailSend+"/queue/"+mailJale, &jale); status != 200 ||
+		jale.Status != "pending" || jale.NextAttemptAt == nil || !jale.NextAttemptAt.After(time.Now()) || kindsOf(jale.Events) != "queued" {
+		t.Errorf("pending: %d %s", status, raw)
+	}
+	if status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailSend+"/queue/"+mailKaan, &kaan); status != 200 ||
+		kaan.Status != "pending" || kaan.NextAttemptAt != nil {
+		t.Errorf("held: %d %s", status, raw)
+	}
+}
+
 // An erased recipient's mail reads as Account erasure left it: Silinmiş
 // kullanıcı, no address, content unavailable. Its read is still recorded.
 func TestAnErasedRecipientsMailReadsAsErased(t *testing.T) {
@@ -296,13 +362,14 @@ func TestAQueueRowIsFoundWithItsSend(t *testing.T) {
 	}
 }
 
-// Without skynotify:mails:read (a sender with mails:write or mails:send, a
-// Team mail Leader) neither route answers, and nothing is recorded.
+// Without skynotify:mails:read (a sender with mails:write or mails:send, an
+// auditor alone, a Team mail Leader with templates:read) neither route answers, and nothing is recorded.
 func TestARecipientsMailTakesMailsRead(t *testing.T) {
 	for _, roles := range [][]string{
 		{"skynotify:access", "skynotify:mails:write"},
 		{"skynotify:access", "skynotify:mails:send"},
 		{"skynotify:access", "skynotify:audit:read"},
+		{"skynotify:access", "skynotify:templates:read"},
 	} {
 		app, store := recipientMailApp(t, roles...)
 		if status, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailSend+"/queue/"+mailAyse, nil); status != 403 {

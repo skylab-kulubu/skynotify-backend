@@ -47,7 +47,7 @@ type RecipientMail struct {
 	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
 	// Why it failed or was skipped (the relay's reply, suppressed:…, preference: …, reserved_domain:…, cancelled); null otherwise. Account erasure empties it.
 	Error *string `json:"error"`
-	// The row's error before a retry of its send's failures last put it back to pending; null for a row never put back.
+	// The row's error before a retry of its send's failures last put it back to pending; null for a row never put back. Account erasure empties it; the recipient retention run masks any address in it.
 	LastFailure *string `json:"last_failure"`
 	// Attempts the mailer counted.
 	Attempts int `json:"attempts"`
@@ -69,7 +69,7 @@ type RecipientMail struct {
 	Tracked bool `json:"tracked"`
 	// Why a row of a send that asked for tracking was not tracked; null otherwise.
 	TrackingSkipReason *string `json:"tracking_skip_reason"`
-	// A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410). events then holds no open or click.
+	// A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410), or 90 days after this row's own mail went out. events then holds no open or click.
 	TrackingExpired bool `json:"tracking_expired"`
 	// Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked (by an older release), expired, not_kept or unavailable.
 	Content ContentAccess `json:"content" enums:"available,masked,expired,not_kept,unavailable"`
@@ -174,7 +174,11 @@ func (h *mailHandlerImpl) GetQueueItem(c fiber.Ctx) error {
 	}
 	now := h.now()
 	mail := h.recipientMailOf(row)
-	mail.TrackingExpired = row.Tracked && (task.TrackingClosedAt != nil || !task.SentAt.Add(tracking.EventRetention).After(now))
+	// The send's rule (GET /mail_tasks/{id}/tracking/recipients answers 410),
+	// and the row's own: retention deletes a recipient's events 90 days after
+	// their mail went out, while the send's later mail keeps it open.
+	mail.TrackingExpired = row.Tracked && (task.TrackingClosedAt != nil || !task.SentAt.Add(tracking.EventRetention).After(now) ||
+		(row.SentAt != nil && !row.SentAt.Add(tracking.EventRetention).After(now)))
 
 	if mail.Attachments, err = h.attachmentsOf(ctx, row.ID); err != nil {
 		return err

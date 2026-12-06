@@ -198,7 +198,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - `mail_queue.recipient_full_name`, `recipient_email`, `recipient_sub` (the
   recipient's Keycloak subject, when the send knew it: a Keycloak group's
   member), and `error`, which can quote the address. Without an account:
-  emptied once the send's content is (the address in `error` masked). The mail rendered for them — `subject`, `body`,
+  emptied once the send's content is (the address in `error` and `last_failure` masked). The mail rendered for them — `subject`, `body`,
   `body_html` — is kept only for a while: see
   [Sent mail content](#sent-mail-content). `list_unsubscribe_url`, the
   recipient's one-click unsubscribe link as core signed it (its token names
@@ -322,7 +322,7 @@ run does:
 | What | Kept | Then |
 |---|---|---|
 | `mailing_list_recipients` of a person without an account on a manual list archived ≥ 1 year ago, and their `recipients` row when no other list holds it | one year from `mailing_lists.archived_at` | deleted; a person with an account, or one Keycloak did not answer for, stays on the list |
-| `mail_queue.recipient_email`, `recipient_full_name` of a recipient without an account | while the send's content is kept (`MAIL_CONTENT_RETENTION_DAYS`) | emptied once the content sweep emptied the send (`content_cleared_at`); an address in `error` is masked, its codes stay; the row and the send's counts stay. A News send's row keeps its address: it is the record's "bir kez" guard (`idx_mail_queue_news_once`), and core's audience is accounts |
+| `mail_queue.recipient_email`, `recipient_full_name` of a recipient without an account | while the send's content is kept (`MAIL_CONTENT_RETENTION_DAYS`) | emptied once the content sweep emptied the send (`content_cleared_at`); an address in `error` and `last_failure` is masked, its codes stay; the row and the send's counts stay. A News send's row keeps its address: it is the record's "bir kez" guard (`idx_mail_queue_news_once`), and core's audience is accounts |
 | `recipient_history_views` of such an address (by its `address_sha256`) | as the queue rows | deleted in the same transaction as the send's rows are emptied (`history_views_deleted`), as Account erasure deletes a person's; not under the brake |
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
@@ -717,7 +717,7 @@ person is cleared whole, never masked.
 | `mail_attachments` | of a `mail_queue` row to the person, not `processing` | deleted (`attachments_deleted`): a pending mail's file, a sent one's name, type and size; a row being sent is waited for |
 | `mail_queue`, `pending` | `recipient_email` in E or `recipient_sub` = S | deleted: never sent |
 | `mail_queue`, `processing` | `recipient_email` in E or `recipient_sub` = S | waited for (`202`) |
-| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `recipient_sub`, `list_unsubscribe_url` NULL; the row stays for the counts |
+| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `last_failure`, `recipient_sub`, `list_unsubscribe_url` NULL; the row stays for the counts |
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
