@@ -54,7 +54,8 @@ following key prefixes:
 
 SkyNotify requires only `GET` and `MGET`; do not grant write, expiry, delete,
 unlink, flush, or administrative commands. Mount the client certificate,
-private key, and CA certificate read-only at the configured paths.
+private key, and CA certificate read-only at the configured paths, readable by
+the container's user (uid 10001; the image does not run as root).
 
 The v1 contract value is `sha256(iss\0sub);marker=1;ttl=none`. Marker values
 must be exactly `1` and have no TTL. Redis failure, timeout, a missing or

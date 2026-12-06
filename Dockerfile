@@ -17,11 +17,16 @@ COPY . .
 # package main is in the binary (queue_close_restored.go among them).
 RUN CGO_ENABLED=0 GOOS=linux go build -o skynotify-backend .
 
-# Final stage
-FROM alpine:latest
+# Final stage: pinned by tag and digest (Dependabot's docker updates move
+# both). It runs as a non-root user (10001) that owns nothing in the image:
+# SkyNotify writes nothing to disk. Files mounted into the container (the
+# access gate's Redis client certificate and key, the RabbitMQ CA) must be
+# readable by uid 10001.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-# Install runtime dependencies
-RUN apk add --no-cache ca-certificates tzdata
+# Install runtime dependencies and the user
+RUN apk add --no-cache ca-certificates tzdata \
+ && adduser -D -H -u 10001 -s /sbin/nologin skynotify
 
 WORKDIR /app
 
@@ -29,6 +34,8 @@ WORKDIR /app
 COPY --from=builder /app/skynotify-backend .
 # Copy migrations
 COPY --from=builder /app/db/migrations ./db/migrations
+
+USER 10001:10001
 
 # Expose the application port
 EXPOSE 3000
