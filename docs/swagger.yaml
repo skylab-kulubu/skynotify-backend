@@ -5060,11 +5060,12 @@ paths:
       - Mail gönderimleri
   /mail_tasks/{id}/pause:
     post:
-      description: The bulk lane takes none of the send's rows until it is resumed;
-        rows being sent finish. A paused send stays paused (200). The send's own sender
-        with skynotify:mails:write, or anyone with skynotify:announcements:send. A
-        send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT
-        and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).
+      description: 'The bulk lane takes none of the send''s rows until it is resumed;
+        rows being sent finish. A paused send stays paused (200). The send''s own
+        sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write
+        and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its
+        recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT
+        (paused_reason failure_rate).'
       operationId: pauseMailTask
       parameters:
       - description: Task ID
@@ -5085,8 +5086,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'Forbidden: neither skynotify:announcements:send nor the send''s
-            sender'
+          description: 'Forbidden: neither a direct sender (skynotify:mails:write
+            and skynotify:mails:send) nor the send''s sender'
         "404":
           content:
             application/json:
@@ -5319,7 +5320,7 @@ paths:
         the rows back once: the second finds nothing to retry. Each retry is written
         to the send''s events (retry_requested), by whoever asked. The send''s own
         sender with skynotify:mails:write, or anyone with skynotify:mails:approve
-        (or, in transition, skynotify:announcements:send).'
+        (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).'
       operationId: retryFailedSends
       parameters:
       - description: Task ID
@@ -6016,8 +6017,10 @@ paths:
       tags:
       - Listeler
     get:
-      description: Get details of a specific mailing list by its ID. Falls back to
-        Keycloak groups.
+      description: 'Get details of a specific mailing list by its ID. Falls back to
+        Keycloak groups. An archived internal list is not found unless lifecycle asks
+        for it (all, or inactive for an archived one only): it is read as it was,
+        to look at before restoring it; every write still refuses it.'
       operationId: getMailingList
       parameters:
       - description: List ID
@@ -6025,6 +6028,16 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which lists it may be: current, inactive, all'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       responses:
         "200":
@@ -6115,6 +6128,17 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which lists it may be: current, inactive, all (an archived internal
+          list''s recipients, read as they were)'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       - description: Start index
         in: query
@@ -6686,8 +6710,9 @@ paths:
         to the same audience again is 409 news_send.already_sent with that send''s
         id. A cancelled send holds nothing back: its recipients who never got the
         mail get it when the record is sent again (409 news_send.cancel_finishing
-        while its rows being sent finish). Only a person with skynotify:announcements:send
-        sends directly; Mail onayı for the others comes with a later version. Off
+        while its rows being sent finish). Only a direct sender sends: a person with
+        both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service
+        account never); Mail onayı for the others comes with a later version. Off
         unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
       operationId: sendNews
       requestBody:
@@ -6719,7 +6744,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send'
+          description: 'server.forbidden: not a person with skynotify:mails:write
+            and skynotify:mails:send'
         "404":
           content:
             application/json:
@@ -6933,7 +6959,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send or skynotify:mails:write'
+          description: 'server.forbidden: no skynotify:mails:write'
         "404":
           content:
             application/json:
@@ -7251,7 +7277,9 @@ paths:
         (or an operator with skynotify:unsubscribes:reactivate, at their request)
         reverses an unsubscribe, or Account erasure does. reason keeps one of the
         two; q keeps the addresses that contain it, case-insensitively; X-Total-Count
-        counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.'
+        counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate
+        or skynotify:mails:read (who reads the sends reads this and writes nothing:
+        DK, ADR-0077).'
       operationId: listSuppressions
       parameters:
       - description: Only bounce or only unsubscribed rows
@@ -7436,8 +7464,8 @@ paths:
         how many a delivery status notification later said did not reach their address
         (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent.
         reader is each sender mailbox's last poll and counts, without the reader's
-        place in the mailbox. Needs skynotify:suppressions:manage. No address of a
-        person.
+        place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read
+        (reads only). No address of a person.
       operationId: listBounces
       parameters:
       - description: The window, in days (1 to 90)
@@ -7479,7 +7507,8 @@ paths:
     get:
       description: Who reversed an unsubscribe and when — the person themself, or
         an operator with the reason they gave — newest first, without the address.
-        Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.
+        Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only).
+        X-Total-Count counts them.
       operationId: listSuppressionReactivations
       parameters:
       - description: Start index
@@ -7533,7 +7562,8 @@ paths:
         goes to them; an address already suppressed is left out. A mail counts once
         however many reports it had; only reports that named the mail''s own address
         count. The window and the threshold are fixed. q keeps the addresses that
-        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.'
+        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage
+        or skynotify:mails:read (reads only).'
       operationId: listSoftBounces
       parameters:
       - description: Part of an address
@@ -7731,7 +7761,10 @@ paths:
       tags:
       - Şablonlar
     get:
-      description: Get details of a specific email template by its ID.
+      description: 'Get details of a specific email template by its ID. An archived
+        template is not found unless lifecycle asks for it (all, or inactive for an
+        archived one only): it is read as it was, to look at before restoring it;
+        every write still refuses it.'
       operationId: getTemplate
       parameters:
       - description: Template ID
@@ -7739,6 +7772,16 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which templates it may be: current, inactive, all'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       responses:
         "200":

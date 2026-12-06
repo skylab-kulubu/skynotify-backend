@@ -6528,7 +6528,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/pause": {
             "post": {
-                "description": "The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or anyone with skynotify:announcements:send. A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).",
+                "description": "The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).",
                 "operationId": "pauseMailTask",
                 "parameters": [
                     {
@@ -6560,7 +6560,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden: neither skynotify:announcements:send nor the send's sender"
+                        "description": "Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
                     },
                     "404": {
                         "content": {
@@ -6869,7 +6869,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/retry-failed": {
             "post": {
-                "description": "Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or, in transition, skynotify:announcements:send).",
+                "description": "Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).",
                 "operationId": "retryFailedSends",
                 "parameters": [
                     {
@@ -7316,7 +7316,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups.",
+                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getMailingList",
                 "parameters": [
                     {
@@ -7325,6 +7325,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }
@@ -7472,6 +7486,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     },
@@ -8349,7 +8377,7 @@ const docTemplate = `{
         },
         "/news_sends": {
             "post": {
-                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a person with skynotify:announcements:send sends directly; Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
+                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
                 "operationId": "sendNews",
                 "requestBody": {
                     "content": {
@@ -8393,7 +8421,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: no skynotify:announcements:send"
+                        "description": "server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
                     },
                     "404": {
                         "content": {
@@ -8710,7 +8738,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: no skynotify:announcements:send or skynotify:mails:write"
+                        "description": "server.forbidden: no skynotify:mails:write"
                     },
                     "404": {
                         "content": {
@@ -9136,7 +9164,7 @@ const docTemplate = `{
         },
         "/suppressions": {
             "get": {
-                "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.",
+                "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read (who reads the sends reads this and writes nothing: DK, ADR-0077).",
                 "operationId": "listSuppressions",
                 "parameters": [
                     {
@@ -9242,7 +9270,7 @@ const docTemplate = `{
         },
         "/suppressions/bounces": {
             "get": {
-                "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage. No address of a person.",
+                "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only). No address of a person.",
                 "operationId": "listBounces",
                 "parameters": [
                     {
@@ -9309,7 +9337,7 @@ const docTemplate = `{
         },
         "/suppressions/reactivations": {
             "get": {
-                "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.",
+                "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only). X-Total-Count counts them.",
                 "operationId": "listSuppressionReactivations",
                 "parameters": [
                     {
@@ -9385,7 +9413,7 @@ const docTemplate = `{
         },
         "/suppressions/soft-bounces": {
             "get": {
-                "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.",
+                "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only).",
                 "operationId": "listSoftBounces",
                 "parameters": [
                     {
@@ -10026,7 +10054,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific email template by its ID.",
+                "description": "Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getTemplate",
                 "parameters": [
                     {
@@ -10035,6 +10063,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which templates it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }

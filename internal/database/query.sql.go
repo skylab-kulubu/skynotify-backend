@@ -1068,6 +1068,20 @@ func (q *Queries) CountRecipientsByMailingListId(ctx context.Context, mailListID
 	return count, err
 }
 
+const countRecipientsByMailingListIdIncludingArchived = `-- name: CountRecipientsByMailingListIdIncludingArchived :one
+SELECT count(*)
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+`
+
+func (q *Queries) CountRecipientsByMailingListIdIncludingArchived(ctx context.Context, mailListID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecipientsByMailingListIdIncludingArchived, mailListID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRestoredQueueItems = `-- name: CountRestoredQueueItems :one
 WITH queued AS (SELECT task_id,
                        status,
@@ -3962,6 +3976,51 @@ type GetRecipientsByMailingListIdParams struct {
 
 func (q *Queries) GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error) {
 	rows, err := q.db.Query(ctx, getRecipientsByMailingListId, arg.MailListID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Recipient
+	for rows.Next() {
+		var i Recipient
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Email,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AccountAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getRecipientsByMailingListIdIncludingArchived = `-- name: GetRecipientsByMailingListIdIncludingArchived :many
+SELECT r.id, r.full_name, r.email, r.created_at, r.updated_at, r.account_at
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+ORDER BY r.created_at DESC
+LIMIT $2 OFFSET $3
+`
+
+type GetRecipientsByMailingListIdIncludingArchivedParams struct {
+	MailListID uuid.UUID `json:"mail_list_id"`
+	Limit      int32     `json:"limit"`
+	Offset     int32     `json:"offset"`
+}
+
+// An archived list's recipients too, read as they were (GET
+// /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+// reads the current list only.
+func (q *Queries) GetRecipientsByMailingListIdIncludingArchived(ctx context.Context, arg GetRecipientsByMailingListIdIncludingArchivedParams) ([]Recipient, error) {
+	rows, err := q.db.Query(ctx, getRecipientsByMailingListIdIncludingArchived, arg.MailListID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}

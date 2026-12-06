@@ -15,8 +15,11 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
 | `SKYNOTIFY_NEWS_IMAGE_HOSTS` | kapak görselinin gelebileceği hostlar, virgülle; her biri alt alan adlarını da kapsar. Varsayılan `yildizskylab.com`. Kapak yalnız `https` ve bu hostlardan gösterilir, öteki atlanır (üçüncü taraf görseli fiilen bir açılma pikseli olur) |
 | `SKYNOTIFY_NEWS_READ_MORE` | "Devamını oku" nereye gider: `home` (varsayılan, sitenin ana sayfası; sitenin haber sayfaları gelene kadar) ya da `pages` (`/haberler/<slug>`, `/duyurular/<slug>`) |
 
-- **Yetki.** Yalnız `skynotify:announcements:send` (ADMIN, YK; Karar D4)
-  doğrudan gönderir. Öteki kişilerin Mail onayına sunması sonraki dilimde.
+- **Yetki.** Yalnız doğrudan gönderen gönderir: `skynotify:mails:write` ve
+  `skynotify:mails:send` birlikte olan kişi (Keycloak ikisini yalnız ADMIN ve
+  YK'ya eşler; ADR-0067). Servis hesabı `mails:send` taşısa da gönderemez.
+  Eski `skynotify:announcements:send` Keycloak tohumundan çıktı (YETKI-MATRISI
+  §3 D-1) ve hiçbir şey açmaz. Öteki kişilerin Mail onayına sunması sonraki dilimde.
 - **Kayıt.** inscribed'dan anonim okunur (`GET /cms/collections/news/{slug}`).
   Bilinmeyen ya da arşivli kayıt `404 news_send.not_found`. Faz 1'de yalnız
   herkese açık kayıt postalanır; başka görünürlük `409 news_send.private_record`.
@@ -58,8 +61,7 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
   SkyNotify'ın çıkış kaydı (`mail_unsubscribes`) kuyruğa alırken uygulanır.
 - **Günlük.** Yalnız sayılar (`news_send_queued`): kişi, adres, bağlantı ve
   kaydın metni yazılmaz.
-- **Önizleme, deneme, canlı sayı.** `skynotify:announcements:send`
-  ya da `skynotify:mails:write` ile:
+- **Önizleme, deneme, canlı sayı.** `skynotify:mails:write` ile:
   - `POST /v1/news_sends/preview`: gönderimin kuyruğa alacağı konu, HTML ve
     düz metin, çağıran okur olarak (örnek çıkış bağlantısı: tercihler sayfası;
     "neden aldın" core'un biçiminde örnek). Hiçbir şey yazılmaz.
