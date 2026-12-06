@@ -180,6 +180,7 @@ func lifecycleTestApp(t *testing.T, db *database.Store) *fiber.App {
 	lists := NewListHandler(db, lifecycleKeycloakStub{})
 	app.Get("/mailing_lists", lists.GetLists)
 	app.Get("/mailing_lists/:id", lists.GetList)
+	app.Get("/mailing_lists/:id/recipients", lists.GetRecipients)
 	app.Delete("/mailing_lists/:id", lists.DeleteList)
 	app.Post("/mailing_lists/:id/restore", lists.RestoreList)
 	return app
@@ -323,6 +324,85 @@ func TestMailingListHTTPArchiveLifecycle(t *testing.T) {
 	}
 	if response.StatusCode != fiber.StatusOK {
 		t.Fatalf("restored mailing list GET status = %d, want 200", response.StatusCode)
+	}
+}
+
+// getStatus answers a GET's status and decoded JSON body (nil when it has none).
+func getStatus(t *testing.T, app *fiber.App, path string) (int, map[string]any, string) {
+	t.Helper()
+	response, err := app.Test(httptest.NewRequest(fiber.MethodGet, path, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(response.Body).Decode(&body)
+	return response.StatusCode, body, response.Header.Get("X-Total-Count")
+}
+
+// An archived template or list is read as it was when lifecycle asks for it,
+// to look at before restoring it (eksiklik denetimi 2026-12 bulgu 7); without
+// lifecycle it is not found, as before, and writes refuse it either way.
+func TestArchivedRecordsReadWithLifecycle(t *testing.T) {
+	db := lifecycleHandlerStore(t)
+	ctx := context.Background()
+	template, err := db.CreateTemplate(ctx, database.CreateTemplateParams{
+		Name: "Etkinlik iptali", Subject: "İptal", HtmlContent: "<p>İptal</p>",
+		PlainTextContent: "İptal", ReactEmailContent: "{}",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := db.CreateMailingList(ctx, "WebLab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddRecipientToMailingList(ctx, database.AddRecipientToMailingListParams{MailListID: list.ID, FullName: "Ali Can", Email: "ali@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	app := lifecycleTestApp(t, db)
+
+	// Current records: all and current read them, inactive does not.
+	for _, path := range []string{"/templates/" + template.ID.String(), "/mailing_lists/" + list.ID.String()} {
+		for query, want := range map[string]int{"": 200, "?lifecycle=all": 200, "?lifecycle=inactive": 404, "?lifecycle=deleted": 400} {
+			if status, _, _ := getStatus(t, app, path+query); status != want {
+				t.Errorf("current GET %s%s = %d, want %d", path, query, status, want)
+			}
+		}
+	}
+
+	for _, path := range []string{"/templates/" + template.ID.String(), "/mailing_lists/" + list.ID.String()} {
+		response, err := app.Test(httptest.NewRequest(fiber.MethodDelete, path, nil))
+		if err != nil || response.StatusCode != fiber.StatusNoContent {
+			t.Fatalf("archive %s: %v %v", path, response, err)
+		}
+	}
+
+	for _, path := range []string{"/templates/" + template.ID.String(), "/mailing_lists/" + list.ID.String()} {
+		if status, _, _ := getStatus(t, app, path); status != fiber.StatusNotFound {
+			t.Errorf("archived GET %s = %d, want 404", path, status)
+		}
+		for _, query := range []string{"?lifecycle=all", "?lifecycle=inactive"} {
+			status, body, _ := getStatus(t, app, path+query)
+			if status != fiber.StatusOK || body["archived_at"] == nil {
+				t.Errorf("archived GET %s%s = %d %v, want 200 with archived_at", path, query, status, body)
+			}
+		}
+	}
+
+	recipients := "/mailing_lists/" + list.ID.String() + "/recipients"
+	if status, _, _ := getStatus(t, app, recipients); status != fiber.StatusNotFound {
+		t.Errorf("archived list's recipients = %d, want 404", status)
+	}
+	response, err := app.Test(httptest.NewRequest(fiber.MethodGet, recipients+"?lifecycle=all", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []database.Recipient
+	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != fiber.StatusOK || len(rows) != 1 || rows[0].Email != "ali@example.com" || response.Header.Get("X-Total-Count") != "1" {
+		t.Errorf("archived list's recipients with lifecycle=all = %d %+v", response.StatusCode, rows)
 	}
 }
 
