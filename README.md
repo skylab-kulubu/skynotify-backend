@@ -398,15 +398,21 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 [`checks.yml`](.github/workflows/checks.yml), tek zorunlu denetim `gate`:
 
-- `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`.
-- `openapi`: belgeyi yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
+- `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`; aynı işte
+  OpenAPI belgesi: yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
 - `events`: `asyncapi.json`'u AsyncAPI ayrıştırıcısıyla ve örneklerini şemalarına karşı denetler, core'un belgesinin kopyasını sabit özetiyle karşılaştırır.
 - `test`: `go test` üç paralel işte (`handlers`, kök paket, geri kalan);
   atlanan tek bir test bile işi düşürür (Docker'sız kalan test yeşil görünmesin).
 - Kipler: main'e PR **fast** (yalnız Markdown ya da `LICENSE` değiştiyse Go işleri
   koşmaz; `full-ci` etiketi her şeyi koşturur), main push'u **full**;
   production'a giden ağacı main zaten yeşil test ettiyse **tested** (hiçbir şey
-  yeniden koşmaz).
+  yeniden koşmaz). main push'u da **tested** olur: ağacını bütün işleriyle yeşil
+  bir koşu zaten test ettiyse (dalı main'le güncel PR'ın koşusu: GitHub'ın birleşim
+  commit'i PR başının ağacıdır, adım "The pull request's head is the tested tree";
+  ya da dalın elle koşusu). Aynı ağaç iki kez test edilmez.
+- Önbellek: modül ve derleme önbelleği main push'unda kaydedilir, her iş
+  `restore-keys` ile en yakınından başlar. Bir dalın yeni elle koşusu eskisini
+  iptal eder (main ve production hariç).
 
 ## Dağıtım
 

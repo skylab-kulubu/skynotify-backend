@@ -7316,7 +7316,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups.",
+                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getMailingList",
                 "parameters": [
                     {
@@ -7325,6 +7325,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }
@@ -7472,6 +7486,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     },
@@ -10026,7 +10054,7 @@ const docTemplate = `{
                 ]
             },
             "get": {
-                "description": "Get details of a specific email template by its ID.",
+                "description": "Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
                 "operationId": "getTemplate",
                 "parameters": [
                     {
@@ -10035,6 +10063,20 @@ const docTemplate = `{
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Which templates it may be: current, inactive, all",
+                        "in": "query",
+                        "name": "lifecycle",
+                        "schema": {
+                            "default": "current",
+                            "enum": [
+                                "current",
+                                "inactive",
+                                "all"
+                            ],
                             "type": "string"
                         }
                     }
