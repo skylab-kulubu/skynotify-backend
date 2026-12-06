@@ -32,6 +32,8 @@ func TestAnchorsAreNamedByTheirText(t *testing.T) {
 <a href="https://skylab.example/bos"><img src="https://cdn.example/b.png" alt=""></a>
 <a href="https://skylab.example/uzun">` + long + `</a>
 <a href="https://skylab.example/sistem" data-skynotify-link="system">Tarayıcıda gör</a>
+<a href="https://skylab.example/kayit">Kayıt<br>ol</a>
+<a href="https://skylab.example/blok"><div>Bir</div><div>İki</div></a>
 <a href="mailto:yk@example.com">Yaz</a>
 </body>`
 	got := tracking.Anchors(body, base)
@@ -48,6 +50,8 @@ func TestAnchorsAreNamedByTheirText(t *testing.T) {
 		{"https://skylab.example/bos", 0, "", tracking.LabelNone, false},
 		{"https://skylab.example/uzun", 0, strings.Repeat("ç", tracking.MaxLabelLength), tracking.LabelText, false},
 		{"https://skylab.example/sistem", 0, "Tarayıcıda gör", tracking.LabelText, true},
+		{"https://skylab.example/kayit", 0, "Kayıt ol", tracking.LabelText, false},
+		{"https://skylab.example/blok", 0, "Bir İki", tracking.LabelText, false},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Anchors = %+v", got)
@@ -169,5 +173,57 @@ func TestTheRoleOfASendsLinks(t *testing.T) {
 	links := tracking.CommonLinks([]string{framed, framed}, "", base)
 	if len(links) != 2 || links[0].Role != tracking.RoleContent || links[1].Role != tracking.RoleSystem {
 		t.Errorf("framed links = %+v, want content and system", links)
+	}
+}
+
+// A template's conditional block drops an anchor from the mail and moves the
+// address's others up (skynotify-frontend emails/core-welcome.tsx: a text
+// link to the account center shown only without a school address, then the
+// button to the same address). A send of one mail names its link by the
+// template's anchor whose text the mail's fits, never by its place: the
+// button is "Hesap Merkezi", not the link the mail does not have. A text no
+// single anchor of the template fits is personal.
+func TestASingleMailIsNamedByTheAnchorItRenderedFrom(t *testing.T) {
+	template := `<body><p>Merhaba {{.FullName}}</p>{{if not .SchoolEmail}}<a href="https://my.yildizskylab.com">my.yildizskylab.com</a>{{end}}` +
+		`<a href="https://my.yildizskylab.com"><span aria-hidden="true">→</span>Hesap Merkezi</a>` +
+		`<a href="https://skylab.example/p">{{.FullName}} için profil sayfası</a>` +
+		`<a href="https://skylab.example/x">A</a><a href="https://skylab.example/x">{{.Ad}}</a></body>`
+	mail := `<body><p>Merhaba Ayşe</p><a href="https://my.yildizskylab.com"><span aria-hidden="true">→</span>Hesap Merkezi</a>` +
+		`<a href="https://skylab.example/p">Ayşe Kaya için profil sayfası</a>` +
+		`<a href="https://skylab.example/x">A</a><a href="https://skylab.example/x">A</a></body>`
+	links := tracking.CommonLiteralLinks([]string{mail}, template, base)
+	if len(links) != 4 {
+		t.Fatalf("links = %+v", links)
+	}
+	if labelOf(links[0]) != "Hesap Merkezi" {
+		t.Errorf("the button = %+v, want Hesap Merkezi", links[0])
+	}
+	if labelOf(links[1]) != "{{.FullName}} için profil sayfası" {
+		t.Errorf("the profile link = %+v, want its placeholder", links[1])
+	}
+	// "A" fits both of /x's anchors (the literal one and {{.Ad}}): which one
+	// rendered it is not known.
+	for _, l := range links[2:] {
+		if l.Label != nil || l.LabelSource != tracking.LabelPersonal {
+			t.Errorf("an ambiguous anchor was named: %+v", l)
+		}
+	}
+}
+
+// An address whose anchors differ in number between mails (a conditional
+// block): its N-th anchor may be another button in another mail. An anchor
+// that reads the same in every mail is counted; one that does not is left
+// out, not counted under one name for two buttons.
+func TestAnUnevenAddressCountsOnlyTheAnchorsThatReadTheSame(t *testing.T) {
+	member := `<body><a href="https://skylab.example/x">Üye paneli</a><a href="https://skylab.example/x">Kayıt ol</a><a href="https://skylab.example/y">Y</a></body>`
+	guest := `<body><a href="https://skylab.example/x">Kayıt ol</a><a href="https://skylab.example/y">Y</a></body>`
+	links := tracking.CommonLinks([]string{member, guest}, "", base)
+	if got := hrefs(links); len(got) != 1 || got[0] != "https://skylab.example/y" {
+		t.Errorf("links = %+v, want only /y", links)
+	}
+	again := `<body><a href="https://skylab.example/x">Kayıt ol</a><a href="https://skylab.example/x">Bir daha</a><a href="https://skylab.example/y">Y</a></body>`
+	links = tracking.CommonLinks([]string{again, guest}, "", base)
+	if len(links) != 2 || labelOf(links[0]) != "Kayıt ol" || links[0].Key.N != 0 {
+		t.Errorf("links = %+v, want the first /x (the same in both) and /y", links)
 	}
 }

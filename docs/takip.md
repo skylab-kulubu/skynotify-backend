@@ -136,9 +136,9 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 - **Her `<a>` ayrı bağlantıdır** (yeniden yazım bileti 22): bağlantının
   kimliği "(adres, o adresin postadaki kaçıncı `<a>`'sı)". Aynı adrese giden
   iki düğme iki satır, iki belirteç; `UNIQUE (task_id, url)` kalktı
-  (göç `20261206200000`). Bir alıcının postasında bir adresin daha az `<a>`'sı
-  varsa (koşullu blok) yalnız bütün postalarda ortak olanlar sayılır, öteki
-  yönlendirilmez. `data-skynotify-notrack` işaretli `<a>` sayılmaz, sırayı da
+  (göç `20261206200000`). Bir adresin `<a>` sayısı postadan postaya farklıysa
+  (koşullu blok) o adresin yalnız her postada aynı yazıyla duran `<a>`'ları
+  sayılır; ötekiler (iki ayrı düğme olabilir) yönlendirilmez. `data-skynotify-notrack` işaretli `<a>` sayılmaz, sırayı da
   kaydırmaz. Bu göçten önce kaydedilmiş gönderimin satırı (`label_source`
   boş) adresinin her `<a>`'sıdır, eskisi gibi.
 - **Bağlantının adı:** `label` `<a>`'nın görünen metni (boşluklar
@@ -146,8 +146,11 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   metin yoksa içindeki ilk `<img alt>`. `label_source`: `text`, `alt`,
   `none` (alt metinsiz görsel) ya da `personal` (metin alıcıdan alıcıya
   değişiyor: saklanmaz, ön yüz hedefi gösterir). Tek postalı gönderimde metin
-  şablondan alınır (yer tutucular olduğu gibi, ör. `{{.FullName}} profili`);
-  şablonun yazmadığı bağlantı (değişkenden gelen) `personal`.
+  şablondan alınır (yer tutucular olduğu gibi, ör. `{{.FullName}} profili`):
+  şablonun aynı adrese giden `<a>`'larından metni postadakine uyan tek `<a>`
+  (sırasıyla değil; koşullu blok sırayı kaydırır). Şablonun yazmadığı
+  bağlantı (değişkenden gelen) ya da birden çok `<a>`'ya uyan `personal`.
+  `<br>` ve blok öğeleri kelimeleri ayırır.
 - **Bağlantının rolü:** `content` (postanın kendi bağlantısı) ya da `system`
   (temanın `data-skynotify-link="system"` ile işaretlediği). Gövde temanın
   çerçeve işaretini (`data-skynotify-frame`) taşıyorsa tema bağlantıları

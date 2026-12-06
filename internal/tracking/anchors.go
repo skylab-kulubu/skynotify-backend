@@ -139,6 +139,8 @@ func readAnchors(body string) []Anchor {
 				if hiddenOpen--; hiddenOpen == 0 {
 					hidden = ""
 				}
+			case open >= 0 && breaksWords[string(name)]:
+				text.WriteByte(' ')
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			rawName, hasAttr := z.TagName()
@@ -169,6 +171,9 @@ func readAnchors(body string) []Anchor {
 			if open < 0 {
 				continue
 			}
+			if breaksWords[name] {
+				text.WriteByte(' ')
+			}
 			if hidden != "" {
 				if name == hidden && tt == html.StartTagToken {
 					hiddenOpen++
@@ -187,6 +192,12 @@ func readAnchors(body string) []Anchor {
 		}
 	}
 }
+
+// breaksWords are the elements a browser shows apart from the text around
+// them: a label reads "Kayıt ol", not "Kayıtol", for Kayıt<br>ol.
+var breaksWords = map[string]bool{"br": true, "p": true, "div": true, "li": true, "ul": true, "ol": true, "tr": true,
+	"td": true, "th": true, "table": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"blockquote": true, "pre": true, "hr": true, "section": true, "center": true}
 
 // voidElement are the elements that have no end tag.
 var voidElement = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true,

@@ -2,6 +2,7 @@ package tracking
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -144,6 +145,30 @@ func commonLinks(bodies []string, templateHTML, baseURL string, only map[string]
 		first = kept
 		byMail = append(byMail, has)
 	}
+	// An address whose anchors some mail has more or fewer of (a conditional
+	// block) has its N-th anchor be another button in another mail: such an
+	// anchor is counted only when it reads the same in every mail; one that
+	// does not could be two buttons, and is left out.
+	uneven := map[string]bool{}
+	if len(byMail) > 1 {
+		counts := anchorCounts(byMail[0])
+		for _, mail := range byMail[1:] {
+			for href, n := range anchorCounts(mail) {
+				if counts[href] != n {
+					uneven[href] = true
+				}
+			}
+		}
+	}
+	if len(uneven) > 0 {
+		kept := first[:0]
+		for _, a := range first {
+			if !uneven[a.Key.Href] || sameInEveryMail(a.Key, byMail) {
+				kept = append(kept, a)
+			}
+		}
+		first = kept
+	}
 	if len(first) > MaxLinksPerSend {
 		first = first[:MaxLinksPerSend]
 	}
@@ -162,6 +187,28 @@ func commonLinks(bodies []string, templateHTML, baseURL string, only map[string]
 	return links
 }
 
+// anchorCounts is how many anchors each address has in a mail.
+func anchorCounts(mail map[LinkKey]Anchor) map[string]int {
+	counts := map[string]int{}
+	for key := range mail {
+		counts[key.Href]++
+	}
+	return counts
+}
+
+// sameInEveryMail reports whether the anchor key names reads the same in
+// every mail: its label and where it comes from.
+func sameInEveryMail(key LinkKey, byMail []map[LinkKey]Anchor) bool {
+	first := byMail[0][key]
+	for _, mail := range byMail[1:] {
+		other, ok := mail[key]
+		if !ok || other.Label != first.Label || other.LabelSource != first.LabelSource {
+			return false
+		}
+	}
+	return true
+}
+
 func anchorsByKey(anchors []Anchor) map[LinkKey]Anchor {
 	m := make(map[LinkKey]Anchor, len(anchors))
 	for _, a := range anchors {
@@ -175,24 +222,22 @@ func anchorsByKey(anchors []Anchor) map[LinkKey]Anchor {
 // mail of the send. A text that differs between mails (a variable put the
 // recipient in it) is personal and not kept. A send of one mail has no other
 // to tell by, so the link is named as the template writes it, its variables'
-// placeholders left as they are; a link the template does not write out (one
-// a variable made) is personal.
+// placeholders left as they are: the one anchor of the template to the
+// address whose text the mail's text fits (templateAnchor). A link the
+// template does not write out (one a variable made), or one no single anchor
+// of the template fits, is personal.
 func nameLink(key LinkKey, byMail []map[LinkKey]Anchor, templateHTML string) (*string, string) {
 	if len(byMail) == 1 {
-		named, ok := templateAnchor(templateHTML, key)
+		named, ok := templateAnchor(templateHTML, byMail[0][key])
 		if !ok {
 			return nil, LabelPersonal
 		}
 		return labelOf(named)
 	}
-	first := byMail[0][key]
-	for _, mail := range byMail[1:] {
-		other := mail[key]
-		if other.Label != first.Label || other.LabelSource != first.LabelSource {
-			return nil, LabelPersonal
-		}
+	if !sameInEveryMail(key, byMail) {
+		return nil, LabelPersonal
 	}
-	return labelOf(first)
+	return labelOf(byMail[0][key])
 }
 
 func labelOf(a Anchor) (*string, string) {
@@ -203,19 +248,71 @@ func labelOf(a Anchor) (*string, string) {
 	return &label, a.LabelSource
 }
 
-// templateAnchor is the template's anchor key names: the key.N-th <a> whose
-// href is key.Href as written (no action in it), not marked
-// data-skynotify-notrack.
-func templateAnchor(templateHTML string, key LinkKey) (Anchor, bool) {
-	if templateHTML == "" || strings.Contains(key.Href, "{{") {
+// templateAnchor is the template's anchor that rendered as sent: of the
+// template's anchors whose href is sent's as written (no action in it), not
+// marked data-skynotify-notrack, the one whose label sent's label fits — the
+// same text, or, where the template's has actions ({{…}}), its written parts
+// in order, the first at the start and the last at the end — from the same
+// source. Not by its place among the address's anchors: a conditional block
+// in the template ({{if}}) drops anchors from the mail and moves the others
+// up. None, or more than one that fits: no anchor.
+func templateAnchor(templateHTML string, sent Anchor) (Anchor, bool) {
+	if templateHTML == "" || strings.Contains(sent.Key.Href, "{{") {
 		return Anchor{}, false
 	}
+	var found Anchor
+	matches := 0
 	for _, a := range readAnchors(templateHTML) {
-		if a.Key == key {
-			return a, true
+		if a.Key.Href != sent.Key.Href || a.LabelSource != sent.LabelSource || !labelFits(a.Label, sent.Label) {
+			continue
+		}
+		if matches == 0 || a.Label != found.Label {
+			matches++
+		}
+		found = a
+	}
+	return found, matches == 1
+}
+
+// actionPattern is a template action as it stands in a label.
+var actionPattern = regexp.MustCompile(`\{\{.*?\}\}`)
+
+// labelFits reports whether rendered is what the template label written can
+// render to: equal when it has no action; otherwise its written parts in
+// order, the first a prefix and the last a suffix.
+func labelFits(written, rendered string) bool {
+	if !strings.Contains(written, "{{") {
+		return written == rendered
+	}
+	parts := actionPattern.Split(written, -1)
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	rest := rendered
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		switch {
+		case i == 0:
+			if !strings.HasPrefix(rest, part) {
+				return false
+			}
+			rest = rest[len(part):]
+		case i == len(parts)-1:
+			if !strings.HasSuffix(rest, part) {
+				return false
+			}
+			rest = rest[:len(rest)-len(part)]
+		default:
+			at := strings.Index(rest, part)
+			if at < 0 {
+				return false
+			}
+			rest = rest[at+len(part):]
 		}
 	}
-	return Anchor{}, false
+	return true
 }
 
 // Trackable reports whether a click on raw may be counted: an absolute http
