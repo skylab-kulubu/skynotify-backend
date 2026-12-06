@@ -274,8 +274,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | `skynotify:access` | `/v1`'in giriş kapısı |
 | `skynotify:templates:read`, `:write`, `:system` | şablonlar; `:system` yalnız Template seed'in servis hesabında |
 | `skynotify:lists:read`, `:write` | listeler |
-| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı; `:read` şablonları, bildirim türlerini, listeleri ve bastırma listesini de yalnız okur (DK her şeyi okur, hiçbir şey yazmaz: e-skylab ADR-0077) |
-| `skynotify:announcements:send` | haber gönderimi, her gönderimi duraklatma/iptal |
+| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı; `:read` şablonları, bildirim türlerini, listeleri ve bastırma listesini de yalnız okur (DK her şeyi okur, hiçbir şey yazmaz: e-skylab ADR-0077); bir kişide `:write` ve `:send` birlikte (ADMIN, YK) doğrudan gönderendir: haber gönderir, her gönderimi duraklatır/iptal eder (eski `skynotify:announcements:send` hiçbir şey açmaz) |
 | `skynotify:suppressions:manage`, `skynotify:unsubscribes:reactivate` | bastırma listesi, çıkışı geri alma |
 | `skynotify:audit:read` | hassas içerik açılış kaydı |
 | `skynotify:notifications:send` | `POST /v1/notifications` (servis hesabı) |

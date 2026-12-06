@@ -185,9 +185,24 @@ func TestWhoMayControlASend(t *testing.T) {
 	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
 		t.Fatalf("a reader's pause answered %+v, want 403", got)
 	}
-	// Who may send to everyone controls any send.
-	app, _ = controlApp(t, controlOther, "skynotify:access", handlers.AnnouncementsSendRole)
+	// DK reads every send and controls none (ADR-0077).
+	app, _ = controlApp(t, controlOther, "skynotify:access", "skynotify:mails:read", "skynotify:system-mails:read", "skynotify:audit:read")
+	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
+		t.Fatalf("DK's pause answered %+v, want 403", got)
+	}
+	// skynotify:announcements:send left Keycloak's seed (YETKI-MATRISI §3 D-1): it opens nothing now.
+	app, _ = controlApp(t, controlOther, "skynotify:access", "skynotify:announcements:send")
+	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
+		t.Fatalf("the old announcements role's pause answered %+v, want 403", got)
+	}
+	// mails:send without mails:write (a service's single mails) controls nothing.
+	app, _ = controlApp(t, controlOther, "skynotify:access", handlers.MailsSendRole)
+	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
+		t.Fatalf("mails:send alone answered %+v, want 403", got)
+	}
+	// YK sends directly (mails:write and mails:send, ADR-0067) and controls any send.
+	app, _ = controlApp(t, controlOther, "skynotify:access", "skynotify:mails:write", handlers.MailsSendRole)
 	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusOK || got.PausedAt == nil {
-		t.Fatalf("an announcements sender's pause answered %+v, want 200", got)
+		t.Fatalf("YK's pause answered %+v, want 200", got)
 	}
 }

@@ -416,7 +416,7 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   tekil posta `409 mail_task.not_bulk`. İptal edilmiş gönderim duraklatılamaz ya
   da sürdürülemez (`409 mail_task.cancelled`). Bütün alıcıları bitmiş gönderim
   duraklatılamaz ya da iptal edilemez (`409 mail_task.finished`).
-- Kim: `skynotify:announcements:send` her gönderimi; `skynotify:mails:write` yalnız
+- Kim: doğrudan gönderen (kişi; `skynotify:mails:write` ve `skynotify:mails:send` birlikte: ADMIN, YK; servis hesabı hiçbir zaman) her gönderimi; `skynotify:mails:write` yalnız
   kendi gönderdiğini (`sent_by`). Ötekine 403.
 - Her duraklatma, sürdürme ve iptal kimin yaptığıyla (`actor_sub`, token'daki
   ad) `mail_task_events`'e yazılır; hata oranıyla duraklama SkyNotify adına
@@ -473,7 +473,7 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   `mail_task.retry_window_passed` (7 günden eski), `mail_task.nothing_to_retry`
   (`params.left`).
 - Kim: gönderen (`skynotify:mails:write`) kendi gönderimini;
-  `skynotify:mails:approve` (geçişte `skynotify:announcements:send` de) her
+  `skynotify:mails:approve` ve doğrudan gönderen (kişi; `skynotify:mails:write` ve `skynotify:mails:send` birlikte: ADMIN, YK; servis hesabı hiçbir zaman) her
   gönderimi.
 - Gönderimin satırı kilitlenir: aynı anda iki istek tek tur sayar, ikincisi
   `nothing_to_retry` alır. Tur `retry_rounds + 1`, hata oranı sıfırlanır
