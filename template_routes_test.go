@@ -62,15 +62,17 @@ func templateRoutesApp(t *testing.T, roles ...string) (*fiber.App, database.Temp
 	return app, template
 }
 
-// Versions are read with the role every other template read needs.
+// Versions are read with the roles every other template read takes:
+// skynotify:templates:read, or skynotify:mails:read (DK reads them).
 func TestTemplateVersionsRequireTemplatesRead(t *testing.T) {
 	for _, tc := range []struct {
 		roles []string
 		want  int
 	}{
 		{[]string{"skynotify:access"}, fiber.StatusForbidden},
-		{[]string{"skynotify:access", "skynotify:templates:write", "skynotify:mails:read", "skynotify:mails:send", "skynotify:lists:read"}, fiber.StatusForbidden},
+		{[]string{"skynotify:access", "skynotify:templates:write", "skynotify:mails:send", "skynotify:lists:read"}, fiber.StatusForbidden},
 		{[]string{"skynotify:access", "skynotify:templates:read"}, fiber.StatusOK},
+		{[]string{"skynotify:access", "skynotify:mails:read"}, fiber.StatusOK},
 	} {
 		app, template := templateRoutesApp(t, tc.roles...)
 
