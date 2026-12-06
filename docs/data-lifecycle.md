@@ -256,7 +256,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   `cancelled_by` hold the subject of the current pause and the cancel. Kept
   with the send.
 - `recipient_history_views` — who read an address's mail history (GET
-  `/v1/recipients/history`): `actor_sub` with `actor_name`, when, how many
+  `/v1/recipients/history`) or one mail of it (GET
+  `/v1/mail_tasks/{id}/queue/{itemId}`, counted as one row): `actor_sub` with `actor_name`, when, how many
   rows the answer counted, and the address as `address_sha256` (SHA-256 of it
   trimmed and lower-cased; no address is kept). Written before the history is
   answered; deleted after `SENT_CONTENT_VIEWS_RETENTION_DAYS` by the content
