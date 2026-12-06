@@ -421,7 +421,7 @@ func main() {
 
 	templateHandler := handlers.NewTemplateHandler(db)
 	listHandler := handlers.NewListHandler(db, kcClient)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID: cfg.KeycloakClientID,
 		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
@@ -802,6 +802,12 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// Every send's content, as sent, to whoever reads the send: nothing is
 	// masked (Yusuf, 2026-11-24).
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetQueueItemContent)
+	// One recipient's mail and its events (Posta takibi), and the send a
+	// Message-ID's row belongs to: skynotify:mails:read, as the queue and the
+	// content are (ADR-0074 addendum 2026-11-24). Each read of a mail is
+	// recorded, as a read of a person's history is.
+	tasks.Get("/:id/queue/:itemId", auth.RequireAnyPermission("skynotify:mails:read"), mail.GetQueueItem)
+	api.Get("/mail_queue/:itemId", auth.RequireAnyPermission("skynotify:mails:read"), mail.FindQueueItem)
 	// Who opened a sensitive mail: the audit role alone (handlers.AuditReadRole),
 	// not the role that opens the content, mails:read.
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.AuditReadRole), mail.ListContentViews)

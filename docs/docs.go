@@ -1792,6 +1792,19 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.QueueItemRef": {
+                "properties": {
+                    "id": {
+                        "description": "The queue row: the part of a Message-ID \u003crow id@SMTP_FQDN\u003e before the @.",
+                        "type": "string"
+                    },
+                    "task_id": {
+                        "description": "Its send (GET /mail_tasks/{task_id}/queue/{id}).",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.QueueTotals": {
                 "properties": {
                     "ambiguous": {
@@ -2045,6 +2058,274 @@ const docTemplate = `{
                     "tracked": {
                         "description": "The row had a tracking token: its openings and clicks were recorded.",
                         "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RecipientMail": {
+                "properties": {
+                    "attachments": {
+                        "description": "The mail's attachments, by name, type and size; [] when it had none.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.AttachmentInfo"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "attempts": {
+                        "description": "Attempts the mailer counted.",
+                        "type": "integer"
+                    },
+                    "content": {
+                        "$ref": "#/components/schemas/handlers.ContentAccess",
+                        "description": "Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked (by an older release), expired, not_kept or unavailable.",
+                        "enum": [
+                            "available",
+                            "masked",
+                            "expired",
+                            "not_kept",
+                            "unavailable"
+                        ]
+                    },
+                    "content_expires_at": {
+                        "description": "When the content sweep empties the content; null unless content is available or masked.",
+                        "type": "string"
+                    },
+                    "error": {
+                        "description": "Why it failed or was skipped (the relay's reply, suppressed:…, preference: …, reserved_domain:…, cancelled); null otherwise. Account erasure empties it.",
+                        "type": "string"
+                    },
+                    "events": {
+                        "description": "What happened to the mail, oldest first.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.RecipientMailEvent"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "failure_class": {
+                        "description": "A failed row's class (docs/delivery-failures.md); null unless status is failed.",
+                        "enum": [
+                            "transient",
+                            "permanent",
+                            "suppressed",
+                            "preference",
+                            "reserved",
+                            "render",
+                            "cancelled",
+                            "uncertain"
+                        ],
+                        "type": "string"
+                    },
+                    "id": {
+                        "description": "The queue row.",
+                        "type": "string"
+                    },
+                    "last_failure": {
+                        "description": "The row's error before a retry of its send's failures last put it back to pending; null for a row never put back. Account erasure empties it; the recipient retention run masks any address in it.",
+                        "type": "string"
+                    },
+                    "manual_retries": {
+                        "description": "How many times a person put the failed row back to pending (POST /mail_tasks/{id}/retry-failed). A retry is not an event: the row keeps the count only.",
+                        "type": "integer"
+                    },
+                    "message_id": {
+                        "description": "The mail's Message-ID as SkyNotify wrote it, \u003crow id@SMTP_FQDN\u003e; for mail sent through Microsoft Graph, whose Message-ID is Exchange's, its X-SkyNotify-Queue-Id header, which carries the same value. Null when the domain is not set.",
+                        "type": "string"
+                    },
+                    "next_attempt_at": {
+                        "description": "When the mailer tries a pending row next; null for any other status, and for a held row (a paused send) that has no attempt planned.",
+                        "type": "string"
+                    },
+                    "queued_at": {
+                        "description": "When the row was queued.",
+                        "type": "string"
+                    },
+                    "recipient_email": {
+                        "type": "string"
+                    },
+                    "recipient_full_name": {
+                        "description": "The row's name and address as queued. Account erasure replaces the name with Silinmiş kullanıcı and empties the address; the recipient retention run empties both.",
+                        "type": "string"
+                    },
+                    "recipient_sub": {
+                        "type": "string"
+                    },
+                    "sent_at": {
+                        "description": "When the relay (or Graph) took the mail; null when it was not sent, or sent by an image from before sent_at.",
+                        "type": "string"
+                    },
+                    "skipped": {
+                        "description": "Not sent on purpose (a reserved domain, a suppressed or unsubscribed address, core's no, a cancelled send).",
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "description": "pending, processing, sent or failed.",
+                        "enum": [
+                            "pending",
+                            "processing",
+                            "sent",
+                            "failed"
+                        ],
+                        "type": "string"
+                    },
+                    "suppressed_but_sent": {
+                        "description": "Account mail sent to a suppressed address anyway.",
+                        "type": "boolean"
+                    },
+                    "task_id": {
+                        "description": "The send (GET /mail_tasks/{id}).",
+                        "type": "string"
+                    },
+                    "tracked": {
+                        "description": "The row had a tracking token: its openings and clicks were recorded.",
+                        "type": "boolean"
+                    },
+                    "tracking_expired": {
+                        "description": "A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410), or 90 days after this row's own mail went out. events then holds no open or click.",
+                        "type": "boolean"
+                    },
+                    "tracking_skip_reason": {
+                        "description": "Why a row of a send that asked for tracking was not tracked; null otherwise.",
+                        "type": "string"
+                    },
+                    "undelivered": {
+                        "description": "Sent, then a report said the address does not exist (a hard bounce naming the row's own address).",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RecipientMailEvent": {
+                "properties": {
+                    "actor": {
+                        "$ref": "#/components/schemas/handlers.ContentViewer",
+                        "description": "content_viewed: who opened the content."
+                    },
+                    "at": {
+                        "description": "When it happened. A skipped row other than a cancelled one carries the time it was queued: the row keeps no time of its own for the skip.",
+                        "type": "string"
+                    },
+                    "automated_likely": {
+                        "description": "open and click: likely a machine (a privacy proxy's prefetch, a security scan).",
+                        "type": "boolean"
+                    },
+                    "bounce_kind": {
+                        "description": "bounced: hard (the address does not exist), soft or delay.",
+                        "enum": [
+                            "hard",
+                            "soft",
+                            "delay"
+                        ],
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "queued: the row was queued. sent: the relay (or Graph) took the mail. bounced: a delivery report or the relay's refusal (bounce_kind, status, smtp_code, source, recipient_matched). suppressed: the address was suppressed, this mail's failure being the last one recorded for it (source, reason_code). skipped: the row was not sent on purpose (reason). open, click: an opening, a click (source_class, automated_likely; link for a click). content_viewed: someone opened the mail's sensitive content (actor, masked_by), for skynotify:audit:read alone.",
+                        "enum": [
+                            "queued",
+                            "sent",
+                            "bounced",
+                            "suppressed",
+                            "skipped",
+                            "open",
+                            "click",
+                            "content_viewed"
+                        ],
+                        "type": "string"
+                    },
+                    "link": {
+                        "$ref": "#/components/schemas/handlers.RecipientMailLink",
+                        "description": "click: the link clicked."
+                    },
+                    "masked_by": {
+                        "description": "content_viewed: none (opened as sent), variables or patterns (masked by an older release).",
+                        "enum": [
+                            "none",
+                            "variables",
+                            "patterns"
+                        ],
+                        "type": "string"
+                    },
+                    "reason": {
+                        "description": "skipped: the row's failure class (suppressed, preference, reserved or cancelled).",
+                        "type": "string"
+                    },
+                    "reason_code": {
+                        "description": "suppressed: the codes of the failure (5.1.1, RCPT TO 550 5.1.1), never the text.",
+                        "type": "string"
+                    },
+                    "recipient_matched": {
+                        "description": "bounced: whether the report named the row's own address; one that named another (a forwarding, an alias) never suppresses.",
+                        "type": "boolean"
+                    },
+                    "smtp_code": {
+                        "description": "bounced: the SMTP reply code (550).",
+                        "type": "integer"
+                    },
+                    "source": {
+                        "description": "bounced and suppressed: dsn (a delivery report) or smtp (the relay's refusal).",
+                        "enum": [
+                            "dsn",
+                            "smtp"
+                        ],
+                        "type": "string"
+                    },
+                    "source_class": {
+                        "description": "open and click: the client class the request looked like.",
+                        "enum": [
+                            "apple_proxy_likely",
+                            "google_proxy",
+                            "yahoo_proxy",
+                            "microsoft",
+                            "scanner_likely",
+                            "mail_client",
+                            "browser",
+                            "unknown"
+                        ],
+                        "type": "string"
+                    },
+                    "status": {
+                        "description": "bounced: the enhanced status code (5.1.1).",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.RecipientMailLink": {
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "label": {
+                        "description": "The link's text in the mail, its image's alt text, or null (hub ticket skynotify-frontend-rewrite 22). Emptied with url.",
+                        "type": "string"
+                    },
+                    "label_source": {
+                        "description": "Where label comes from: text, alt, personal (the text differed between recipients and is not kept), none (an image without alt text); null for a send from before links were named.",
+                        "enum": [
+                            "text",
+                            "alt",
+                            "personal",
+                            "none"
+                        ],
+                        "type": "string"
+                    },
+                    "position": {
+                        "type": "integer"
+                    },
+                    "role": {
+                        "description": "content (the mail's own link) or system; null for a send from before links were named, or one whose links could not be told apart.",
+                        "enum": [
+                            "content",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "url_cleared_reason": {
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -5485,6 +5766,84 @@ const docTemplate = `{
                 ]
             }
         },
+        "/mail_queue/{itemId}": {
+            "get": {
+                "description": "The send a queue row belongs to, so a mail found by its Message-ID (\u003crow id@SMTP_FQDN\u003e; the caller takes the row id out of it) opens on its page, GET /mail_tasks/{task_id}/queue/{id}. Names no recipient; the page's read is the one recorded. Requires skynotify:mails:read. Never cached.",
+                "operationId": "findQueueItem",
+                "parameters": [
+                    {
+                        "description": "Queue row ID (a UUID)",
+                        "in": "path",
+                        "name": "itemId",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.QueueItemRef"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request: not a UUID"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Find the send of a queue row",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
         "/mail_tasks": {
             "get": {
                 "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
@@ -6707,6 +7066,93 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Get mail queue items for a task",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/{id}/queue/{itemId}": {
+            "get": {
+                "description": "One recipient's mail of the send (Posta takibi): its delivery (status, failure_class, error, last_failure, attempts, next_attempt_at, manual_retries, sent_at, undelivered, suppressed_but_sent), its tracking and its content's state, and events, oldest first: queued, sent, bounced (delivery reports and the relay's refusals, codes only), suppressed, skipped, open and click (each with its client class; a click with its link), and content_viewed (who opened its sensitive content) for skynotify:audit:read alone. A manual retry is not an event: manual_retries counts them. Openings and clicks are gone 90 days after the send's last mail went out (tracking_expired). message_id is \u003crow id@SMTP_FQDN\u003e. Requires skynotify:mails:read, as the send's queue and content do. Each read, whose (the row's address as its SHA-256) and by whom, is recorded before it is answered, as a read of GET /recipients/history is. Never cached.",
+                "operationId": "getQueueItem",
+                "parameters": [
+                    {
+                        "description": "Task ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Queue row ID",
+                        "in": "path",
+                        "name": "itemId",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.RecipientMail"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such row in this send"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Get one recipient's mail and its events",
                 "tags": [
                     "Mail gönderimleri"
                 ]
