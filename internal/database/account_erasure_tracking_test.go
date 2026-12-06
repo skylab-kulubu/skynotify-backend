@@ -26,8 +26,10 @@ func TestEraseAccountTakesThePersonOutOfTracking(t *testing.T) {
 		    ('50000000-0000-4000-8000-00000000f001', '40000000-0000-4000-8000-00000000f001', 'Deniz Yılmaz', 'deniz@example.com', 'Duyuru', 'x', 'sent', '`+erasedSub+`', '\x00000000000000000000000000000001'),
 		    ('50000000-0000-4000-8000-00000000f002', '40000000-0000-4000-8000-00000000f001', 'Ayşe Kaya', 'ayse@example.com', 'Duyuru', 'x', 'sent', '`+otherSub+`', '\x00000000000000000000000000000002'),
 		    ('50000000-0000-4000-8000-00000000f003', '40000000-0000-4000-8000-00000000f002', 'Deniz Yılmaz', 'eski@example.org', 'Özel', 'x', 'sent', '`+erasedSub+`', '\x00000000000000000000000000000003');
+		INSERT INTO mail_task_links (id, task_id, link_token, url, position, label, label_source, role) OVERRIDING SYSTEM VALUE VALUES
+		    (1, '40000000-0000-4000-8000-00000000f001', '\x0000000000000001', 'https://skylab.example/etkinlik', 0, 'Etkinlik', 'text', 'content'),
+		    (6, '40000000-0000-4000-8000-00000000f001', '\x0000000000000006', 'https://skylab.example/konusma', 4, 'Deniz Yılmaz konuşması', 'text', 'content');
 		INSERT INTO mail_task_links (id, task_id, link_token, url, position) OVERRIDING SYSTEM VALUE VALUES
-		    (1, '40000000-0000-4000-8000-00000000f001', '\x0000000000000001', 'https://skylab.example/etkinlik', 0),
 		    (2, '40000000-0000-4000-8000-00000000f001', '\x0000000000000002', 'https://skylab.example/u?e=DENIZ%40example.com', 1),
 		    (3, '40000000-0000-4000-8000-00000000f001', '\x0000000000000003', 'https://skylab.example/k/deniz.yilmaz@std.yildiz.edu.tr', 2),
 		    (4, '40000000-0000-4000-8000-00000000f001', '\x0000000000000004', 'https://skylab.example/ad/Deniz+Y%C4%B1lmaz', 3),
@@ -46,8 +48,8 @@ func TestEraseAccountTakesThePersonOutOfTracking(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := receiptCounts(t, receipt)
-	if counts[AccountErasureTrackingEventsDeleted] != 3 || counts[AccountErasureTrackingLinksCleared] != 4 {
-		t.Errorf("counts = %v, want 3 tracking events deleted and 4 links cleared", counts)
+	if counts[AccountErasureTrackingEventsDeleted] != 3 || counts[AccountErasureTrackingLinksCleared] != 5 {
+		t.Errorf("counts = %v, want 3 tracking events deleted and 5 links cleared", counts)
 	}
 
 	if n := queryCount(t, store, `SELECT count(*) FROM mail_tracking_events`); n != 1 {
@@ -67,7 +69,8 @@ func TestEraseAccountTakesThePersonOutOfTracking(t *testing.T) {
 	}
 
 	links := map[int]string{}
-	rows, err := store.Conn.Query(ctx, `SELECT id, coalesce(url, '') || '|' || coalesce(url_cleared_reason, '') FROM mail_task_links`)
+	rows, err := store.Conn.Query(ctx, `SELECT id, coalesce(url, '') || '|' || coalesce(url_cleared_reason, '') || '|' || coalesce(label, '') || '|' || coalesce(role, '')
+		FROM mail_task_links`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,12 +84,14 @@ func TestEraseAccountTakesThePersonOutOfTracking(t *testing.T) {
 	}
 	rows.Close()
 	want := map[int]string{
-		1: "https://skylab.example/etkinlik|",
-		2: "|erased",
-		3: "|erased",
-		4: "|erased",
+		1: "https://skylab.example/etkinlik||Etkinlik|content",
+		2: "|erased||",
+		3: "|erased||",
+		4: "|erased||",
 		// The send went to Deniz alone.
-		5: "|erased",
+		5: "|erased||",
+		// Its label names Deniz: the address and the label go, the role stays.
+		6: "|erased||content",
 	}
 	if !reflect.DeepEqual(links, want) {
 		t.Errorf("links = %v\nwant    %v", links, want)

@@ -74,8 +74,8 @@ func checkOperatorLinks(t *testing.T, what string, links []registeredLink) {
 	for _, l := range links {
 		got[l.url] = true
 		for _, never := range operatorNever {
-			if strings.Contains(l.url, never) {
-				t.Errorf("%s registered %s, a link that carries %q", what, l.url, never)
+			if strings.Contains(l.url, never) || strings.Contains(l.label, never) {
+				t.Errorf("%s registered %s (%q), a link that carries %q", what, l.url, l.label, never)
 			}
 		}
 	}
@@ -174,7 +174,8 @@ func TestEveryPersonsSendIsTrackedWithOperatorTracking(t *testing.T) {
 		variables string
 		links     []string
 	}{
-		{"may be shown", announcementTemplate, `{}`, []string{"https://skylab.example/etkinlik?gun=1&saat=2"}},
+		// The announcement has the link twice: two anchors, two links.
+		{"may be shown", announcementTemplate, `{}`, []string{"https://skylab.example/etkinlik?gun=1&saat=2", "https://skylab.example/etkinlik?gun=1&saat=2"}},
 		// The edit link and the invitation code are the send's variables,
 		// the same for whoever it goes to: an operator typed them.
 		{"System", formsReplyTemplate, formsVariables(), []string{"https://yildizskylab.com/etkinlikler", editLink, "https://forms.yildizskylab.com/f/abc?davet=" + inviteKey}},
@@ -219,7 +220,7 @@ func TestEveryPersonsSendIsTrackedWithOperatorTracking(t *testing.T) {
 		rows["mehmet@example.com"].reason != tracking.SkipPreferenceOff || len(rows["adres@example.com"].token) != tracking.RecipientTokenBytes {
 		t.Errorf("group send of a System template: requested %v, rows %+v", trackingRequested(t, db, task), rows)
 	}
-	if got := linkURLs(linksOf(t, db, task)); strings.Join(got, " ") != "https://skylab.example/etkinlik?gun=1&saat=2" {
+	if got := linkURLs(linksOf(t, db, task)); strings.Join(got, " ") != "https://skylab.example/etkinlik?gun=1&saat=2 https://skylab.example/etkinlik?gun=1&saat=2" {
 		t.Errorf("group send of a System template registered %v", got)
 	}
 

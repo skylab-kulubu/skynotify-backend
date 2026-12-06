@@ -177,7 +177,7 @@ func TestPublicTrackingRoutesUseDatabaseWithoutGeneralErrorLogging(t *testing.T)
 	rt := tracking.EncodeToken(rows[elif.email].token)
 	ltBytes, _ := tracking.NewLinkToken()
 	lt := tracking.EncodeToken(ltBytes)
-	if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,'https://destination.invalid/registered',99)`, created.ID, ltBytes); err != nil {
+	if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,'https://destination.invalid/registered',99,'content')`, created.ID, ltBytes); err != nil {
 		t.Fatal(err)
 	}
 	handlers.NewTrackingPublicHandler(w.store, tracking.Config{Mode: tracking.ModeOn}).Register(w.app)
@@ -246,7 +246,7 @@ func TestAClickPastTheNinetyDaysRedirectsAndRecordsNothing(t *testing.T) {
 	rt := tracking.EncodeToken(token)
 	ltBytes, _ := tracking.NewLinkToken()
 	lt := tracking.EncodeToken(ltBytes)
-	if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,'https://destination.invalid/registered',99)`, created.ID, ltBytes); err != nil {
+	if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,'https://destination.invalid/registered',99,'content')`, created.ID, ltBytes); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.store.RunTrackingRetention(ctx, database.TrackingRetentionOptions{Mode: tracking.RetentionApply}); err != nil {
@@ -295,7 +295,7 @@ func TestTrackingReportsShowWhereTheLinksGo(t *testing.T) {
 	for i, target := range targets {
 		lt, _ := tracking.NewLinkToken()
 		tokens = append(tokens, lt)
-		if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,$3,$4)`, created.ID, lt, target, 90+i); err != nil {
+		if _, err := w.store.Conn.Exec(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,$3,$4,'content')`, created.ID, lt, target, 90+i); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -26,15 +26,19 @@ func PixelHTML(pixelURL string) string {
 
 // Decorate is a tracked mail as it goes out: body with the pixel right after
 // the <body> tag (Gmail clips the end of a long mail, never its start), and
-// each <a> whose href is a key of clicks
-// pointing at its value instead. An <a> marked data-skynotify-notrack keeps its
-// href. Nothing else changes: every other byte of body is copied as it is,
+// each <a> whose key (its href and which of the href's anchors it is, counted
+// as Anchors counts them) is a key of clicks pointing at its value instead,
+// each anchor with its own; a key with N -1 points every anchor to its href
+// (a send from before links were told apart). An anchor of an address whose
+// key is not in clicks — one some recipients' mail does not have — keeps its
+// href. An <a> marked data-skynotify-notrack keeps its href and is not
+// counted. Nothing else changes: every other byte of body is copied as it is,
 // so markup the tokenizer cannot read, conditional comments, styles and
 // text that looks like a link come out as they went in. No sentence, footer
 // or link is added (T8). A mail without <body> gets the pixel where its body
 // begins: after </head>, else after <html>, else after the doctype, else
 // first; never before the doctype, which would put clients in quirks mode.
-func Decorate(body, pixelURL string, clicks map[string]string) string {
+func Decorate(body, pixelURL string, clicks map[LinkKey]string) string {
 	img := PixelHTML(pixelURL)
 	var out strings.Builder
 	out.Grow(len(body) + len(img) + 64*len(clicks))
@@ -43,6 +47,8 @@ func Decorate(body, pixelURL string, clicks map[string]string) string {
 	// Where the pixel goes when there is no <body>: the end of each of these
 	// in out, -1 until seen.
 	afterHead, afterHTML, afterDoctype := -1, -1, -1
+	// How many anchors of each href came before.
+	seen := map[string]int{}
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -79,7 +85,7 @@ func Decorate(body, pixelURL string, clicks map[string]string) string {
 				}
 				continue
 			case string(name) == "a" && hasAttr && len(clicks) > 0:
-				if tag, ok := rewriteAnchor(z, tt == html.SelfClosingTagToken, clicks); ok {
+				if tag, ok := rewriteAnchor(z, tt == html.SelfClosingTagToken, clicks, seen); ok {
 					out.WriteString(tag)
 					continue
 				}
@@ -104,18 +110,21 @@ func Decorate(body, pixelURL string, clicks map[string]string) string {
 }
 
 // rewriteAnchor writes the current <a> anew with its href pointing at its
-// click address, when its href is a key of clicks and it is not marked
-// data-skynotify-notrack. Its other attributes keep their order and values.
-func rewriteAnchor(z *html.Tokenizer, selfClosing bool, clicks map[string]string) (string, bool) {
+// click address, when its key is a key of clicks (or its href's with N -1)
+// and it is not marked data-skynotify-notrack. Its other attributes keep
+// their order and values. seen counts the anchors of each href, as
+// readAnchors does.
+func rewriteAnchor(z *html.Tokenizer, selfClosing bool, clicks map[LinkKey]string, seen map[string]int) (string, bool) {
 	type attribute struct{ key, value string }
 	var attributes []attribute
 	href := -1
+	notrack := false
 	for more := true; more; {
 		var key, value []byte
 		key, value, more = z.TagAttr()
 		switch string(key) {
 		case NoTrackAttribute:
-			return "", false
+			notrack = true
 		case "href":
 			if href < 0 {
 				href = len(attributes)
@@ -123,10 +132,19 @@ func rewriteAnchor(z *html.Tokenizer, selfClosing bool, clicks map[string]string
 		}
 		attributes = append(attributes, attribute{string(key), string(value)})
 	}
-	if href < 0 {
+	if notrack || href < 0 {
 		return "", false
 	}
-	click, ok := clicks[strings.TrimSpace(attributes[href].value)]
+	target := strings.TrimSpace(attributes[href].value)
+	if target == "" {
+		return "", false
+	}
+	n := seen[target]
+	seen[target] = n + 1
+	click, ok := clicks[LinkKey{Href: target, N: n}]
+	if !ok {
+		click, ok = clicks[LinkKey{Href: target, N: -1}]
+	}
 	if !ok {
 		return "", false
 	}

@@ -133,6 +133,40 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   için değişkenle kişiselleşmiş bağlantılar da kaydedilir ve yeniden yazılır;
   `mail_task_links.url` o kişiyi adlandırabilir. Hesap silme, yalnız kişiye
   giden gönderimin bağlantılarını boşaltır.
+- **Her `<a>` ayrı bağlantıdır** (yeniden yazım bileti 22): bağlantının
+  kimliği "(adres, o adresin postadaki kaçıncı `<a>`'sı)". Aynı adrese giden
+  iki düğme iki satır, iki belirteç; `UNIQUE (task_id, url)` kalktı
+  (göç `20261206200000`). Bir adresin `<a>` sayısı postadan postaya farklıysa
+  (koşullu blok) o adresin yalnız her postada aynı yazıyla duran `<a>`'ları
+  sayılır; ötekiler (iki ayrı düğme olabilir) yönlendirilmez. `data-skynotify-notrack` işaretli `<a>` sayılmaz, sırayı da
+  kaydırmaz. Bu göçten önce kaydedilmiş gönderimin satırı (`label_source`
+  boş) adresinin her `<a>`'sıdır, eskisi gibi.
+- **Bağlantının adı:** `label` `<a>`'nın görünen metni (boşluklar
+  sadeleşir, `aria-hidden="true"` öğenin içi alınmaz, en çok 200 karakter),
+  metin yoksa içindeki ilk `<img alt>`. `label_source`: `text`, `alt`,
+  `none` (alt metinsiz görsel) ya da `personal` (metin alıcıdan alıcıya
+  değişiyor: saklanmaz, ön yüz hedefi gösterir). Tek postalı gönderimde metin
+  şablondan alınır (yer tutucular olduğu gibi, ör. `{{.FullName}} profili`):
+  şablonun aynı adrese giden `<a>`'larından metni postadakine uyan tek `<a>`
+  (sırasıyla değil; koşullu blok sırayı kaydırır). Şablonun yazmadığı
+  bağlantı (değişkenden gelen) ya da birden çok `<a>`'ya uyan `personal`.
+  `<br>` ve blok öğeleri kelimeleri ayırır.
+- **Bağlantının rolü:** `content` (postanın kendi bağlantısı) ya da `system`
+  (temanın `data-skynotify-link="system"` ile işaretlediği). Gövde temanın
+  çerçeve işaretini (`data-skynotify-frame`) taşıyorsa tema bağlantıları
+  zaten izlenmez, sayılan her bağlantı `content`; tema hiç yoksa (temasız
+  HTML şablonu) `content`; tema imzası (`data-skip-in-text` öğesi ve
+  `t-muted` sınıflı alt bilgi bağlantısı) var ama çerçeve işareti yoksa
+  (bilet 20'den önce işlenmiş şablon) rol boş kalır, sezgiyle `system`
+  yazılmaz.
+- **Tıklama sayıları yalnız postanın bağlantılarından:** `unique_clickers`,
+  serideki `likely_human_clicks`/`automated_clicks`, kişi raporunda
+  `last_clicked_at` ve `clicked` süzgeci, Kişi geçmişinde `tracking.clicks`
+  ve `last_clicked_at`, saklanan toplamın `unique_clickers`'ı ve onaylanan
+  isteğin `clicked`'ı yalnız `role = content` bağlantıya tıklamayı sayar.
+  Bağlantısı olup hiçbirinin rolü olmayan gönderimde (bu göçten önceki ya
+  da tema bağlantıları ayırt edilemeyen) bu sayılar `null`. Sistem
+  bağlantısına tıklama yine "açtı" çıkarımına girer. Eski sayıma dönüş yok.
 - **Yerleştirme SMTP anında:** saklanan `body_html` değişmez (içerik paneli
   pikselsiz gösterir; operatörün bakması alıcı adına açılma sayılmaz).
   Belirteci açık satırın postası relay'e giderken `<body>`'nin hemen
@@ -368,7 +402,9 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `tracked_recipients`, `untracked_by_reason`, `unique_opens`,
   `unique_likely_human_opens` (otomatik olmayan tıklamadan çıkarım dahil),
   `automated_only_recipients`, `unique_clickers`, `clicks_by_link`
-  (`id`, `position`, `clicks`, `unique_clickers`) ve `series` vardır.
+  (`id`, `position`, `clicks`, `unique_clickers`, `label`, `label_source`,
+  `role`; gönderimin her bağlantısı, ekran yalnız `content` olanı gösterir)
+  ve `series` vardır.
   Seri noktaları UTC'de ilk 72 saat saatlik, sonra günlük; `at`, `interval`,
   `likely_human_opens`, `automated_opens`, `likely_human_clicks`,
   `automated_clicks` taşır. Boş kovalar yazılmaz. Kimlik yoktur.
@@ -416,7 +452,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `likely_human_open_source` (`open|click_inferred|null`), `open_count`,
   `last_clicked_at`, `automated_only`, `source_classes`, `clicked_links`
   (`link_id`, `position`, `clicks`, `last_clicked_at`, `url`,
-  `url_cleared_reason`; hedef tam adres, maskesiz) içerir. “opened” açılma veya
+  `url_cleared_reason`, `label`, `label_source`, `role`; hedef tam adres,
+  maskesiz) içerir. “opened” açılma veya
   otomatik olmayan tıklama çıkarımını, “not_opened” ikisinin yokluğunu
   belirtir; “okumadı” anlamına gelmez. Token dönmez. Gönderimin
   son `sent_at`'ından (teslim yoksa `created_at`) 90 gün sonra 410 döner

@@ -44,15 +44,17 @@ type TrackingRecipientPage struct {
 
 // TrackingAggregate is the public summary, without recipient identity.
 type TrackingAggregate struct {
-	TrackedRecipients       int                  `json:"tracked_recipients"`
-	UntrackedByReason       map[string]int       `json:"untracked_by_reason"`
-	UniqueOpens             int                  `json:"unique_opens"`
-	UniqueLikelyHumanOpens  int                  `json:"unique_likely_human_opens"`
-	AutomatedOnlyRecipients *int                 `json:"automated_only_recipients,omitempty"`
-	UniqueClickers          int                  `json:"unique_clickers"`
-	ClicksByLink            []TrackingLinkCounts `json:"clicks_by_link"`
-	Series                  *[]TrackingPoint     `json:"series,omitempty"`
-	RolledUpAt              *time.Time           `json:"rolled_up_at,omitempty"`
+	TrackedRecipients       int            `json:"tracked_recipients"`
+	UntrackedByReason       map[string]int `json:"untracked_by_reason"`
+	UniqueOpens             int            `json:"unique_opens"`
+	UniqueLikelyHumanOpens  int            `json:"unique_likely_human_opens"`
+	AutomatedOnlyRecipients *int           `json:"automated_only_recipients,omitempty"`
+	// Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).
+	UniqueClickers *int `json:"unique_clickers"`
+	// Every link of the send, with its role: show only content links.
+	ClicksByLink []TrackingLinkCounts `json:"clicks_by_link"`
+	Series       *[]TrackingPoint     `json:"series,omitempty"`
+	RolledUpAt   *time.Time           `json:"rolled_up_at,omitempty"`
 }
 type TrackingLinkCounts struct {
 	ID             int64 `json:"id"`
@@ -60,6 +62,19 @@ type TrackingLinkCounts struct {
 	Clicks         int   `json:"clicks"`
 	UniqueClickers int   `json:"unique_clickers"`
 	TrackingLinkTarget
+	TrackingLinkName
+}
+
+// TrackingLinkName is what a tracked link is called and whose it is (hub
+// ticket skynotify-frontend-rewrite 22): each <a> of a mail is a link of its
+// own, two buttons to one address two links.
+type TrackingLinkName struct {
+	// The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).
+	Label *string `json:"label"`
+	// Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.
+	LabelSource *string `json:"label_source" enums:"text,alt,none,personal"`
+	// content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.
+	Role *string `json:"role" enums:"content,system"`
 }
 
 // TrackingLinkTarget is where a tracked link goes (Yusuf, 2026-11-24: "her
@@ -73,28 +88,31 @@ type TrackingLinkTarget struct {
 	URLClearedReason *string `json:"url_cleared_reason,omitempty"`
 }
 type TrackingPoint struct {
-	At                time.Time `json:"at"`
-	Interval          string    `json:"interval"`
-	LikelyHumanOpens  int       `json:"likely_human_opens"`
-	AutomatedOpens    int       `json:"automated_opens"`
-	LikelyHumanClicks int       `json:"likely_human_clicks"`
-	AutomatedClicks   int       `json:"automated_clicks"`
+	At               time.Time `json:"at"`
+	Interval         string    `json:"interval"`
+	LikelyHumanOpens int       `json:"likely_human_opens"`
+	AutomatedOpens   int       `json:"automated_opens"`
+	// Clicks on the mail's own links (role content); null as unique_clickers is.
+	LikelyHumanClicks *int `json:"likely_human_clicks"`
+	AutomatedClicks   *int `json:"automated_clicks"`
 }
 type TrackingRecipient struct {
-	ID                     uuid.UUID               `json:"id"`
-	RecipientSub           *uuid.UUID              `json:"recipient_sub"`
-	RecipientEmail         string                  `json:"recipient_email"`
-	RecipientFullName      string                  `json:"recipient_full_name"`
-	Tracked                bool                    `json:"tracked"`
-	TrackingSkipReason     *string                 `json:"tracking_skip_reason"`
-	FirstOpenAt            *time.Time              `json:"first_open_at"`
-	FirstLikelyHumanOpenAt *time.Time              `json:"first_likely_human_open_at"`
-	LikelyHumanOpenSource  *string                 `json:"likely_human_open_source"`
-	OpenCount              int                     `json:"open_count"`
-	LastClickedAt          *time.Time              `json:"last_clicked_at"`
-	AutomatedOnly          bool                    `json:"automated_only"`
-	SourceClasses          []string                `json:"source_classes"`
-	ClickedLinks           []TrackingRecipientLink `json:"clicked_links"`
+	ID                     uuid.UUID  `json:"id"`
+	RecipientSub           *uuid.UUID `json:"recipient_sub"`
+	RecipientEmail         string     `json:"recipient_email"`
+	RecipientFullName      string     `json:"recipient_full_name"`
+	Tracked                bool       `json:"tracked"`
+	TrackingSkipReason     *string    `json:"tracking_skip_reason"`
+	FirstOpenAt            *time.Time `json:"first_open_at"`
+	FirstLikelyHumanOpenAt *time.Time `json:"first_likely_human_open_at"`
+	LikelyHumanOpenSource  *string    `json:"likely_human_open_source"`
+	OpenCount              int        `json:"open_count"`
+	// The last click on one of the mail's own links (role content).
+	LastClickedAt *time.Time `json:"last_clicked_at"`
+	AutomatedOnly bool       `json:"automated_only"`
+	SourceClasses []string   `json:"source_classes"`
+	// Every link clicked, with its role: show only content links.
+	ClickedLinks []TrackingRecipientLink `json:"clicked_links"`
 }
 type TrackingRecipientLink struct {
 	LinkID        int64     `json:"link_id"`
@@ -102,14 +120,19 @@ type TrackingRecipientLink struct {
 	Clicks        int       `json:"clicks"`
 	LastClickedAt time.Time `json:"last_clicked_at"`
 	TrackingLinkTarget
+	TrackingLinkName
 }
 
-// trackingLinks are a send's links by id, their targets as the reports show
-// them (TrackingLinkTarget).
-type trackingLinks map[int64]struct {
+// trackingLink is one of a send's links as the reports show it.
+type trackingLink struct {
 	position int
 	target   TrackingLinkTarget
+	name     TrackingLinkName
 }
+
+// trackingLinks are a send's links by id, their targets and names as the
+// reports show them (TrackingLinkTarget, TrackingLinkName).
+type trackingLinks map[int64]trackingLink
 
 func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) (trackingLinks, error) {
 	rows, err := db.ListTrackingLinks(ctx, task)
@@ -123,10 +146,8 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 			url := *row.Url
 			target.URL = &url
 		}
-		links[row.ID] = struct {
-			position int
-			target   TrackingLinkTarget
-		}{int(row.Position), target}
+		links[row.ID] = trackingLink{position: int(row.Position), target: target,
+			name: TrackingLinkName{Label: row.Label, LabelSource: row.LabelSource, Role: row.Role}}
 	}
 	return links, nil
 }
@@ -166,7 +187,9 @@ func (h *mailHandlerImpl) GetTracking(c fiber.Ctx) error {
 			return err
 		}
 		for i := range aggregate.ClicksByLink {
-			aggregate.ClicksByLink[i].TrackingLinkTarget = links[aggregate.ClicksByLink[i].ID].target
+			link := links[aggregate.ClicksByLink[i].ID]
+			aggregate.ClicksByLink[i].TrackingLinkTarget = link.target
+			aggregate.ClicksByLink[i].TrackingLinkName = link.name
 		}
 	}
 	return c.JSON(TrackingSummary{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingRequested: task.TrackingRequested, Retained: retained, RecipientsReadable: mayReadTrackingPeople(c, task), Report: aggregate})
@@ -287,6 +310,7 @@ func (h *mailHandlerImpl) GetTrackingRecipients(c fiber.Ctx) error {
 			link := links[result.Items[i].ClickedLinks[j].LinkID]
 			result.Items[i].ClickedLinks[j].Position = link.position
 			result.Items[i].ClickedLinks[j].TrackingLinkTarget = link.target
+			result.Items[i].ClickedLinks[j].TrackingLinkName = link.name
 		}
 	}
 	return c.JSON(result)

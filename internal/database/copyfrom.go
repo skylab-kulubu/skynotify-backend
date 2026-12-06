@@ -85,6 +85,9 @@ func (r iteratorForCreateMailTaskLinks) Values() ([]interface{}, error) {
 		r.rows[0].LinkToken,
 		r.rows[0].Url,
 		r.rows[0].Position,
+		r.rows[0].Label,
+		r.rows[0].LabelSource,
+		r.rows[0].Role,
 	}, nil
 }
 
@@ -93,7 +96,8 @@ func (r iteratorForCreateMailTaskLinks) Err() error {
 }
 
 // A tracked send's links that are the same for every recipient, each with
-// its own token (open and click tracking).
+// its own token (open and click tracking), its label and role (one row per
+// <a>: two anchors to one address are two rows, in the mail's order).
 func (q *Queries) CreateMailTaskLinks(ctx context.Context, arg []CreateMailTaskLinksParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"mail_task_links"}, []string{"task_id", "link_token", "url", "position"}, &iteratorForCreateMailTaskLinks{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"mail_task_links"}, []string{"task_id", "link_token", "url", "position", "label", "label_source", "role"}, &iteratorForCreateMailTaskLinks{rows: arg})
 }
