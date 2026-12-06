@@ -178,8 +178,13 @@ func TestTheNameNeverReachesALinkAddress(t *testing.T) {
 	if len(probes) != len(probeRecipients) {
 		t.Fatalf("probes = %d", len(probes))
 	}
-	if common := tracking.CommonLinks(append([]string{ali.HTML}, probes...), "https://mail.example"); len(common) != 1 || common[0] != links[0] {
+	common := tracking.CommonLinks(append([]string{ali.HTML}, probes...), freeBasic.HTML, "https://mail.example")
+	if len(common) != 1 || common[0].Key.Href != links[0] {
 		t.Errorf("the link is not common to every recipient: %v", common)
+	}
+	// Its text names the recipient: personal, not kept.
+	if len(common) == 1 && (common[0].Label != nil || common[0].LabelSource != tracking.LabelPersonal) {
+		t.Errorf("the link's text that names the recipient was kept: %+v", common[0])
 	}
 }
 

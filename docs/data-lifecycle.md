@@ -410,7 +410,7 @@ Off unless `SKYNOTIFY_TRACKING=on` (README, "Açılma ve tıklama takibi"). What
 | `mail_queue.tracking_skip_reason`, `tracking_disabled_at`, `sent_at` | with the row | — |
 | `mail_tracking_events` | **90 days** from the recipient's `sent_at` (`tracking.EventRetentionDays` = 90). Past it no event is written or shown, and once the run has deleted them nothing ties an opening or a click to a person (no IP address is ever read) | deleted by the retention run; withdrawal (core, my.) and Account erasure delete the person's at once |
 | `mail_task_tracking_totals` | every send's counts without people: without end with ≥10 tracked recipients (T4); with fewer, one year from the send's `created_at`, as its content; written by the retention run, from all the send's events, before the first of them goes | the retention run deletes a send's counts of fewer than 10 a year on; the reports show them to anyone with `skynotify:mails:read` , a system-lane send's only to who may read its people |
-| `mail_task_links.url` | one year from the link's `created_at` (T3) | emptied by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out (review D7) and Account erasure of a person it names: emptied (`erased`) |
+| `mail_task_links.url`, `label` | one year from the link's `created_at` (T3) | emptied together by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out (review D7) and Account erasure of a person its address or label names: emptied (`erased`). A label is the link's text as every recipient's mail has it (a text that differs between recipients is `personal` and not kept). `label_source` and `role` stay: no personal data, and the counts that stay are read by the role |
 | `tracking_retention_runs` | without end: one row per run, counts and times only | — |
 
 **Withdrawal** (`PUT /v1/tracking-withdrawals/{sub}`, until 2026-12
@@ -734,7 +734,7 @@ person is cleared whole, never masked.
 | `templates`, `mailing_lists` | `archived_by` = S | Silinmiş kullanıcı |
 | `mail_tracking_events` | of a `mail_queue` row to the person (address in E or `recipient_sub` = S) | deleted |
 | `mail_queue.tracking_disabled_at` | a tracked row to the person | set: an opening or a click of that mail records nothing from now on; its links still redirect |
-| `mail_task_links.url` | names E or N, as written or URL-decoded, or every row of the send is to the person | NULL, `url_cleared_reason` `erased`: the link says it was removed |
+| `mail_task_links.url`, `label` | the address or the label names E or N, as written or URL-decoded, or every row of the send is to the person | NULL, `url_cleared_reason` `erased`: the link says it was removed; `role` stays |
 | `mail_suppressions` | `address` in E, `recipient_sub` = S, or its last queue row is to the person | deleted, before that row's address is cleared |
 | `mail_bounces` | of a `mail_queue` row to the person | kept with the cleared row: it holds no address, codes only |
 | `mail_suppression_removals` | `actor_sub` = S | Silinmiş kullanıcı |

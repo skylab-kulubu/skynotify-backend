@@ -177,7 +177,8 @@ type Querier interface {
 	// mail_task_content_sensitive() reads it first (20261020120000).
 	CreateMailTask(ctx context.Context, arg CreateMailTaskParams) ([]CreateMailTaskRow, error)
 	// A tracked send's links that are the same for every recipient, each with
-	// its own token (open and click tracking).
+	// its own token (open and click tracking), its label and role (one row per
+	// <a>: two anchors to one address are two rows, in the mail's order).
 	CreateMailTaskLinks(ctx context.Context, arg []CreateMailTaskLinksParams) (int64, error)
 	CreateMailingList(ctx context.Context, name string) (MailingList, error)
 	// content_sensitive_at_send is whether the send is sensitive as it is
@@ -396,6 +397,8 @@ type Querier interface {
 	// /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
 	// reads the current list only.
 	GetRecipientsByMailingListIdIncludingArchived(ctx context.Context, arg GetRecipientsByMailingListIdIncludingArchivedParams) ([]Recipient, error)
+	// unique_clickers is null, as GetTrackingReport has it, for a send with
+	// links none of which has a role: its totals were counted on every link.
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
@@ -417,6 +420,12 @@ type Querier interface {
 	// Aggregates remain inside PostgreSQL: a report never loads raw events or
 	// people into the HTTP process. Link URLs are omitted: one-recipient sends
 	// can have personal URLs and the summary only requires mails:read.
+	// A click is counted (unique_clickers, the series' clicks) only on a link of
+	// the mail's own (role content; hub ticket skynotify-frontend-rewrite 22):
+	// a link the theme adds is no button. A send with links none of which has a
+	// role (one from before links were named, or whose theme's links could not
+	// be told apart) has those counts null. clicks_by_link lists every link,
+	// with its role.
 	GetTrackingReport(ctx context.Context, arg GetTrackingReportParams) ([]byte, error)
 	// The address's unsubscribe from a stream, if it has one.
 	GetUnsubscribe(ctx context.Context, arg GetUnsubscribeParams) (GetUnsubscribeRow, error)
@@ -520,7 +529,9 @@ type Querier interface {
 	// A send's own events, oldest first (GET /mail_tasks/{id}/events).
 	ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error)
 	// The links a tracked row's mail gets its click addresses for when it goes
-	// out: the send's links whose address is still kept.
+	// out: the send's links whose address is still kept, in the mail's order.
+	// A row written with its label_source is one anchor of its address (named);
+	// a row from before is every anchor of its address.
 	ListMailTaskLinkTargets(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskLinkTargetsRow, error)
 	// A send as every screen shows it — the home screen, the send list and a
 	// send's own page: the task, the template it used, who it went to, its status
@@ -573,8 +584,9 @@ type Querier interface {
 	// send, its delivery (skipped: not sent on purpose, as mail_task_status()
 	// reads it; undelivered: a report said the address does not exist after it
 	// was sent) and its openings and clicks within the recipient's 90-day window
-	// (tracking.EventRetentionDays), as ListTrackingRecipients counts them.
-	// content_gone: the send's content was emptied (retention, a sensitive send
+	// (tracking.EventRetentionDays), as ListTrackingRecipients counts them:
+	// clicks only on the mail's own links (role content); clicks_known is false
+	// for a send with links none of which has a role. content_gone: the send's content was emptied (retention, a sensitive send
 	// not kept) or the row's own body was (account erasure of what named
 	// someone). No tracking token, unsubscribe link or body is selected.
 	ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error)
@@ -611,11 +623,15 @@ type Querier interface {
 	// false only drafts, discarded ones included.
 	ListTemplateVersions(ctx context.Context, arg ListTemplateVersionsParams) ([]TemplateVersionSummary, error)
 	// A send's links as the tracking reports show them: each link's position,
-	// its target (null once emptied) and why it was emptied.
+	// its target and label (null once emptied), why they were emptied, where the
+	// label came from and the link's role.
 	ListTrackingLinks(ctx context.Context, taskID uuid.UUID) ([]ListTrackingLinksRow, error)
 	// One aggregate per recipient, then filtering and pagination. Events older
 	// than their recipient's 90-day window (tracking.EventRetentionDays) never
 	// reappear while retention is disabled or catching up. No tracking token or link target is selected.
+	// last_clicked_at and the clicked filter count clicks on the mail's own links
+	// only (role content); clicked_links lists every link clicked, the screen
+	// reads its role. A click on any link still says the mail was opened.
 	ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error)
 	// The reactivations, newest first.
 	ListUnsubscribeReactivations(ctx context.Context, arg ListUnsubscribeReactivationsParams) ([]MailUnsubscribeReactivation, error)

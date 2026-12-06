@@ -60,8 +60,8 @@ func TestALinkDerivedFromTheRecipientIsNotCommonToTheProbes(t *testing.T) {
 	if len(probes) != len(probeRecipients) {
 		t.Fatalf("probes = %d, want %d", len(probes), len(probeRecipients))
 	}
-	got := tracking.CommonLinks(probes, base)
-	if len(got) != 1 || got[0] != "https://skylab.example/sabit" {
+	got := tracking.CommonLinks(probes, html, base)
+	if len(got) != 1 || got[0].Key.Href != "https://skylab.example/sabit" {
 		t.Fatalf("common links = %v, want only the link written out", got)
 	}
 }

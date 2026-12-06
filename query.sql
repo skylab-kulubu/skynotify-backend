@@ -1590,23 +1590,27 @@ SET tracking_requested = false
 WHERE id = sqlc.arg(task_id);
 
 -- A tracked send's links that are the same for every recipient, each with
--- its own token (open and click tracking).
+-- its own token (open and click tracking), its label and role (one row per
+-- <a>: two anchors to one address are two rows, in the mail's order).
 -- name: CreateMailTaskLinks :copyfrom
-INSERT INTO mail_task_links (task_id, link_token, url, position)
-VALUES ($1, $2, $3, $4);
+INSERT INTO mail_task_links (task_id, link_token, url, position, label, label_source, role)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- A send's links as the tracking reports show them: each link's position,
--- its target (null once emptied) and why it was emptied.
+-- its target and label (null once emptied), why they were emptied, where the
+-- label came from and the link's role.
 -- name: ListTrackingLinks :many
-SELECT id, position, url, url_cleared_reason
+SELECT id, position, url, url_cleared_reason, label, label_source, role
 FROM mail_task_links
 WHERE task_id = sqlc.arg(task_id)
 ORDER BY position;
 
 -- The links a tracked row's mail gets its click addresses for when it goes
--- out: the send's links whose address is still kept.
+-- out: the send's links whose address is still kept, in the mail's order.
+-- A row written with its label_source is one anchor of its address (named);
+-- a row from before is every anchor of its address.
 -- name: ListMailTaskLinkTargets :many
-SELECT link_token, url::text AS url
+SELECT link_token, url::text AS url, (label_source IS NOT NULL)::boolean AS named
 FROM mail_task_links
 WHERE task_id = sqlc.arg(task_id)
   AND url IS NOT NULL
@@ -2601,8 +2605,19 @@ FROM mail_tasks t WHERE t.id = ANY (sqlc.arg(ids)::uuid[]);
 -- Aggregates remain inside PostgreSQL: a report never loads raw events or
 -- people into the HTTP process. Link URLs are omitted: one-recipient sends
 -- can have personal URLs and the summary only requires mails:read.
+-- A click is counted (unique_clickers, the series' clicks) only on a link of
+-- the mail's own (role content; hub ticket skynotify-frontend-rewrite 22):
+-- a link the theme adds is no button. A send with links none of which has a
+-- role (one from before links were named, or whose theme's links could not
+-- be told apart) has those counts null. clicks_by_link lists every link,
+-- with its role.
 -- name: GetTrackingReport :one
-WITH people AS (
+WITH roles AS (
+ SELECT (NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = sqlc.arg(task_id))
+         OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = sqlc.arg(task_id) AND l.role IS NOT NULL)) AS known
+), content AS (
+ SELECT l.id FROM mail_task_links l WHERE l.task_id = sqlc.arg(task_id) AND l.role = 'content'
+), people AS (
  SELECT q.id, (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL) AS tracked, COALESCE(q.tracking_skip_reason,'not_requested') AS reason
  FROM mail_queue q WHERE q.task_id = sqlc.arg(task_id)
 ), events AS (
@@ -2621,8 +2636,8 @@ WITH people AS (
         CASE WHEN occurred_at < sqlc.arg(sent_at)::timestamptz + interval '72 hours' THEN 'hour' ELSE 'day' END AS interval,
         count(*) FILTER (WHERE kind='open' AND NOT automated_likely)::int AS likely_human_opens,
         count(*) FILTER (WHERE kind='open' AND automated_likely)::int AS automated_opens,
-        count(*) FILTER (WHERE kind='click' AND NOT automated_likely)::int AS likely_human_clicks,
-        count(*) FILTER (WHERE kind='click' AND automated_likely)::int AS automated_clicks
+        CASE WHEN (SELECT known FROM roles) THEN count(*) FILTER (WHERE kind='click' AND NOT automated_likely AND link_id IN (SELECT id FROM content))::int END AS likely_human_clicks,
+        CASE WHEN (SELECT known FROM roles) THEN count(*) FILTER (WHERE kind='click' AND automated_likely AND link_id IN (SELECT id FROM content))::int END AS automated_clicks
  FROM events GROUP BY 1,2 ORDER BY 1,2
 )
 SELECT jsonb_build_object(
@@ -2631,20 +2646,29 @@ SELECT jsonb_build_object(
  'unique_opens',(SELECT count(DISTINCT queue_id) FROM events WHERE kind='open'),
  'unique_likely_human_opens',(SELECT count(DISTINCT queue_id) FROM events WHERE NOT automated_likely),
  'automated_only_recipients',(SELECT count(*) FROM (SELECT queue_id FROM events GROUP BY queue_id HAVING bool_and(automated_likely)) a),
- 'unique_clickers',(SELECT count(DISTINCT queue_id) FROM events WHERE kind='click'),
+ 'unique_clickers',CASE WHEN (SELECT known FROM roles)
+                    THEN (SELECT count(DISTINCT queue_id) FROM events WHERE kind='click' AND link_id IN (SELECT id FROM content)) END,
  'clicks_by_link',COALESCE((SELECT jsonb_agg(to_jsonb(links)) FROM links),'[]'::jsonb),
  'series',COALESCE((SELECT jsonb_agg(to_jsonb(buckets)) FROM buckets),'[]'::jsonb)
 )::jsonb AS report;
 
+-- unique_clickers is null, as GetTrackingReport has it, for a send with
+-- links none of which has a role: its totals were counted on every link.
 -- name: GetRetainedTrackingReport :one
-SELECT jsonb_build_object('tracked_recipients',tracked_recipients,'untracked_by_reason',untracked_by_reason,
- 'unique_opens',unique_opens,'unique_likely_human_opens',unique_likely_human_opens,
- 'unique_clickers',unique_clickers,'clicks_by_link',clicks_by_link,'rolled_up_at',rolled_up_at)::jsonb AS report
-FROM mail_task_tracking_totals WHERE task_id = $1;
+SELECT jsonb_build_object('tracked_recipients',tt.tracked_recipients,'untracked_by_reason',tt.untracked_by_reason,
+ 'unique_opens',tt.unique_opens,'unique_likely_human_opens',tt.unique_likely_human_opens,
+ 'unique_clickers',CASE WHEN NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = tt.task_id)
+                          OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = tt.task_id AND l.role IS NOT NULL)
+                        THEN tt.unique_clickers END,
+ 'clicks_by_link',tt.clicks_by_link,'rolled_up_at',tt.rolled_up_at)::jsonb AS report
+FROM mail_task_tracking_totals tt WHERE tt.task_id = $1;
 
 -- One aggregate per recipient, then filtering and pagination. Events older
 -- than their recipient's 90-day window (tracking.EventRetentionDays) never
 -- reappear while retention is disabled or catching up. No tracking token or link target is selected.
+-- last_clicked_at and the clicked filter count clicks on the mail's own links
+-- only (role content); clicked_links lists every link clicked, the screen
+-- reads its role. A click on any link still says the mail was opened.
 -- name: ListTrackingRecipients :one
 WITH clicked AS (
  SELECT e.queue_id,e.link_id,count(*)::int AS clicks,max(e.occurred_at) AS last_clicked_at
@@ -2658,7 +2682,8 @@ WITH clicked AS (
         min(e.occurred_at) FILTER (WHERE NOT e.automated_likely AND e.kind='open') AS human_open_at,
         min(e.occurred_at) FILTER (WHERE NOT e.automated_likely AND e.kind='click') AS human_click_at,
         count(e.id) FILTER (WHERE e.kind='open')::int AS open_count,
-        max(e.occurred_at) FILTER (WHERE e.kind='click') AS last_clicked_at,
+        max(e.occurred_at) FILTER (WHERE e.kind='click'
+                                   AND e.link_id IN (SELECT l.id FROM mail_task_links l WHERE l.task_id=sqlc.arg(task_id) AND l.role='content')) AS last_clicked_at,
         count(e.id)::int AS event_count,
         COALESCE(bool_and(e.automated_likely),false)::boolean AS automated_only,
         COALESCE(jsonb_agg(DISTINCT e.source_class) FILTER (WHERE e.id IS NOT NULL),'[]'::jsonb) AS source_classes,
@@ -3504,8 +3529,9 @@ WHERE (queue_id, position) IN (SELECT a.queue_id, a.position
 -- send, its delivery (skipped: not sent on purpose, as mail_task_status()
 -- reads it; undelivered: a report said the address does not exist after it
 -- was sent) and its openings and clicks within the recipient's 90-day window
--- (tracking.EventRetentionDays), as ListTrackingRecipients counts them.
--- content_gone: the send's content was emptied (retention, a sensitive send
+-- (tracking.EventRetentionDays), as ListTrackingRecipients counts them:
+-- clicks only on the mail's own links (role content); clicks_known is false
+-- for a send with links none of which has a role. content_gone: the send's content was emptied (retention, a sensitive send
 -- not kept) or the row's own body was (account erasure of what named
 -- someone). No tracking token, unsubscribe link or body is selected.
 -- name: ListRecipientHistory :many
@@ -3537,6 +3563,8 @@ SELECT q.id,
        ev.first_likely_human_open_at,
        ev.open_count,
        ev.click_count,
+       (NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id)
+           OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id AND l.role IS NOT NULL))::boolean AS clicks_known,
        ev.last_clicked_at,
        (mt.content_cleared_at IS NOT NULL OR (q.body = '' AND q.body_html IS NULL))::boolean AS content_gone,
        mt.created_at                                             AS send_created_at,
@@ -3556,9 +3584,10 @@ FROM mail_queue q
          CROSS JOIN LATERAL (SELECT min(e.occurred_at) FILTER (WHERE e.kind = 'open') AS first_open_at,
                                     min(e.occurred_at) FILTER (WHERE NOT e.automated_likely) AS first_likely_human_open_at,
                                     count(e.id) FILTER (WHERE e.kind = 'open')::int AS open_count,
-                                    count(e.id) FILTER (WHERE e.kind = 'click')::int AS click_count,
-                                    max(e.occurred_at) FILTER (WHERE e.kind = 'click') AS last_clicked_at
+                                    count(e.id) FILTER (WHERE e.kind = 'click' AND l.role = 'content')::int AS click_count,
+                                    max(e.occurred_at) FILTER (WHERE e.kind = 'click' AND l.role = 'content') AS last_clicked_at
                              FROM mail_tracking_events e
+                                      LEFT JOIN mail_task_links l ON l.id = e.link_id
                              WHERE e.queue_id = q.id
                                AND q.sent_at > now() - interval '90 days') ev
 WHERE lower(q.recipient_email) = lower(sqlc.arg(email)::text)

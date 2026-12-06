@@ -49,8 +49,8 @@ func historyApp(t *testing.T, roles ...string) (*fiber.App, *database.Store) {
 		    ('50000000-0000-4000-8000-0000000000c3', '40000000-0000-4000-8000-0000000000c3', 'Ayşe Kaya', 'ayse@example.com', 'Kulüp gezisi', 'x', '<p>x</p>', 'failed', 0, 'suppressed: hard_bounce', now() - interval '2 days', NULL, NULL),
 		    ('50000000-0000-4000-8000-0000000000c4', '40000000-0000-4000-8000-0000000000c4', 'Ayşe Kaya', 'ayse@example.com', 'Seçim duyurusu', 'x', '<p>x</p>', 'sent', 0, NULL, now() - interval '1 day', now() - interval '1 day', decode(md5('c4'), 'hex')),
 		    ('50000000-0000-4000-8000-0000000000c5', '40000000-0000-4000-8000-0000000000c4', 'Mehmet Demir', 'mehmet@example.com', 'Seçim duyurusu', 'x', '<p>x</p>', 'sent', 0, NULL, now() - interval '1 day', now() - interval '1 day', decode(md5('c5'), 'hex'));
-		INSERT INTO mail_task_links (id, task_id, link_token, position, url) OVERRIDING SYSTEM VALUE VALUES
-		    (1, '40000000-0000-4000-8000-0000000000c1', decode('0102030405060708', 'hex'), 1, 'https://yildizskylab.com/bahar');
+		INSERT INTO mail_task_links (id, task_id, link_token, position, url, label, label_source, role) OVERRIDING SYSTEM VALUE VALUES
+		    (1, '40000000-0000-4000-8000-0000000000c1', decode('0102030405060708', 'hex'), 1, 'https://yildizskylab.com/bahar', 'Bahar şenliği', 'text', 'content');
 		INSERT INTO mail_tracking_events (queue_id, task_id, kind, link_id, source_class, automated_likely, classifier_version, occurred_at) VALUES
 		    ('50000000-0000-4000-8000-0000000000c1', '40000000-0000-4000-8000-0000000000c1', 'open', NULL, 'mail_client', true, 1, now() - interval '4 days' + interval '1 minute'),
 		    ('50000000-0000-4000-8000-0000000000c1', '40000000-0000-4000-8000-0000000000c1', 'open', NULL, 'mail_client', false, 1, now() - interval '4 days' + interval '1 hour'),
@@ -119,7 +119,7 @@ func TestARecipientsHistoryListsHerMail(t *testing.T) {
 		t.Errorf("the list send she opened = %+v", opened)
 	}
 	tr := opened.Tracking
-	if !tr.Tracked || tr.Opens != 2 || tr.Clicks != 1 || tr.FirstOpenAt == nil || tr.FirstLikelyHumanOpenAt == nil ||
+	if !tr.Tracked || tr.Opens != 2 || tr.Clicks == nil || *tr.Clicks != 1 || tr.FirstOpenAt == nil || tr.FirstLikelyHumanOpenAt == nil ||
 		!tr.FirstLikelyHumanOpenAt.After(*tr.FirstOpenAt) || tr.LastClickedAt == nil {
 		t.Errorf("her openings and clicks = %+v", tr)
 	}

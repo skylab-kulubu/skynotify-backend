@@ -511,15 +511,15 @@ func (q *queue) registerLinks(ctx context.Context, taskID uuid.UUID, items []dat
 	if !tracked {
 		return nil
 	}
-	var links []string
+	var links []tracking.SendLink
 	base := q.tracking.Config.BaseURL
 	switch {
 	case rule == linksSendLevel && len(probes) == len(probeRecipients):
-		links = tracking.CommonLinks(append(append(make([]string, 0, len(bodies)+len(probes)), bodies...), probes...), base)
+		links = tracking.CommonLinks(append(append(make([]string, 0, len(bodies)+len(probes)), bodies...), probes...), templateHTML, base)
 	case rule == linksSendLevel, rule == linksLiteral:
 		links = tracking.CommonLiteralLinks(bodies, templateHTML, base)
 	default:
-		links = tracking.CommonLinks(bodies, base)
+		links = tracking.CommonLinks(bodies, templateHTML, base)
 	}
 	if len(links) == 0 {
 		return nil
@@ -530,8 +530,13 @@ func (q *queue) registerLinks(ctx context.Context, taskID uuid.UUID, items []dat
 		if err != nil {
 			return err
 		}
-		url := link
-		params[i] = database.CreateMailTaskLinksParams{TaskID: taskID, LinkToken: token, Url: &url, Position: int16(i)}
+		url, source := link.Key.Href, link.LabelSource
+		params[i] = database.CreateMailTaskLinksParams{TaskID: taskID, LinkToken: token, Url: &url, Position: int16(i),
+			Label: link.Label, LabelSource: &source}
+		if link.Role != "" {
+			role := link.Role
+			params[i].Role = &role
+		}
 	}
 	_, err := q.q.CreateMailTaskLinks(ctx, params)
 	return err
@@ -564,9 +569,17 @@ func (s *emailSender) outgoingHTML(ctx context.Context, job database.MailQueue) 
 		return body
 	}
 	base := s.tracking.Config.BaseURL
-	clicks := make(map[string]string, len(links))
+	clicks := make(map[tracking.LinkKey]string, len(links))
+	// The links of an address are its anchors in the mail's order (one row
+	// each); a row from before links were told apart is all of them.
+	anchors := map[string]int{}
 	for _, link := range links {
-		clicks[link.Url] = tracking.ClickURL(base, job.TrackingToken, link.LinkToken)
+		key := tracking.LinkKey{Href: link.Url, N: -1}
+		if link.Named {
+			key.N = anchors[link.Url]
+			anchors[link.Url]++
+		}
+		clicks[key] = tracking.ClickURL(base, job.TrackingToken, link.LinkToken)
 	}
 	return tracking.Decorate(body, tracking.PixelURL(base, job.TrackingToken), clicks)
 }
