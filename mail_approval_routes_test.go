@@ -58,6 +58,9 @@ var (
 	// DK: reads everything, decides nothing (ADR-0077).
 	dk = approvalPerson{"99999999-9999-4999-8999-999999999999", "Denetim Kurulu", "dk@yildizskylab.com",
 		[]string{"skynotify:access", "skynotify:mails:read", "skynotify:system-mails:read", "skynotify:audit:read"}}
+	// Reads every send and submits sends of their own for approval.
+	okuyanYazar = approvalPerson{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Okuyan Yazar", "okuyan@yildizskylab.com",
+		[]string{"skynotify:access", "skynotify:mails:read", "skynotify:templates:read", "skynotify:lists:read"}}
 )
 
 // A member whose token carries no e-mail address, and one whose token carries
@@ -72,7 +75,7 @@ var (
 
 var approvalPeople = map[string]approvalPerson{
 	"elif": elif, "fatih": fatih, "yusuf": yusuf, "baska": baska, "okur": okur, "adsiz": adsiz, "dogrulanmamis": dogrulanmamis,
-	"uye": uye, "dk": dk,
+	"uye": uye, "dk": dk, "okuyan_yazar": okuyanYazar,
 }
 
 func (p approvalPerson) user() *gocloak.User {
@@ -1067,6 +1070,24 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// A reader of every send who submits a request answers their own as any
+// submitter does: what reading every request adds takes nothing from it.
+func TestAReaderAnswersTheirOwnRequest(t *testing.T) {
+	w := newApprovalWorld(t)
+	submitted := w.submit("okuyan_yazar", w.listSend())
+	edit := w.listSend()["body_variables"].(map[string]any)
+	edit["Heading"] = "GECEKODU 2026"
+	if status, _, failure := w.act("fatih", submitted.ID, "return", map[string]any{"body_variables": edit}); status != fiber.StatusOK {
+		t.Fatalf("return = %d %+v", status, failure)
+	}
+	if status, _, failure := w.act("dk", submitted.ID, "accept", nil); status != fiber.StatusForbidden || failure.Code != "mail_approval.not_submitter" {
+		t.Errorf("DK accepting another's = %d %+v", status, failure)
+	}
+	if status, answer, failure := w.act("okuyan_yazar", submitted.ID, "accept", nil); status != fiber.StatusOK || answer.State != "approved" {
+		t.Errorf("the reader accepting their own = %d %+v %+v", status, answer.State, failure)
+	}
 }
 
 // An approver may instead return the edit to the submitter. Nothing goes out

@@ -98,6 +98,7 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 	add("leader-other-aud", person(chainLeader, "account"))
 	add("member", person(chainMember, "skynotify"))
 	add("staff", person(chainStaff, "skynotify"), "skynotify:access", "skynotify:templates:read", "skynotify:mails:read")
+	add("dk", person(chainStaff, "skynotify"), "skynotify:access", "skynotify:mails:read")
 	add("access-only", person(chainMember, "skynotify", "skynotify-access-only"), "skynotify:access")
 	add("captain", person(chainCaptain, "skynotify"), "skynotify:access")
 	add("approving-leader", person(chainLeader, "skynotify", "approver"), "skynotify:mails:approve")
@@ -367,6 +368,10 @@ func TestTheFreeTemplateIsReadByLeaders(t *testing.T) {
 	}
 	if status, _ := w.call("captain", fiber.MethodGet, "/v1/templates/by-key/club.news", ""); status != fiber.StatusForbidden {
 		t.Errorf("captain, another template = %d", status)
+	}
+	// Who reads the sends reads any template by key, as /v1 has it (DK).
+	if status, raw := w.call("dk", fiber.MethodGet, "/v1/templates/by-key/club.news", ""); status == fiber.StatusForbidden {
+		t.Errorf("mails:read, another template = %d %s", status, raw)
 	}
 }
 
