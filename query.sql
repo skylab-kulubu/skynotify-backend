@@ -701,6 +701,23 @@ FROM recipients r
 WHERE mlr.mail_list_id = $1
   AND ml.archived_at IS NULL;
 
+-- An archived list's recipients too, read as they were (GET
+-- /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+-- reads the current list only.
+-- name: GetRecipientsByMailingListIdIncludingArchived :many
+SELECT r.*
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+ORDER BY r.created_at DESC
+LIMIT $2 OFFSET $3;
+
+-- name: CountRecipientsByMailingListIdIncludingArchived :one
+SELECT count(*)
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1;
+
 -- name: GetRecipients :many
 SELECT *
 FROM recipients
@@ -3572,3 +3589,95 @@ WHERE id IN (SELECT v.id
              WHERE v.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
              ORDER BY v.created_at
              LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- One recipient's mail as its page shows it (Posta takibi; GET
+-- /mail_tasks/{id}/queue/{itemId}): the queue row with its delivery, as
+-- GetMailQueueItemsByTaskId and ListRecipientHistory read it (failure_class,
+-- skipped, undelivered), whether it was tracked, and what decides how its
+-- content is shown, as GetMailQueueItemContent reads it. body_gone: the row's
+-- own mail holds nothing (Account erasure emptied it, or it never rendered).
+-- No tracking token, unsubscribe link or body is selected.
+-- name: GetMailQueueItemDetail :one
+SELECT q.id,
+       q.task_id,
+       q.recipient_full_name,
+       q.recipient_email,
+       q.recipient_sub,
+       q.status,
+       q.error,
+       q.last_failure,
+       q.attempts,
+       q.next_attempt_at,
+       q.manual_retries,
+       q.created_at,
+       q.claimed_at,
+       q.sent_at,
+       q.suppressed_but_sent,
+       (CASE
+            WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
+            ELSE '' END)::text                                  AS failure_class,
+       (q.status = 'failed'
+           AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+               OR COALESCE(q.error, '') LIKE 'suppressed:%'
+               OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous',
+                                            'cancelled')))::boolean AS skipped,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean               AS undelivered,
+       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
+       q.tracking_skip_reason,
+       (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
+       mt.created_at                                             AS task_created_at,
+       mt.content_cleared_at,
+       mt.content_masked_at,
+       mail_task_content_sensitive(mt.id)::boolean               AS content_sensitive,
+       mt.cancelled_at
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE q.task_id = sqlc.arg(task_id)
+  AND q.id = sqlc.arg(id);
+
+-- What delivery reports and the relay's refusals said about one queue row,
+-- oldest first: kind, codes and whether the report named the row's own
+-- address. Kept a year (DeleteOldMailBounces).
+-- name: ListMailQueueItemBounces :many
+SELECT id, source, kind, action, status, smtp_code, recipient_matched, received_at
+FROM mail_bounces
+WHERE queue_id = sqlc.arg(queue_id)
+ORDER BY received_at, id;
+
+-- The suppression one queue row's failure last recorded: the address's
+-- suppression whose last report was this row's (last_queue_id). A suppression
+-- a later mail's failure recorded again names that mail instead; one an
+-- operator or Account erasure removed is gone.
+-- name: ListMailQueueItemSuppressions :many
+SELECT source, reason_code, first_seen, last_seen
+FROM mail_suppressions
+WHERE last_queue_id = sqlc.arg(queue_id);
+
+-- One queue row's openings and clicks, oldest first, down
+-- idx_mail_tracking_events_queue. The link a click was on is read with
+-- ListTrackingLinks.
+-- name: ListMailQueueItemTrackingEvents :many
+SELECT id, kind, link_id, occurred_at, source_class, automated_likely
+FROM mail_tracking_events
+WHERE queue_id = sqlc.arg(queue_id)
+ORDER BY occurred_at, id;
+
+-- Who opened one recipient's mail of a sensitive send, oldest first, down
+-- idx_sent_content_views_task.
+-- name: ListQueueItemContentViews :many
+SELECT id, actor_sub, actor_name, masked_by, created_at
+FROM sent_content_views
+WHERE task_id = sqlc.arg(task_id)
+  AND queue_item_id = sqlc.arg(queue_item_id)
+ORDER BY created_at, id;
+
+-- The send a queue row belongs to (GET /mail_queue/{itemId}): what a
+-- Message-ID <row id@SMTP_FQDN> is looked up by.
+-- name: FindMailQueueItem :one
+SELECT id, task_id
+FROM mail_queue
+WHERE id = sqlc.arg(id);

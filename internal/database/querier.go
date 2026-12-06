@@ -112,6 +112,7 @@ type Querier interface {
 	CountRecipientHistory(ctx context.Context, email string) (int64, error)
 	CountRecipients(ctx context.Context) (int64, error)
 	CountRecipientsByMailingListId(ctx context.Context, mailListID uuid.UUID) (int64, error)
+	CountRecipientsByMailingListIdIncludingArchived(ctx context.Context, mailListID uuid.UUID) (int64, error)
 	// After a restore from backup (docs/data-lifecycle.md, Backup and restore),
 	// the queue as the dump held it: the rows still to go out, pending or
 	// processing, that were queued before the restore instant. A row without
@@ -244,6 +245,9 @@ type Querier interface {
 	// keeps the time it was. The caller holds the template row's lock and has
 	// checked that the version is a draft of this template.
 	DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateDraftParams) error
+	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
+	// Message-ID <row id@SMTP_FQDN> is looked up by.
+	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
 	// A NULL search lists every list; else those whose name or description
@@ -297,6 +301,14 @@ type Querier interface {
 	// content sweep masked it — with how it is shown: whether its content is
 	// sensitive (each opening recorded), whether it was masked or emptied.
 	GetMailQueueItemContent(ctx context.Context, arg GetMailQueueItemContentParams) (GetMailQueueItemContentRow, error)
+	// One recipient's mail as its page shows it (Posta takibi; GET
+	// /mail_tasks/{id}/queue/{itemId}): the queue row with its delivery, as
+	// GetMailQueueItemsByTaskId and ListRecipientHistory read it (failure_class,
+	// skipped, undelivered), whether it was tracked, and what decides how its
+	// content is shown, as GetMailQueueItemContent reads it. body_gone: the row's
+	// own mail holds nothing (Account erasure emptied it, or it never rendered).
+	// No tracking token, unsubscribe link or body is selected.
+	GetMailQueueItemDetail(ctx context.Context, arg GetMailQueueItemDetailParams) (GetMailQueueItemDetailRow, error)
 	// A send's recipients, newest first. A list send's rows come from one insert
 	// and share a created_at, so the id breaks the tie: pages neither repeat nor
 	// skip a recipient. A NULL status lists every recipient. skipped keeps the
@@ -380,6 +392,10 @@ type Querier interface {
 	GetRecipientByEmail(ctx context.Context, email string) (Recipient, error)
 	GetRecipients(ctx context.Context, arg GetRecipientsParams) ([]Recipient, error)
 	GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error)
+	// An archived list's recipients too, read as they were (GET
+	// /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+	// reads the current list only.
+	GetRecipientsByMailingListIdIncludingArchived(ctx context.Context, arg GetRecipientsByMailingListIdIncludingArchivedParams) ([]Recipient, error)
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
@@ -488,6 +504,19 @@ type Querier interface {
 	// mailer's own rule (mailer.HasRecipientName), not SQL's idea of white space.
 	ListMailFormSourceRecipientNames(ctx context.Context, sourceID uuid.UUID) ([]string, error)
 	ListMailFormSourceRecipients(ctx context.Context, sourceID uuid.UUID) ([]MailFormSourceRecipient, error)
+	// What delivery reports and the relay's refusals said about one queue row,
+	// oldest first: kind, codes and whether the report named the row's own
+	// address. Kept a year (DeleteOldMailBounces).
+	ListMailQueueItemBounces(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemBouncesRow, error)
+	// The suppression one queue row's failure last recorded: the address's
+	// suppression whose last report was this row's (last_queue_id). A suppression
+	// a later mail's failure recorded again names that mail instead; one an
+	// operator or Account erasure removed is gone.
+	ListMailQueueItemSuppressions(ctx context.Context, queueID *uuid.UUID) ([]ListMailQueueItemSuppressionsRow, error)
+	// One queue row's openings and clicks, oldest first, down
+	// idx_mail_tracking_events_queue. The link a click was on is read with
+	// ListTrackingLinks.
+	ListMailQueueItemTrackingEvents(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemTrackingEventsRow, error)
 	// A send's own events, oldest first (GET /mail_tasks/{id}/events).
 	ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error)
 	// The links a tracked row's mail gets its click addresses for when it goes
@@ -535,6 +564,9 @@ type Querier interface {
 	// The Authoring mode of each template's Main source as it is sent: its
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
+	// Who opened one recipient's mail of a sensitive send, oldest first, down
+	// idx_sent_content_views_task.
+	ListQueueItemContentViews(ctx context.Context, arg ListQueueItemContentViewsParams) ([]ListQueueItemContentViewsRow, error)
 	// A person's mail history (GET /recipients/history): every queue row to the
 	// address, compared whole and case-insensitively, newest first with the row
 	// id breaking ties, down idx_mail_queue_recipient_address. Each row with its

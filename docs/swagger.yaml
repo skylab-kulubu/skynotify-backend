@@ -1525,6 +1525,16 @@ components:
         undelivered:
           type: boolean
       type: object
+    handlers.QueueItemRef:
+      properties:
+        id:
+          description: 'The queue row: the part of a Message-ID <row id@SMTP_FQDN>
+            before the @.'
+          type: string
+        task_id:
+          description: Its send (GET /mail_tasks/{task_id}/queue/{id}).
+          type: string
+      type: object
     handlers.QueueTotals:
       properties:
         ambiguous:
@@ -1731,6 +1741,254 @@ components:
           description: 'The row had a tracking token: its openings and clicks were
             recorded.'
           type: boolean
+      type: object
+    handlers.RecipientMail:
+      properties:
+        attachments:
+          description: The mail's attachments, by name, type and size; [] when it
+            had none.
+          items:
+            $ref: '#/components/schemas/handlers.AttachmentInfo'
+          type: array
+          uniqueItems: false
+        attempts:
+          description: Attempts the mailer counted.
+          type: integer
+        content:
+          $ref: '#/components/schemas/handlers.ContentAccess'
+          description: 'Whether the mail''s content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content
+            answers access: available, masked (by an older release), expired, not_kept
+            or unavailable.'
+          enum:
+          - available
+          - masked
+          - expired
+          - not_kept
+          - unavailable
+        content_expires_at:
+          description: When the content sweep empties the content; null unless content
+            is available or masked.
+          type: string
+        error:
+          description: 'Why it failed or was skipped (the relay''s reply, suppressed:…,
+            preference: …, reserved_domain:…, cancelled); null otherwise. Account
+            erasure empties it.'
+          type: string
+        events:
+          description: What happened to the mail, oldest first.
+          items:
+            $ref: '#/components/schemas/handlers.RecipientMailEvent'
+          type: array
+          uniqueItems: false
+        failure_class:
+          description: A failed row's class (docs/delivery-failures.md); null unless
+            status is failed.
+          enum:
+          - transient
+          - permanent
+          - suppressed
+          - preference
+          - reserved
+          - render
+          - cancelled
+          - uncertain
+          type: string
+        id:
+          description: The queue row.
+          type: string
+        last_failure:
+          description: The row's error before a retry of its send's failures last
+            put it back to pending; null for a row never put back. Account erasure
+            empties it; the recipient retention run masks any address in it.
+          type: string
+        manual_retries:
+          description: 'How many times a person put the failed row back to pending
+            (POST /mail_tasks/{id}/retry-failed). A retry is not an event: the row
+            keeps the count only.'
+          type: integer
+        message_id:
+          description: The mail's Message-ID as SkyNotify wrote it, <row id@SMTP_FQDN>;
+            for mail sent through Microsoft Graph, whose Message-ID is Exchange's,
+            its X-SkyNotify-Queue-Id header, which carries the same value. Null when
+            the domain is not set.
+          type: string
+        next_attempt_at:
+          description: When the mailer tries a pending row next; null for any other
+            status, and for a held row (a paused send) that has no attempt planned.
+          type: string
+        queued_at:
+          description: When the row was queued.
+          type: string
+        recipient_email:
+          type: string
+        recipient_full_name:
+          description: The row's name and address as queued. Account erasure replaces
+            the name with Silinmiş kullanıcı and empties the address; the recipient
+            retention run empties both.
+          type: string
+        recipient_sub:
+          type: string
+        sent_at:
+          description: When the relay (or Graph) took the mail; null when it was not
+            sent, or sent by an image from before sent_at.
+          type: string
+        skipped:
+          description: Not sent on purpose (a reserved domain, a suppressed or unsubscribed
+            address, core's no, a cancelled send).
+          type: boolean
+        status:
+          description: pending, processing, sent or failed.
+          enum:
+          - pending
+          - processing
+          - sent
+          - failed
+          type: string
+        suppressed_but_sent:
+          description: Account mail sent to a suppressed address anyway.
+          type: boolean
+        task_id:
+          description: The send (GET /mail_tasks/{id}).
+          type: string
+        tracked:
+          description: 'The row had a tracking token: its openings and clicks were
+            recorded.'
+          type: boolean
+        tracking_expired:
+          description: 'A tracked row whose openings and clicks are gone: 90 days
+            after the send''s last mail went out, or once its tracking closed (as
+            GET /mail_tasks/{id}/tracking/recipients answers 410), or 90 days after
+            this row''s own mail went out. events then holds no open or click.'
+          type: boolean
+        tracking_skip_reason:
+          description: Why a row of a send that asked for tracking was not tracked;
+            null otherwise.
+          type: string
+        undelivered:
+          description: Sent, then a report said the address does not exist (a hard
+            bounce naming the row's own address).
+          type: boolean
+      type: object
+    handlers.RecipientMailEvent:
+      properties:
+        actor:
+          $ref: '#/components/schemas/handlers.ContentViewer'
+          description: 'content_viewed: who opened the content.'
+        at:
+          description: 'When it happened. A skipped row other than a cancelled one
+            carries the time it was queued: the row keeps no time of its own for the
+            skip.'
+          type: string
+        automated_likely:
+          description: 'open and click: likely a machine (a privacy proxy''s prefetch,
+            a security scan).'
+          type: boolean
+        bounce_kind:
+          description: 'bounced: hard (the address does not exist), soft or delay.'
+          enum:
+          - hard
+          - soft
+          - delay
+          type: string
+        kind:
+          description: 'queued: the row was queued. sent: the relay (or Graph) took
+            the mail. bounced: a delivery report or the relay''s refusal (bounce_kind,
+            status, smtp_code, source, recipient_matched). suppressed: the address
+            was suppressed, this mail''s failure being the last one recorded for it
+            (source, reason_code). skipped: the row was not sent on purpose (reason).
+            open, click: an opening, a click (source_class, automated_likely; link
+            for a click). content_viewed: someone opened the mail''s sensitive content
+            (actor, masked_by), for skynotify:audit:read alone.'
+          enum:
+          - queued
+          - sent
+          - bounced
+          - suppressed
+          - skipped
+          - open
+          - click
+          - content_viewed
+          type: string
+        link:
+          $ref: '#/components/schemas/handlers.RecipientMailLink'
+          description: 'click: the link clicked.'
+        masked_by:
+          description: 'content_viewed: none (opened as sent), variables or patterns
+            (masked by an older release).'
+          enum:
+          - none
+          - variables
+          - patterns
+          type: string
+        reason:
+          description: 'skipped: the row''s failure class (suppressed, preference,
+            reserved or cancelled).'
+          type: string
+        reason_code:
+          description: 'suppressed: the codes of the failure (5.1.1, RCPT TO 550 5.1.1),
+            never the text.'
+          type: string
+        recipient_matched:
+          description: 'bounced: whether the report named the row''s own address;
+            one that named another (a forwarding, an alias) never suppresses.'
+          type: boolean
+        smtp_code:
+          description: 'bounced: the SMTP reply code (550).'
+          type: integer
+        source:
+          description: 'bounced and suppressed: dsn (a delivery report) or smtp (the
+            relay''s refusal).'
+          enum:
+          - dsn
+          - smtp
+          type: string
+        source_class:
+          description: 'open and click: the client class the request looked like.'
+          enum:
+          - apple_proxy_likely
+          - google_proxy
+          - yahoo_proxy
+          - microsoft
+          - scanner_likely
+          - mail_client
+          - browser
+          - unknown
+          type: string
+        status:
+          description: 'bounced: the enhanced status code (5.1.1).'
+          type: string
+      type: object
+    handlers.RecipientMailLink:
+      properties:
+        id:
+          type: integer
+        label:
+          description: The link's text in the mail, its image's alt text, or null
+            (hub ticket skynotify-frontend-rewrite 22). Emptied with url.
+          type: string
+        label_source:
+          description: 'Where label comes from: text, alt, personal (the text differed
+            between recipients and is not kept), none (an image without alt text);
+            null for a send from before links were named.'
+          enum:
+          - text
+          - alt
+          - personal
+          - none
+          type: string
+        position:
+          type: integer
+        role:
+          description: content (the mail's own link) or system; null for a send from
+            before links were named, or one whose links could not be told apart.
+          enum:
+          - content
+          - system
+          type: string
+        url:
+          type: string
+        url_cleared_reason:
+          type: string
       type: object
     handlers.RetryFailedRequest:
       properties:
@@ -4607,6 +4865,56 @@ paths:
       summary: Return an edited request to its submitter
       tags:
       - Mail onayı
+  /mail_queue/{itemId}:
+    get:
+      description: The send a queue row belongs to, so a mail found by its Message-ID
+        (<row id@SMTP_FQDN>; the caller takes the row id out of it) opens on its page,
+        GET /mail_tasks/{task_id}/queue/{id}. Names no recipient; the page's read
+        is the one recorded. Requires skynotify:mails:read. Never cached.
+      operationId: findQueueItem
+      parameters:
+      - description: Queue row ID (a UUID)
+        in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.QueueItemRef'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'Bad Request: not a UUID'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+      security:
+      - keycloak: []
+      summary: Find the send of a queue row
+      tags:
+      - Mail gönderimleri
   /mail_tasks:
     get:
       description: 'Get a list of all mail tasks with pagination, newest first, each
@@ -5060,11 +5368,12 @@ paths:
       - Mail gönderimleri
   /mail_tasks/{id}/pause:
     post:
-      description: The bulk lane takes none of the send's rows until it is resumed;
-        rows being sent finish. A paused send stays paused (200). The send's own sender
-        with skynotify:mails:write, or anyone with skynotify:announcements:send. A
-        send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT
-        and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).
+      description: 'The bulk lane takes none of the send''s rows until it is resumed;
+        rows being sent finish. A paused send stays paused (200). The send''s own
+        sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write
+        and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its
+        recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT
+        (paused_reason failure_rate).'
       operationId: pauseMailTask
       parameters:
       - description: Task ID
@@ -5085,8 +5394,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'Forbidden: neither skynotify:announcements:send nor the send''s
-            sender'
+          description: 'Forbidden: neither a direct sender (skynotify:mails:write
+            and skynotify:mails:send) nor the send''s sender'
         "404":
           content:
             application/json:
@@ -5183,6 +5492,70 @@ paths:
       security:
       - keycloak: []
       summary: Get mail queue items for a task
+      tags:
+      - Mail gönderimleri
+  /mail_tasks/{id}/queue/{itemId}:
+    get:
+      description: 'One recipient''s mail of the send (Posta takibi): its delivery
+        (status, failure_class, error, last_failure, attempts, next_attempt_at, manual_retries,
+        sent_at, undelivered, suppressed_but_sent), its tracking and its content''s
+        state, and events, oldest first: queued, sent, bounced (delivery reports and
+        the relay''s refusals, codes only), suppressed, skipped, open and click (each
+        with its client class; a click with its link), and content_viewed (who opened
+        its sensitive content) for skynotify:audit:read alone. A manual retry is not
+        an event: manual_retries counts them. Openings and clicks are gone 90 days
+        after the send''s last mail went out (tracking_expired). message_id is <row
+        id@SMTP_FQDN>. Requires skynotify:mails:read, as the send''s queue and content
+        do. Each read, whose (the row''s address as its SHA-256) and by whom, is recorded
+        before it is answered, as a read of GET /recipients/history is. Never cached.'
+      operationId: getQueueItem
+      parameters:
+      - description: Task ID
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: Queue row ID
+        in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.RecipientMail'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'Not Found: no such row in this send'
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+      security:
+      - keycloak: []
+      summary: Get one recipient's mail and its events
       tags:
       - Mail gönderimleri
   /mail_tasks/{id}/queue/{itemId}/content:
@@ -5319,7 +5692,7 @@ paths:
         the rows back once: the second finds nothing to retry. Each retry is written
         to the send''s events (retry_requested), by whoever asked. The send''s own
         sender with skynotify:mails:write, or anyone with skynotify:mails:approve
-        (or, in transition, skynotify:announcements:send).'
+        (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).'
       operationId: retryFailedSends
       parameters:
       - description: Task ID
@@ -6016,8 +6389,10 @@ paths:
       tags:
       - Listeler
     get:
-      description: Get details of a specific mailing list by its ID. Falls back to
-        Keycloak groups.
+      description: 'Get details of a specific mailing list by its ID. Falls back to
+        Keycloak groups. An archived internal list is not found unless lifecycle asks
+        for it (all, or inactive for an archived one only): it is read as it was,
+        to look at before restoring it; every write still refuses it.'
       operationId: getMailingList
       parameters:
       - description: List ID
@@ -6025,6 +6400,16 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which lists it may be: current, inactive, all'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       responses:
         "200":
@@ -6115,6 +6500,17 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which lists it may be: current, inactive, all (an archived internal
+          list''s recipients, read as they were)'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       - description: Start index
         in: query
@@ -6686,8 +7082,9 @@ paths:
         to the same audience again is 409 news_send.already_sent with that send''s
         id. A cancelled send holds nothing back: its recipients who never got the
         mail get it when the record is sent again (409 news_send.cancel_finishing
-        while its rows being sent finish). Only a person with skynotify:announcements:send
-        sends directly; Mail onayı for the others comes with a later version. Off
+        while its rows being sent finish). Only a direct sender sends: a person with
+        both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service
+        account never); Mail onayı for the others comes with a later version. Off
         unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
       operationId: sendNews
       requestBody:
@@ -6719,7 +7116,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send'
+          description: 'server.forbidden: not a person with skynotify:mails:write
+            and skynotify:mails:send'
         "404":
           content:
             application/json:
@@ -6933,7 +7331,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'server.forbidden: no skynotify:announcements:send or skynotify:mails:write'
+          description: 'server.forbidden: no skynotify:mails:write'
         "404":
           content:
             application/json:
@@ -7251,7 +7649,9 @@ paths:
         (or an operator with skynotify:unsubscribes:reactivate, at their request)
         reverses an unsubscribe, or Account erasure does. reason keeps one of the
         two; q keeps the addresses that contain it, case-insensitively; X-Total-Count
-        counts them. Needs skynotify:suppressions:manage or skynotify:unsubscribes:reactivate.'
+        counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate
+        or skynotify:mails:read (who reads the sends reads this and writes nothing:
+        DK, ADR-0077).'
       operationId: listSuppressions
       parameters:
       - description: Only bounce or only unsubscribed rows
@@ -7436,8 +7836,8 @@ paths:
         how many a delivery status notification later said did not reach their address
         (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent.
         reader is each sender mailbox's last poll and counts, without the reader's
-        place in the mailbox. Needs skynotify:suppressions:manage. No address of a
-        person.
+        place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read
+        (reads only). No address of a person.
       operationId: listBounces
       parameters:
       - description: The window, in days (1 to 90)
@@ -7479,7 +7879,8 @@ paths:
     get:
       description: Who reversed an unsubscribe and when — the person themself, or
         an operator with the reason they gave — newest first, without the address.
-        Needs skynotify:unsubscribes:reactivate. X-Total-Count counts them.
+        Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only).
+        X-Total-Count counts them.
       operationId: listSuppressionReactivations
       parameters:
       - description: Start index
@@ -7533,7 +7934,8 @@ paths:
         goes to them; an address already suppressed is left out. A mail counts once
         however many reports it had; only reports that named the mail''s own address
         count. The window and the threshold are fixed. q keeps the addresses that
-        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage.'
+        contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage
+        or skynotify:mails:read (reads only).'
       operationId: listSoftBounces
       parameters:
       - description: Part of an address
@@ -7731,7 +8133,10 @@ paths:
       tags:
       - Şablonlar
     get:
-      description: Get details of a specific email template by its ID.
+      description: 'Get details of a specific email template by its ID. An archived
+        template is not found unless lifecycle asks for it (all, or inactive for an
+        archived one only): it is read as it was, to look at before restoring it;
+        every write still refuses it.'
       operationId: getTemplate
       parameters:
       - description: Template ID
@@ -7739,6 +8144,16 @@ paths:
         name: id
         required: true
         schema:
+          type: string
+      - description: 'Which templates it may be: current, inactive, all'
+        in: query
+        name: lifecycle
+        schema:
+          default: current
+          enum:
+          - current
+          - inactive
+          - all
           type: string
       responses:
         "200":

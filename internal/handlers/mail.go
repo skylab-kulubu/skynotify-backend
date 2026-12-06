@@ -29,6 +29,8 @@ type MailHandler interface {
 	GetTask(c fiber.Ctx) error
 	GetTaskQueueItems(c fiber.Ctx) error
 	GetQueueItemContent(c fiber.Ctx) error
+	GetQueueItem(c fiber.Ctx) error
+	FindQueueItem(c fiber.Ctx) error
 	ListContentViews(c fiber.Ctx) error
 	GetRecipientHistory(c fiber.Ctx) error
 	ListTaskEvents(c fiber.Ctx) error
@@ -51,6 +53,8 @@ type mailHandlerImpl struct {
 	// How many days a send's content is shown; 0 is DefaultContentRetentionDays.
 	contentRetentionDays int
 	formSourceLimit      int
+	// The domain of SkyNotify's Message-IDs (SMTP_FQDN); "" leaves message_id null.
+	messageIDDomain string
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {

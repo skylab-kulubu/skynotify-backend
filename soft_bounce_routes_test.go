@@ -127,10 +127,11 @@ func TestTheAddressesWithRepeatedSoftBouncesAreListed(t *testing.T) {
 	}
 }
 
-// Only skynotify:suppressions:manage reads it.
+// skynotify:suppressions:manage reads it, and skynotify:mails:read (DK,
+// dk_read_routes_test.go); the reactivate role does not.
 func TestTheSoftBounceListNeedsItsRole(t *testing.T) {
-	app, _ := suppressionApp(t, "skynotify:access", handlers.UnsubscribesReactivateRole, "skynotify:mails:read")
+	app, _ := suppressionApp(t, "skynotify:access", handlers.UnsubscribesReactivateRole, "skynotify:mails:write")
 	if response, _ := call(t, app, http.MethodGet, "/v1/suppressions/soft-bounces"); response.StatusCode != http.StatusForbidden {
-		t.Errorf("without skynotify:suppressions:manage: status = %d, want 403", response.StatusCode)
+		t.Errorf("without skynotify:suppressions:manage or mails:read: status = %d, want 403", response.StatusCode)
 	}
 }

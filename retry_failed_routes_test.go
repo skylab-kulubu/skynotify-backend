@@ -363,10 +363,10 @@ func TestRetryLeavesTheUncertainRowsUnlessTheApproverAsks(t *testing.T) {
 	if got := retry(t, sender, retryClasses, `{"include_uncertain": true}`); got.Status != fiber.StatusForbidden || got.Code != "mail_task.retry_uncertain_forbidden" {
 		t.Fatalf("the sender asking for the uncertain rows: %+v, want 403 mail_task.retry_uncertain_forbidden", got)
 	}
-	// Nor may who sends to everyone (the transition role): MK5 is the approver's.
-	announcer := retryApp(store, retryOther, "skynotify:access", handlers.AnnouncementsSendRole)
+	// Nor may a direct sender (YK: mails:write and mails:send): MK5 is the approver's.
+	announcer := retryApp(store, retryOther, "skynotify:access", "skynotify:mails:write", handlers.MailsSendRole)
 	if got := retry(t, announcer, retryClasses, `{"include_uncertain": true}`); got.Status != fiber.StatusForbidden || got.Code != "mail_task.retry_uncertain_forbidden" {
-		t.Fatalf("an announcements sender asking for the uncertain rows: %+v, want 403", got)
+		t.Fatalf("a direct sender asking for the uncertain rows: %+v, want 403", got)
 	}
 	got := retry(t, sender, retryClasses, `{"include_uncertain": false}`)
 	if got.Status != fiber.StatusOK || got.Requeued != 1 || got.Left.Uncertain != 1 {
@@ -389,8 +389,11 @@ func TestWhoMayRetryASend(t *testing.T) {
 	if got := retry(t, retryApp(store, retryOther, "skynotify:access", handlers.MailApproverRole), retryMain, ""); got.Status != fiber.StatusOK || got.Requeued != 3 {
 		t.Fatalf("the approver's retry of another's send answered %+v, want 200", got)
 	}
-	if got := retry(t, retryApp(store, retryOther, "skynotify:access", handlers.AnnouncementsSendRole), retryOld, ""); got.Code != "mail_task.retry_window_passed" {
-		t.Fatalf("an announcements sender's retry of another's send answered %+v, want it let past the role check", got)
+	if got := retry(t, retryApp(store, retryOther, "skynotify:access", "skynotify:mails:write", handlers.MailsSendRole), retryOld, ""); got.Code != "mail_task.retry_window_passed" {
+		t.Fatalf("a direct sender's retry of another's send answered %+v, want it let past the role check", got)
+	}
+	if got := retry(t, retryApp(store, retryOther, "skynotify:access", "skynotify:announcements:send"), retryMain, ""); got.Status != fiber.StatusForbidden {
+		t.Fatalf("the old announcements role's retry answered %+v, want 403", got)
 	}
 }
 

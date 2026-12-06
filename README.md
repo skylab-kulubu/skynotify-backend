@@ -274,8 +274,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | `skynotify:access` | `/v1`'in giriş kapısı |
 | `skynotify:templates:read`, `:write`, `:system` | şablonlar; `:system` yalnız Template seed'in servis hesabında |
 | `skynotify:lists:read`, `:write` | listeler |
-| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı |
-| `skynotify:announcements:send` | haber gönderimi, her gönderimi duraklatma/iptal |
+| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı; `:read` şablonları, bildirim türlerini, listeleri ve bastırma listesini de yalnız okur (DK her şeyi okur, hiçbir şey yazmaz: e-skylab ADR-0077); bir kişide `:write` ve `:send` birlikte (ADMIN, YK) doğrudan gönderendir: haber gönderir, her gönderimi duraklatır/iptal eder (eski `skynotify:announcements:send` hiçbir şey açmaz) |
 | `skynotify:suppressions:manage`, `skynotify:unsubscribes:reactivate` | bastırma listesi, çıkışı geri alma |
 | `skynotify:audit:read` | hassas içerik açılış kaydı |
 | `skynotify:notifications:send` | `POST /v1/notifications` (servis hesabı) |
@@ -286,12 +285,12 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 |---|---|
 | Şablonlar | `/v1/templates`, `/v1/templates/by-key/{key}`, sürümler, taslaklar, zorunlu değişkenler |
 | Listeler | `/v1/mailing_lists` |
-| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
+| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
 | Mail onayı | `/v1/mail_approvals` |
 | Kaynaklar | `/v1/form_mail_sources`, `/v1/news_sends`, `/v1/me/team_audiences` |
 | Bildirimler | `/v1/notifications`, `/v1/notification_types` |
 | Kişinin kendi uçları | `/v1/me/inbox`, `/v1/me/email-delivery` |
-| Bastırma ve kişi geçmişi | `/v1/suppressions`, `/v1/recipients/history` |
+| Bastırma, kişi geçmişi ve posta takibi | `/v1/suppressions`, `/v1/recipients/history`, `/v1/mail_queue/{itemId}` |
 | Servis uçları | `/v1/account-erasures/{request_id}`, `/v1/tracking-withdrawals/{sub}` |
 | Kimliksiz | `/health`, `/ready`, `/docs`, `/t/o/{rt}`, `/t/c/{rt}/{lt}`, `/u/{belirteç}` |
 

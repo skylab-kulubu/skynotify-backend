@@ -102,6 +102,9 @@ INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subje
     ('50000000-0000-4000-8000-0000000000f1', '40000000-0000-4000-8000-00000000000f', 'Deniz Yılmaz', '` + erasedPersonal + `', 'Yeni dönem', 'Merhaba Deniz Yılmaz', '<p>Merhaba Deniz Yılmaz</p>', 'pending', NULL),
     ('50000000-0000-4000-8000-0000000000f2', '40000000-0000-4000-8000-00000000000f', 'Ayşe Kaya', 'ayse@example.com', 'Yeni dönem', 'Merhaba Ayşe Kaya', '<p>Merhaba Ayşe Kaya</p>', 'pending', NULL),
     ('50000000-0000-4000-8000-000000000101', '40000000-0000-4000-8000-000000000010', 'Deniz Yılmaz', 'd.yilmaz@example.org', 'Selam', 'Merhaba Deniz Yılmaz', '<p>Merhaba Deniz Yılmaz</p>', 'sent', NULL);
+-- Deniz's failed row was retried once: its error before the retry is kept.
+UPDATE mail_queue SET last_failure = '421 4.2.2 <` + erasedSchool + `> over quota', manual_retries = 1
+WHERE id = '50000000-0000-4000-8000-0000000000b2';
 -- Mail attachments (ADR 0082): the file of Deniz's mail still to go out, the
 -- name and size of Deniz's sent one, and Ayşe's sent one's, which stays.
 INSERT INTO mail_attachments (queue_id, position, filename, content_type, size_bytes, content) VALUES
@@ -479,13 +482,13 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 	t.Run("queue rows to the person are cleared or deleted, not masked", func(t *testing.T) {
 		for _, id := range []string{"50000000-0000-4000-8000-0000000000a1", "50000000-0000-4000-8000-0000000000b1", "50000000-0000-4000-8000-0000000000b2"} {
 			var name, email, subject, body string
-			var html, failure *string
-			if err := store.Conn.QueryRow(ctx, `SELECT recipient_full_name, recipient_email, subject, body, body_html, error
-				FROM mail_queue WHERE id = $1`, id).Scan(&name, &email, &subject, &body, &html, &failure); err != nil {
+			var html, failure, lastFailure *string
+			if err := store.Conn.QueryRow(ctx, `SELECT recipient_full_name, recipient_email, subject, body, body_html, error, last_failure
+				FROM mail_queue WHERE id = $1`, id).Scan(&name, &email, &subject, &body, &html, &failure, &lastFailure); err != nil {
 				t.Fatal(err)
 			}
-			if name != DeletedUserName || email != "" || subject != "" || body != "" || html != nil || failure != nil {
-				t.Errorf("%s = %q %q %q %q %v %v", id, name, email, subject, body, html, failure)
+			if name != DeletedUserName || email != "" || subject != "" || body != "" || html != nil || failure != nil || lastFailure != nil {
+				t.Errorf("%s = %q %q %q %q %v %v %v", id, name, email, subject, body, html, failure, lastFailure)
 			}
 		}
 		if n := queryCount(t, store, `SELECT count(*) FROM mail_queue WHERE id = '50000000-0000-4000-8000-0000000000f1'`); n != 0 {

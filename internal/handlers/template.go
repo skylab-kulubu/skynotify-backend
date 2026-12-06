@@ -253,14 +253,15 @@ func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 // GetTemplate godoc
 //
 //	@Summary		Get an email template by ID
-//	@Description	Get details of a specific email template by its ID.
+//	@Description	Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id	path		string	true	"Template ID"
-//	@Success		200	{object}	handlers.Template
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id			path		string	true	"Template ID"
+//	@Param			lifecycle	query		string	false	"Which templates it may be: current, inactive, all"	Enums(current,inactive,all)	default(current)
+//	@Success		200			{object}	handlers.Template
+//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
+//	@Failure		404			{object}	apperrors.Problem	"Not Found"
+//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				getTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id} [get]
@@ -270,7 +271,20 @@ func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 		return err
 	}
 
-	template, err := h.db.GetTemplateById(c.Context(), id)
+	lifecycle, err := parseLifecycleFilter(c.Query("lifecycle"))
+	if err != nil {
+		return err
+	}
+
+	var template database.Template
+	if lifecycle == lifecycleCurrent {
+		template, err = h.db.GetTemplateById(c.Context(), id)
+	} else {
+		template, err = h.db.GetTemplateByIdIncludingArchived(c.Context(), id)
+		if err == nil && lifecycle == lifecycleInactive && template.ArchivedAt == nil {
+			return apperrors.ErrStatusNotFound
+		}
+	}
 	if err != nil {
 		return err
 	}

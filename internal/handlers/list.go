@@ -87,6 +87,20 @@ func rejectArchivedInternalList(ctx context.Context, db *database.Store, id uuid
 	return err
 }
 
+// archivedInternalList finds an archived internal list: found is false for a
+// current one, a Keycloak group or an unknown id, which the caller reads as
+// before.
+func archivedInternalList(ctx context.Context, db *database.Store, id uuid.UUID) (database.MailingList, bool, error) {
+	list, err := db.GetMailingListByIdIncludingArchived(ctx, id)
+	if err != nil {
+		if isNotFound(err) {
+			return database.MailingList{}, false, nil
+		}
+		return database.MailingList{}, false, err
+	}
+	return list, list.ArchivedAt != nil, nil
+}
+
 // userSub is a Keycloak user's subject, their id, as a send records who a
 // row went to (mail_queue.recipient_sub); nil when it is not a UUID.
 func userSub(u *gocloak.User) *uuid.UUID {
@@ -226,14 +240,15 @@ func (h *listHandlerImpl) GetLists(c fiber.Ctx) error {
 // GetList godoc
 //
 //	@Summary		Get a mailing list by ID
-//	@Description	Get details of a specific mailing list by its ID. Falls back to Keycloak groups.
+//	@Description	Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id	path		string	true	"List ID"
-//	@Success		200	{object}	handlers.MailingListItem
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id			path		string	true	"List ID"
+//	@Param			lifecycle	query		string	false	"Which lists it may be: current, inactive, all"	Enums(current,inactive,all)	default(current)
+//	@Success		200			{object}	handlers.MailingListItem
+//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
+//	@Failure		404			{object}	apperrors.Problem	"Not Found"
+//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				getMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id} [get]
@@ -241,6 +256,21 @@ func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return err
+	}
+	lifecycle, err := parseLifecycleFilter(c.Query("lifecycle"))
+	if err != nil {
+		return err
+	}
+	if lifecycle != lifecycleCurrent {
+		if archived, found, err := archivedInternalList(c.Context(), h.db, id); err != nil || found {
+			if err != nil {
+				return err
+			}
+			return c.JSON(dbListToItem(archived))
+		}
+		if lifecycle == lifecycleInactive {
+			return pgx.ErrNoRows
+		}
 	}
 
 	list, err := h.db.GetMailingListById(c.Context(), id)
@@ -437,13 +467,14 @@ func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 //	@Description	Get all recipients in a mailing list or Keycloak group with pagination.
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id		path		string	true	"List ID"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
-//	@Success		200		{array}		database.Recipient
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404		{object}	apperrors.Problem	"Neither an internal list nor a Keycloak group"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id			path		string	true	"List ID"
+//	@Param			lifecycle	query		string	false	"Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)"	Enums(current,inactive,all)	default(current)
+//	@Param			_start		query		int		false	"Start index"
+//	@Param			_end		query		int		false	"End index"
+//	@Success		200			{array}		database.Recipient
+//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
+//	@Failure		404			{object}	apperrors.Problem	"Neither an internal list nor a Keycloak group"
+//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				listRecipients
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients [get]
@@ -451,6 +482,22 @@ func (h *listHandlerImpl) GetRecipients(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return err
+	}
+	lifecycle, err := parseLifecycleFilter(c.Query("lifecycle"))
+	if err != nil {
+		return err
+	}
+	if lifecycle != lifecycleCurrent {
+		_, found, err := archivedInternalList(c.Context(), h.db, id)
+		if err != nil {
+			return err
+		}
+		if found {
+			return h.archivedRecipients(c, id)
+		}
+		if lifecycle == lifecycleInactive {
+			return pgx.ErrNoRows
+		}
 	}
 
 	_, err = h.db.GetMailingListById(c.Context(), id)
@@ -463,7 +510,31 @@ func (h *listHandlerImpl) GetRecipients(c fiber.Ctx) error {
 		}
 		return h.getKeycloakGroupRecipients(c, id.String())
 	}
+	return h.internalRecipients(c, id)
+}
 
+// archivedRecipients serves a page of an archived internal list's
+// recipients, read as they were.
+func (h *listHandlerImpl) archivedRecipients(c fiber.Ctx, id uuid.UUID) error {
+	limit, offset := getPaginationParams(c)
+	recipients, err := h.db.GetRecipientsByMailingListIdIncludingArchived(c.Context(), database.GetRecipientsByMailingListIdIncludingArchivedParams{
+		MailListID: id,
+		Limit:      limit,
+		Offset:     offset,
+	})
+	if err != nil {
+		return err
+	}
+	count, err := h.db.CountRecipientsByMailingListIdIncludingArchived(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(count, 10))
+	return c.JSON(recipients)
+}
+
+// internalRecipients serves a page of a current internal list's recipients.
+func (h *listHandlerImpl) internalRecipients(c fiber.Ctx, id uuid.UUID) error {
 	limit, offset := getPaginationParams(c)
 
 	recipients, err := h.db.GetRecipientsByMailingListId(c.Context(), database.GetRecipientsByMailingListIdParams{

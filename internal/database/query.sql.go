@@ -1068,6 +1068,20 @@ func (q *Queries) CountRecipientsByMailingListId(ctx context.Context, mailListID
 	return count, err
 }
 
+const countRecipientsByMailingListIdIncludingArchived = `-- name: CountRecipientsByMailingListIdIncludingArchived :one
+SELECT count(*)
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+`
+
+func (q *Queries) CountRecipientsByMailingListIdIncludingArchived(ctx context.Context, mailListID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecipientsByMailingListIdIncludingArchived, mailListID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRestoredQueueItems = `-- name: CountRestoredQueueItems :one
 WITH queued AS (SELECT task_id,
                        status,
@@ -2277,6 +2291,26 @@ func (q *Queries) DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateD
 	return err
 }
 
+const findMailQueueItem = `-- name: FindMailQueueItem :one
+SELECT id, task_id
+FROM mail_queue
+WHERE id = $1
+`
+
+type FindMailQueueItemRow struct {
+	ID     uuid.UUID `json:"id"`
+	TaskID uuid.UUID `json:"task_id"`
+}
+
+// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
+// Message-ID <row id@SMTP_FQDN> is looked up by.
+func (q *Queries) FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error) {
+	row := q.db.QueryRow(ctx, findMailQueueItem, id)
+	var i FindMailQueueItemRow
+	err := row.Scan(&i.ID, &i.TaskID)
+	return i, err
+}
+
 const flagSuppressionsExempt = `-- name: FlagSuppressionsExempt :exec
 UPDATE mail_suppressions
 SET exempt_flagged_at = now()
@@ -3008,6 +3042,124 @@ func (q *Queries) GetMailQueueItemContent(ctx context.Context, arg GetMailQueueI
 		&i.ContentMaskedVariables,
 		&i.ContentSensitive,
 		&i.TemplateKey,
+	)
+	return i, err
+}
+
+const getMailQueueItemDetail = `-- name: GetMailQueueItemDetail :one
+SELECT q.id,
+       q.task_id,
+       q.recipient_full_name,
+       q.recipient_email,
+       q.recipient_sub,
+       q.status,
+       q.error,
+       q.last_failure,
+       q.attempts,
+       q.next_attempt_at,
+       q.manual_retries,
+       q.created_at,
+       q.claimed_at,
+       q.sent_at,
+       q.suppressed_but_sent,
+       (CASE
+            WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
+            ELSE '' END)::text                                  AS failure_class,
+       (q.status = 'failed'
+           AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+               OR COALESCE(q.error, '') LIKE 'suppressed:%'
+               OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous',
+                                            'cancelled')))::boolean AS skipped,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean               AS undelivered,
+       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
+       q.tracking_skip_reason,
+       (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
+       mt.created_at                                             AS task_created_at,
+       mt.content_cleared_at,
+       mt.content_masked_at,
+       mail_task_content_sensitive(mt.id)::boolean               AS content_sensitive,
+       mt.cancelled_at
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE q.task_id = $1
+  AND q.id = $2
+`
+
+type GetMailQueueItemDetailParams struct {
+	TaskID uuid.UUID `json:"task_id"`
+	ID     uuid.UUID `json:"id"`
+}
+
+type GetMailQueueItemDetailRow struct {
+	ID                 uuid.UUID           `json:"id"`
+	TaskID             uuid.UUID           `json:"task_id"`
+	RecipientFullName  string              `json:"recipient_full_name"`
+	RecipientEmail     string              `json:"recipient_email"`
+	RecipientSub       *uuid.UUID          `json:"recipient_sub"`
+	Status             NullMailQueueStatus `json:"status"`
+	Error              *string             `json:"error"`
+	LastFailure        *string             `json:"last_failure"`
+	Attempts           int                 `json:"attempts"`
+	NextAttemptAt      time.Time           `json:"next_attempt_at"`
+	ManualRetries      int16               `json:"manual_retries"`
+	CreatedAt          *time.Time          `json:"created_at"`
+	ClaimedAt          *time.Time          `json:"claimed_at"`
+	SentAt             *time.Time          `json:"sent_at"`
+	SuppressedButSent  bool                `json:"suppressed_but_sent"`
+	FailureClass       string              `json:"failure_class"`
+	Skipped            bool                `json:"skipped"`
+	Undelivered        bool                `json:"undelivered"`
+	Tracked            bool                `json:"tracked"`
+	TrackingSkipReason *string             `json:"tracking_skip_reason"`
+	BodyGone           bool                `json:"body_gone"`
+	TaskCreatedAt      time.Time           `json:"task_created_at"`
+	ContentClearedAt   *time.Time          `json:"content_cleared_at"`
+	ContentMaskedAt    *time.Time          `json:"content_masked_at"`
+	ContentSensitive   bool                `json:"content_sensitive"`
+	CancelledAt        *time.Time          `json:"cancelled_at"`
+}
+
+// One recipient's mail as its page shows it (Posta takibi; GET
+// /mail_tasks/{id}/queue/{itemId}): the queue row with its delivery, as
+// GetMailQueueItemsByTaskId and ListRecipientHistory read it (failure_class,
+// skipped, undelivered), whether it was tracked, and what decides how its
+// content is shown, as GetMailQueueItemContent reads it. body_gone: the row's
+// own mail holds nothing (Account erasure emptied it, or it never rendered).
+// No tracking token, unsubscribe link or body is selected.
+func (q *Queries) GetMailQueueItemDetail(ctx context.Context, arg GetMailQueueItemDetailParams) (GetMailQueueItemDetailRow, error) {
+	row := q.db.QueryRow(ctx, getMailQueueItemDetail, arg.TaskID, arg.ID)
+	var i GetMailQueueItemDetailRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.RecipientFullName,
+		&i.RecipientEmail,
+		&i.RecipientSub,
+		&i.Status,
+		&i.Error,
+		&i.LastFailure,
+		&i.Attempts,
+		&i.NextAttemptAt,
+		&i.ManualRetries,
+		&i.CreatedAt,
+		&i.ClaimedAt,
+		&i.SentAt,
+		&i.SuppressedButSent,
+		&i.FailureClass,
+		&i.Skipped,
+		&i.Undelivered,
+		&i.Tracked,
+		&i.TrackingSkipReason,
+		&i.BodyGone,
+		&i.TaskCreatedAt,
+		&i.ContentClearedAt,
+		&i.ContentMaskedAt,
+		&i.ContentSensitive,
+		&i.CancelledAt,
 	)
 	return i, err
 }
@@ -3962,6 +4114,51 @@ type GetRecipientsByMailingListIdParams struct {
 
 func (q *Queries) GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error) {
 	rows, err := q.db.Query(ctx, getRecipientsByMailingListId, arg.MailListID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Recipient
+	for rows.Next() {
+		var i Recipient
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Email,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AccountAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getRecipientsByMailingListIdIncludingArchived = `-- name: GetRecipientsByMailingListIdIncludingArchived :many
+SELECT r.id, r.full_name, r.email, r.created_at, r.updated_at, r.account_at
+FROM recipients r
+         JOIN mailing_list_recipients mlr ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+ORDER BY r.created_at DESC
+LIMIT $2 OFFSET $3
+`
+
+type GetRecipientsByMailingListIdIncludingArchivedParams struct {
+	MailListID uuid.UUID `json:"mail_list_id"`
+	Limit      int32     `json:"limit"`
+	Offset     int32     `json:"offset"`
+}
+
+// An archived list's recipients too, read as they were (GET
+// /mailing_lists/{id}/recipients?lifecycle=all); every write and send still
+// reads the current list only.
+func (q *Queries) GetRecipientsByMailingListIdIncludingArchived(ctx context.Context, arg GetRecipientsByMailingListIdIncludingArchivedParams) ([]Recipient, error) {
+	rows, err := q.db.Query(ctx, getRecipientsByMailingListIdIncludingArchived, arg.MailListID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -5459,6 +5656,144 @@ func (q *Queries) ListMailFormSourceRecipients(ctx context.Context, sourceID uui
 	return items, nil
 }
 
+const listMailQueueItemBounces = `-- name: ListMailQueueItemBounces :many
+SELECT id, source, kind, action, status, smtp_code, recipient_matched, received_at
+FROM mail_bounces
+WHERE queue_id = $1
+ORDER BY received_at, id
+`
+
+type ListMailQueueItemBouncesRow struct {
+	ID               int64       `json:"id"`
+	Source           string      `json:"source"`
+	Kind             string      `json:"kind"`
+	Action           string      `json:"action"`
+	Status           *string     `json:"status"`
+	SmtpCode         pgtype.Int2 `json:"smtp_code"`
+	RecipientMatched bool        `json:"recipient_matched"`
+	ReceivedAt       time.Time   `json:"received_at"`
+}
+
+// What delivery reports and the relay's refusals said about one queue row,
+// oldest first: kind, codes and whether the report named the row's own
+// address. Kept a year (DeleteOldMailBounces).
+func (q *Queries) ListMailQueueItemBounces(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemBouncesRow, error) {
+	rows, err := q.db.Query(ctx, listMailQueueItemBounces, queueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailQueueItemBouncesRow
+	for rows.Next() {
+		var i ListMailQueueItemBouncesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Source,
+			&i.Kind,
+			&i.Action,
+			&i.Status,
+			&i.SmtpCode,
+			&i.RecipientMatched,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMailQueueItemSuppressions = `-- name: ListMailQueueItemSuppressions :many
+SELECT source, reason_code, first_seen, last_seen
+FROM mail_suppressions
+WHERE last_queue_id = $1
+`
+
+type ListMailQueueItemSuppressionsRow struct {
+	Source     string    `json:"source"`
+	ReasonCode string    `json:"reason_code"`
+	FirstSeen  time.Time `json:"first_seen"`
+	LastSeen   time.Time `json:"last_seen"`
+}
+
+// The suppression one queue row's failure last recorded: the address's
+// suppression whose last report was this row's (last_queue_id). A suppression
+// a later mail's failure recorded again names that mail instead; one an
+// operator or Account erasure removed is gone.
+func (q *Queries) ListMailQueueItemSuppressions(ctx context.Context, queueID *uuid.UUID) ([]ListMailQueueItemSuppressionsRow, error) {
+	rows, err := q.db.Query(ctx, listMailQueueItemSuppressions, queueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailQueueItemSuppressionsRow
+	for rows.Next() {
+		var i ListMailQueueItemSuppressionsRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.ReasonCode,
+			&i.FirstSeen,
+			&i.LastSeen,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMailQueueItemTrackingEvents = `-- name: ListMailQueueItemTrackingEvents :many
+SELECT id, kind, link_id, occurred_at, source_class, automated_likely
+FROM mail_tracking_events
+WHERE queue_id = $1
+ORDER BY occurred_at, id
+`
+
+type ListMailQueueItemTrackingEventsRow struct {
+	ID              int64     `json:"id"`
+	Kind            string    `json:"kind"`
+	LinkID          *int64    `json:"link_id"`
+	OccurredAt      time.Time `json:"occurred_at"`
+	SourceClass     string    `json:"source_class"`
+	AutomatedLikely bool      `json:"automated_likely"`
+}
+
+// One queue row's openings and clicks, oldest first, down
+// idx_mail_tracking_events_queue. The link a click was on is read with
+// ListTrackingLinks.
+func (q *Queries) ListMailQueueItemTrackingEvents(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemTrackingEventsRow, error) {
+	rows, err := q.db.Query(ctx, listMailQueueItemTrackingEvents, queueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailQueueItemTrackingEventsRow
+	for rows.Next() {
+		var i ListMailQueueItemTrackingEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.LinkID,
+			&i.OccurredAt,
+			&i.SourceClass,
+			&i.AutomatedLikely,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMailTaskEvents = `-- name: ListMailTaskEvents :many
 SELECT id, kind, reason, actor_sub, actor_name, count, created_at, last_at
 FROM mail_task_events
@@ -6328,6 +6663,55 @@ func (q *Queries) ListPublishedMainModes(ctx context.Context, templateIds []uuid
 	for rows.Next() {
 		var i ListPublishedMainModesRow
 		if err := rows.Scan(&i.TemplateID, &i.MainMode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueueItemContentViews = `-- name: ListQueueItemContentViews :many
+SELECT id, actor_sub, actor_name, masked_by, created_at
+FROM sent_content_views
+WHERE task_id = $1
+  AND queue_item_id = $2
+ORDER BY created_at, id
+`
+
+type ListQueueItemContentViewsParams struct {
+	TaskID      uuid.UUID `json:"task_id"`
+	QueueItemID uuid.UUID `json:"queue_item_id"`
+}
+
+type ListQueueItemContentViewsRow struct {
+	ID        uuid.UUID `json:"id"`
+	ActorSub  *string   `json:"actor_sub"`
+	ActorName *string   `json:"actor_name"`
+	MaskedBy  string    `json:"masked_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Who opened one recipient's mail of a sensitive send, oldest first, down
+// idx_sent_content_views_task.
+func (q *Queries) ListQueueItemContentViews(ctx context.Context, arg ListQueueItemContentViewsParams) ([]ListQueueItemContentViewsRow, error) {
+	rows, err := q.db.Query(ctx, listQueueItemContentViews, arg.TaskID, arg.QueueItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQueueItemContentViewsRow
+	for rows.Next() {
+		var i ListQueueItemContentViewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorSub,
+			&i.ActorName,
+			&i.MaskedBy,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
