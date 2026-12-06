@@ -892,13 +892,15 @@ var sendRecipientRules = []recipientRetentionRule{
 		count: func(c *RecipientRetentionCounts, n int64) { c.HistoryViewsDeleted += n },
 	},
 	{
-		// The address and the name go; the error keeps its codes, with any
-		// address in it masked (a row from before errors held codes only).
+		// The address and the name go; the error and the error before the
+		// last retry (last_failure) keep their codes, with any address in
+		// them masked (a row from before errors held codes only).
 		// A News send's row keeps its address: idx_mail_queue_news_once
 		// holds the record's "bir kez" by it.
 		sql: `UPDATE mail_queue q
 		      SET recipient_email = '', recipient_full_name = '',
-		          error = regexp_replace(q.error, @address_pattern::text, '••••••', 'gi')
+		          error = regexp_replace(q.error, @address_pattern::text, '••••••', 'gi'),
+		          last_failure = regexp_replace(q.last_failure, @address_pattern::text, '••••••', 'gi')
 		      WHERE q.task_id = @task AND ` + undecidedQueueRow + `
 		        AND lower(btrim(q.recipient_email)) = ANY (@without_account::text[])`,
 		count: func(c *RecipientRetentionCounts, n int64) { c.QueueRowsCleared += n },

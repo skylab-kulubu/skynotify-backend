@@ -401,6 +401,41 @@ gözetmeden karşılaştırılır (`lower()`, indeks
   320 bayt); değilse `400 validation.error`. Kodlanmamış `+` boşluk gelir, `+`
   diye okunur.
 
+**Posta takibi (tek posta).** `GET /v1/mail_tasks/{id}/queue/{itemId}`
+(`skynotify:mails:read`, kuyruk ve içerik gibi) bir alıcıya giden tek postayı
+olaylarıyla döner (`Cache-Control: no-store`). Satır başka gönderimdeyse 404.
+
+- Alanlar: `message_id` (`<satır id@SMTP_FQDN>`; Graph'la giden postada
+  aynı değer `X-SkyNotify-Queue-Id` başlığındadır), alıcı (`recipient_full_name`,
+  `recipient_email`, `recipient_sub`), teslim (`status`, `failure_class`,
+  `error`, `last_failure`, `attempts`, `next_attempt_at`, `manual_retries`,
+  `skipped`, `queued_at`, `sent_at`, `undelivered`, `suppressed_but_sent`),
+  takip (`tracked`, `tracking_skip_reason`, `tracking_expired`), içerik
+  (`content`, `content_expires_at`; içerik ucunun `access` değerleri) ve
+  `attachments`.
+- `events[]` eskiden yeniye: `queued`, `sent`, `bounced` (`bounce_kind`,
+  `status`, `smtp_code`, `source`, `recipient_matched`), `suppressed` (adresi
+  bu postanın hatası son kez bastırdıysa: `source`, `reason_code`), `skipped`
+  (`reason`: hata sınıfı; iptalde gönderimin iptal anı, ötekinde kuyruğa alınma
+  anı), `open` ve `click` (`source_class`, `automated_likely`; tıklamada
+  `link`: `id`, `position`, `url`, `url_cleared_reason`, `label`,
+  `label_source`, `role`), `content_viewed` (yalnız `skynotify:audit:read`:
+  `actor`, `masked_by`). Aynı andaki olaylar bu sırayla dizilir.
+- Elle yeniden deneme olay değildir (satır başına zamanı tutulmaz):
+  `manual_retries` sayısı yeter. Deneme deneme geçmiş ve şikâyet (FBL) olayı
+  tutulmaz.
+- Gönderimin son postası gittikten 90 gün sonra, takip kapanınca ya da bu
+  postanın kendisi gittikten 90 gün sonra (saklama işi kişinin olaylarını o
+  zaman siler) açılma ve tıklama olayları verilmez, `tracking_expired: true`. Hesap silme alıcıyı
+  `Silinmiş kullanıcı` yapar, adresi boşaltır; satır olduğu gibi döner.
+- Her okuma yanıt verilmeden önce Kişi geçmişi gibi `recipient_history_views`'a
+  yazılır (`results` 1, satırın adresinin SHA-256'sı).
+
+`GET /v1/mail_queue/{itemId}` (`skynotify:mails:read`) bir kuyruk satırının
+gönderimini döner: `{id, task_id}`. İleti kimliğinden (`<uuid@alan>`) satır
+kimliğini ön yüz ayıklar; bulunmazsa 404, UUID değilse 400. Alıcı adı vermez,
+okuma kaydı sayfanın kendi okumasıdır.
+
 **Görev düzeyinde işlemler (G4).**
 
 | Uç | Ne yapar |
