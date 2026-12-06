@@ -450,9 +450,13 @@ func TestSubmittingTakesReadAccessToWhatIsSubmitted(t *testing.T) {
 	if status, _, failure := w.act("okur", toPeople.ID, "resubmit", w.peopleSend(ayseKaya, mehmetDemir)); status != fiber.StatusOK {
 		t.Fatalf("okur resubmitting to people = %d %+v", status, failure)
 	}
-	// Whose request it is still comes first: another's is not found.
-	if status, _, _ := w.act("baska", toPeople.ID, "resubmit", w.listSend()); status != fiber.StatusNotFound {
-		t.Errorf("baska resubmitting okur's = %d, want 404", status)
+	// Whose request it is still comes first: another's is not found, or, to
+	// a reader of every send who sees it, not theirs to resubmit.
+	if status, _, _ := w.act("uye", toPeople.ID, "resubmit", w.listSend()); status != fiber.StatusNotFound {
+		t.Errorf("uye resubmitting okur's = %d, want 404", status)
+	}
+	if status, _, failure := w.act("baska", toPeople.ID, "resubmit", w.listSend()); status != fiber.StatusForbidden || failure.Code != "mail_approval.not_submitter" {
+		t.Errorf("baska resubmitting okur's = %d %+v, want 403 not_submitter", status, failure)
 	}
 	if _, read := w.get("okur", toPeople.ID); read.kinds() != "submitted,rejected,resubmitted" {
 		t.Errorf("after the refused resubmission: %s", read.kinds())

@@ -1156,7 +1156,8 @@ func registerTeamMailRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gat
 }
 
 // freeTemplateOrTemplatesRead reads a template by key with
-// skynotify:templates:read, as /v1 does. The free announcement's frame
+// skynotify:templates:read or skynotify:mails:read, as /v1 does (the role of
+// a Leader's seat counts for nothing). The free announcement's frame
 // (handlers.FreeTemplateKey), which Team mail sends without that role, is
 // read without it too by a Leader: one without skynotify:access (the seat
 // asked core already), or one with it whom core names (its answer kept a
@@ -1165,7 +1166,8 @@ func freeTemplateOrTemplatesRead(leaders teams.Reader, read fiber.Handler) fiber
 	return func(c fiber.Ctx) error {
 		roles, _ := c.Locals("roles").([]string)
 		switch {
-		case slices.Contains(roles, "skynotify:templates:read"):
+		case slices.Contains(roles, "skynotify:templates:read"),
+			slices.Contains(roles, handlers.MailsReadRole) && !middlewares.TeamSeat(c):
 			return read(c)
 		case c.Params("key") != handlers.FreeTemplateKey:
 			return apperrors.ErrForbidden

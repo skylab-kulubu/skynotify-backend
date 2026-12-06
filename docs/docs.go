@@ -1072,7 +1072,7 @@ const docTemplate = `{
             "handlers.MailApprovalTracking": {
                 "properties": {
                     "clicked": {
-                        "description": "Recipients who clicked a link (unique_clickers).",
+                        "description": "Recipients who clicked one of the mail's own links (unique_clickers); null when a send's links could not be told from the theme's (unique_clickers null).",
                         "type": "integer"
                     },
                     "opened": {
@@ -2035,6 +2035,7 @@ const docTemplate = `{
             "handlers.RecipientHistoryTracking": {
                 "properties": {
                     "clicks": {
+                        "description": "Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "first_likely_human_open_at": {
@@ -2046,6 +2047,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "last_clicked_at": {
+                        "description": "The last click on one of the mail's own links.",
                         "type": "string"
                     },
                     "opens": {
@@ -2297,16 +2299,16 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "label": {
-                        "description": "The link's text in the mail, its image's alt text, or null (hub ticket skynotify-frontend-rewrite 22). Emptied with url.",
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
                         "type": "string"
                     },
                     "label_source": {
-                        "description": "Where label comes from: text, alt, personal (the text differed between recipients and is not kept), none (an image without alt text); null for a send from before links were named.",
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
                         "enum": [
                             "text",
                             "alt",
-                            "personal",
-                            "none"
+                            "none",
+                            "personal"
                         ],
                         "type": "string"
                     },
@@ -2314,7 +2316,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "role": {
-                        "description": "content (the mail's own link) or system; null for a send from before links were named, or one whose links could not be told apart.",
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
                         "enum": [
                             "content",
                             "system"
@@ -3213,6 +3215,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "clicks_by_link": {
+                        "description": "Every link of the send, with its role: show only content links.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.TrackingLinkCounts"
                         },
@@ -3233,6 +3236,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "unique_clickers": {
+                        "description": "Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "unique_likely_human_opens": {
@@ -3258,8 +3262,30 @@ const docTemplate = `{
                     "id": {
                         "type": "integer"
                     },
+                    "label": {
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "type": "string"
+                    },
+                    "label_source": {
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "enum": [
+                            "text",
+                            "alt",
+                            "none",
+                            "personal"
+                        ],
+                        "type": "string"
+                    },
                     "position": {
                         "type": "integer"
+                    },
+                    "role": {
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "enum": [
+                            "content",
+                            "system"
+                        ],
+                        "type": "string"
                     },
                     "unique_clickers": {
                         "type": "integer"
@@ -3313,6 +3339,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "likely_human_clicks": {
+                        "description": "Clicks on the mail's own links (role content); null as unique_clickers is.",
                         "type": "integer"
                     },
                     "likely_human_opens": {
@@ -3327,6 +3354,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "clicked_links": {
+                        "description": "Every link clicked, with its role: show only content links.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.TrackingRecipientLink"
                         },
@@ -3343,6 +3371,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "last_clicked_at": {
+                        "description": "The last click on one of the mail's own links (role content).",
                         "type": "string"
                     },
                     "likely_human_open_source": {
@@ -3381,6 +3410,20 @@ const docTemplate = `{
                     "clicks": {
                         "type": "integer"
                     },
+                    "label": {
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "type": "string"
+                    },
+                    "label_source": {
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "enum": [
+                            "text",
+                            "alt",
+                            "none",
+                            "personal"
+                        ],
+                        "type": "string"
+                    },
                     "last_clicked_at": {
                         "type": "string"
                     },
@@ -3389,6 +3432,14 @@ const docTemplate = `{
                     },
                     "position": {
                         "type": "integer"
+                    },
+                    "role": {
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "enum": [
+                            "content",
+                            "system"
+                        ],
+                        "type": "string"
                     },
                     "url": {
                         "type": "string"
@@ -4843,7 +4894,7 @@ const docTemplate = `{
         },
         "/mail_approvals": {
             "get": {
-                "description": "An approver (skynotify:mails:approve) lists everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
                 "operationId": "listMailApprovals",
                 "parameters": [
                     {
@@ -5079,7 +5130,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}": {
             "get": {
-                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
                 "operationId": "getMailApproval",
                 "parameters": [
                     {

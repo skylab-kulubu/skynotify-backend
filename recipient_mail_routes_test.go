@@ -84,8 +84,9 @@ func recipientMailApp(t *testing.T, roles ...string) (*fiber.App, *database.Stor
 		    ('`+mailKaan+`', '`+mailSend+`', 'Kaan Ok', 'kaan@example.com', 'Bülten', 'x', '<p>x</p>', 'pending', 0, 0, now() - interval '2 days', NULL, TIMESTAMPTZ '2999-01-01 00:00:00+00', NULL);
 		INSERT INTO mail_task_links (id, task_id, link_token, position, url, url_cleared_reason) OVERRIDING SYSTEM VALUE VALUES
 		    (33, '`+mailLong+`', decode('0102030405060733', 'hex'), 0, NULL, 'erased');
+		INSERT INTO mail_task_links (id, task_id, link_token, position, url, label, label_source, role) OVERRIDING SYSTEM VALUE VALUES
+		    (31, '`+mailSend+`', decode('0102030405060731', 'hex'), 0, 'https://yildizskylab.com/haber/eylul', 'Haberi oku', 'text', 'content');
 		INSERT INTO mail_task_links (id, task_id, link_token, position, url) OVERRIDING SYSTEM VALUE VALUES
-		    (31, '`+mailSend+`', decode('0102030405060731', 'hex'), 0, 'https://yildizskylab.com/haber/eylul'),
 		    (32, '`+mailOldSend+`', decode('0102030405060732', 'hex'), 0, 'https://yildizskylab.com/eski');
 		INSERT INTO mail_tracking_events (queue_id, task_id, kind, link_id, source_class, automated_likely, classifier_version, occurred_at) VALUES
 		    ('`+mailAyse+`', '`+mailSend+`', 'open', NULL, 'apple_proxy_likely', true, 1, now() - interval '2 days' + interval '1 minute'),
@@ -184,12 +185,13 @@ func TestARecipientsMailHasItsEventsInOrder(t *testing.T) {
 		t.Errorf("openings = %+v, %+v", automated, human)
 	}
 	if click.Link == nil || click.Link.ID != 31 || click.Link.Position != 0 || click.Link.URL == nil ||
-		*click.Link.URL != "https://yildizskylab.com/haber/eylul" || click.Link.Label != nil || click.Link.Role != nil {
+		*click.Link.URL != "https://yildizskylab.com/haber/eylul" || click.Link.Label == nil || *click.Link.Label != "Haberi oku" ||
+		click.Link.LabelSource == nil || *click.Link.LabelSource != "text" || click.Link.Role == nil || *click.Link.Role != "content" {
 		t.Errorf("click = %+v", click.Link)
 	}
 	// The contract's names, null included (the screen reads them).
 	for _, field := range []string{`"message_id":`, `"failure_class":null`, `"next_attempt_at":null`, `"tracking_expired":false`,
-		`"content":"available"`, `"content_expires_at":`, `"label":null`, `"label_source":null`, `"role":null`, `"recipient_sub":null`} {
+		`"content":"available"`, `"content_expires_at":`, `"label":"Haberi oku"`, `"label_source":"text"`, `"role":"content"`, `"recipient_sub":null`} {
 		if !strings.Contains(raw, field) {
 			t.Errorf("the answer lacks %s: %s", field, raw)
 		}
