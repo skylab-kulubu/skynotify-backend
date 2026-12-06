@@ -844,6 +844,7 @@ var dropAddressSteps = []erasureStep{
 		          body = '',
 		          body_html = NULL,
 		          error = NULL,
+		          last_failure = NULL,
 		          recipient_sub = NULL,
 		          list_unsubscribe_url = NULL
 		      WHERE q.status IN ('sent', 'failed')
