@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skykit-go/obs"
+	"github.com/skylab-kulubu/skykit-go/obs/zerologobs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
@@ -66,6 +69,7 @@ func newDeliveryWorld(t *testing.T) *deliveryWorld {
 	}
 	store := database.NewStore(postgres.Pool)
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
+	app.Use(obs.NewHTTP(obs.HTTPOptions{Logger: slog.New(slog.DiscardHandler)}).Middleware())
 	auth := middlewares.NewAuthMiddleware("skynotify", echoUserinfo(t), middlewares.AudienceOff)
 	registerInboxRoutes(app, auth, nil, handlers.NewInboxHandler(store))
 	registerEmailDeliveryRoutes(app, auth, nil, handlers.NewEmailDeliveryHandler(store))
@@ -127,7 +131,7 @@ func (w *deliveryWorld) get(token, path string) deliveryAnswer {
 func TestEmailDeliveryServesOnlyTheCallersOwnSuppressions(t *testing.T) {
 	sink := &lockedBuffer{}
 	previous := log.Logger
-	log.Logger = zerolog.New(sink)
+	log.Logger = zerolog.New(sink).Hook(zerologobs.Hook{})
 	t.Cleanup(func() { log.Logger = previous })
 	w := newDeliveryWorld(t)
 
@@ -217,7 +221,7 @@ func TestEmailDeliveryServesOnlyTheCallersOwnSuppressions(t *testing.T) {
 
 	// The log has the request's id and the count, never an address or a sub.
 	logs := sink.String()
-	if !strings.Contains(logs, `"event":"email_delivery_read"`) || !strings.Contains(logs, `"undeliverable":2`) || !strings.Contains(logs, `"correlation_id"`) {
+	if !strings.Contains(logs, `"event":"email_delivery_read"`) || !strings.Contains(logs, `"undeliverable":2`) || !strings.Contains(logs, `"request_id":"`) {
 		t.Errorf("no read line with the count: %s", logs)
 	}
 	for _, secret := range []string{"@", personAyse.String(), personMehmet.String(), personZeynep.String(), "ayse", "mehmet"} {

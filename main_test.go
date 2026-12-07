@@ -34,25 +34,6 @@ func TestErrorHandlerMapsUniqueConflict(t *testing.T) {
 	}
 }
 
-func TestServerRequestIDIgnoresUntrustedCorrelationID(t *testing.T) {
-	t.Parallel()
-
-	app := fiber.New()
-	app.Use(serverRequestID())
-	app.Get("/", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
-	request := httptest.NewRequest(fiber.MethodGet, "/", nil)
-	request.Header.Set(fiber.HeaderXRequestID, "3babe8e3-4d2b-4d10-ba5f-95bfaf35c0dc")
-
-	response, err := app.Test(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := response.Header.Get(fiber.HeaderXRequestID)
-	if got == "" || got == request.Header.Get(fiber.HeaderXRequestID) {
-		t.Fatalf("server request ID = %q", got)
-	}
-}
-
 type routeTestAuth struct {
 	subject         string
 	authCalls       int

@@ -38,7 +38,7 @@ func RequireAccessOrTeamLeader(leaders TeamLeaders) fiber.Handler {
 		}
 		led, err := leaders.Led(c.Context(), sub)
 		if err != nil {
-			log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
+			log.Warn().Ctx(c.Context()).Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
 			c.Set(fiber.HeaderCacheControl, "no-store")
 			return teams.ErrLeadershipUnavailable
 		}

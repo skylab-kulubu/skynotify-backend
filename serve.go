@@ -104,7 +104,8 @@ func serve(ctx context.Context, app *fiber.App, ln net.Listener, plan shutdownPl
 	app.Server().CloseOnShutdown = true
 	served := make(chan error, 1)
 	if ctx.Err() == nil {
-		go func() { served <- app.Listener(ln) }()
+		// No startup banner: stdout carries JSON log lines only.
+		go func() { served <- app.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
 		select {
 		case err := <-served:
 			return err

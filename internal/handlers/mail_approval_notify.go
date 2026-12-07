@@ -214,7 +214,7 @@ func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, vi
 	}
 	queued, err := h.db.CountMailQueueItemsByTaskId(ctx, database.CountMailQueueItemsByTaskIdParams{TaskID: view.TaskIds[0]})
 	if err != nil {
-		log.Warn().Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count the mails an approved request queued")
+		log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count the mails an approved request queued")
 		return unknownCount
 	}
 	return countText(&queued)
@@ -233,7 +233,7 @@ func (h *mailApprovalHandlerImpl) approvers(ctx context.Context) ([]mailer.Recip
 	defer cancel()
 	users, err := h.kc.ClientRoleMembers(ctx, h.clientID, MailApproverRole)
 	if err != nil {
-		log.Warn().Err(err).Msg("could not ask Keycloak who approves mail")
+		log.Warn().Ctx(ctx).Err(err).Msg("could not ask Keycloak who approves mail")
 		return nil, "approver_lookup_failed"
 	}
 	seen := map[string]bool{}
@@ -266,7 +266,7 @@ func (h *mailApprovalHandlerImpl) notify(ctx context.Context, key, sentBy string
 	templateKey := key
 	template, err := h.db.GetTemplateByKey(ctx, &templateKey)
 	if err != nil {
-		log.Warn().Err(err).Str("template_key", key).Msg("no System template to notify about a mail approval with")
+		log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("no System template to notify about a mail approval with")
 		return fail("template_unavailable")
 	}
 	raw, err := json.Marshal(variables)
@@ -298,7 +298,7 @@ func (h *mailApprovalHandlerImpl) notify(ctx context.Context, key, sentBy string
 			_, err = h.mailer.EnqueueSingle(ctx, arg)
 		}
 		if err != nil {
-			log.Warn().Err(err).Str("template_key", key).Msg("could not queue a mail approval notification")
+			log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("could not queue a mail approval notification")
 			fail("enqueue_failed")
 			continue
 		}

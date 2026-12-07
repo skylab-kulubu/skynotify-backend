@@ -202,7 +202,7 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 		return err
 	}
 	h.mailer.Wake()
-	log.Info().Str("event", "news_send_test_queued").Str("task_id", taskID.String()).Str("source", "news:"+mail.record.Slug).Msg("news send test queued")
+	log.Info().Ctx(c.Context()).Str("event", "news_send_test_queued").Str("task_id", taskID.String()).Str("source", "news:"+mail.record.Slug).Msg("news send test queued")
 	return c.Status(fiber.StatusCreated).JSON(createdMailTask(taskID, false, purpose))
 }
 
@@ -267,7 +267,7 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	case errors.Is(err, news.ErrVisibilityNotEnabled):
 		return errNewsPrivate
 	case err != nil:
-		log.Error().Err(err).Msg("news send count: core did not answer the audience")
+		log.Error().Ctx(c.Context()).Err(err).Msg("news send count: core did not answer the audience")
 		return errNewsAudienceUnavailable
 	}
 	answer.Counts = countsOf(news.Audience{Counts: counts, Skipped: skipped})

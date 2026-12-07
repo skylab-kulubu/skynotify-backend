@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/rs/zerolog"
+	"github.com/skylab-kulubu/skykit-go/obs"
+	"github.com/skylab-kulubu/skykit-go/obs/zerologobs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 )
@@ -70,13 +72,13 @@ func TestAccountAccessGateStopsBeforePermissionAndHandler(t *testing.T) {
 			permissionCalls := 0
 			handlerCalls := 0
 			app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
-			app.Use(requestid.New())
+			app.Use(obs.NewHTTP(obs.HTTPOptions{Logger: slog.New(slog.DiscardHandler)}).Middleware())
 			app.Use(func(c fiber.Ctx) error {
 				c.Locals("user_id", rawSubject)
 				return c.Next()
 			})
 			var logs bytes.Buffer
-			logger := zerolog.New(&logs).Level(zerolog.DebugLevel)
+			logger := zerolog.New(&logs).Level(zerolog.DebugLevel).Hook(zerologobs.Hook{})
 			app.Use(accountAccessGate(reader, &logger))
 			app.Use(func(c fiber.Ctx) error {
 				permissionCalls++
@@ -87,7 +89,9 @@ func TestAccountAccessGateStopsBeforePermissionAndHandler(t *testing.T) {
 				return c.SendStatus(fiber.StatusNoContent)
 			})
 
-			response, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/", nil))
+			request := httptest.NewRequest(fiber.MethodGet, "/", nil)
+			request.Header.Set(obs.RequestIDHeader, "gate-req-1")
+			response, err := app.Test(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +110,8 @@ func TestAccountAccessGateStopsBeforePermissionAndHandler(t *testing.T) {
 			if strings.Contains(serialized, rawSubject) || strings.Contains(serialized, accessgate.MarkerKey(rawSubject)) {
 				t.Fatal("response or log exposed the raw subject or digest")
 			}
-			if !strings.Contains(logs.String(), `"decision":"`+string(test.decision)+`"`) || !strings.Contains(logs.String(), `"correlation_id":"`) {
+			if !strings.Contains(logs.String(), `"decision":"`+string(test.decision)+`"`) || !strings.Contains(logs.String(), `"request_id":"gate-req-1"`) ||
+				!strings.Contains(logs.String(), `"component":"account_access_gate"`) {
 				t.Fatalf("missing structured access decision log: %s", logs.String())
 			}
 		})

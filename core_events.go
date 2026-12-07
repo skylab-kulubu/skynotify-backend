@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skykit-go/events"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coreevents"
 )
@@ -63,16 +62,19 @@ type coreEventsRun struct {
 // startCoreEvents starts the cleanup of consumed_events always and, with
 // EVENTS_ENABLED=true, the consumer of skynotify.core. The consumer connects
 // in the background: a broker that is down holds nothing up, the log and
-// /v1/metrics say so. Both stop when ctx ends.
-func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool) (*coreEventsRun, error) {
+// /v1/metrics say so. Both stop when ctx ends. The consumer's, the cleanup's
+// and the handler's lines go to logger (the event's name in msg; the
+// consumer's and the handler's with the event's trace_id and span_id).
+func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool, logger *slog.Logger) (*coreEventsRun, error) {
 	records := events.NewPostgres(db)
-	run := &coreEventsRun{cleanup: events.NewRetention(records, eventsLogf)}
+	run := &coreEventsRun{cleanup: events.NewRetention(records, nil)}
+	run.cleanup.SetLogger(logger)
 	run.stopped = append(run.stopped, stopping{name: "the consumed events cleanup", done: run.cleanup.Run(ctx)})
 	if !config.Enabled {
 		return run, nil
 	}
-	run.handler = coreevents.NewHandler(time.Now, eventsLogf)
-	consumer, err := events.NewConsumer(config.Broker, records, events.Options{RetryExchange: coreevents.RetryExchange, Logf: eventsLogf})
+	run.handler = coreevents.NewHandler(time.Now, logger)
+	consumer, err := events.NewConsumer(config.Broker, records, events.Options{RetryExchange: coreevents.RetryExchange, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -82,25 +84,6 @@ func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool)
 	run.consumer = consumer
 	run.stopped = append(run.stopped, stopping{name: "the events consumer", done: consumer.Run(ctx)})
 	return run, nil
-}
-
-// eventsLogf writes a line of the events packages (a JSON object) at its own
-// level: one that says "level":"warn" is a warning, "level":"error" an
-// error, the rest info.
-func eventsLogf(format string, args ...any) {
-	line := fmt.Sprintf(format, args...)
-	var level struct {
-		Level string `json:"level"`
-	}
-	_ = json.Unmarshal([]byte(line), &level)
-	switch level.Level {
-	case "error":
-		log.Error().Msg(line)
-	case "warn":
-		log.Warn().Msg(line)
-	default:
-		log.Info().Msg(line)
-	}
 }
 
 // Prometheus is the consumer's metrics (enabled 0 when off), the cleanup's

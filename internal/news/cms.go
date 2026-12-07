@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // ErrNotFound: inscribed has no published record of the slug. An archived
@@ -76,10 +78,11 @@ type CMS struct {
 
 // NewCMS reads from inscribed at base (SKYNOTIFY_NEWS_CMS_URL: its address
 // without the /cms path, e.g. http://inscribed:8080 on the Docker network).
-// A nil client is a plain http.Client with a 10 second timeout.
+// A nil client is an http.Client with obs.Transport (the request's
+// X-Request-Id and traceparent go on to inscribed) and a 10 second timeout.
 func NewCMS(base string, client *http.Client) *CMS {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &CMS{base: strings.TrimRight(base, "/"), http: client}
 }

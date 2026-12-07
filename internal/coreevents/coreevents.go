@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -79,21 +80,23 @@ func blockInTx(ctx context.Context, tx pgx.Tx, sub string, now time.Time) error 
 type Handler struct {
 	block Blocker
 	now   func() time.Time
-	logf  func(string, ...any)
+	log   *slog.Logger
 
 	mu     sync.Mutex
 	events map[string]int64
 }
 
-// NewHandler blocks the people of core's erasure events.
-func NewHandler(now func() time.Time, logf func(string, ...any)) *Handler {
+// NewHandler blocks the people of core's erasure events. Its line goes to
+// logger in the event's context (the consumer's span: trace_id, span_id);
+// nil writes none.
+func NewHandler(now func() time.Time, logger *slog.Logger) *Handler {
 	if now == nil {
 		now = time.Now
 	}
-	if logf == nil {
-		logf = func(string, ...any) {}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
 	}
-	h := &Handler{block: blockInTx, now: now, logf: logf, events: map[string]int64{}}
+	h := &Handler{block: blockInTx, now: now, log: logger, events: map[string]int64{}}
 	// Every known type's series is there from the start, at 0.
 	for t := range Types {
 		for _, result := range results {
@@ -153,7 +156,7 @@ func (h *Handler) Handle(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	// back is tried again and counts then.
 	events.AfterCommit(ctx, func() {
 		h.count(e.Type, "blocked")
-		h.logf(`{"event":"core_account_event","type":%q,"id":%q,"result":"blocked"}`, e.Type, e.ID)
+		h.log.InfoContext(ctx, "core_account_event", "type", e.Type, "id", e.ID, "result", "blocked")
 	})
 	return nil
 }

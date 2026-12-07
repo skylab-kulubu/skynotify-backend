@@ -1,10 +1,11 @@
 package coreevents_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skykit-go/events"
+	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coreevents"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
@@ -69,8 +71,8 @@ func TestHandle(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := &fakeBlocker{err: tc.blockErr}
-			var logs []string
-			h := coreevents.NewHandler(nil, func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }).
+			var out bytes.Buffer
+			h := coreevents.NewHandler(nil, slog.New(slog.NewJSONHandler(&out, nil))).
 				WithBlocker(b.block)
 			if s := h.Subscription(); s.Queue != "skynotify.core" || s.Handle == nil {
 				t.Fatal("subscription")
@@ -94,7 +96,7 @@ func TestHandle(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), sub) {
 				t.Fatalf("the error names the person: %v", err)
 			}
-			for _, line := range logs {
+			for _, line := range strings.Split(out.String(), "\n") {
 				if strings.Contains(line, sub) {
 					t.Fatalf("a log line names the person: %s", line)
 				}
@@ -319,4 +321,28 @@ func boundTo(key string) bool {
 		}
 	}
 	return false
+}
+
+// The block's line is written in the event's context (the consumer's
+// process span): it carries that context's ids, as the consumer's own lines
+// do, and names the event and the result, never the person.
+func TestTheBlockLineCarriesTheEventsContext(t *testing.T) {
+	var out bytes.Buffer
+	h := coreevents.NewHandler(nil, slog.New(obs.NewLogHandler(&out, obs.LogOptions{Service: "skynotify-backend"}))).
+		WithBlocker((&fakeBlocker{}).block)
+	ctx := obs.WithRequestID(context.Background(), "evt-req-1")
+	if err := h.Handle(ctx, nil, event("core.account.erasure_started", `{"sub":"`+sub+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var line map[string]any
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil {
+		t.Fatalf("%v: %q", err, out.String())
+	}
+	if line["msg"] != "core_account_event" || line["request_id"] != "evt-req-1" || line["result"] != "blocked" ||
+		line["type"] != "com.yildizskylab.core.account.erasure_started" || line["id"] != "e-1" || line["level"] != "info" {
+		t.Fatalf("line = %v", line)
+	}
+	if strings.Contains(out.String(), sub) {
+		t.Fatalf("the line names the person: %s", out.String())
+	}
 }

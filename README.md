@@ -174,7 +174,8 @@ flowchart LR
 | HTML | `html/template`, bluemonday (gövde temizleme) |
 | Erişim kapısı | kendi kaydı (`account_blocks`, PostgreSQL) ya da core'un Redis'i (go-redis v9), `ACCOUNT_ACCESS_GATE_SOURCE`'a göre |
 | Olaylar | RabbitMQ 4, [skykit-go](https://github.com/skylab-kulubu/skykit-go) `events` (CloudEvents, tekrar eleme, gecikmeli yeniden deneme, DLQ) |
-| Yapılandırma ve günlük | viper, zerolog (JSON) |
+| Yapılandırma ve günlük | viper, zerolog (JSON; skykit-go `obs/zerologobs`) |
+| Gözlemlenebilirlik | skykit-go `obs`: OpenTelemetry izi (W3C `traceparent`), `X-Request-Id`, erişim satırı, HTTP histogramı |
 | API belgesi | swag v2 (OpenAPI 3.1), Scalar arayüzü |
 | Kapsayıcı | Docker çok aşamalı derleme, GHCR, Dokploy (Docker Swarm) |
 
@@ -336,6 +337,42 @@ ekleri, core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.jso
   `TestProducerExamplesAreReadBySkyNotify` core'un `core.account.*`
   örneklerini Notify'ın çözücüsünden ve işleyicisinden geçirir. CI belgeyi
   `scripts/asyncapi` (e-skylab `tools/asyncapi` kopyası) ile denetler.
+
+## Gözlemlenebilirlik
+
+SKY LAB'ın iç gözlemlenebilirlik sözleşmesi, [skykit-go](https://github.com/skylab-kulubu/skykit-go)
+`obs` ile (core ve SkyMail'deki gibi):
+
+- **Günlük:** stdout'a satır başına bir JSON nesnesi: `time` (UTC, ms), `level`
+  (`debug|info|warn|error`), `msg`, `service` (`OTEL_SERVICE_NAME`, yoksa
+  `skynotify-backend`); istek ya da olay bağlamında `request_id`, `trace_id`,
+  `span_id`. Kodun satırları zerolog'la (`obs/zerologobs`), skykit-go'nunkiler
+  (erişim satırı, olay tüketicisi, temizlik) slog'la aynı alanları yazar.
+  Bileşen adı `component`'tir (`auth`, `mailer`, `account_access_gate`);
+  gönderim motorunun dağıtıcısı ve işçileri `part` (`dispatcher`, `worker`).
+  Fiber'in açılış afişi yazılmaz: stdout'ta yalnız JSON satırı vardır.
+- **Erişim satırı:** her isteğin sonunda bir satır (`msg` `http request`):
+  `method`, `route` (rota şablonu, ör. `/t/o/:rt`; ham yol, sorgu ve IP hiç
+  yazılmaz), `status`, `duration_ms`, `request_id`, `trace_id`; 5xx `error`.
+  `/health`, `/ready` ve `/v1/metrics` satır yazmaz, izlenmez, ölçülmez.
+- **İstek kimliği:** `X-Request-Id` yalnız `^[A-Za-z0-9._-]{1,128}$` ise kabul
+  edilir, değilse yenisi üretilir; yanıta yazılır, core'a, inscribed'a ve
+  Keycloak'a (servis token'ı, Admin REST) giden isteklere eklenir. Microsoft
+  Graph ve Entra'ya (üçüncü taraf) ne `X-Request-Id` ne `traceparent` gider.
+- **İz:** gelen `traceparent`'ın çocuğu olan sunucu span'i; core, inscribed ve
+  Keycloak'a giden isteklerde istemci span'i ve `traceparent`; olay tüketicisi
+  olayın `traceparent`'ının çocuğu olan `process skynotify.core` span'i.
+  `tracestate` ve `baggage` taşınmaz. Span'lerde yol ve sorgu yoktur.
+- **Ayar** standart OTel değişkenleriyle; hiçbiri zorunlu değil:
+  `OTEL_EXPORTER_OTLP_ENDPOINT` (ör. `http://otel-collector:4318`, OTLP/HTTP)
+  yoksa ya da `OTEL_TRACES_EXPORTER=none` ise hiçbir span süreçten çıkmaz ve
+  hiçbir yere bağlanılmaz; kimlikler günlüğe ve giden `traceparent`'a yine
+  girer. `OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production`,
+  `OTEL_TRACES_SAMPLER` (varsayılan `parentbased_always_on`).
+- **Ölçüler:** `GET /v1/metrics`'e
+  `http_server_request_duration_seconds{method,route,status_code}`,
+  `http_server_active_requests` ve Go çalışma zamanının `go_*`, `process_*`
+  aileleri eklendi.
 
 ## Yerel geliştirme
 

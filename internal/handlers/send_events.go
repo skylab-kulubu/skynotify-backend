@@ -340,7 +340,7 @@ func (n *actorNames) resolve(ctx context.Context) {
 		}
 		user, err := n.h.kc.GetUser(ctx, sub)
 		if err != nil {
-			log.Warn().Err(err).Msg("could not name the actor of a send's event")
+			log.Warn().Ctx(ctx).Err(err).Msg("could not name the actor of a send's event")
 			continue
 		}
 		answer := n.pending[sub]

@@ -520,7 +520,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 	}
 	last := make(map[uuid.UUID]MailApprovalEvent, len(lastEvents))
 	for _, event := range lastEvents {
-		last[event.ApprovalID] = approvalEventOf(event)
+		last[event.ApprovalID] = approvalEventOf(c.Context(), event)
 	}
 	names := h.approvalGroupNames(c.Context(), views)
 

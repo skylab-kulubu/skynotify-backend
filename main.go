@@ -15,12 +15,11 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/recover"
-	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/docs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apidoc/realm"
@@ -118,6 +117,16 @@ func main() {
 		case healthcheckCommandName:
 			os.Exit(runHealthcheck(os.Args[2:], healthcheckEnv(), os.Stderr))
 		}
+	}
+
+	// JSON lines on stdout with the request's and the trace's ids (the
+	// internal observability contract, §2.1), and the tracer provider from
+	// OTEL_*: without OTEL_EXPORTER_OTLP_ENDPOINT no span leaves the process
+	// and nothing connects anywhere (README, "Gözlemlenebilirlik").
+	logger := setupLogging(os.Stdout)
+	shutdownTracing, err := obs.Setup(context.Background(), obs.Config{ServiceName: serviceName, Logger: logger})
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid OpenTelemetry configuration (OTEL_*)")
 	}
 
 	// SIGTERM (Docker's stop) or SIGINT ends stop; serve then shuts down in
@@ -438,16 +447,14 @@ func main() {
 	// core's events (README "Olaylar"): the consumer of
 	// skynotify.core with EVENTS_ENABLED=true, the cleanup of consumed_events
 	// always. They stop with the background work.
-	coreEvents, err := startCoreEvents(workers, eventsConf, conn)
+	coreEvents, err := startCoreEvents(workers, eventsConf, conn, logger)
 	if err != nil {
 		log.Fatal().Err(err).Msg("core's events")
 	}
 	log.Info().Str("events", eventsConf.String()).Str("queue", "skynotify.core").Msg("core's events (EVENTS_ENABLED)")
 
-	app := fiber.New(newFiberConfig(vld, trustedProxies))
-
-	app.Use(serverRequestID())
-	app.Use(recover.New())
+	httpObs := obs.NewHTTP(obs.HTTPOptions{Logger: logger})
+	app := newApp(vld, trustedProxies, httpObs)
 
 	/*
 		app.Use(cors.New(cors.Config{
@@ -461,7 +468,7 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents)
+	registerMetricsRoute(app, gateMetrics, coreEvents, httpObs, runtimeMetrics{})
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -532,6 +539,7 @@ func main() {
 	closers = append(closers,
 		closing{name: "the readiness database pool", close: readinessDatabase.Close},
 		closing{name: "the database pool", close: conn.Close},
+		tracingClosing(shutdownTracing),
 	)
 	err = serve(stop, app, ln, shutdownPlan{
 		Readiness:    readiness,
@@ -1177,7 +1185,7 @@ func freeTemplateOrTemplatesRead(leaders teams.Reader, read fiber.Handler) fiber
 		sub, _ := c.Locals("user_id").(string)
 		led, err := leaders.Led(c.Context(), sub)
 		if err != nil {
-			log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
+			log.Warn().Ctx(c.Context()).Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
 			return teams.ErrLeadershipUnavailable
 		}
 		if len(led) == 0 {
@@ -1273,16 +1281,6 @@ func trustedProxyRanges(getenv func(string) string) ([]string, error) {
 	return ranges, nil
 }
 
-func serverRequestID() fiber.Handler {
-	assign := requestid.New()
-	return func(c fiber.Ctx) error {
-		// Correlation IDs are logged by the access gate. Generate them locally so
-		// an untrusted header cannot inject identity data into security logs.
-		c.Request().Header.Del(fiber.HeaderXRequestID)
-		return assign(c)
-	}
-}
-
 // registerPublicRoutes serves liveness, readiness and the API docs.
 // /health is liveness: 204 while the process answers (release checks read
 // it). /ready is readiness: the task is not shutting down and its database
@@ -1333,9 +1331,12 @@ func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandle
 
 // registerMetricsRoute serves /v1/metrics, Prometheus' text, to the Docker
 // network alone (InternalRouteGuard; ADR-0016), as core's and SkyMail's: the
-// account access gate's decisions and comparisons, and core's events (the
-// consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's).
-// No token: it is registered before /v1's chain, and names nobody.
+// account access gate's decisions and comparisons, core's events (the
+// consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's),
+// the HTTP requests by route template (http_server_request_duration_seconds,
+// http_server_active_requests) and the Go runtime's and the process's
+// families (go_*, process_*). No token: it is registered before /v1's chain,
+// and names nobody.
 func registerMetricsRoute(app *fiber.App, prometheus ...interface{ Prometheus() string }) {
 	app.Get("/v1/metrics", middlewares.InternalRouteGuard(), func(c fiber.Ctx) error {
 		var body strings.Builder
@@ -1425,7 +1426,7 @@ func errorHandler(ctx fiber.Ctx, err error) error {
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		// An IP address is personal data: the line says what kind of client
 		// asked (clientClass), never its address or its User-Agent.
-		log.Info().
+		log.Info().Ctx(ctx.Context()).
 			Str("method", ctx.Method()).
 			Str("path", ctx.Path()).
 			Str("client", clientClass(ctx.IP())).
@@ -1447,11 +1448,11 @@ func errorHandler(ctx fiber.Ctx, err error) error {
 	}
 
 	if appError.Status >= 500 {
-		log.Error().
+		log.Error().Ctx(ctx.Context()).
 			Str("path", ctx.Path()).
 			Str("type", fmt.Sprintf("%T", err)).
 			Err(err).
-			Send()
+			Msg("server error")
 	}
 
 	return apperrors.WriteProblem(ctx, appError.Status, appError)

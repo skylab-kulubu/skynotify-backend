@@ -157,7 +157,7 @@ func TestAudienceLogAcceptsAndCountsTheMissingAudience(t *testing.T) {
 			}
 			for key := range lines[0] {
 				switch key {
-				case "level", "service", "event", "azp", "mode", "message":
+				case "level", "component", "event", "azp", "mode", "message":
 				default:
 					t.Fatalf("log line has field %q: %v", key, lines[0])
 				}

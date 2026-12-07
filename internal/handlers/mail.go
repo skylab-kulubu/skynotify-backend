@@ -416,7 +416,7 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	logAttachmentsQueued(taskID, attachments, stored)
+	logAttachmentsQueued(c.Context(), taskID, attachments, stored)
 
 	return c.Status(fiber.StatusCreated).JSON(answer(taskID, tracking))
 }

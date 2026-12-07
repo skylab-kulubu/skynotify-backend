@@ -48,7 +48,7 @@ func NewAuthMiddleware(clientID string, realmURL string, audience AudienceMode) 
 const KeysUnavailableEvent = "v1_token_keys_unavailable"
 
 func newAuthMiddleware(clientID string, realmURL string, audience AudienceMode, base *zerolog.Logger) *authMiddlewareImpl {
-	logger := base.With().Str("service", "auth").Logger()
+	logger := base.With().Str("component", "auth").Logger()
 	return &authMiddlewareImpl{
 		clientID: clientID,
 		audience: audience,
@@ -129,7 +129,7 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 		forUs = claims.HasAudience(a.clientID)
 	}
 	if !forUs && a.audience == AudienceEnforce {
-		a.logMissingAudience(claims.AuthorizedParty)
+		a.logMissingAudience(c.Context(), claims.AuthorizedParty)
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return apperrors.ErrUnauthorized
 	}
@@ -139,7 +139,7 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 	}
 
 	if !forUs {
-		a.logMissingAudience(claims.AuthorizedParty)
+		a.logMissingAudience(c.Context(), claims.AuthorizedParty)
 	}
 
 	setCaller(c, claims, roles)
@@ -150,7 +150,7 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 // skynotify:access: a person's own, issued for SkyNotify.
 func (a *authMiddlewareImpl) authenticateRoleless(c fiber.Ctx, claims oidc.Claims) error {
 	if !claims.HasAudience(a.clientID) {
-		a.logger.Warn().
+		a.logger.Warn().Ctx(c.Context()).
 			Str("event", PersonAudienceMissingEvent).
 			Str("azp", nonEmpty(claims.AuthorizedParty)).
 			Msg("a Team mail route's token without skynotify:access has an aud that does not name SkyNotify")
@@ -211,7 +211,7 @@ func (a *authMiddlewareImpl) AuthenticatePerson(c fiber.Ctx) error {
 		return err
 	}
 	if !claims.HasAudience(a.clientID) {
-		a.logger.Warn().
+		a.logger.Warn().Ctx(c.Context()).
 			Str("event", PersonAudienceMissingEvent).
 			Str("azp", nonEmpty(claims.AuthorizedParty)).
 			Msg("a person route's token aud does not name SkyNotify")
@@ -270,11 +270,11 @@ func nonEmpty(azp string) string {
 
 // logMissingAudience writes the line a wizard counts per client: azp and the
 // mode, nothing else (AudienceMissingEvent).
-func (a *authMiddlewareImpl) logMissingAudience(azp string) {
+func (a *authMiddlewareImpl) logMissingAudience(ctx context.Context, azp string) {
 	if azp == "" {
 		azp = "none"
 	}
-	a.logger.Warn().
+	a.logger.Warn().Ctx(ctx).
 		Str("event", AudienceMissingEvent).
 		Str("azp", azp).
 		Str("mode", string(a.audience)).
@@ -298,7 +298,7 @@ func (a *authMiddlewareImpl) RequireAnyPermission(permissions ...string) func(c 
 		roles, ok := c.Locals("roles").([]string)
 
 		if !ok {
-			a.logger.Debug().Msg("no roles found in context")
+			a.logger.Debug().Ctx(c.Context()).Msg("no roles found in context")
 			return apperrors.ErrForbidden
 		}
 
@@ -331,7 +331,7 @@ const IssuerUncheckedEvent = "v1_token_issuer_unchecked"
 // start blocks nothing.
 func StartIssuerCheck(ctx context.Context, realmURL string) func() error {
 	check := oidc.NewIssuerCheck(oidc.Config{Issuer: strings.TrimRight(realmURL, "/")})
-	logger := log.Logger.With().Str("service", "auth").Logger()
+	logger := log.Logger.With().Str("component", "auth").Logger()
 	go check.Run(ctx, func(err error) {
 		if errors.Is(err, oidc.ErrIssuerMismatch) {
 			logger.Error().Err(err).Str("event", IssuerMismatchEvent).

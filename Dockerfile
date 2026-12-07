@@ -40,8 +40,10 @@ USER 10001:10001
 # Expose the application port
 EXPOSE 3000
 
-# Set environment variables
-ENV PORT=3000
+# Set environment variables. OTEL_SERVICE_NAME is the service member of
+# every log line and the traces' service.name; the deployment may override it.
+ENV PORT=3000 \
+    OTEL_SERVICE_NAME=skynotify-backend
 
 # The container's health check: this task is not shutting down and its
 # database answers (GET /ready?gate=skip on APP_PORT, 3000 unset). No curl or
