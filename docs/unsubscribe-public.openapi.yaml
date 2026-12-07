@@ -3,20 +3,14 @@ info:
   title: SkyNotify public one-click unsubscribe
   version: 1.0.0
   description: >-
-    SkyNotify's own unsubscribe link for an address without an account (RFC 8058;
-    ADR 0072 decision 4; README, "Tek tık çıkış ucu"). Outside /v1, no
-    authentication, no cookie, no redirect. Off (SKYNOTIFY_UNSUBSCRIBE_LINK=off,
-    the default) every path under /u answers 404. Every answer carries
-    Cache-Control no-store, Referrer-Policy no-referrer, X-Frame-Options DENY,
-    X-Content-Type-Options nosniff and a CSP without scripts. Each client
-    address may GET 120 and POST 600 times a minute (429, Retry-After 60),
-    counted in memory; no IP address, path, token or address is logged.
+    Hesabı olmayan adresin abonelikten çıkış bağlantısı (RFC 8058); /v1
+    dışında, kimlik ve çerez gerekmez, yönlendirme yapılmaz.
 servers:
   - url: /api/skynotify
 tags:
   - name: Abonelikten çıkış
     description: >-
-      Hesabı olmayan adresin tek tık çıkışı (RFC 8058); /v1 dışında, oturumsuz.
+      Hesabı olmayan adresin tek tık abonelikten çıkışı (RFC 8058); /v1 dışında. Kimlik gerekmez. Özellik bu ortamda kapalıysa bu uçlar 404 döner.
 security: []
 paths:
   /u/{token}:
@@ -28,44 +22,53 @@ paths:
           type: string
           pattern: '^[A-Za-z0-9_-]+$'
         description: >-
-          Unpadded base64url of the key version (one byte), a 24-byte nonce and
-          the XChaCha20-Poly1305 sealing of the stream's tag and the address.
-          Does not expire; a key version taken out of the ring after a leak
-          answers 400 and points to the Account center's preferences.
+          E-postadaki bağlantının belirteci (base64url). Süresi dolmaz; geçersiz
+          kılınmış bir anahtarla üretilmiş belirteç 400 döner ve tercihler
+          sayfasının bağlantısını gösterir
     get:
       operationId: unsubscribePage
       tags: [Abonelikten çıkış]
       security: []
+      summary: Abonelikten çıkış sayfasını getir
       description: >-
-        Shows a page and changes nothing (mail scanners open the link): the
-        masked address and one button, or, when the address is already out,
-        a button to resubscribe. HEAD answers the same without a body.
+        Bir sayfa gösterir ve hiçbir şey değiştirmez (e-posta tarayıcıları
+        bağlantıyı açar): maskelenmiş adres ve çıkış düğmesi, adres zaten
+        çıkmışsa yeniden abone olma düğmesi. HEAD aynı yanıtı gövdesiz verir.
+        Her istemci adresi dakikada en çok 120 GET isteği yapabilir.
+
+
+        Yetki: gerekmez.
       responses:
         '200':
-          description: The page.
+          description: Sayfa
           content:
             text/html: {}
         '400':
           description: >-
-            The token does not open: changed or cut ("Bağlantı geçersiz"), or a
-            key version not in the ring, such as one removed after a leak ("Bağlantı
-            artık geçerli değil", with the Account center's preferences link).
+            Belirteç açılmıyor: değiştirilmiş ya da kesilmiş (Bağlantı geçersiz)
+            ya da anahtarı geçersiz kılınmış (Bağlantı artık geçerli değil,
+            tercihler sayfasının bağlantısıyla)
           content:
             text/html: {}
         '404':
-          description: The link is off.
+          description: Abonelikten çıkış bağlantısı bu ortamda kapalı
         '429':
-          description: Too many requests from this client this minute.
+          description: Bu istemcinin dakikalık istek sınırı aşıldı; Retry-After 60
         '503':
-          description: The key ring is empty, or the database does not answer.
+          description: Anahtar yok ya da veritabanı cevap vermiyor
     post:
       operationId: unsubscribe
       tags: [Abonelikten çıkış]
       security: []
+      summary: Abonelikten çık ya da yeniden abone ol
       description: >-
-        List-Unsubscribe=One-Click (a mail client's one-click) or eylem=cikis
-        (the page's button) records the address out of the duyuru stream;
-        eylem=geri resubscribes it. Repeating a POST answers as the first.
+        List-Unsubscribe=One-Click (e-posta istemcisinin tek tık çıkışı) ya da
+        eylem=cikis (sayfadaki düğme) adresi duyurulardan çıkarır; eylem=geri
+        yeniden abone yapar. Tekrar istek ilkiyle aynı yanıtı alır. Her istemci
+        adresi dakikada en çok 600 POST isteği yapabilir.
+
+
+        Yetki: gerekmez.
       requestBody:
         required: true
         content:
@@ -78,7 +81,7 @@ paths:
       responses:
         '200':
           description: >-
-            Done: text/plain "ok" to a one-click, a page to a button.
+            Yapıldı: tek tık çıkışa text/plain ok, düğmeye sayfa
           content:
             text/plain:
               schema:
@@ -86,14 +89,14 @@ paths:
             text/html: {}
         '400':
           description: >-
-            Neither a one-click nor a known eylem, or the token does not open
-            (one-click: text/plain "invalid link").
+            Ne tek tık çıkış ne bilinen bir eylem, ya da belirteç açılmıyor (tek
+            tık çıkışta text/plain invalid link)
         '404':
-          description: The link is off.
+          description: Abonelikten çıkış bağlantısı bu ortamda kapalı
         '429':
-          description: Too many requests from this client this minute.
+          description: Bu istemcinin dakikalık istek sınırı aşıldı; Retry-After 60
         '503':
-          description: The key ring is empty, or the database does not answer.
+          description: Anahtar yok ya da veritabanı cevap vermiyor
 components:
   schemas:
     UnsubscribeForm:

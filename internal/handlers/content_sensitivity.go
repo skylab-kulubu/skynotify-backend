@@ -135,19 +135,22 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 
 // SetContentSensitive godoc
 //
-//	@Summary		Set whether a template's sends are sensitive
-//	@Description	Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.
+//	@Summary		Şablonun gönderimlerini hassas olarak işaretle
+//	@Description	Şablonun content_sensitive değerini değiştirir. true ise bundan sonraki gönderimler hassastır: bağlantıları sayılmaz (yalnız piksel) ve içeriğinin her açılışı kaydedilir; false bunu kaldırır. Kuyruğa girdiği anda hassas olan gönderim öyle kalır. İkisi de içeriği gizlemez; skynotify:mails:read rolü her gönderimin içeriğini gönderildiği gibi okur.
+//	@Description	Kimlik bilgisi taşıyan şablonlar (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) hep hassastır; false 409 döner. Her değişiklik kimin yaptığı ve önceki ile yeni değerle kaydedilir (GET /templates/{id}/content-sensitive/events); aynı değeri yazmak kayıt oluşturmaz. Sürüm yazılmaz, updated_at değişmez. Arşivlenmiş şablon 404 döner.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string							true	"Template ID"
-//	@Param			body	body		requests.SetContentSensitive	true	"The new value"
+//	@Param			id		path		string							true	"Şablon kimliği"
+//	@Param			body	body		requests.SetContentSensitive	true	"Yeni değer"
 //	@Success		200		{object}	handlers.Template
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		409		{object}	apperrors.Problem	"template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok ya da arşivlenmiş"
+//	@Failure		409		{object}	apperrors.Problem	"Şablon kimlik bilgisi taşıdığı için hassas kalır (template.content_sensitive_locked; params.key)"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				setContentSensitive
 //	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive [put]
@@ -190,7 +193,7 @@ func (h *templateHandlerImpl) SetContentSensitive(c fiber.Ctx) error {
 // ContentSensitiveEvent is one change of a template's content_sensitive.
 type ContentSensitiveEvent struct {
 	ID uuid.UUID `json:"id"`
-	// Who: an operator in the panel, or the Template seed; sub and name as their token carried them.
+	// Who: a person, or the template seed; sub and name as their token carried them.
 	Actor database.VersionAuthor `json:"actor"`
 	// The value before and after; null is "left to the kind of send".
 	OldValue  *bool     `json:"old_value"`
@@ -200,17 +203,19 @@ type ContentSensitiveEvent struct {
 
 // ListContentSensitiveEvents godoc
 //
-//	@Summary		List the changes of a template's content_sensitive
-//	@Description	Every change of whether the template's sends show their content, newest first: who (an operator or the Template seed), when, before and after. Archived templates included.
+//	@Summary		Şablonun hassaslık değişikliklerini listele
+//	@Description	Şablonun content_sensitive değerindeki her değişikliği en yeni başta döndürür: kim (kişi ya da seed), ne zaman, önceki ve yeni değer. Arşivlenmiş şablonlar dahildir. X-Total-Count değişiklik sayısını verir.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id		path		string	true	"Template ID"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
+//	@Param			id		path		string	true	"Şablon kimliği"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
 //	@Success		200		{array}		handlers.ContentSensitiveEvent
-//	@Header			200		{integer}	X-Total-Count		"Number of changes"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
+//	@Header			200		{integer}	X-Total-Count		"Değişiklik sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok"
 //	@ID				listContentSensitiveEvents
 //	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive/events [get]

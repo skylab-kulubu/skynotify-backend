@@ -177,19 +177,22 @@ type NewsSendResult struct {
 
 // Send godoc
 //
-//	@Summary		Mail a published News record to an audience
-//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
+//	@Summary		Yayımlanmış haberi bir alıcı kitlesine gönder
+//	@Description	slug ile haberi okur, alıcıları core'a sorar (bütün üyeler ya da alt ekipleri ve takipçileriyle bazı ekipler; kategoriyi kapatan, kapalı, doğrulanmamış ya da adressiz hesaplar dışarıda kalır) ve club.news şablonunu her alıcıya core'un kategorisinde duyuru olarak, alıcının kendi abonelikten çıkış bağlantısıyla kuyruğa alır. Gönderim haberi o anki haliyle saklar; sonraki düzenleme e-postayı değiştirmez. Ek dosya alınmaz.
+//	@Description	Bir haberin e-postası bir adrese bir kez gider: daha önce başka bir kitleye gönderimle ulaşılan adres dışarıda kalır ve already_received içinde sayılır. Aynı haber aynı kitleye yeniden gönderilirse 409 news_send.already_sent o gönderimin kimliğiyle döner. İptal edilen gönderimin e-postayı almamış alıcıları haber yeniden gönderilince alır. Özellik bu ortamda kapalıysa 503 news_send.not_enabled döner.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi; servis hesabı gönderemez.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
-//	@Param			send	body		requests.SendNews	true	"The record, the audience and the mail"
+//	@Param			send	body		requests.SendNews	true	"Haber, alıcı kitlesi ve e-posta"
 //	@Success		201		{object}	handlers.NewsSendResult
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
-//	@Failure		403		{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
-//	@Failure		404		{object}	apperrors.Problem	"news_send.not_found: unknown or archived"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
-//	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts)"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error), ek dosya alınmaz (attachment.not_allowed), tanıtım içermediği beyanı yok (news_send.commercial_statement_required), ekipler geçersiz (news_send.teams_invalid), ekip yok (news_send.team_unknown) ya da slug çok uzun (news_send.slug_too_long)"
+//	@Failure		403		{object}	apperrors.Problem	"skynotify:mails:write ve skynotify:mails:send rollerinin ikisi birden yok (server.forbidden)"
+//	@Failure		404		{object}	apperrors.Problem	"Haber yok ya da arşivlenmiş (news_send.not_found)"
+//	@Failure		409		{object}	apperrors.Problem	"Haber bu kitleye zaten gönderilmiş (news_send.already_sent; params.task_id), iptal edilen gönderim hâlâ bitiyor (news_send.cancel_finishing; params.task_id), haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
+//	@Failure		422		{object}	apperrors.Problem	"Gönderilecek kimse kalmadı (news_send.no_recipients; params sayıları verir)"
+//	@Failure		503		{object}	apperrors.Problem	"Haber gönderimi kapalı (news_send.not_enabled), haber servisi cevap vermiyor (news_send.cms_unavailable) ya da alıcı kitlesi okunamadı (news_send.audience_unavailable); hiçbir şey kuyruğa girmez"
 //	@ID				sendNews
 //	@Security		keycloak
 //	@Router			/news_sends [post]

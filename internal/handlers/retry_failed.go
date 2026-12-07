@@ -90,18 +90,21 @@ type RetryLeft struct {
 
 // RetryFailed godoc
 //
-//	@Summary		Retry a send's failures
-//	@Description	Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimin başarısızlarını yeniden dene
+//	@Description	Toplu gönderimin yeniden denemeye değer başarısız alıcılarını (beş otomatik denemesi geçici bir hatayla biten; failures.transient) yeniden bekleyen yapar. Her biri otomatik denemelere baştan başlar ve alınırken gönderimin denetimlerinden (tercih, iletişim izni, abonelikten çıkış) yeniden geçer. Bu arada gönderilmeyen adreslere eklenen alıcıya gönderilmez ve left.suppressed içinde sayılır. Kalıcı reddedilen, gönderilmeyen adreslerde olan, ayrılmış alan adındaki, işlenemeyen, iptalle atlanan, 3 kez geri konmuş, içeriği hesap silmeyle boşaltılmış ya da ek dosya taşıyan alıcı hiçbir durumda geri konmaz.
+//	@Description	include_uncertain, e-postası gitmiş olabilecek belirsiz alıcıları da geri koyar (iki kez alabilirler); yalnız skynotify:mails:approve rolüyle. Başarısızlık oranı sıfırdan sayılır. Duraklatılmış gönderimin alıcıları gönderim sürdürülene kadar bekler (paused true). Aynı anda gelen iki istek satırları bir kez geri koyar. Her yeniden deneme gönderimin olaylarına yazılır (retry_requested).
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, skynotify:mails:approve rolü ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
+//	@Tags			Gönderimler
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"Task ID"
-//	@Param			request	body		handlers.RetryFailedRequest	false	"Optional; an empty body retries the transient failures only"
+//	@Param			id		path		string						true	"Gönderim kimliği"
+//	@Param			request	body		handlers.RetryFailedRequest	false	"İsteğe bağlı; boş gövde yalnız geçici hataları yeniden dener"
 //	@Success		200		{object}	handlers.RetryFailedResult
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden: neither the send's sender nor skynotify:mails:approve; or mail_task.retry_uncertain_forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		409		{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared, mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry (params.left: what was left, as RetryLeft)"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Ne gönderimin sahibi ne skynotify:mails:approve rolü var; ya da belirsiz alıcıları geri koyma yetkisi yok (mail_task.retry_uncertain_forbidden)"
+//	@Failure		404		{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		409		{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk), iptal edilmiş (mail_task.cancelled), içeriği boşaltılmış (mail_task.content_cleared), 7 günden önce kuyruğa alınmış (mail_task.retry_window_passed) ya da yeniden denenecek alıcı yok (mail_task.nothing_to_retry; params.left)"
 //	@ID				retryFailedSends
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/retry-failed [post]

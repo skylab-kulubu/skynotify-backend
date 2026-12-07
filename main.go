@@ -55,57 +55,59 @@ var swaggerDocument = sync.OnceValue(func() string {
 
 //	@title			SkyNotify
 //	@version		1.0
-//	@description	This is the API documentation for SkyNotify.
+//	@description	SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.
+//	@description
+//	@description	Kişi uçları kişinin Keycloak erişim token'ıyla (keycloak) çağrılır. "Uygulama izni" işaretli uçlar yalnız servis hesabının token'ıyla (keycloakApp, client credentials) çalışır; kişinin token'ı rolü taşısa da 403 alır.
+//	@description
+//	@description	Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
+//	@description
+//	@description	Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Girişli her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
 
 //	@tag.name			Şablonlar
-//	@tag.description	Mail şablonları: taslak, sürüm, yayın ve değişkenler.
+//	@tag.description	E-posta şablonları: taslak, sürüm, yayımlama, zorunlu değişkenler ve değişken etiketleri.
 
 //	@tag.name			Listeler
-//	@tag.description	Mail listeleri ve alıcıları.
+//	@tag.description	E-posta listeleri ve alıcıları.
 
-//	@tag.name			Mail gönderimleri
-//	@tag.description	Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk, olaylar, takip sayıları; Forms'un hazırladığı kitle.
+//	@tag.name			Gönderimler
+//	@tag.description	Toplu ve tek e-posta gönderimleri: oluşturma, duraklatma, sürdürme, iptal, kuyruk, olaylar ve takip sayıları; Forms yanıtlarından hazırlanan alıcı kitlesi.
 
 //	@tag.name			Mail onayı
-//	@tag.description	Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar bekler.
+//	@tag.description	Doğrudan gönderme yetkisi olmayan kişinin gönderimi, onaylayan karar verene kadar bekler.
 
-//	@tag.name			Ekip postası
-//	@tag.description	Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer (SKYNOTIFY_TEAM_SEND).
+//	@tag.name			Ekip e-postası
+//	@tag.description	Ekip liderinin kendi ekiplerine gönderdiği duyuru; Mail onayından geçer. Özellik bu ortamda kapalıysa bu uç 404 döner.
 
 //	@tag.name			Haber gönderimleri
-//	@tag.description	Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme, deneme.
+//	@tag.description	Yayımlanmış haberin bir alıcı kitlesine e-postayla gönderimi: alıcı sayısı, önizleme, deneme gönderimi.
 
 //	@tag.name			Bildirimler
 //	@tag.description	Bildirim türleri ve kişilere bildirim gönderimi.
 
 //	@tag.name			Gelen kutusu
-//	@tag.description	Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.
+//	@tag.description	Çağıran kişinin kendi bildirimleri (liste, sayılar, okundu, görüldü, arşiv) ve e-postanın ulaşmadığı adresleri.
 
-//	@tag.name			Bastırma listesi
-//	@tag.description	Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.
+//	@tag.name			Gönderilmeyen adresler
+//	@tag.description	E-posta gönderilmeyen adresler: abonelikten çıkanlar, geri dönen e-postalar ve bunların yeniden açılması.
 
 //	@tag.name			Servisler arası
-//	@tag.description	Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token'ı (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token'ı rolü ne olursa olsun reddedilir.
+//	@tag.description	Başka bir SKY LAB servisinin kendi servis hesabı token'ıyla (client credentials) ve skynotify rolüyle çağırdığı uçlar. Uygulama izni gerekir.
 
 //	@securityDefinitions.oauth2.accessCode	keycloak
 //	@authorizationUrl						https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/auth
 //	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
 //	@in
 //	@name
-//	@description	Kişi girişi: Keycloak authorization code (PKCE). The person's own token; a route still checks its skynotify client role (resource_access.skynotify.roles). The realm's addresses are this deployment's KEYCLOAK_REALM_URL.
+//	@description	Kişi girişi: Keycloak authorization code + PKCE. Uç, kişinin kendi skynotify rollerine bakar; belge sayfasındaki giriş yeni yetki vermez.
 
 //	@securityDefinitions.oauth2.application	keycloakApp
 //	@tokenUrl								https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token
 //	@in
 //	@name
-//	@scope.skynotify:account:erase		Hesap silme komutu (core-erasure)
-//	@scope.skynotify:tracking:withdraw	Takibin geri alınması (core)
-//	@scope.skynotify:mails:send			Forms kitlesinin hazırlanması (forms)
-//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
-
-//	@contact.name	Enes Genç
-//	@contact.url	https://enesgenc.dev
-//	@contact.email	hello@enesgenc.dev
+//	@scope.skynotify:account:erase		Silinen hesabın SkyNotify verisini silme
+//	@scope.skynotify:tracking:withdraw	Kişinin e-posta takibini geri alma
+//	@scope.skynotify:mails:send			Forms yanıtlarından alıcı kitlesi hazırlama
+//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. Kapsam adları skynotify istemcisinin rolleridir (resource_access.skynotify.roles), OAuth kapsamı değildir. Yalnız servis hesabının token'ı kabul edilir; kişinin token'ı rolü taşısa da 403 alır.
 
 // @BasePath	/api/skynotify/v1
 func main() {

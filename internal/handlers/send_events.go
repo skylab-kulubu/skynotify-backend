@@ -79,7 +79,7 @@ type MailTaskEvent struct {
 	Until *time.Time `json:"until"`
 	// Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).
 	Actor *MailTaskEventActor `json:"actor"`
-	// paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.
+	// paused: operator (by hand) or failure_rate (too many of its recipients failed); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.
 	Reason *string `json:"reason" enums:"operator,failure_rate,with_uncertain"`
 	// An approval event's note: a rejection's reason, or the note an approver or submitter left; null otherwise.
 	Note *string `json:"note"`
@@ -124,16 +124,19 @@ type MailTaskEventCounts struct {
 
 // ListTaskEvents godoc
 //
-//	@Summary		List a send's events
-//	@Description	The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimin olaylarını listele
+//	@Description	Gönderimin geçmişini eskiden yeniye döndürür: geldiği onay isteği (approval_*), oluşturulması (kimin kuyruğa aldığı: kişi, servis hesabı ya da SkyNotify), kuyruğa alınması (alıcı sayısı), her duraklatma (elle ya da başarısızlık oranıyla), sürdürme, iptal ve başarısızları yeniden deneme (retry_requested, counts.requeued) ve kimin yaptığı, saat başına sayılan otomatik denemeler (retried), bitişi (bekleyen ya da gönderilen alıcı kalmayınca) ve gönderimden sonra adresi olmadığı bildirilen alıcılar (bounced). Aynı andaki iki olay bu sırayla gelir.
+//	@Description	Alıcı kaydı tutmayan gönderimde (erase_after_send) queued ve finished olayı yoktur. Silinmiş hesap Silinmiş kullanıcı olarak görünür. Kayıtta olmayan gönderen adları Keycloak'tan 2 saniye içinde okunur, okunamazsa null döner. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{array}		handlers.MailTaskEvent
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400	{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listMailTaskEvents
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/events [get]

@@ -327,17 +327,19 @@ func decodeInboxCursor(cursor string) (time.Time, uuid.UUID, error) {
 
 // List godoc
 //
-//	@Summary		List my inbox
-//	@Description	The caller's own inbox items, newest first, a page at a time: next_cursor goes into cursor for the next page, null on the last. Archived items are left out unless archived says include or only; an item past its expiry (90 days, or sooner) is never served. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.
+//	@Summary		Gelen kutumu listele
+//	@Description	Çağıran kişinin gelen kutusundaki öğeleri en yeni başta, sayfa sayfa döndürür; sonraki sayfa için next_cursor cursor parametresine verilir, son sayfada null'dır. Arşivlenmiş öğeler archived include ya da only değilse dönmez; süresi dolan öğe (en geç 90 gün) hiç dönmez.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
-//	@Param			cursor		query		string	false	"The next_cursor of the page before"
-//	@Param			limit		query		int		false	"Items per page, 1 to 100"	default(50)
-//	@Param			archived	query		string	false	"exclude, include or only"	default(exclude)
+//	@Param			cursor		query		string	false	"Önceki sayfanın next_cursor değeri"
+//	@Param			limit		query		int		false	"Sayfa boyutu, 1–100"														default(50)
+//	@Param			archived	query		string	false	"Arşivlenmiş öğeler: exclude (hariç), include (dahil) ya da only (yalnız)"	default(exclude)
 //	@Success		200			{object}	handlers.InboxPage
-//	@Failure		400			{object}	apperrors.Problem	"inbox.invalid_query; inbox.invalid_cursor"
-//	@Failure		401			{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
-//	@Failure		403			{object}	apperrors.Problem	"auth.person_required: a service's token"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz (inbox.invalid_query) ya da cursor geçersiz (inbox.invalid_cursor)"
+//	@Failure		401			{object}	apperrors.Problem	"Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
+//	@Failure		403			{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
 //	@ID				listInbox
 //	@Security		keycloak
 //	@Router			/me/inbox [get]
@@ -384,13 +386,15 @@ func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 
 // Counts godoc
 //
-//	@Summary		Count my unseen and unread items
-//	@Description	What the caller's badge shows: their items not yet seen and not yet read, archived and expired ones left out.
+//	@Summary		Görülmemiş ve okunmamış öğelerimi say
+//	@Description	Çağıran kişinin henüz görmediği ve okumadığı öğelerin sayısını döndürür; arşivlenmiş ve süresi dolmuş öğeler sayılmaz.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxCounts
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
 //	@ID				getInboxCounts
 //	@Security		keycloak
 //	@Router			/me/inbox/counts [get]
@@ -431,15 +435,17 @@ func (h *inboxHandlerImpl) mark(c fiber.Ctx, mark string) error {
 
 // Seen godoc
 //
-//	@Summary		Mark one of my items seen
-//	@Description	The item was shown to the caller. A mark already there keeps its time.
+//	@Summary		Öğemi görüldü olarak işaretle
+//	@Description	Öğenin çağıran kişiye gösterildiğini kaydeder. İşaret zaten varsa zamanı değişmez.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
-//	@Param			id	path		string	true	"The item"
+//	@Param			id	path		string	true	"Öğe kimliği"
 //	@Success		200	{object}	handlers.InboxItem
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
-//	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
+//	@Failure		404	{object}	apperrors.Problem	"Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
 //	@ID				markInboxItemSeen
 //	@Security		keycloak
 //	@Router			/me/inbox/{id}/seen [post]
@@ -447,15 +453,17 @@ func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 
 // Read godoc
 //
-//	@Summary		Mark one of my items read
-//	@Description	The caller opened the item; read is seen too. A mark already there keeps its time.
+//	@Summary		Öğemi okundu olarak işaretle
+//	@Description	Öğenin açıldığını kaydeder; okunan öğe görülmüş de sayılır. İşaret zaten varsa zamanı değişmez.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
-//	@Param			id	path		string	true	"The item"
+//	@Param			id	path		string	true	"Öğe kimliği"
 //	@Success		200	{object}	handlers.InboxItem
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
-//	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
+//	@Failure		404	{object}	apperrors.Problem	"Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
 //	@ID				markInboxItemRead
 //	@Security		keycloak
 //	@Router			/me/inbox/{id}/read [post]
@@ -463,15 +471,17 @@ func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 
 // Unread godoc
 //
-//	@Summary		Mark one of my items unread
-//	@Description	Takes the read mark off; seen stays.
+//	@Summary		Öğemi okunmadı olarak işaretle
+//	@Description	Okundu işaretini kaldırır; görüldü işareti kalır.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
-//	@Param			id	path		string	true	"The item"
+//	@Param			id	path		string	true	"Öğe kimliği"
 //	@Success		200	{object}	handlers.InboxItem
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
-//	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
+//	@Failure		404	{object}	apperrors.Problem	"Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
 //	@ID				markInboxItemUnread
 //	@Security		keycloak
 //	@Router			/me/inbox/{id}/unread [post]
@@ -479,15 +489,17 @@ func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread"
 
 // Archive godoc
 //
-//	@Summary		Archive one of my items
-//	@Description	The item leaves the inbox's default list and its counts (archived=only lists it). It still goes at its expiry.
+//	@Summary		Öğemi arşivle
+//	@Description	Öğe varsayılan listeden ve sayılardan çıkar; archived=only ile listelenir. Süresi dolunca yine silinir.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
-//	@Param			id	path		string	true	"The item"
+//	@Param			id	path		string	true	"Öğe kimliği"
 //	@Success		200	{object}	handlers.InboxItem
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
-//	@Failure		404	{object}	apperrors.Problem	"server.not_found: not the caller's, not there, or expired"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
+//	@Failure		404	{object}	apperrors.Problem	"Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
 //	@ID				archiveInboxItem
 //	@Security		keycloak
 //	@Router			/me/inbox/{id}/archive [post]
@@ -507,13 +519,15 @@ func (h *inboxHandlerImpl) markAll(c fiber.Ctx, read bool) error {
 
 // ReadAll godoc
 //
-//	@Summary		Mark all my items read
-//	@Description	Every item of the caller's inbox not yet read (archived ones left out) is marked read, and seen. Nobody else's item changes.
+//	@Summary		Bütün öğelerimi okundu olarak işaretle
+//	@Description	Çağıran kişinin arşivlenmemiş ve okunmamış bütün öğelerini okundu ve görüldü olarak işaretler.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxUpdated
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
 //	@ID				markAllInboxRead
 //	@Security		keycloak
 //	@Router			/me/inbox/read-all [post]
@@ -521,13 +535,15 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 
 // SeenAll godoc
 //
-//	@Summary		Mark all my items seen
-//	@Description	Every item of the caller's inbox not yet seen (archived ones left out) is marked seen: the badge goes to 0. Nobody else's item changes.
+//	@Summary		Bütün öğelerimi görüldü olarak işaretle
+//	@Description	Çağıran kişinin arşivlenmemiş ve görülmemiş bütün öğelerini görüldü olarak işaretler; görülmemiş sayısı 0 olur.
+//	@Description
+//	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
 //	@Tags			Gelen kutusu
 //	@Produce		json
 //	@Success		200	{object}	handlers.InboxUpdated
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"auth.person_required"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da geçersiz (server.unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"Servis hesabı token'ı (auth.person_required)"
 //	@ID				markAllInboxSeen
 //	@Security		keycloak
 //	@Router			/me/inbox/seen-all [post]

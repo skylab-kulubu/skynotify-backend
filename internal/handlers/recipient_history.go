@@ -48,11 +48,11 @@ type RecipientHistoryItem struct {
 	// Account mail sent to a suppressed address anyway.
 	SuppressedButSent bool       `json:"suppressed_but_sent"`
 	QueuedAt          *time.Time `json:"queued_at"`
-	// When the relay took it; null when not sent (or sent by an image from before sent_at).
+	// When the relay took it; null when not sent.
 	SentAt *time.Time `json:"sent_at"`
 	// The mail's subject as it was rendered; "" once erased.
 	Subject string `json:"subject"`
-	// available, or deleted: the send's content was emptied (MAIL_CONTENT_RETENTION_DAYS, a sensitive send not kept) or this mail's own body was. GET /mail_tasks/{task_id}/queue/{id}/content opens it while available.
+	// available, or deleted: the send's content was emptied (past retention, or a sensitive send not kept) or this mail's own body was. GET /mail_tasks/{task_id}/queue/{id}/content opens it while available.
 	Content string `json:"content" enums:"available,deleted"`
 	// Openings and clicks.
 	Tracking RecipientHistoryTracking `json:"tracking"`
@@ -73,7 +73,7 @@ type RecipientHistoryTracking struct {
 	// The first opening or click not marked as likely automated.
 	FirstLikelyHumanOpenAt *time.Time `json:"first_likely_human_open_at"`
 	Opens                  int        `json:"opens"`
-	// Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).
+	// Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (an older send, or one whose theme's links could not be told apart).
 	Clicks *int `json:"clicks"`
 	// The last click on one of the mail's own links.
 	LastClickedAt *time.Time `json:"last_clicked_at"`
@@ -97,18 +97,21 @@ type RecipientHistorySend struct {
 
 // GetRecipientHistory godoc
 //
-//	@Summary		List the mail queued to an address
-//	@Description	Every mail SkyNotify queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skynotify:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Bir adrese gönderilen e-postaları listele
+//	@Description	SkyNotify'ın adrese kuyruğa aldığı her e-postayı en yeni başta döndürür; adres bütün olarak ve büyük-küçük harf gözetilmeden karşılaştırılır. Her satır ait olduğu gönderimi, gidip gitmediğini (status, skipped, undelivered), alıcının 90 günlük süresi içindeki açılma ve tıklamalarını ve içeriğin hâlâ saklanıp saklanmadığını verir. Adresi hesap silmeyle ya da saklama süresiyle boşaltılan e-postalar ve alıcı kaydı tutmayan gönderimler (erase_after_send) dönmez. X-Total-Count adrese giden bütün satırları sayar.
+//	@Description	Her okuma, yanıttan önce okuyanla ve adresin SHA-256 özetiyle kaydedilir. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			email	query		string	true	"The address (at most 320 bytes)"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
+//	@Param			email	query		string	true	"Adres, en çok 320 bayt"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
 //	@Success		200		{array}		handlers.RecipientHistoryItem
-//	@Header			200		{integer}	X-Total-Count		"Number of mails queued to the address"
-//	@Failure		400		{object}	apperrors.Problem	"validation_error: email missing or not an address"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Adrese kuyruğa alınan e-posta sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"email yok ya da adres değil (validation_error)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getRecipientHistory
 //	@Security		keycloak
 //	@Router			/recipients/history [get]

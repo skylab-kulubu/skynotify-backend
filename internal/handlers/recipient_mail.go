@@ -35,7 +35,7 @@ type RecipientMail struct {
 	ID uuid.UUID `json:"id"`
 	// The send (GET /mail_tasks/{id}).
 	TaskID uuid.UUID `json:"task_id"`
-	// The mail's Message-ID as SkyNotify wrote it, <row id@SMTP_FQDN>; for mail sent through Microsoft Graph, whose Message-ID is Exchange's, its X-SkyNotify-Queue-Id header, which carries the same value. Null when the domain is not set.
+	// The mail's Message-ID as SkyNotify wrote it, <row id@domain>; for mail sent through Microsoft Graph, whose Message-ID is Exchange's, its X-SkyNotify-Queue-Id header, which carries the same value. Null when the domain is not set.
 	MessageID *string `json:"message_id"`
 	// The row's name and address as queued. Account erasure replaces the name with Silinmiş kullanıcı and empties the address; the recipient retention run empties both.
 	RecipientFullName string     `json:"recipient_full_name"`
@@ -43,7 +43,7 @@ type RecipientMail struct {
 	RecipientSub      *uuid.UUID `json:"recipient_sub"`
 	// pending, processing, sent or failed.
 	Status string `json:"status" enums:"pending,processing,sent,failed"`
-	// A failed row's class (docs/delivery-failures.md); null unless status is failed.
+	// A failed row's class; null unless status is failed.
 	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
 	// Why it failed or was skipped (the relay's reply, suppressed:…, preference: …, reserved_domain:…, cancelled); null otherwise. Account erasure empties it.
 	Error *string `json:"error"`
@@ -59,7 +59,7 @@ type RecipientMail struct {
 	Skipped bool `json:"skipped"`
 	// When the row was queued.
 	QueuedAt *time.Time `json:"queued_at"`
-	// When the relay (or Graph) took the mail; null when it was not sent, or sent by an image from before sent_at.
+	// When the relay (or Graph) took the mail; null when it was not sent.
 	SentAt *time.Time `json:"sent_at"`
 	// Sent, then a report said the address does not exist (a hard bounce naming the row's own address).
 	Undelivered bool `json:"undelivered"`
@@ -71,7 +71,7 @@ type RecipientMail struct {
 	TrackingSkipReason *string `json:"tracking_skip_reason"`
 	// A tracked row whose openings and clicks are gone: 90 days after the send's last mail went out, or once its tracking closed (as GET /mail_tasks/{id}/tracking/recipients answers 410), or 90 days after this row's own mail went out. events then holds no open or click.
 	TrackingExpired bool `json:"tracking_expired"`
-	// Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked (by an older release), expired, not_kept or unavailable.
+	// Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked, expired, not_kept or unavailable.
 	Content ContentAccess `json:"content" enums:"available,masked,expired,not_kept,unavailable"`
 	// When the content sweep empties the content; null unless content is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
@@ -111,7 +111,7 @@ type RecipientMailEvent struct {
 	Link *RecipientMailLink `json:"link,omitempty"`
 	// content_viewed: who opened the content.
 	Actor *ContentViewer `json:"actor,omitempty"`
-	// content_viewed: none (opened as sent), variables or patterns (masked by an older release).
+	// content_viewed: none (opened as sent), variables or patterns (masked).
 	MaskedBy *string `json:"masked_by,omitempty" enums:"none,variables,patterns"`
 }
 
@@ -133,17 +133,20 @@ var eventOrder = map[string]int{
 
 // GetQueueItem godoc
 //
-//	@Summary		Get one recipient's mail and its events
-//	@Description	One recipient's mail of the send (Posta takibi): its delivery (status, failure_class, error, last_failure, attempts, next_attempt_at, manual_retries, sent_at, undelivered, suppressed_but_sent), its tracking and its content's state, and events, oldest first: queued, sent, bounced (delivery reports and the relay's refusals, codes only), suppressed, skipped, open and click (each with its client class; a click with its link), and content_viewed (who opened its sensitive content) for skynotify:audit:read alone. A manual retry is not an event: manual_retries counts them. Openings and clicks are gone 90 days after the send's last mail went out (tracking_expired). message_id is <row id@SMTP_FQDN>. Requires skynotify:mails:read, as the send's queue and content do. Each read, whose (the row's address as its SHA-256) and by whom, is recorded before it is answered, as a read of GET /recipients/history is. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Alıcının e-postasını ve olaylarını getir
+//	@Description	Gönderimdeki bir alıcının e-postasını döndürür: teslim bilgisi (durum, başarısızlık sınıfı, hata, deneme sayısı, sonraki deneme, gönderilme zamanı), takip durumu, içeriğin durumu ve olaylar (eskiden yeniye: queued, sent, bounced, suppressed, skipped, open, click; content_viewed yalnız skynotify:audit:read rolüyle). Elle yeniden deneme olay değildir, manual_retries sayar. Açılma ve tıklamalar gönderimin son e-postasından 90 gün sonra silinir (tracking_expired). message_id <satır kimliği@gönderen alan adı> biçimindedir.
+//	@Description	Her okuma, yanıttan önce okuyanla ve adresin SHA-256 özetiyle kaydedilir. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id		path		string	true	"Task ID"
-//	@Param			itemId	path		string	true	"Queue row ID"
+//	@Param			id		path		string	true	"Gönderim kimliği"
+//	@Param			itemId	path		string	true	"Kuyruk satırı kimliği"
 //	@Success		200		{object}	handlers.RecipientMail
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found: no such row in this send"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Bu gönderimde böyle bir satır yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getQueueItem
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue/{itemId} [get]
@@ -346,7 +349,7 @@ func pointerTo[T any](v T) *T { return &v }
 
 // QueueItemRef is the send a queue row belongs to.
 type QueueItemRef struct {
-	// The queue row: the part of a Message-ID <row id@SMTP_FQDN> before the @.
+	// The queue row: the part of a Message-ID <row id@domain> before the @.
 	ID uuid.UUID `json:"id"`
 	// Its send (GET /mail_tasks/{task_id}/queue/{id}).
 	TaskID uuid.UUID `json:"task_id"`
@@ -354,16 +357,18 @@ type QueueItemRef struct {
 
 // FindQueueItem godoc
 //
-//	@Summary		Find the send of a queue row
-//	@Description	The send a queue row belongs to, so a mail found by its Message-ID (<row id@SMTP_FQDN>; the caller takes the row id out of it) opens on its page, GET /mail_tasks/{task_id}/queue/{id}. Names no recipient; the page's read is the one recorded. Requires skynotify:mails:read. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Kuyruk satırının gönderimini bul
+//	@Description	Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (<satır kimliği@gönderen alan adı>) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} sayfasında açılır. Alıcı adı dönmez; kaydedilen okuma o sayfanın okumasıdır. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			itemId	path		string	true	"Queue row ID (a UUID)"
+//	@Param			itemId	path		string	true	"Kuyruk satırı kimliği (UUID)"
 //	@Success		200		{object}	handlers.QueueItemRef
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request: not a UUID"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Kimlik UUID değil"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Satır yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				findQueueItem
 //	@Security		keycloak
 //	@Router			/mail_queue/{itemId} [get]

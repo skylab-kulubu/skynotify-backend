@@ -5,7 +5,7 @@ package database
 type ContractVariable struct {
 	// The variable, as the body reaches it with .Name.
 	Name string `json:"name"`
-	// Why the mail cannot do without it, a sentence the repo declares. Null when the Template seed sent the name alone.
+	// Why the mail needs the variable. Null when only the name was given.
 	Reason *string `json:"reason"`
 }
 

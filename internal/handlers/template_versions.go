@@ -19,10 +19,10 @@ type TemplateVersionSummary struct {
 	TemplateID uuid.UUID `json:"template_id"`
 	// 1, 2, 3… within the template, in the order versions were written.
 	Seq int `json:"seq"`
-	// The template's name in this version; publishing it names the template so. Versions written before names were kept carry the name the template had then.
+	// The template's name in this version; publishing it names the template so.
 	Name    string `json:"name"`
 	Subject string `json:"subject"`
-	// The subject the Template seed sent for its version. A seed writes it, so it is the subject; a seed version written before the seed's conflict rule may differ, having kept the subject an operator gave the template. Null on an operator's version and on the first versions, made from templates written before versions were kept.
+	// The subject the template seed sent for its version. Null on a person's version and on a template's first versions.
 	RequestedSubject *string `json:"requested_subject"`
 	// The Authoring mode whose source is the Main source: its render is what the version sends.
 	MainMode  string                 `json:"main_mode" enums:"jsx,visual,html"`
@@ -48,7 +48,7 @@ type TemplateVersion struct {
 	VisualSource json.RawMessage `json:"visual_source" swaggertype:"object"`
 	// The HTML source; null when the version has none.
 	HTMLSource *string `json:"html_source"`
-	// The Main source rendered as HTML, as the browser or the Template seed rendered it.
+	// The Main source rendered as HTML, as the browser or the template seed rendered it.
 	HTMLContent string `json:"html_content"`
 	// The Main source rendered as plain text.
 	PlainTextContent string `json:"plain_text_content"`
@@ -75,20 +75,22 @@ func versionSummary(s database.TemplateVersionSummary) TemplateVersionSummary {
 
 // ListTemplateVersions godoc
 //
-//	@Summary		List a template's versions
-//	@Description	A Mail template's version history, newest first: who wrote each version (an operator, by the name their token carried, or a Template seed), when, whether it is published or a draft (published_at null), which Authoring mode is its Main source, the published version it started from, and which version the template sends (current). Sources and render are left out; read one version for them. An archived template's history stays readable.
+//	@Summary		Şablonun sürümlerini listele
+//	@Description	Şablonun sürüm geçmişini en yeni başta döndürür: her sürümü kimin yazdığı (token'daki adıyla kişi ya da seed), ne zaman, yayımlanmış mı taslak mı (published_at null), ana kaynağın türü, başladığı yayımlanmış sürüm ve şablonun gönderdiği sürüm (current). Kaynaklar ve işlenmiş çıktı dönmez; onlar için sürüm tek tek okunur. Arşivlenmiş şablonun geçmişi de okunur.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id		path		string	true	"Template ID"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
-//	@Param			state	query		string	false	"Which versions: published ones, drafts (discarded ones included, flagged), or all"	Enums(published,draft,all)	default(all)
+//	@Param			id		path		string	true	"Şablon kimliği"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
+//	@Param			state	query		string	false	"Hangi sürümler: published (yayımlanmış), draft (taslaklar; vazgeçilenler işaretli olarak dahil) ya da all"	Enums(published,draft,all)	default(all)
 //	@Success		200		{array}		handlers.TemplateVersionSummary
-//	@Header			200		{integer}	X-Total-Count		"Number of versions the template has in that state"
-//	@Failure		400		{object}	apperrors.Problem	"validation.error: an unknown state"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Şablonun bu durumdaki sürüm sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Bilinmeyen durum (validation.error)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listTemplateVersions
 //	@Security		keycloak
 //	@Router			/templates/{id}/versions [get]
@@ -146,16 +148,18 @@ func parseVersionState(raw string) (*bool, error) {
 
 // GetTemplateVersion godoc
 //
-//	@Summary		Read one version of a template
-//	@Description	One Mail template version whole: its sources (at most one per Authoring mode, null where it has none), which is the Main source, and the Main source's render as HTML and plain text. A version of another template is not found.
+//	@Summary		Şablonun bir sürümünü getir
+//	@Description	Şablonun bir sürümünü bütünüyle döndürür: kaynakları (her tür için en çok bir, olmayan null), hangisinin ana kaynak olduğu ve ana kaynağın HTML ve düz metin çıktısı. Başka şablonun sürümü 404 döner.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id			path		string	true	"Template ID"
-//	@Param			versionId	path		string	true	"Version ID"
+//	@Param			id			path		string	true	"Şablon kimliği"
+//	@Param			versionId	path		string	true	"Sürüm kimliği"
 //	@Success		200			{object}	handlers.TemplateVersion
-//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon ya da sürüm yok"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getTemplateVersion
 //	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId} [get]

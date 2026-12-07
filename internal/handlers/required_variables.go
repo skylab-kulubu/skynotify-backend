@@ -12,19 +12,21 @@ import (
 
 // AddRequiredVariable godoc
 //
-//	@Summary		Mark a variable of a template required
-//	@Description	Adds a variable to the template's operator Required variables: from then on every save and publish must keep referencing it. The published body must reference it already — a Required variable is a promise about the mail being sent — counted as the save check counts (inside a conditional section counts; a comment, plain text, a range or with element's field, or index . do not). A variable the contract set holds is required already and stays the contract's; asking for one, or for one operators marked, changes nothing. Changes no version.
+//	@Summary		Şablon değişkenini zorunlu yap
+//	@Description	Değişkeni şablonun zorunlu değişkenlerine ekler; bundan sonra her kayıt ve yayımlama onu kullanmalıdır. Yayımlanmış gövde değişkeni şimdiden kullanmalıdır: koşullu bölümün içi sayılır; yorum, düz metin, range ya da with öğesinin alanı ve index . sayılmaz. Gönderen servisin sözleşmesindeki değişken zaten zorunludur; onu ya da zaten zorunlu olanı eklemek bir şey değiştirmez. Sürüm yazılmaz.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string							true	"Template ID"
-//	@Param			variable	body		requests.AddRequiredVariable	true	"The variable to require"
+//	@Param			id			path		string							true	"Şablon kimliği"
+//	@Param			variable	body		requests.AddRequiredVariable	true	"Zorunlu yapılacak değişken"
 //	@Success		200			{object}	handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"The name is not a variable name (validation.error)"
-//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404			{object}	apperrors.Problem	"No such template in use: unknown or archived"
-//	@Failure		422			{object}	apperrors.Problem	"The published body does not reference the variable (template.required_variables_missing) or does not parse (template.unparseable, params.part "html")"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Ad bir değişken adı değil (validation.error)"
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon yok ya da arşivlenmiş"
+//	@Failure		422			{object}	apperrors.Problem	"Yayımlanmış gövde değişkeni kullanmıyor (template.required_variables_missing) ya da ayrıştırılamıyor (template.unparseable; params.part html)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				addRequiredVariable
 //	@Security		keycloak
 //	@Router			/templates/{id}/required-variables [post]
@@ -55,18 +57,20 @@ func (h *templateHandlerImpl) AddRequiredVariable(c fiber.Ctx) error {
 
 // RemoveRequiredVariable godoc
 //
-//	@Summary		Release a variable operators marked required
-//	@Description	Removes a variable from the template's operator Required variables. A contract variable — the sending service's, written by the Template seed — cannot be released here. Releasing a variable that is not required changes nothing. Changes no version.
+//	@Summary		Değişkenin zorunluluğunu kaldır
+//	@Description	Kişilerin zorunlu yaptığı bir değişkeni zorunlu değişkenlerden çıkarır. Gönderen servisin sözleşmesindeki değişken bu uçla çıkarılamaz. Zorunlu olmayan değişkeni çıkarmak bir şey değiştirmez. Sürüm yazılmaz.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id		path		string	true	"Template ID"
-//	@Param			name	path		string	true	"Variable name"
+//	@Param			id		path		string	true	"Şablon kimliği"
+//	@Param			name	path		string	true	"Değişken adı"
 //	@Success		200		{object}	handlers.Template
-//	@Failure		400		{object}	apperrors.Problem	"The name is not a variable name (template.invalid_variable_name)"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
-//	@Failure		409		{object}	apperrors.Problem	"The variable is in the contract set (template.required_variable_in_contract, params.name)"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Ad bir değişken adı değil (template.invalid_variable_name)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok ya da arşivlenmiş"
+//	@Failure		409		{object}	apperrors.Problem	"Değişken servisin sözleşmesinde (template.required_variable_in_contract; params.name)"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				removeRequiredVariable
 //	@Security		keycloak
 //	@Router			/templates/{id}/required-variables/{name} [delete]

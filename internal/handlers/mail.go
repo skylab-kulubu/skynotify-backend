@@ -103,15 +103,15 @@ func (h *mailHandlerImpl) resolveTemplate(c fiber.Ctx, params requests.SendSingl
 // CreatedMailTask is a send just queued.
 type CreatedMailTask struct {
 	ID uuid.UUID `json:"id"`
-	// Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).
+	// Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (tracking-mode tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail and its recipient is tracked (has an account core lets be tracked).
 	Tracking bool `json:"tracking"`
-	// The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).
+	// The send's purpose: islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).
 	Purpose *string `json:"purpose" enums:"islem,duyuru"`
 	// core's category of a duyuru send; null for any other.
 	Category *string `json:"category"`
-	// true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.
+	// true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send.
 	EraseAfterSend bool `json:"erase_after_send,omitempty"`
-	// How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
+	// How many of the request's Mail attachments go with the mail: left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
 	Attachments int `json:"attachments,omitempty"`
 }
 
@@ -140,17 +140,20 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 
 // CreateTask godoc
 //
-//	@Summary		Create a new mail task
-//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.
-//	@Tags			Mail gönderimleri
+//	@Summary		Listeye gönderim oluştur
+//	@Description	Bir SkyNotify listesine ya da Keycloak grubuna gönderim oluşturur ve her alıcı için e-postayı kuyruğa alır. Listeye ve gruba gönderim her zaman duyurudur ve core'un verdiği kategoriyle yazılır (varsayılan club:duyuru); islem amacı reddedilir. Ek dosya alınmaz.
+//	@Description	tracking true ise takibine izin verilen her grup üyesine açılma pikseli ve izlenen bağlantılar eklenir. Takip bu ortamda kapalıysa ya da şablon sistem veya hassas şablonsa alan yok sayılır ve yanıt tracking false döner. Her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) alan yine yok sayılır ve gönderim takip edilir: hassas şablonda yalnız piksel, ötekilerde yalnız her alıcıya aynı giden bağlantılar izlenir.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolü.
+//	@Tags			Gönderimler
 //	@Accept			json
 //	@Produce		json
-//	@Param			task	body		requests.CreateMailTask	true	"Mail task details"
+//	@Param			task	body		requests.CreateMailTask	true	"Gönderim"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
-//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
-//	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error), listeye ve gruba ek dosya gönderilemez (attachment.not_allowed), amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required) ya da ekip kategorisinin ekibi yok (mail_task.category_unknown)"
+//	@Failure		422		{object}	apperrors.Problem	"Keycloak grubu yok (mail.audience_unavailable)"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
+//	@Failure		503		{object}	apperrors.Problem	"Alıcıların duyuru tercihleri okunamadı (mail_task.preference_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez"
 //	@ID				createMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks [post]
@@ -246,19 +249,22 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 
 // SendSingle godoc
 //
-//	@Summary		Send a single email
-//	@Description	Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off, or for a System or sensitive template). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README "Posta eki"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.
-//	@Tags			Mail gönderimleri
+//	@Summary		Tek e-posta gönder
+//	@Description	Bir şablonla tek bir alıcıya e-posta gönderir. Kişi gönderiminde amaç islem (transactional_statement true ile) ya da kategoriyle duyuru olabilir; amaç yazılmazsa club:duyuru kategorisinde duyurudur. Servis hesabının gönderimi her zaman islem'dir ve amaç alanları yok sayılır. Kişi gönderimi tracking ile açılma ve tıklama takibi isteyebilir; alıcının hesabı Keycloak'ta adresle aranır (birincil, doğrulanmış e-posta, etkin hesap) ve takibe core'un kaydı karar verir. Yanıt takibin uygulanıp uygulanmadığını söyler.
+//	@Description	Yalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.
+//	@Description
+//	@Description	Yetki: skynotify:mails:send ya da skynotify:mails:write rolü; bu rolü taşıyan servis hesabı da çağırabilir.
+//	@Tags			Gönderimler
 //	@Accept			json
 //	@Produce		json
-//	@Param			Idempotency-Key	header		string					false	"A service's own key for this mail: 1 to 255 visible ASCII characters, the same on every retry; it names the record (a ticket, a response), never an address, a name or a person's subject"
-//	@Param			mail			body		requests.SendSingleMail	true	"Mail details"
+//	@Param			Idempotency-Key	header		string					false	"Servisin bu e-posta için kendi anahtarı: 1–255 görünür ASCII karakter, her tekrar denemede aynı; kaydı (bilet, yanıt) adlandırır, adres, ad ya da kişi kimliği taşımaz. Kişi token'ıyla gönderilemez"
+//	@Param			mail			body		requests.SendSingleMail	true	"E-posta"
 //	@Success		201				{object}	handlers.CreatedMailTask
-//	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
-//	@Failure		400				{object}	apperrors.Problem	"Bad Request. A person's purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; mail_task.erase_after_send_not_allowed: a person's token asked for erase_after_send; mail_task.idempotency_key_invalid; mail_task.idempotency_key_not_allowed: a person's token sent an Idempotency-Key; attachment.service_only: a person's token sent attachments; attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
-//	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail"
-//	@Failure		500				{object}	apperrors.Problem	"Internal Server Error"
-//	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
+//	@Header			201				{string}	Idempotent-Replayed	"Yanıt bu Idempotency-Key'in ilk yanıtıysa true"
+//	@Failure		400				{object}	apperrors.Problem	"Gövde geçersiz (validation.error); amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required); ekip kategorisinin ekibi yok (mail_task.category_unknown); kişi token'ı erase_after_send, Idempotency-Key ya da ek gönderdi (mail_task.erase_after_send_not_allowed, mail_task.idempotency_key_not_allowed, attachment.service_only); anahtar geçersiz (mail_task.idempotency_key_invalid); ek geçersiz (attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large; params.index hangi dosya olduğunu verir)"
+//	@Failure		422				{object}	apperrors.Problem	"Anahtar farklı bir e-posta için kullanılmış (mail_task.idempotency_key_reused)"
+//	@Failure		500				{object}	apperrors.Problem	"Sunucu hatası"
+//	@Failure		503				{object}	apperrors.Problem	"Kişinin duyurusunda alıcının tercihleri okunamadı (mail_task.preference_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez"
 //	@ID				sendSingleMail
 //	@Security		keycloak
 //	@Router			/mail_tasks/single [post]
@@ -441,20 +447,20 @@ type MailTaskItem struct {
 	Status          SendStatus   `json:"status"`
 	RecipientCounts QueueTotals  `json:"recipient_counts"`
 	Audience        SendAudience `json:"audience"`
-	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.
+	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice) or single (a person's single mail); the kind filter of GET /mail_tasks.
 	Kind string `json:"kind" enums:"bulk,single,system"`
-	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.
+	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send whose content was masked, kept so; expired: past retention; not_kept: a sensitive send whose content was emptied.
 	ContentAccess ContentAccess `json:"content_access" enums:"available,masked,expired,not_kept"`
 	// Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).
 	ContentSensitive bool `json:"content_sensitive"`
 	// When the content sweep empties the send's content; null unless content_access is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
-	// Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).
+	// Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send; or it is a service's mail queued while SkyNotify tracked system mail.
 	Tracking bool `json:"tracking"`
 	SendPurposeFields
 	// While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.
 	PausedAt *time.Time `json:"paused_at"`
-	// operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.
+	// operator (paused by hand) or failure_rate (too many of its recipients failed); null when not paused.
 	PausedReason *string `json:"paused_reason" enums:"operator,failure_rate"`
 	// When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.
 	CancelledAt *time.Time `json:"cancelled_at"`
@@ -463,41 +469,44 @@ type MailTaskItem struct {
 // SendPurposeFields is a send's purpose as it was written (ADR 0072 decision
 // 2), the same on a send and on a Mail onayı request.
 type SendPurposeFields struct {
-	// islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).
+	// islem or duyuru. Null for a send queued while purposes were off: then a list, a group, a Forms source, an approved or a tracked send is duyuru, any other islem.
 	Purpose *string `json:"purpose" enums:"islem,duyuru"`
 	// core's category of a duyuru send (club:duyuru, club:haber, team:<group id>:duyuru|haber); null for any other.
 	Category *string `json:"category"`
-	// true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).
+	// true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send without the statement, every duyuru send).
 	TransactionalStatement *bool `json:"transactional_statement"`
-	// On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.
+	// On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.
 	CommercialContentAbsent *bool `json:"commercial_content_absent"`
-	// On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.
+	// On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.
 	OwnEventStatement *bool `json:"own_event_statement"`
 }
 
 // GetTasks godoc
 //
-//	@Summary		List all mail tasks
-//	@Description	Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk&kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimleri listele
+//	@Description	Gönderimleri en yeni başta, sayfa sayfa döndürür; her biri durumu, duruma göre alıcı sayıları ve alıcı kitlesiyle gelir. Verilen her süzgeç uygulanır; X-Total-Count süzgece uyan gönderim sayısını verir. q şablonun adında, anahtarında ya da konusunda, liste adında, Forms formunun başlığında, onaylı gönderimin isteyeninde ya da kişilere gönderimde alıcının adresinde veya adında aranır; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.
+//	@Description	_sort=open_rate gönderimleri takip edilen alıcıların açma oranına göre sıralar; oranı olmayanlar sona gelir. Sayfadaki Keycloak grup adları 2 saniye içinde okunamazsa null döner.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			_start		query		int			false	"Start index"
-//	@Param			_end		query		int			false	"End index"
-//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent)"	Enums(failed,sending,sent)
-//	@Param			q			query		string		false	"Text to find (at most 200 characters)"
-//	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
-//	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)"
-//	@Param			kind		query		[]string	false	"Sends of any of these kinds, comma separated (kind=bulk,single) or repeated (kind=bulk&kind=single): bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent), single (a person's single mail). kind=bulk,single is what people sent."	Enums(bulk,single,system)	collectionFormat(csv)
-//	@Param			template_id	query		string		false	"Sends of this template"																																																																		format(uuid)
-//	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"																																																											format(uuid)
-//	@Param			sent_by		query		string		false	"Sends by this sender (the sender's sub, as sent_by returns it)"
-//	@Param			_sort		query		string		false	"Order"		Enums(created_at,open_rate)	default(created_at)
-//	@Param			_order		query		string		false	"Direction"	Enums(asc,desc)				default(desc)
+//	@Param			_start		query		int			false	"Başlangıç sırası"
+//	@Param			_end		query		int			false	"Bitiş sırası"
+//	@Param			status		query		string		false	"Gönderim durumu: failed (bilerek atlananlar dışında başarısız alıcı var, bütün alıcılar atlanmış ya da bir dakika içinde hiçbiri kuyruğa girmemiş), sending (başarısız yok, bekleyen ya da işlenen var), sent (başarısız ve bekleyen yok, gönderilen var)"	Enums(failed,sending,sent)
+//	@Param			q			query		string		false	"Aranan metin, en çok 200 karakter"
+//	@Param			from		query		string		false	"Bu tarihte ya da sonra oluşturulan gönderimler: YYYY-MM-DD (Europe/Istanbul) ya da RFC 3339 zaman (+ işareti %2B olarak kodlanır)"
+//	@Param			to			query		string		false	"Bu tarihte ya da önce oluşturulan gönderimler: YYYY-MM-DD (Europe/Istanbul, bütün gün) ya da RFC 3339 zaman (+ işareti %2B olarak kodlanır)"
+//	@Param			kind		query		[]string	false	"Gönderim türleri, virgülle (kind=bulk,single) ya da tekrarla (kind=bulk&kind=single): bulk (liste, grup, Forms kaynağı, onaylı gönderim, haber), system (bir servisin ya da SkyNotify'ın gönderdiği), single (kişinin tek e-postası). Kişilerin gönderdikleri kind=bulk,single ile süzülür"	Enums(bulk,single,system)	collectionFormat(csv)
+//	@Param			template_id	query		string		false	"Bu şablonun gönderimleri"																																																																		format(uuid)
+//	@Param			list_id		query		string		false	"Bu listeye ya da Keycloak grubuna gönderimler"																																																													format(uuid)
+//	@Param			sent_by		query		string		false	"Bu kişinin gönderimleri (sent_by alanındaki kişi kimliği)"
+//	@Param			_sort		query		string		false	"Sıralama"	Enums(created_at,open_rate)	default(created_at)
+//	@Param			_order		query		string		false	"Yön"		Enums(asc,desc)				default(desc)
 //	@Success		200			{array}		handlers.MailTaskItem
-//	@Header			200			{integer}	X-Total-Count		"Number of sends matching the filter"
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200			{integer}	X-Total-Count		"Süzgece uyan gönderim sayısı"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listMailTasks
 //	@Security		keycloak
 //	@Router			/mail_tasks [get]
@@ -525,16 +534,18 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 
 // GetTask godoc
 //
-//	@Summary		Get a mail task by ID
-//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimi getir
+//	@Description	Gönderimi listedeki gibi durumu, alıcı sayıları ve alıcı kitlesiyle, ayrıca başarısız alıcıların sınıflarına göre sayılarıyla (failures) döndürür. retryable başarısızları yeniden denemenin şimdi geri koyacağı alıcı sayısı, retryable_uncertain include_uncertain ile eklenecek belirsiz alıcı sayısıdır. uncertain, e-postası gitmiş olabilecek alıcıları sayar: gönderim başlamış ama sonucu yazılmadan süreç durmuştur; bu alıcılara kendiliğinden yeniden gönderilmez. Yalnız sayılar döner.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskDetail
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400	{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id} [get]
@@ -580,7 +591,7 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 // the list shows it, and its failed recipients by class.
 type MailTaskDetail struct {
 	MailTaskItem
-	// The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included.
+	// The send's failed recipients by class; each class always present. Their sum is the failed recipients, the skipped ones included.
 	Failures FailureCounts `json:"failures"`
 	// Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).
 	Uncertain int64 `json:"uncertain"`
@@ -640,20 +651,22 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 
 // GetTaskQueueItems godoc
 //
-//	@Summary		Get mail queue items for a task
-//	@Description	Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); failed still lists every failed row. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimin alıcılarını listele
+//	@Description	Gönderimin alıcılarını, her biri bir kuyruk satırı olarak, en yeni başta döndürür; eşitlikte satır kimliğine göre sıralandığından sayfalar alıcı tekrarlamaz ya da atlamaz. status=skipped bilerek gönderilmeyen başarısız satırları (ayrılmış alan adı, gönderilmeyen ya da abonelikten çıkmış adres, tercih, iptal edilen gönderim) verir; failed bütün başarısız satırları verir. q adreste ya da adda aranır; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez. X-Total-Count süzgece uyan alıcı sayısını verir.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id		path		string	true	"Task ID"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
-//	@Param			status	query		string	false	"Recipient queue status, or skipped"	Enums(pending,processing,sent,failed,skipped)
-//	@Param			q		query		string	false	"Part of an address or a name (at most 200 characters)"
+//	@Param			id		path		string	true	"Gönderim kimliği"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
+//	@Param			status	query		string	false	"Kuyruk durumu ya da skipped"	Enums(pending,processing,sent,failed,skipped)
+//	@Param			q		query		string	false	"Adres ya da ad parçası, en çok 200 karakter"
 //	@Success		200		{array}		handlers.QueueItem
-//	@Header			200		{integer}	X-Total-Count		"Number of recipients matching the filter"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Süzgece uyan alıcı sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listMailTaskQueueItems
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue [get]
@@ -710,7 +723,7 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 // not kept past the send.
 type QueueItem struct {
 	database.GetMailQueueItemsByTaskIdRow
-	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
+	// A failed recipient's class: transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
 	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`

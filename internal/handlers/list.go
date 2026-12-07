@@ -138,15 +138,17 @@ func userFullName(u *gocloak.User) string {
 
 // CreateList godoc
 //
-//	@Summary		Create a new mailing list
-//	@Description	Create a new mailing list with the provided name.
+//	@Summary		Liste oluştur
+//	@Description	Verilen adla yeni bir e-posta listesi oluşturur.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
-//	@Param			list	body		requests.CreateMailingList	true	"List details"
+//	@Param			list	body		requests.CreateMailingList	true	"Liste"
 //	@Success		201		{object}	database.MailingList
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				createMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists [post]
@@ -167,17 +169,19 @@ func (h *listHandlerImpl) CreateList(c fiber.Ctx) error {
 
 // GetLists godoc
 //
-//	@Summary		List all mailing lists
-//	@Description	Get a list of all mailing lists (internal + Keycloak groups) with pagination. q keeps the internal lists whose name or description contains it and the Keycloak groups whose name or path does (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.
+//	@Summary		Listeleri listele
+//	@Description	SkyNotify listelerini ve Keycloak gruplarını sayfa sayfa döndürür; X-Total-Count toplamı verir. q, adında ya da açıklamasında geçen listeleri ve adında ya da yolunda geçen grupları süzer; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.
+//	@Description
+//	@Description	Yetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			_start		query		int		false	"Start index"
-//	@Param			_end		query		int		false	"End index"
-//	@Param			lifecycle	query		string	false	"Lifecycle filter: current, inactive, all"	Enums(current,inactive,all)	default(current)
-//	@Param			q			query		string	false	"Part of a name (at most 200 characters)"
+//	@Param			_start		query		int		false	"Başlangıç sırası"
+//	@Param			_end		query		int		false	"Bitiş sırası"
+//	@Param			lifecycle	query		string	false	"Durum süzgeci: current (etkin), inactive (arşivlenmiş), all"	Enums(current,inactive,all)	default(current)
+//	@Param			q			query		string	false	"Ad parçası, en çok 200 karakter"
 //	@Success		200			{array}		handlers.MailingListItem
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listMailingLists
 //	@Security		keycloak
 //	@Router			/mailing_lists [get]
@@ -239,16 +243,18 @@ func (h *listHandlerImpl) GetLists(c fiber.Ctx) error {
 
 // GetList godoc
 //
-//	@Summary		Get a mailing list by ID
-//	@Description	Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.
+//	@Summary		Listeyi getir
+//	@Description	Listeyi kimliğiyle döndürür; kimlik bir SkyNotify listesi değilse Keycloak grubuna bakar. Arşivlenmiş liste yalnız lifecycle all ya da inactive ise döner; geri yüklemeden önce bakmak içindir, arşivlenmiş listeye yazılamaz.
+//	@Description
+//	@Description	Yetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id			path		string	true	"List ID"
-//	@Param			lifecycle	query		string	false	"Which lists it may be: current, inactive, all"	Enums(current,inactive,all)	default(current)
+//	@Param			id			path		string	true	"Liste kimliği"
+//	@Param			lifecycle	query		string	false	"Listenin hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all"	Enums(current,inactive,all)	default(current)
 //	@Success		200			{object}	handlers.MailingListItem
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		404			{object}	apperrors.Problem	"Liste yok"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id} [get]
@@ -296,17 +302,19 @@ func (h *listHandlerImpl) GetList(c fiber.Ctx) error {
 
 // UpdateList godoc
 //
-//	@Summary		Update a mailing list
-//	@Description	Update an existing mailing list with the provided ID and details.
+//	@Summary		Listeyi güncelle
+//	@Description	Listenin adını değiştirir.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"List ID"
-//	@Param			list	body		requests.UpdateMailingList	true	"List details"
+//	@Param			id		path		string						true	"Liste kimliği"
+//	@Param			list	body		requests.UpdateMailingList	true	"Liste"
 //	@Success		200		{object}	database.MailingList
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		404		{object}	apperrors.Problem	"Liste yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				updateMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id} [patch]
@@ -334,15 +342,17 @@ func (h *listHandlerImpl) UpdateList(c fiber.Ctx) error {
 
 // DeleteList godoc
 //
-//	@Summary		Archive a mailing list
-//	@Description	Archive a mailing list without removing recipients or historical mail tasks. Repeating the request is safe.
+//	@Summary		Listeyi arşivle
+//	@Description	Listeyi arşivler; alıcıları ve geçmiş gönderimleri silinmez. Tekrar istek aynı sonucu verir.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id	path	string	true	"List ID"
-//	@Success		204	"No Content"
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id	path	string	true	"Liste kimliği"
+//	@Success		204	"Arşivlendi"
+//	@Failure		400	{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		404	{object}	apperrors.Problem	"Liste yok"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				deleteMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id} [delete]
@@ -363,14 +373,16 @@ func (h *listHandlerImpl) DeleteList(c fiber.Ctx) error {
 
 // RestoreList godoc
 //
-//	@Summary		Restore an archived mailing list
-//	@Description	Restore an archived internal mailing list. Repeating the request is safe.
+//	@Summary		Arşivlenmiş listeyi geri yükle
+//	@Description	Arşivlenmiş SkyNotify listesini yeniden etkin yapar. Tekrar istek aynı sonucu verir.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id	path		string	true	"List ID"
+//	@Param			id	path		string	true	"Liste kimliği"
 //	@Success		200	{object}	handlers.MailingListItem
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"Conflict"
+//	@Failure		404	{object}	apperrors.Problem	"Liste yok"
+//	@Failure		409	{object}	apperrors.Problem	"Kayıt mevcut veriyle çakışıyor (server.conflict)"
 //	@ID				restoreMailingList
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id}/restore [post]
@@ -389,16 +401,18 @@ func (h *listHandlerImpl) RestoreList(c fiber.Ctx) error {
 
 // AddRecipient godoc
 //
-//	@Summary		Add a recipient to a mailing list
-//	@Description	Add a new recipient or link an existing one by email to a mailing list.
+//	@Summary		Listeye alıcı ekle
+//	@Description	Listeye yeni bir alıcı ekler; bu adreste bir alıcı zaten varsa onu listeye bağlar.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string					true	"List ID"
-//	@Param			recipient	body		requests.AddRecipient	true	"Recipient details"
+//	@Param			id			path		string					true	"Liste kimliği"
+//	@Param			recipient	body		requests.AddRecipient	true	"Alıcı"
 //	@Success		201			{object}	database.Recipient
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				addRecipient
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients [post]
@@ -427,15 +441,17 @@ func (h *listHandlerImpl) AddRecipient(c fiber.Ctx) error {
 
 // RemoveRecipient godoc
 //
-//	@Summary		Remove a recipient from a mailing list
-//	@Description	Remove a specific recipient from a mailing list by their IDs.
+//	@Summary		Alıcıyı listeden çıkar
+//	@Description	Alıcıyı listeden çıkarır.
+//	@Description
+//	@Description	Yetki: skynotify:lists:write rolü.
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id			path	string	true	"List ID"
-//	@Param			recipientId	path	string	true	"Recipient ID"
-//	@Success		204			"No Content"
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id			path	string	true	"Liste kimliği"
+//	@Param			recipientId	path	string	true	"Alıcı kimliği"
+//	@Success		204			"Çıkarıldı"
+//	@Failure		400			{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				removeRecipient
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients/{recipientId} [delete]
@@ -463,18 +479,20 @@ func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 
 // GetRecipients godoc
 //
-//	@Summary		List recipients of a mailing list
-//	@Description	Get all recipients in a mailing list or Keycloak group with pagination.
+//	@Summary		Listenin alıcılarını listele
+//	@Description	SkyNotify listesinin ya da Keycloak grubunun alıcılarını sayfa sayfa döndürür; X-Total-Count toplamı verir.
+//	@Description
+//	@Description	Yetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Listeler
 //	@Produce		json
-//	@Param			id			path		string	true	"List ID"
-//	@Param			lifecycle	query		string	false	"Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)"	Enums(current,inactive,all)	default(current)
-//	@Param			_start		query		int		false	"Start index"
-//	@Param			_end		query		int		false	"End index"
+//	@Param			id			path		string	true	"Liste kimliği"
+//	@Param			lifecycle	query		string	false	"Listenin hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all; inactive ya da all arşivlenmiş listenin alıcılarını da döndürür"	Enums(current,inactive,all)	default(current)
+//	@Param			_start		query		int		false	"Başlangıç sırası"
+//	@Param			_end		query		int		false	"Bitiş sırası"
 //	@Success		200			{array}		database.Recipient
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404			{object}	apperrors.Problem	"Neither an internal list nor a Keycloak group"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		404			{object}	apperrors.Problem	"Ne SkyNotify listesi ne Keycloak grubu"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listRecipients
 //	@Security		keycloak
 //	@Router			/mailing_lists/{id}/recipients [get]

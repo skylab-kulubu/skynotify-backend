@@ -23,7 +23,7 @@ type SkipCount struct {
 	Recipients int `json:"recipients"`
 	// How many of them would get no mail.
 	NotSent int `json:"not_sent"`
-	// The ones that would get no mail by the failure class they would be written with (docs/delivery-failures.md): suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.
+	// The ones that would get no mail by the failure class they would be written with: suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.
 	Classes map[string]int `json:"classes"`
 	// The part of classes.preference held for want of a contact consent (promotional, or an address without an account with no announcement consent).
 	NoConsent int `json:"no_consent"`
@@ -70,18 +70,21 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 
 // CountSkips godoc
 //
-//	@Summary		Count who a send would not reach
-//	@Description	Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimin ulaşmayacağı alıcıları say
+//	@Description	Gönderim gitmeden ya da onaya sunulmadan önce kaç alıcının e-posta almayacağını ve nedenini gönderimin kendi kurallarıyla sayar: gönderilmeyen adresler, örnekler için ayrılmış alan adları, duyurudan çıkanlar, core'daki tercihler, iletişim izinleri ve e-postanın işlenip işlenemediği. Hiçbir şey yazılmaz ya da gönderilmez; yalnız sayılar döner, adres, ad ya da satır dönmez. Gövde POST /mail_approvals gövdesi gibidir: bir şablon ve tek bir alıcı kitlesi (mail_list_id ya da 1–100 kişilik recipients), değişkenler ve amaç.
+//	@Description	core cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Aynı anda en çok iki sayım çalışır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.
+//	@Description
+//	@Description	Yetki: listeye gönderimde skynotify:mails:write rolü ya da skynotify:templates:read ile skynotify:lists:read rolleri; kişilere gönderimde skynotify:mails:send ya da skynotify:mails:write rolü.
+//	@Tags			Gönderimler
 //	@Accept			json
 //	@Produce		json
-//	@Param			send	body		requests.SkipCount	true	"The send as it would go"
+//	@Param			send	body		requests.SkipCount	true	"Gidecek haliyle gönderim"
 //	@Success		200		{object}	handlers.SkipCount
-//	@Failure		400		{object}	apperrors.Problem	"validation.error: no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people; a malformed address. The purpose's own refusals and mail_task.promotional_account_template, as POST /mail_tasks and POST /mail_tasks/single give them."
-//	@Failure		403		{object}	apperrors.Problem	"server.forbidden: params.missing_roles names what the caller lacks for this audience"
-//	@Failure		404		{object}	apperrors.Problem	"The template or the list does not exist, or the list is archived"
-//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
-//	@Failure		503		{object}	apperrors.Problem	"skip_count.busy (Retry-After 5): the process already runs two counts"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error): template_id yok, mail_list_id ile recipients'tan tam biri yok, 100'den çok kişi ya da bozuk adres; POST /mail_tasks ve POST /mail_tasks/single'ın amaç retleri ve hesap şablonuyla tanıtım e-postası (mail_task.promotional_account_template)"
+//	@Failure		403		{object}	apperrors.Problem	"Bu alıcı kitlesi için gerekli rol yok (server.forbidden; params.missing_roles)"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon ya da liste yok ya da liste arşivlenmiş"
+//	@Failure		422		{object}	apperrors.Problem	"Keycloak grubu yok (mail.audience_unavailable)"
+//	@Failure		503		{object}	apperrors.Problem	"Aynı anda iki sayım zaten çalışıyor (skip_count.busy); Retry-After 5"
 //	@ID				countSkips
 //	@Security		keycloak
 //	@Router			/mail_tasks/skip-count [post]

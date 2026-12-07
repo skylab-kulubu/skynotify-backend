@@ -528,15 +528,17 @@ const teamCountWorkers = 4
 
 // Audiences godoc
 //
-//	@Summary		The Teams the caller may send Team mail to
-//	@Description	Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.
-//	@Tags			Ekip postası
+//	@Summary		Ekip e-postası gönderebileceğim ekipleri listele
+//	@Description	core'a göre çağıranın lideri olduğu ekipleri (lider grubunda doğrudan bulunduğu her ekip ve altındaki bütün alt ekipler) yol sırasıyla döndürür; ağaç parent_id ve depth ile verilir. Her ekip ulaşacağı kişi sayısı (ekibin ve alt ekiplerinin adresi olan üyeleri, her kişi bir kez; adres ya da ad dönmez) ve sabit kategorisiyle gelir. core'un yanıtı en çok bir dakika eski olabilir; gönderim sunulurken yeniden sorulur. Boş liste çağıranın hiçbir ekibin lideri olmadığını gösterir.
+//	@Description
+//	@Description	Yetki: skynotify:access rolü ya da bir ekibin liderliği.
+//	@Tags			Ekip e-postası
 //	@Produce		json
 //	@Success		200	{object}	handlers.TeamAudiences
-//	@Failure		401	{object}	apperrors.Problem	"A token without skynotify:access whose aud does not name SkyNotify"
-//	@Failure		403	{object}	apperrors.Problem	"Neither skynotify:access nor a Team the caller leads; auth.person_required for a service account's token without skynotify:access"
-//	@Failure		404	{object}	apperrors.Problem	"team_mail.off: SKYNOTIFY_TEAM_SEND is off"
-//	@Failure		503	{object}	apperrors.Problem	"team_mail.leadership_unavailable (Retry-After): core did not say which Teams the caller leads"
+//	@Failure		401	{object}	apperrors.Problem	"skynotify:access rolü olmayan ve aud'u SkyNotify'ı içermeyen token"
+//	@Failure		403	{object}	apperrors.Problem	"Ne skynotify:access rolü ne liderlik edilen ekip var; skynotify:access rolü olmayan servis hesabı token'ı (auth.person_required)"
+//	@Failure		404	{object}	apperrors.Problem	"Ekip e-postası bu ortamda kapalı (team_mail.off)"
+//	@Failure		503	{object}	apperrors.Problem	"core çağıranın liderlik ettiği ekipleri söylemedi (team_mail.leadership_unavailable); Retry-After başlığı döner"
 //	@ID				listTeamAudiences
 //	@Security		keycloak
 //	@Router			/me/team_audiences [get]

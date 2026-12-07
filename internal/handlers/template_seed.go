@@ -27,7 +27,7 @@ var errSeedConflict = apperrors.New(
 // SeedRefusal is a Template seed refused because an operator changed the
 // template, as the template keeps it until a seed goes through.
 type SeedRefusal struct {
-	// When the Template seed was first refused with the content it asked for last; refused again with the same content, the time stays.
+	// When the template seed was first refused with the content it asked for last; refused again with the same content, the time stays.
 	RefusedAt time.Time `json:"refused_at"`
 	// The conflict rules that held the last time: published_by_operator (the version sent is an operator's, not the last seed's), newer_operator_version (an operator wrote a version after the last seed, a draft included), operator_subject (the subject sent is an operator's).
 	Rules []database.SeedConflictRule `json:"rules"`

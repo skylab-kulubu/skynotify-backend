@@ -118,19 +118,22 @@ type Suppression struct {
 
 // List godoc
 //
-//	@Summary		List the suppression list
-//	@Description	One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read (who reads the sends reads this and writes nothing: DK, ADR-0077).
-//	@Tags			Bastırma listesi
+//	@Summary		Gönderilmeyen adresleri listele
+//	@Description	İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hiçbir e-posta gönderilmez, yalnız hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını yetkili kaldırır, çıkışı kişi (ya da kişinin isteğiyle yetkili) geri alır ya da hesap silme kaldırır.
+//	@Description	reason türü, q adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.
+//	@Description
+//	@Description	Yetki: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
+//	@Tags			Gönderilmeyen adresler
 //	@Produce		json
-//	@Param			reason	query		string	false	"Only bounce or only unsubscribed rows"	Enums(bounce,unsubscribed)
-//	@Param			q		query		string	false	"Part of an address"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index (at most 100 rows a page)"
+//	@Param			reason	query		string	false	"Yalnız bounce ya da yalnız unsubscribed kayıtlar"	Enums(bounce,unsubscribed)
+//	@Param			q		query		string	false	"Adres parçası"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası; sayfada en çok 100 kayıt"
 //	@Success		200		{array}		handlers.Suppression
-//	@Header			200		{integer}	X-Total-Count		"Number of rows matching reason and q"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"reason ve q süzgecine uyan kayıt sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listSuppressions
 //	@Security		keycloak
 //	@Router			/suppressions [get]
@@ -178,16 +181,18 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 
 // Delete godoc
 //
-//	@Summary		Remove an address from the suppression list
-//	@Description	A bounce row only: mail is sent to the address again. The removal is recorded — who, when, and the suppression's source, code, count and first failure — without the address. The address is named by the list's id, so it is never in a URL. An unsubscribed row is 409 suppression.use_reactivate: the person left the stream themself.
-//	@Tags			Bastırma listesi
-//	@Param			id	path	string	true	"Suppression ID"
-//	@Success		204	"No Content"
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"suppression.use_reactivate: an unsubscribe, not a bounce"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Summary		Adresi gönderilmeyen adreslerden kaldır
+//	@Description	Yalnız bounce kaydını kaldırır; adrese yeniden e-posta gönderilir. Kaldırma, adres olmadan kaydedilir (kim, ne zaman, kaydın kaynağı, kodu, sayısı ve ilk hata). Adres kayıt kimliğiyle belirtilir, URL'de hiç yer almaz. unsubscribed kaydı bu uçla kaldırılamaz; çıkışı geri almak için reactivate kullanılır.
+//	@Description
+//	@Description	Yetki: skynotify:suppressions:manage rolü.
+//	@Tags			Gönderilmeyen adresler
+//	@Param			id	path	string	true	"Kayıt kimliği"
+//	@Success		204	"Kaldırıldı"
+//	@Failure		400	{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404	{object}	apperrors.Problem	"Kayıt yok"
+//	@Failure		409	{object}	apperrors.Problem	"Kayıt bir abonelikten çıkış, geri dönen e-posta değil (suppression.use_reactivate)"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				deleteSuppression
 //	@Security		keycloak
 //	@Router			/suppressions/{id} [delete]
@@ -236,18 +241,20 @@ type ReactivateRequest struct {
 
 // Reactivate godoc
 //
-//	@Summary		Reverse an address's unsubscribe
-//	@Description	Only when the person asks, or after a mistake (ADR 0072 decision 7): duyuru mail is sent to the address again. Needs skynotify:unsubscribes:reactivate. The reason is required (10 to 500 printable characters) and must not contain an address. The reversal is recorded — who, when, the reason, and the record's stream, source and date — without the address. A bounce row is 409 suppression.use_delete.
-//	@Tags			Bastırma listesi
+//	@Summary		Adresin abonelikten çıkışını geri al
+//	@Description	Yalnız kişi isterse ya da bir hata düzeltilirken kullanılır: adrese yeniden duyuru e-postası gider. Gerekçe zorunludur (10–500 yazdırılabilir karakter) ve adres içeremez. Geri alma, adres olmadan kaydedilir (kim, ne zaman, gerekçe, kaydın akışı, kaynağı ve tarihi).
+//	@Description
+//	@Description	Yetki: skynotify:unsubscribes:reactivate rolü.
+//	@Tags			Gönderilmeyen adresler
 //	@Accept			json
-//	@Param			id		path	string						true	"Suppression ID (an unsubscribed row)"
-//	@Param			body	body	handlers.ReactivateRequest	true	"Why"
-//	@Success		204		"No Content"
-//	@Failure		400		{object}	apperrors.Problem	"suppression.reason_required, suppression.reason_has_address, or a malformed id"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		409		{object}	apperrors.Problem	"suppression.use_delete: a bounce, not an unsubscribe"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id		path	string						true	"Kayıt kimliği (unsubscribed kaydı)"
+//	@Param			body	body	handlers.ReactivateRequest	true	"Gerekçe"
+//	@Success		204		"Geri alındı"
+//	@Failure		400		{object}	apperrors.Problem	"Gerekçe yok (suppression.reason_required), gerekçe adres içeriyor (suppression.reason_has_address) ya da kimlik geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Kayıt yok"
+//	@Failure		409		{object}	apperrors.Problem	"Kayıt geri dönen e-posta, abonelikten çıkış değil (suppression.use_delete)"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				reactivateSuppression
 //	@Security		keycloak
 //	@Router			/suppressions/{id}/reactivate [post]
@@ -320,7 +327,7 @@ func validReactivationReason(reason string) bool {
 type Reactivation struct {
 	ID            int64     `json:"id"`
 	ReactivatedAt time.Time `json:"reactivated_at"`
-	// recipient: the person, on their link's page; operator: the panel.
+	// recipient: the person, on their link's page; operator: a person with skynotify:unsubscribes:reactivate.
 	Actor string `json:"actor" enums:"recipient,operator"`
 	// The operator's Keycloak subject (Silinmiş kullanıcı's after Account
 	// erasure); null for the person.
@@ -335,16 +342,18 @@ type Reactivation struct {
 
 // Reactivations godoc
 //
-//	@Summary		List the reversals of unsubscribes
-//	@Description	Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only). X-Total-Count counts them.
-//	@Tags			Bastırma listesi
+//	@Summary		Abonelikten çıkış geri almalarını listele
+//	@Description	Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte yetkili. X-Total-Count toplamı verir.
+//	@Description
+//	@Description	Yetki: skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
+//	@Tags			Gönderilmeyen adresler
 //	@Produce		json
-//	@Param			_start	query		int	false	"Start index"
-//	@Param			_end	query		int	false	"End index (at most 100 rows a page)"
+//	@Param			_start	query		int	false	"Başlangıç sırası"
+//	@Param			_end	query		int	false	"Bitiş sırası; sayfada en çok 100 kayıt"
 //	@Success		200		{array}		handlers.Reactivation
-//	@Header			200		{integer}	X-Total-Count		"Number of reversals"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Geri alma sayısı"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listSuppressionReactivations
 //	@Security		keycloak
 //	@Router			/suppressions/reactivations [get]
@@ -422,15 +431,17 @@ type BounceReaderState struct {
 
 // Bounces godoc
 //
-//	@Summary		The bounce rate and the NDR reader's state
-//	@Description	Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only). No address of a person.
-//	@Tags			Bastırma listesi
+//	@Summary		Geri dönme oranını ve geri dönen e-posta okuyucusunun durumunu getir
+//	@Description	Son days gün içinde gönderilen e-postalardan kaçının teslim raporuna göre adrese ulaşmadığını (hard), başka nedenle ulaşmadığını (soft) ya da geciktiğini ve hard_rate = hard / sent oranını verir. reader, her gönderen posta kutusunun son okunma zamanı ve sayılarıdır. Yanıtta kişi adresi yoktur.
+//	@Description
+//	@Description	Yetki: skynotify:suppressions:manage ya da skynotify:mails:read rolü (yalnız okur).
+//	@Tags			Gönderilmeyen adresler
 //	@Produce		json
-//	@Param			days	query		int	false	"The window, in days (1 to 90)"
+//	@Param			days	query		int	false	"Gün sayısı, 1–90; varsayılan 7"
 //	@Success		200		{object}	handlers.BounceSummary
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listBounces
 //	@Security		keycloak
 //	@Router			/suppressions/bounces [get]
@@ -490,18 +501,21 @@ type SoftBounceAddress struct {
 
 // SoftBounces godoc
 //
-//	@Summary		List the addresses with repeated soft bounces
-//	@Description	The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than "no such address") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only).
-//	@Tags			Bastırma listesi
+//	@Summary		Tekrar tekrar geçici hata alan adresleri listele
+//	@Description	Son 30 günde 3 ya da daha çok geçici hata (dolu posta kutusu, politika reddi, zaman aşımı gibi) alan adresleri en yeni başta döndürür: kaç e-posta, sonuncusunun zamanı ve kodları; hata metni dönmez. Geçici hata adresi gönderilmeyen adreslere eklemez, bu adreslere e-posta gitmeye devam eder; zaten gönderilmeyen adreslerdeki adres listelenmez. Bir e-posta, kaç rapor alırsa alsın bir kez sayılır. Süre ve eşik sabittir.
+//	@Description	q adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.
+//	@Description
+//	@Description	Yetki: skynotify:suppressions:manage ya da skynotify:mails:read rolü (yalnız okur).
+//	@Tags			Gönderilmeyen adresler
 //	@Produce		json
-//	@Param			q		query		string	false	"Part of an address"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index (at most 100 rows a page)"
+//	@Param			q		query		string	false	"Adres parçası"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası; sayfada en çok 100 kayıt"
 //	@Success		200		{array}		handlers.SoftBounceAddress
-//	@Header			200		{integer}	X-Total-Count		"Number of addresses matching q"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"q süzgecine uyan adres sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listSoftBounces
 //	@Security		keycloak
 //	@Router			/suppressions/soft-bounces [get]

@@ -9,9 +9,9 @@ import (
 // carried at the time. It is what a version is written with and what the
 // version routes serve.
 type VersionAuthor struct {
-	// operator: written in SkyNotify; template_seed: written by the Template seed from the repo.
+	// operator: written by a person; template_seed: written by the template seed.
 	Kind TemplateAuthorKind `json:"kind" enums:"operator,template_seed" swaggertype:"string"`
-	// The Keycloak subject of the token that wrote the version. Null when not known: the first versions, made from templates written before versions were kept.
+	// The Keycloak subject of the token that wrote the version. Null when not known (a template's first versions).
 	Sub *string `json:"sub"`
 	// The name the writer's token carried when the version was written. Null when not known.
 	Name *string `json:"name"`

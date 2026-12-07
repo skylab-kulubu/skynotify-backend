@@ -52,24 +52,23 @@ var errStaleBase = apperrors.New(
 
 // SaveTemplateDraft godoc
 //
-//	@Summary		Save a draft of a template
-//	@Description	Records an operator's draft of a Mail template: a version that is sent to nobody until it is published. The template row, which is what is sent, does not change. Changing which source is the Main source is a save too: send the new main_mode and the render its source gives.
+//	@Summary		Şablon taslağı kaydet
+//	@Description	Şablonun bir taslağını kaydeder: yayımlanana kadar kimseye gönderilmeyen bir sürüm. Gönderilen şablon değişmez. Ana kaynağı değiştirmek de bir kayıttır: yeni main_mode ve kaynağın işlenmiş çıktısı gönderilir. Sunucu işlemez, verilen çıktıyı saklar; konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli, HTML şablonun o anki her zorunlu değişkenini kullanmalı ve taban, şablonun yayımlanmış bir sürümü olmalıdır.
+//	@Description	Her kayıt yeni bir sürümdür; kişinin yayımlanmamış en yeni sürümü onun süren taslağıdır. Aynı tabandan başlayan kayıt o taslağı sürdürür. Gönderilmeyen ya da null kaynaklar ve ad sürdürülen sürümden alınır; gönderilen ad, taslak yayımlanınca şablonun adı olur. Hiçbir şey değiştirmeyen kayıt bir şey yazmaz ve sürdürdüğü sürümle 200 döner.
 //	@Description
-//	@Description	The editor renders the Main source; the server stores the render it is given. It checks what it can without rendering: the fields are there and not blank, the Main source's Authoring mode holds a source, the base is a published version of this template, a Visual source is a JSON object, a JSX source has code in it, and — as every write of a version is checked, by requiredvars — the subject, plain text and HTML parse as the mailer's Go templates (422 template.unparseable, params.part naming subject, plain_text or html) and the HTML references every Required variable of the template as it stands now (422 template.required_variables_missing, params.missing: [{name, source, reason}]). An archived template is not found.
-//	@Description
-//	@Description	Each save is a new version; an operator's newest version, while unpublished, is their draft in progress. A save continues it when it started from the same base, or else starts from the base. Sources left out, or null, are kept from the version the save continues, so a save never drops a source; so is the name, and a name sent renames the template when the draft is published. A save that changes nothing records nothing and answers 200 with the version it continues.
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"Template ID"
-//	@Param			draft	body		requests.SaveTemplateDraft	true	"The draft"
-//	@Success		201		{object}	handlers.TemplateVersion	"The draft, written"
-//	@Success		200		{object}	handlers.TemplateVersion	"Nothing changed: the version the save would have repeated"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors, sorted by field), template.invalid_base or template.main_source_missing"
-//	@Failure		403		{object}	apperrors.Problem			"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem			"Not Found: no such template, or it is archived"
-//	@Failure		422		{object}	apperrors.Problem			"template.unparseable: params.part (subject, plain_text or html) does not parse, params.error is the parser's message; or template.required_variables_missing: params.missing names each Required variable the HTML drops, with its source (contract or operator) and reason"
-//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			id		path		string						true	"Şablon kimliği"
+//	@Param			draft	body		requests.SaveTemplateDraft	true	"Taslak"
+//	@Success		201		{object}	handlers.TemplateVersion	"Yazılan taslak"
+//	@Success		200		{object}	handlers.TemplateVersion	"Değişiklik yok: kaydın tekrarlayacağı sürüm"
+//	@Failure		400		{object}	apperrors.Problem			"Gövde geçersiz (validation.error; params.errors alana göre sıralı), taban geçersiz (template.invalid_base) ya da ana kaynak yok (template.main_source_missing)"
+//	@Failure		403		{object}	apperrors.Problem			"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem			"Şablon yok ya da arşivlenmiş"
+//	@Failure		422		{object}	apperrors.Problem			"Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part, params.error) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing: name, source, reason)"
+//	@Failure		500		{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				saveTemplateDraft
 //	@Security		keycloak
 //	@Router			/templates/{id}/drafts [post]
@@ -104,23 +103,24 @@ func (h *templateHandlerImpl) SaveTemplateDraft(c fiber.Ctx) error {
 
 // PublishTemplateVersion godoc
 //
-//	@Summary		Publish a draft
-//	@Description	Makes a draft the version the template sends: the draft is marked published and copied onto the template row — name, subject, HTML and plain text, and react_email_content: the JSX source when JSX is the Main source, an empty string otherwise, so the old panel never re-renders a JSX source that is not what is sent — in one transaction. Answers with the template as publishing left it. Publishing the version the template already sends changes nothing and answers the same way. The draft is checked again as it was when saved, against the template's Required variables as they stand at publishing.
+//	@Summary		Taslağı yayımla
+//	@Description	Taslağı şablonun gönderilen sürümü yapar: ad, konu, HTML, düz metin ve react_email_content (ana kaynak JSX ise JSX kaynağı, değilse boş metin) tek işlemde şablona kopyalanır. Yanıt şablonun yeni halidir; zaten gönderilen sürümü yayımlamak bir şey değiştirmez. Taslak, şablonun yayımlama anındaki zorunlu değişkenlerine göre yeniden denetlenir.
+//	@Description	base_version_id şablonun published_version_id değerinden farklıysa taslak eskidir: başlatıldıktan sonra başka bir sürüm yayımlanmıştır. Bu durumda 409 template.stale_base döner; params version_id, base_version_id ve published_version_id verir. Gövdede {"force": {"over_version_id": <çakışmadaki published_version_id>}} taslağı yine de yayımlar ve değişen sürüm geçmişte kalır. Arada başka bir sürüm yayımlandıysa yeni bir 409 döner.
 //	@Description
-//	@Description	A draft is stale when its base_version_id is not the template's published_version_id: someone published after it was started, and publishing it would quietly revert their version. That is refused with 409 template.stale_base, whose params name version_id (the draft), base_version_id (what it started from) and published_version_id (what is sent now), so both can be shown side by side. The operator's confirmation names the version they saw: {"force": {"over_version_id": <published_version_id from the conflict>}} publishes the draft over it, and the replaced version stays in the history. If another version was published since, the confirmation is refused with a fresh 409 naming it.
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string							true	"Template ID"
-//	@Param			versionId	path		string							true	"Version ID of the draft"
-//	@Param			publish		body		requests.PublishTemplateVersion	false	"The version a stale draft is published over"
+//	@Param			id			path		string							true	"Şablon kimliği"
+//	@Param			versionId	path		string							true	"Taslağın sürüm kimliği"
+//	@Param			publish		body		requests.PublishTemplateVersion	false	"Eski taslağın üzerine yayımlanacağı sürüm"
 //	@Success		200			{object}	handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"validation.error"
-//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found: no such template or version, or the template is archived"
-//	@Failure		409			{object}	apperrors.Problem	"template.stale_base, template.not_a_draft or template.draft_discarded"
-//	@Failure		422			{object}	apperrors.Problem	"template.unparseable (params.part: subject, plain_text or html), or template.required_variables_missing: the draft drops a Required variable the template has now, a variable marked since it was saved included (params.missing: [{name, source, reason}])"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon ya da sürüm yok ya da şablon arşivlenmiş"
+//	@Failure		409			{object}	apperrors.Problem	"Taslak eski sürümden başlamış (template.stale_base), sürüm taslak değil (template.not_a_draft) ya da taslaktan vazgeçilmiş (template.draft_discarded)"
+//	@Failure		422			{object}	apperrors.Problem	"Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da taslak şablonun şimdiki bir zorunlu değişkenini kullanmıyor (template.required_variables_missing; params.missing)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				publishTemplateVersion
 //	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/publish [post]
@@ -155,18 +155,20 @@ func (h *templateHandlerImpl) PublishTemplateVersion(c fiber.Ctx) error {
 
 // RestoreTemplateVersion godoc
 //
-//	@Summary		Restore a version as a draft
-//	@Description	Copies any version of the template — its subject, sources, Main source and render — into a new draft by the caller, started from the version published now. Nothing that is sent changes; the draft is published like any other. Another operator's draft can be restored too. When the copy would repeat the version it continues — the caller's draft in progress on the published version, or else the published version — nothing is recorded and that version is answered with 200.
+//	@Summary		Sürümü taslak olarak geri yükle
+//	@Description	Şablonun herhangi bir sürümünü (konu, kaynaklar, ana kaynak ve işlenmiş çıktı) çağıranın yeni taslağına kopyalar; taslak şu an yayımlanmış sürümden başlar. Gönderilen hiçbir şey değişmez; taslak öteki taslaklar gibi yayımlanır. Başka bir kişinin taslağı da geri yüklenebilir. Kopya sürdürdüğü sürümü tekrarlayacaksa hiçbir şey yazılmaz ve o sürüm 200 ile döner.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id			path		string						true	"Template ID"
-//	@Param			versionId	path		string						true	"Version ID"
-//	@Success		201			{object}	handlers.TemplateVersion	"The draft, written"
-//	@Success		200			{object}	handlers.TemplateVersion	"Nothing changed: the version the copy would have repeated"
-//	@Failure		403			{object}	apperrors.Problem			"Forbidden"
-//	@Failure		404			{object}	apperrors.Problem			"Not Found: no such template or version, or the template is archived"
-//	@Failure		422			{object}	apperrors.Problem			"template.unparseable: the copy would not parse; or template.required_variables_missing: it drops a Required variable the template has now (params.missing: [{name, source, reason}]) — checked as a saved draft is"
-//	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			id			path		string						true	"Şablon kimliği"
+//	@Param			versionId	path		string						true	"Sürüm kimliği"
+//	@Success		201			{object}	handlers.TemplateVersion	"Yazılan taslak"
+//	@Success		200			{object}	handlers.TemplateVersion	"Değişiklik yok: kopyanın tekrarlayacağı sürüm"
+//	@Failure		403			{object}	apperrors.Problem			"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem			"Şablon ya da sürüm yok ya da şablon arşivlenmiş"
+//	@Failure		422			{object}	apperrors.Problem			"Kopya ayrıştırılamıyor (template.unparseable) ya da şablonun şimdiki bir zorunlu değişkenini kullanmıyor (template.required_variables_missing; params.missing)"
+//	@Failure		500			{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				restoreTemplateVersion
 //	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/restore [post]
@@ -320,17 +322,19 @@ func jsonValue(raw json.RawMessage) []byte {
 
 // DiscardTemplateVersion godoc
 //
-//	@Summary		Discard a draft
-//	@Description	Gives up a draft: it stays in the history, readable and restorable, but it is nobody's draft in progress any more — it leaves the template's drafts, and the next save starts from the published version — and it is never published. Any operator with the write role can discard any draft. Discarding a discarded draft changes nothing and answers the same way. Answers with the version as discarding left it.
+//	@Summary		Taslaktan vazgeç
+//	@Description	Taslaktan vazgeçer: geçmişte okunabilir ve geri yüklenebilir kalır, ama artık kimsenin süren taslağı değildir ve yayımlanamaz; sonraki kayıt yayımlanmış sürümden başlar. Yazma rolü olan herkes her taslaktan vazgeçebilir. Vazgeçilmiş taslağa tekrar istek bir şey değiştirmez. Yanıt sürümün yeni halidir.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id			path		string	true	"Template ID"
-//	@Param			versionId	path		string	true	"Version ID of the draft"
+//	@Param			id			path		string	true	"Şablon kimliği"
+//	@Param			versionId	path		string	true	"Taslağın sürüm kimliği"
 //	@Success		200			{object}	handlers.TemplateVersion
-//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found: no such template or version, or the template is archived"
-//	@Failure		409			{object}	apperrors.Problem	"template.not_a_draft: the version is published"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon ya da sürüm yok ya da şablon arşivlenmiş"
+//	@Failure		409			{object}	apperrors.Problem	"Sürüm yayımlanmış (template.not_a_draft)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				discardTemplateVersion
 //	@Security		keycloak
 //	@Router			/templates/{id}/versions/{versionId}/discard [post]

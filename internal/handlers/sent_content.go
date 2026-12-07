@@ -139,9 +139,8 @@ type SentMailContent struct {
 	// The plain-text part.
 	PlainText *string `json:"plain_text"`
 	// The HTML part: show it only in a sandboxed frame, with remote content
-	// blocked unless the operator asks for it. Masked (a send masked by an
-	// older release), each masked value in its text is
-	// <mark data-skynotify-masked="">••••••</mark>.
+	// blocked unless the reader asks for it. When masked, each masked value in
+	// its text is <mark data-skynotify-masked="">••••••</mark>.
 	HTML *string `json:"html"`
 	// When the content sweep empties it; null when it is not shown.
 	ExpiresAt *time.Time `json:"expires_at"`
@@ -159,17 +158,20 @@ const viewMaskedByNone = "none"
 
 // GetQueueItemContent godoc
 //
-//	@Summary		Get one recipient's mail as kept
-//	@Description	The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent (Yusuf, 2026-11-24). access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Alıcıya gönderilen e-postanın içeriğini getir
+//	@Description	Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür; hiçbir şey maskelenmez. access içeriğin durumunu verir: available (gönderildiği gibi), masked (maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.
+//	@Description	Hassas gönderimin içeriğinin her açılışı kaydedilir (GET /mail_tasks/{id}/content-views). HTML ağdan içerik yükleyebilir (görsel, takip pikseli); korumalı (sandbox) ve uzak içerik varsayılan olarak engellenmiş biçimde gösterilmelidir. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id		path		string	true	"Task ID"
-//	@Param			itemId	path		string	true	"Queue row ID"
+//	@Param			id		path		string	true	"Gönderim kimliği"
+//	@Param			itemId	path		string	true	"Kuyruk satırı kimliği"
 //	@Success		200		{object}	handlers.SentMailContent
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Satır yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getQueueItemContent
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue/{itemId}/content [get]
@@ -255,7 +257,7 @@ type SentContentView struct {
 	// The queue row whose mail was opened (GET /mail_tasks/{id}/queue).
 	QueueItemID uuid.UUID     `json:"queue_item_id"`
 	Actor       ContentViewer `json:"actor"`
-	// How the mail was masked when it was opened — variables or patterns, for a send masked by an older release — or none: opened as sent. masked_variables are the variables masked, [] for none.
+	// How the mail was masked when it was opened — variables or patterns — or none: opened as sent. masked_variables are the variables masked, [] for none.
 	MaskedBy        string    `json:"masked_by" enums:"variables,patterns,none"`
 	MaskedVariables []string  `json:"masked_variables"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -263,19 +265,21 @@ type SentContentView struct {
 
 // ListContentViews godoc
 //
-//	@Summary		List who opened a send's sensitive content
-//	@Description	Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.
-//	@Tags			Mail gönderimleri
+//	@Summary		Hassas içeriği kimin açtığını listele
+//	@Description	Hassas gönderimdeki alıcı e-postalarının her açılışını en yeni başta döndürür: kim, ne zaman, hangi kuyruk satırı ve masked_by (gönderildiği gibi açılanda none). Alıcı adı dönmez; silinmiş hesap Silinmiş kullanıcı olarak görünür. Kayıtlar saklama süresinden sonra silinir. X-Total-Count açılış sayısını verir. Yanıt önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: skynotify:audit:read rolü (skynotify:mails:read yetmez).
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id		path		string	true	"Task ID"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
+//	@Param			id		path		string	true	"Gönderim kimliği"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
 //	@Success		200		{array}		handlers.SentContentView
-//	@Header			200		{integer}	X-Total-Count		"Number of openings"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Açılış sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listContentViews
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/content-views [get]
