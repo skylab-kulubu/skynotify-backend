@@ -24,9 +24,9 @@ jobs:
   goc:
     permissions:
       contents: read
-    uses: skylab-kulubu/e-skylab/.github/workflows/goc-denetimi.yml@4a71e3b37306e81d4f151b11b5568ecad86461f5 # deneme: e-skylab#141
+    uses: skylab-kulubu/e-skylab/.github/workflows/goc-denetimi.yml@2699c61dab19c81075f22cdfdd1c9c6e8b89aa59 # deneme: e-skylab#141
     with:
       motor: golang-migrate
       # 20261206200000 was merged (reviewed by hand) before this check and has not reached production
-      # yet: it is reported as "oncesi", not linted.
-      lint_baslangici: '20261206200000'
+      # yet: it is reported as "oncesi", not linted. Remove it once it is in production.
+      lint_disi: '20261206200000'
