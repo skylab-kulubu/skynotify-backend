@@ -59,7 +59,7 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@description
 //	@description	Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
 //	@description
-//	@description	Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Girişli her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
+//	@description	Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Token isteyen her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
 
 //	@tag.name			Şablonlar
 //	@tag.description	E-posta şablonları: taslak, sürüm, yayımlama, zorunlu değişkenler ve değişken etiketleri.

@@ -12106,7 +12106,7 @@ const docTemplate = `{
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
 	Title:            "SkyNotify",
-	Description:      "SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.\n\nYetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.\n\nHatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Girişli her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.",
+	Description:      "SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.\n\nYetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.\n\nHatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Token isteyen her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
