@@ -198,8 +198,8 @@ func TestPausedStartResetsProcessingRowsAndSendsNothing(t *testing.T) {
 
 	var warned bool
 	for _, line := range logs.lines(t) {
-		if line["component"] == "worker" || line["component"] == "dispatcher" {
-			t.Errorf("paused sender started a %v: %v", line["component"], line)
+		if line["part"] == "worker" || line["part"] == "dispatcher" {
+			t.Errorf("paused sender started a %v: %v", line["part"], line)
 		}
 		if line["level"] == "warn" && line["sender"] == "paused" &&
 			strings.Contains(line["message"].(string), "MAIL_SENDER") {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -41,6 +43,24 @@ func newApp(vld fiber.StructValidator, trustedProxies []string, httpObs *obs.HTT
 	app.Use(httpObs.Middleware())
 	app.Use(recover.New())
 	return app
+}
+
+// tracingFlushTimeout caps the trace exporter's flush at shutdown. It runs
+// last in shutdownPlan.Close, so the shutdown's own deadline (shutdownTimeout)
+// bounds it as well: it never adds to the budget.
+const tracingFlushTimeout = 5 * time.Second
+
+// tracingClosing is the trace provider's shutdown (obs.Setup's) as the last
+// of shutdown's closings: the spans still buffered go out (to nowhere
+// without an exporter); a failure is a warning.
+func tracingClosing(shutdown func(context.Context) error) closing {
+	return closing{name: "the trace exporter", close: func() {
+		ctx, cancel := context.WithTimeout(context.Background(), tracingFlushTimeout)
+		defer cancel()
+		if err := shutdown(ctx); err != nil {
+			slog.Warn("OpenTelemetry shutdown", "error", err.Error())
+		}
+	}}
 }
 
 // runtimeMetrics are the Go runtime's and the process's families (go_*,

@@ -348,7 +348,9 @@ SKY LAB'ın iç gözlemlenebilirlik sözleşmesi, [skykit-go](https://github.com
   `skynotify-backend`); istek ya da olay bağlamında `request_id`, `trace_id`,
   `span_id`. Kodun satırları zerolog'la (`obs/zerologobs`), skykit-go'nunkiler
   (erişim satırı, olay tüketicisi, temizlik) slog'la aynı alanları yazar.
-  Bileşen adı `component`'tir (`auth`, `mailer`, `account_access_gate`).
+  Bileşen adı `component`'tir (`auth`, `mailer`, `account_access_gate`);
+  gönderim motorunun dağıtıcısı ve işçileri `part` (`dispatcher`, `worker`).
+  Fiber'in açılış afişi yazılmaz: stdout'ta yalnız JSON satırı vardır.
 - **Erişim satırı:** her isteğin sonunda bir satır (`msg` `http request`):
   `method`, `route` (rota şablonu, ör. `/t/o/:rt`; ham yol, sorgu ve IP hiç
   yazılmaz), `status`, `duration_ms`, `request_id`, `trace_id`; 5xx `error`.

@@ -1270,7 +1270,7 @@ func (h *mailApprovalHandlerImpl) approval(ctx context.Context, view database.Ge
 	}
 	history := make([]MailApprovalEvent, len(events))
 	for i, event := range events {
-		history[i] = approvalEventOf(event)
+		history[i] = approvalEventOf(ctx, event)
 	}
 	var last *MailApprovalEvent
 	if len(history) > 0 {
@@ -1386,7 +1386,7 @@ func approvalAudience(view database.GetMailApprovalRow, groupNames map[uuid.UUID
 	}
 }
 
-func approvalEventOf(e database.MailApprovalEvent) MailApprovalEvent {
+func approvalEventOf(ctx context.Context, e database.MailApprovalEvent) MailApprovalEvent {
 	event := MailApprovalEvent{
 		Seq:     e.Seq,
 		Kind:    string(e.Kind),
@@ -1400,7 +1400,7 @@ func approvalEventOf(e database.MailApprovalEvent) MailApprovalEvent {
 	}
 	if e.Changes != nil {
 		if err := json.Unmarshal(e.Changes, &event.Changes); err != nil {
-			log.Warn().Err(err).Str("approval_id", e.ApprovalID.String()).Int("seq", e.Seq).Msg("unreadable changes on a mail approval event")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", e.ApprovalID.String()).Int("seq", e.Seq).Msg("unreadable changes on a mail approval event")
 		}
 	}
 	return event

@@ -1377,8 +1377,19 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 	return queueResult{queued: len(queueItems) > 0, tracked: tracked}, nil
 }
 
+// dispatcherLogger is the dispatcher's: the mailer's (component mailer)
+// with part dispatcher, never a second component member.
+func (m *mailerImpl) dispatcherLogger() zerolog.Logger {
+	return m.logger.With().Str("part", "dispatcher").Logger()
+}
+
+// workerLogger is worker id's: the mailer's with part worker and worker_id.
+func (m *mailerImpl) workerLogger(id int) zerolog.Logger {
+	return m.logger.With().Str("part", "worker").Int("worker_id", id).Logger()
+}
+
 func (m *mailerImpl) startDispatcher(ctx context.Context) {
-	logger := m.logger.With().Str("component", "dispatcher").Logger()
+	logger := m.dispatcherLogger()
 
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -1514,7 +1525,7 @@ func (m *mailerImpl) wake() {
 }
 
 func (m *mailerImpl) startWorker(ctx context.Context, id int) {
-	logger := m.logger.With().Str("component", "worker").Int("worker_id", id).Logger()
+	logger := m.workerLogger(id)
 
 	senders, err := m.newSenders()
 	if err != nil {

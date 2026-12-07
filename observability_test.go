@@ -3,17 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
@@ -284,5 +288,100 @@ func TestOutgoingClientsCarryTheRequestIDAndTheTrace(t *testing.T) {
 			}
 		}
 		mu.Unlock()
+	}
+}
+
+// serve writes nothing but log lines to stdout: Fiber's startup banner,
+// which is not JSON, is off.
+func TestServeWritesNoStartupBanner(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdout
+	os.Stdout = writer
+	restored := false
+	restore := func() {
+		if !restored {
+			os.Stdout = previous
+			_ = writer.Close()
+			restored = true
+		}
+	}
+	t.Cleanup(restore)
+
+	app := fiber.New()
+	app.Get("/up", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
+	ln := listen(t)
+	signal, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- serve(signal, app, ln, shutdownPlan{HTTPDrain: time.Second, Total: 2 * time.Second}) }()
+	for i := 0; ; i++ {
+		response, err := http.Get("http://" + ln.Addr().String() + "/up")
+		if err == nil {
+			response.Body.Close()
+			break
+		}
+		if i == 50 {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stop()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	restore()
+	out, _ := io.ReadAll(reader)
+	if len(out) != 0 {
+		t.Fatalf("serve wrote to stdout: %q", out)
+	}
+}
+
+// The trace exporter's flush is the last thing shutdown closes, so it is
+// bounded by the shutdown's own budget (closeBy's deadline), never added
+// after it; its own wait is capped too.
+func TestTracingIsFlushedWithinTheShutdownBudget(t *testing.T) {
+	var got context.Context
+	closer := tracingClosing(func(ctx context.Context) error {
+		got = ctx
+		return errors.New("exporter unreachable")
+	})
+	closer.close()
+	deadline, ok := got.Deadline()
+	if !ok || time.Until(deadline) > tracingFlushTimeout {
+		t.Fatalf("flush context deadline %v (set %v)", deadline, ok)
+	}
+
+	// A flush that hangs is left behind at the shutdown's deadline.
+	var log lines
+	start := time.Now()
+	closeBy([]closing{tracingClosing(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })},
+		time.Now().Add(50*time.Millisecond), log.logf)
+	if time.Since(start) > time.Second || !log.has("the trace exporter") {
+		t.Fatalf("closeBy waited %s or named no trace exporter", time.Since(start))
+	}
+}
+
+// A 5xx's line says what it is (msg), as every line does.
+func TestAServerErrorIsLoggedWithAMessage(t *testing.T) {
+	sink := &lockedBuffer{}
+	previous := log.Logger
+	log.Logger = zerolog.New(sink)
+	t.Cleanup(func() { log.Logger = previous })
+
+	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
+	app.Get("/fails", func(fiber.Ctx) error { return errors.New("boom") })
+	response, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/fails", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	var line map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(sink.String())), &line); err != nil {
+		t.Fatalf("%v: %q", err, sink.String())
+	}
+	if line["level"] != "error" || line[zerolog.MessageFieldName] == nil || line[zerolog.MessageFieldName] == "" {
+		t.Fatalf("5xx line = %v", line)
 	}
 }

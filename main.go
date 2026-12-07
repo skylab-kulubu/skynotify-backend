@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"slices"
@@ -540,6 +539,7 @@ func main() {
 	closers = append(closers,
 		closing{name: "the readiness database pool", close: readinessDatabase.Close},
 		closing{name: "the database pool", close: conn.Close},
+		tracingClosing(shutdownTracing),
 	)
 	err = serve(stop, app, ln, shutdownPlan{
 		Readiness:    readiness,
@@ -560,12 +560,6 @@ func main() {
 		Close: closers,
 		Logf:  func(format string, args ...any) { log.Info().Msgf(format, args...) },
 	})
-	// The spans still buffered go out (to nowhere without an exporter).
-	tracingStop, cancelTracingStop := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelTracingStop()
-	if tracingErr := shutdownTracing(tracingStop); tracingErr != nil {
-		slog.Warn("OpenTelemetry shutdown", "error", tracingErr.Error())
-	}
 	if err != nil {
 		log.Fatal().Err(err).Msg("error starting server")
 	}
@@ -1458,7 +1452,7 @@ func errorHandler(ctx fiber.Ctx, err error) error {
 			Str("path", ctx.Path()).
 			Str("type", fmt.Sprintf("%T", err)).
 			Err(err).
-			Send()
+			Msg("server error")
 	}
 
 	return apperrors.WriteProblem(ctx, appError.Status, appError)

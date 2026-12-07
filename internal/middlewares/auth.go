@@ -129,7 +129,7 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 		forUs = claims.HasAudience(a.clientID)
 	}
 	if !forUs && a.audience == AudienceEnforce {
-		a.logMissingAudience(claims.AuthorizedParty)
+		a.logMissingAudience(c.Context(), claims.AuthorizedParty)
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 		return apperrors.ErrUnauthorized
 	}
@@ -139,7 +139,7 @@ func (a *authMiddlewareImpl) handleKeycloakAuth(c fiber.Ctx, tokenStr string, te
 	}
 
 	if !forUs {
-		a.logMissingAudience(claims.AuthorizedParty)
+		a.logMissingAudience(c.Context(), claims.AuthorizedParty)
 	}
 
 	setCaller(c, claims, roles)
@@ -270,11 +270,11 @@ func nonEmpty(azp string) string {
 
 // logMissingAudience writes the line a wizard counts per client: azp and the
 // mode, nothing else (AudienceMissingEvent).
-func (a *authMiddlewareImpl) logMissingAudience(azp string) {
+func (a *authMiddlewareImpl) logMissingAudience(ctx context.Context, azp string) {
 	if azp == "" {
 		azp = "none"
 	}
-	a.logger.Warn().
+	a.logger.Warn().Ctx(ctx).
 		Str("event", AudienceMissingEvent).
 		Str("azp", azp).
 		Str("mode", string(a.audience)).
