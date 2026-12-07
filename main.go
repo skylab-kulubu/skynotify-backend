@@ -57,8 +57,6 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@version		1.0
 //	@description	SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.
 //	@description
-//	@description	Kişi uçları kişinin Keycloak erişim token'ıyla (keycloak) çağrılır. "Uygulama izni" işaretli uçlar yalnız servis hesabının token'ıyla (keycloakApp, client credentials) çalışır; kişinin token'ı rolü taşısa da 403 alır.
-//	@description
 //	@description	Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
 //	@description
 //	@description	Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Girişli her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
