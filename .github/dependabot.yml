@@ -4,6 +4,8 @@
 # ADR 0103): build(deps) for modules and images, ci for actions. The shared
 # e-skylab workflows are pinned by commit SHA; Dependabot moves such a pin only
 # to a tagged release of e-skylab.
+# Major updates of images and actions come in their own grouped pull request,
+# apart from the minor and patch updates, so a major jump is never merged by accident.
 version: 2
 updates:
   - package-ecosystem: "gomod"
@@ -25,6 +27,14 @@ updates:
       docker-images:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      docker-images-major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
     commit-message:
       prefix: "build"
       include: "scope"
@@ -36,5 +46,13 @@ updates:
       actions:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      actions-major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
     commit-message:
       prefix: "ci"
