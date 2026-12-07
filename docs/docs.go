@@ -8296,7 +8296,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "E-postanın ulaşmadığı adreslerimi getir",
+                "summary": "E-postanın ulaşmadığı kendi adreslerini getir",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8381,7 +8381,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Gelen kutumu listele",
+                "summary": "Kendi gelen kutusunu listele",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8428,7 +8428,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Görülmemiş ve okunmamış öğelerimi say",
+                "summary": "Kendi görülmemiş ve okunmamış öğelerini say",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8475,7 +8475,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Bütün öğelerimi okundu olarak işaretle",
+                "summary": "Kendi bütün öğelerini okundu olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8522,7 +8522,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Bütün öğelerimi görüldü olarak işaretle",
+                "summary": "Kendi bütün öğelerini görüldü olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8590,7 +8590,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Öğemi arşivle",
+                "summary": "Öğeyi arşivle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8658,7 +8658,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Öğemi okundu olarak işaretle",
+                "summary": "Öğeyi okundu olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8726,7 +8726,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Öğemi görüldü olarak işaretle",
+                "summary": "Öğeyi görüldü olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8794,7 +8794,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Öğemi okunmadı olarak işaretle",
+                "summary": "Öğeyi okunmadı olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8861,7 +8861,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Ekip e-postası gönderebileceğim ekipleri listele",
+                "summary": "Ekip e-postası için kendi ekiplerini listele",
                 "tags": [
                     "Ekip e-postası"
                 ]

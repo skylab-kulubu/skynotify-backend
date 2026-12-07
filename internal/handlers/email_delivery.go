@@ -45,7 +45,7 @@ func NewEmailDeliveryHandler(db *database.Store) EmailDeliveryHandler {
 
 // Get godoc
 //
-//	@Summary		E-postanın ulaşmadığı adreslerimi getir
+//	@Summary		E-postanın ulaşmadığı kendi adreslerini getir
 //	@Description	Çağıran kişinin gönderilmeyen adreslerdeki adreslerini en eskiden başlayarak döndürür: kişi kimliğiyle kaydedilenler ve token'ın kişiye ait söylediği adresler (email_verified true ise email, ayrıca school_email), küçük harfe çevrilip boşlukları atılarak, her biri bir kez. since adresin ilk kez gönderilmeyen adreslere girdiği zamandır. Kaynak, kod ya da kayıt kimliği dönmez; parametre yoktur, başkasının adresi sorulamaz. Yanıt önbelleğe alınmaz.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.

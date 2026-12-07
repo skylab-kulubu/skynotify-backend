@@ -327,7 +327,7 @@ func decodeInboxCursor(cursor string) (time.Time, uuid.UUID, error) {
 
 // List godoc
 //
-//	@Summary		Gelen kutumu listele
+//	@Summary		Kendi gelen kutusunu listele
 //	@Description	Çağıran kişinin gelen kutusundaki öğeleri en yeni başta, sayfa sayfa döndürür; sonraki sayfa için next_cursor cursor parametresine verilir, son sayfada null'dır. Arşivlenmiş öğeler archived include ya da only değilse dönmez; süresi dolan öğe (en geç 90 gün) hiç dönmez.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -386,7 +386,7 @@ func (h *inboxHandlerImpl) List(c fiber.Ctx) error {
 
 // Counts godoc
 //
-//	@Summary		Görülmemiş ve okunmamış öğelerimi say
+//	@Summary		Kendi görülmemiş ve okunmamış öğelerini say
 //	@Description	Çağıran kişinin henüz görmediği ve okumadığı öğelerin sayısını döndürür; arşivlenmiş ve süresi dolmuş öğeler sayılmaz.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -435,7 +435,7 @@ func (h *inboxHandlerImpl) mark(c fiber.Ctx, mark string) error {
 
 // Seen godoc
 //
-//	@Summary		Öğemi görüldü olarak işaretle
+//	@Summary		Öğeyi görüldü olarak işaretle
 //	@Description	Öğenin çağıran kişiye gösterildiğini kaydeder. İşaret zaten varsa zamanı değişmez.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -453,7 +453,7 @@ func (h *inboxHandlerImpl) Seen(c fiber.Ctx) error { return h.mark(c, "seen") }
 
 // Read godoc
 //
-//	@Summary		Öğemi okundu olarak işaretle
+//	@Summary		Öğeyi okundu olarak işaretle
 //	@Description	Öğenin açıldığını kaydeder; okunan öğe görülmüş de sayılır. İşaret zaten varsa zamanı değişmez.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -471,7 +471,7 @@ func (h *inboxHandlerImpl) Read(c fiber.Ctx) error { return h.mark(c, "read") }
 
 // Unread godoc
 //
-//	@Summary		Öğemi okunmadı olarak işaretle
+//	@Summary		Öğeyi okunmadı olarak işaretle
 //	@Description	Okundu işaretini kaldırır; görüldü işareti kalır.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -489,7 +489,7 @@ func (h *inboxHandlerImpl) Unread(c fiber.Ctx) error { return h.mark(c, "unread"
 
 // Archive godoc
 //
-//	@Summary		Öğemi arşivle
+//	@Summary		Öğeyi arşivle
 //	@Description	Öğe varsayılan listeden ve sayılardan çıkar; archived=only ile listelenir. Süresi dolunca yine silinir.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -519,7 +519,7 @@ func (h *inboxHandlerImpl) markAll(c fiber.Ctx, read bool) error {
 
 // ReadAll godoc
 //
-//	@Summary		Bütün öğelerimi okundu olarak işaretle
+//	@Summary		Kendi bütün öğelerini okundu olarak işaretle
 //	@Description	Çağıran kişinin arşivlenmemiş ve okunmamış bütün öğelerini okundu ve görüldü olarak işaretler.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.
@@ -535,7 +535,7 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 
 // SeenAll godoc
 //
-//	@Summary		Bütün öğelerimi görüldü olarak işaretle
+//	@Summary		Kendi bütün öğelerini görüldü olarak işaretle
 //	@Description	Çağıran kişinin arşivlenmemiş ve görülmemiş bütün öğelerini görüldü olarak işaretler; görülmemiş sayısı 0 olur.
 //	@Description
 //	@Description	Yetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.

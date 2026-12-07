@@ -528,7 +528,7 @@ const teamCountWorkers = 4
 
 // Audiences godoc
 //
-//	@Summary		Ekip e-postası gönderebileceğim ekipleri listele
+//	@Summary		Ekip e-postası için kendi ekiplerini listele
 //	@Description	core'a göre çağıranın lideri olduğu ekipleri (lider grubunda doğrudan bulunduğu her ekip ve altındaki bütün alt ekipler) yol sırasıyla döndürür; ağaç parent_id ve depth ile verilir. Her ekip ulaşacağı kişi sayısı (ekibin ve alt ekiplerinin adresi olan üyeleri, her kişi bir kez; adres ya da ad dönmez) ve sabit kategorisiyle gelir. core'un yanıtı en çok bir dakika eski olabilir; gönderim sunulurken yeniden sorulur. Boş liste çağıranın hiçbir ekibin lideri olmadığını gösterir.
 //	@Description
 //	@Description	Yetki: skynotify:access rolü ya da bir ekibin liderliği.
