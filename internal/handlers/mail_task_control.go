@@ -37,15 +37,17 @@ const (
 
 // PauseTask godoc
 //
-//	@Summary		Pause a send
-//	@Description	The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimi duraklat
+//	@Description	Gönderim sürdürülene kadar satırlarından hiçbiri gönderilmez; o an gönderilenler tamamlanır. Duraklatılmış gönderime tekrar istek 200 döner. Başarısız alıcılar belirli bir sayıyı ve oranı aşınca gönderim kendiliğinden de duraklayabilir (paused_reason failure_rate).
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk), iptal edilmiş (mail_task.cancelled) ya da bitmiş (mail_task.finished)"
 //	@ID				pauseMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/pause [post]
@@ -53,15 +55,17 @@ func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c,
 
 // ResumeTask godoc
 //
-//	@Summary		Resume a paused send
-//	@Description	The bulk lane takes the send's rows again; its failures so far are accepted and its failure rate counts afresh. A send that is not paused is left as it is (200). Who may pause it may resume it.
-//	@Tags			Mail gönderimleri
+//	@Summary		Duraklatılmış gönderimi sürdür
+//	@Description	Gönderimin satırları yeniden gönderilir; o ana kadarki başarısızlıklar kabul edilir ve başarısızlık oranı sıfırdan sayılır. Duraklatılmamış gönderim olduğu gibi kalır (200).
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.cancelled"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk) ya da iptal edilmiş (mail_task.cancelled)"
 //	@ID				resumeMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/resume [post]
@@ -69,15 +73,17 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 
 // CancelTask godoc
 //
-//	@Summary		Cancel a send
-//	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimi iptal et
+//	@Description	Gönderimin bekleyen alıcıları denenmeden cancelled nedeniyle başarısız yazılır; recipient_counts.cancelled içinde sayılır ve gönderimi başarısız göstermez. O an gönderilenler tamamlanır. İptal edilmiş gönderime tekrar istek 200 döner.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.finished"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk) ya da bitmiş (mail_task.finished)"
 //	@ID				cancelMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/cancel [post]

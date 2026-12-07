@@ -29,7 +29,7 @@ type MailApprovalResult struct {
 	// Recipients still queued or being sent.
 	Pending  int64                 `json:"pending"`
 	Tracking *MailApprovalTracking `json:"tracking"`
-	// Always false: kept for older clients, which read true as opens and clicks withheld.
+	// Deprecated: always false.
 	TrackingWithheld bool `json:"tracking_withheld"`
 }
 

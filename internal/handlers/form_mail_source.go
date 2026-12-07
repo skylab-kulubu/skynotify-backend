@@ -43,9 +43,8 @@ type FormMailSource struct {
 	ResponseCount  int `json:"response_count"`
 	SkippedCount   int `json:"skipped_count"`
 	DuplicateCount int `json:"duplicate_count"`
-	// Of RecipientCount, those whose name is empty: a mail that greets its
-	// recipient by name (the recipient name tag) prints the tag's fallback,
-	// or nothing, for them. The send page says how many.
+	// Of recipient_count, those whose name is empty: a mail that greets its
+	// recipient by name prints the name tag's fallback, or nothing, for them.
 	UnnamedCount int `json:"unnamed_count"`
 	// Snapshot preparation time, not the time the owner later sends or submits it.
 	PreparedAt time.Time `json:"prepared_at"`
@@ -288,17 +287,19 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 
 // CreateFormSource godoc
 //
-//	@Summary		Prepare an immutable Forms audience
-//	@Description	Application permission: only the configured Forms service account token (client credentials; client_id = azp = the Forms client) with SkyNotify's role skynotify:mails:send (skynotify:mails:write also passes), issued for skynotify, may create this source, after the existing bearer token verification, SkyNotify access and exact service identity checks. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.
-//	@Tags			Mail gönderimleri
-//	@Param			source	body	requests.CreateFormMailSource	true	"Authorized Forms snapshot"
+//	@Summary		Forms alıcı kitlesi hazırla
+//	@Description	Forms yanıtlarından değişmeyen bir alıcı kitlesi (kaynak) hazırlar; e-posta ya da onay isteği oluşturmaz. Kaynağın sahibi, form bilgileri ve alıcılar Forms'tan gelir. Kaynak, sahibi kullanmazsa 30 dakika sonra geçersiz olur. Alıcı sayısı sınırı ve gövde boyutu sınırı aşan girdi kırpılmadan reddedilir. Yanıt yalnız kaynak bilgisidir, alıcı adresi taşımaz ve önbelleğe alınmaz.
+//	@Description
+//	@Description	Yetki: yalnız Forms servis hesabı; skynotify:access rolü ve skynotify:mails:send (ya da skynotify:mails:write) rolü gerekir. Kişinin token'ı rolü taşısa da 403 alır.
+//	@Tags			Gönderimler
+//	@Param			source	body	requests.CreateFormMailSource	true	"Forms kitlesi"
 //	@Accept			json
 //	@Produce		json
-//	@Success		201	{object}	handlers.FormMailSource
-//	@Failure		400	{object}	apperrors.Problem	"Invalid snapshot, duplicate address or configured count limit exceeded"
-//	@Failure		403	{object}	apperrors.Problem	"The caller is not the configured Forms service or lacks current send-or-write permission"
-//	@Failure		413	{object}	apperrors.Problem	"Existing request body limit exceeded"
-//	@Failure		503	{object}	apperrors.Problem	"Forms source preparation is not configured"
+//	@Success		201	{object}	handlers.FormMailSource	"Hazırlanan kaynak"
+//	@Failure		400	{object}	apperrors.Problem		"Kitle geçersiz, aynı adres iki kez ya da alıcı sayısı sınırı aşıldı"
+//	@Failure		403	{object}	apperrors.Problem		"Çağıran Forms servis hesabı değil ya da gerekli rol yok"
+//	@Failure		413	{object}	apperrors.Problem		"Gövde boyutu sınırı aşıldı"
+//	@Failure		503	{object}	apperrors.Problem		"Forms kaynağı hazırlama bu ortamda yapılandırılmamış"
 //	@ID				createFormMailSource
 //	@Security		keycloakApp[skynotify:mails:send]
 //	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]
@@ -344,15 +345,17 @@ func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 
 // GetFormSource godoc
 //
-//	@Summary		Read a prepared Forms audience
-//	@Description	Only the authenticated owner can read this metadata descriptor; approver or admin roles do not override ownership. Reading never consumes the source and never returns recipient addresses. The response is not cacheable. Historical send and approval audience metadata is read through those existing APIs instead.
-//	@Tags			Mail gönderimleri
+//	@Summary		Forms alıcı kitlesini getir
+//	@Description	Hazırlanan kaynağın bilgisini döndürür; okumak kaynağı kullanmaz ve alıcı adresi dönmez. Yanıt önbelleğe alınmaz. Kaynağı kullanan gönderim ve onay isteğinin kitle bilgisi kendi uçlarından okunur.
+//	@Description
+//	@Description	Yetki: yalnız kaynağın sahibi; onaylayan ya da yönetici rolleri bunu değiştirmez.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Prepared source ID, distinct from the form ID"
+//	@Param			id	path		string	true	"Kaynak kimliği (form kimliğinden farklı)"
 //	@Success		200	{object}	handlers.FormMailSource
-//	@Failure		404	{object}	apperrors.Problem	"No such source owned by the caller"
-//	@Failure		409	{object}	apperrors.Problem	"Source invalidated or already consumed"
-//	@Failure		410	{object}	apperrors.Problem	"Prepare the Forms audience again"
+//	@Failure		404	{object}	apperrors.Problem	"Kaynak yok ya da çağıranın değil"
+//	@Failure		409	{object}	apperrors.Problem	"Kaynak geçersiz kılınmış ya da kullanılmış"
+//	@Failure		410	{object}	apperrors.Problem	"Kaynağın süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı"
 //	@ID				getFormMailSource
 //	@Security		keycloak
 //	@Router			/form_mail_sources/{id} [get]
@@ -391,21 +394,24 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 
 // SendFormSource godoc
 //
-//	@Summary		Send to an immutable Forms audience
-//	@Description	The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry.
-//	@Tags			Mail gönderimleri
-//	@Param			send	body	requests.SendFormSource	true	"Prepared source and mail content"
+//	@Summary		Forms alıcı kitlesine gönder
+//	@Description	Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek, kaynağın süresi dolduktan sonra da aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.
+//	@Description	Gönderim takip edilmez ve yanıt tracking false döner; her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) istenen ne olursa olsun takip edilir. Amaç varsayılan olarak kategoriyle duyurudur; e-posta her yanıtlayanın kendi başvurusuyla ilgiliyse transactional_statement true ile islem olabilir.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta göndermeye izin verir; bu rolü taşıyan kişi kaynağı onaya sunar.
+//	@Tags			Gönderimler
+//	@Param			send	body	requests.SendFormSource	true	"Kaynak ve e-posta içeriği"
 //	@Accept			json
 //	@Produce		json
-//	@Success		201	{object}	handlers.CreatedMailTask	"New task"
-//	@Success		200	{object}	handlers.CreatedMailTask	"Same task for an exact retry"
-//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed"
-//	@Failure		403	{object}	apperrors.Problem			"Current skynotify:mails:write permission required: skynotify:mails:send opens single mails only, its holder submits the source for approval"
-//	@Failure		404	{object}	apperrors.Problem			"No such source owned by the caller"
-//	@Failure		409	{object}	apperrors.Problem			"Source invalidated, consumed differently or busy"
-//	@Failure		410	{object}	apperrors.Problem			"Prepare the Forms audience again"
-//	@Failure		422	{object}	apperrors.Problem			"Template or variables unavailable or invalid"
-//	@Failure		503	{object}	apperrors.Problem			"Transactional sending unavailable; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
+//	@Success		201	{object}	handlers.CreatedMailTask	"Yeni gönderim"
+//	@Success		200	{object}	handlers.CreatedMailTask	"Birebir tekrar istek: aynı gönderim"
+//	@Failure		400	{object}	apperrors.Problem			"İstek geçersiz ya da gövdede alıcı veya form bilgisi var; amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required); ekip kategorisinin ekibi yok (mail_task.category_unknown)"
+//	@Failure		403	{object}	apperrors.Problem			"skynotify:mails:write rolü yok"
+//	@Failure		404	{object}	apperrors.Problem			"Kaynak yok ya da çağıranın değil"
+//	@Failure		409	{object}	apperrors.Problem			"Kaynak geçersiz kılınmış, başka biçimde kullanılmış ya da meşgul; amacı farklı tekrar istek de bu yanıtı alır (form_source.consumed)"
+//	@Failure		410	{object}	apperrors.Problem			"Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
+//	@Failure		422	{object}	apperrors.Problem			"Şablon ya da değişkenler kullanılamıyor ya da geçersiz"
+//	@Failure		503	{object}	apperrors.Problem			"Gönderim şu an yapılamıyor ya da alıcıların duyuru tercihleri okunamadı (mail_task.preference_unavailable; Retry-After); hiçbir şey kuyruğa girmez, kaynak kullanılmaz"
 //	@ID				sendFormMailSource
 //	@Security		keycloak
 //	@Router			/mail_tasks/form-source [post]

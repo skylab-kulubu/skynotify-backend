@@ -49,7 +49,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "reason": {
-                        "description": "Why the mail cannot do without it, a sentence the repo declares. Null when the Template seed sent the name alone.",
+                        "description": "Why the mail needs the variable. Null when only the name was given.",
                         "type": "string"
                     }
                 },
@@ -144,7 +144,7 @@ const docTemplate = `{
             "database.VersionAuthor": {
                 "properties": {
                     "kind": {
-                        "description": "operator: written in SkyNotify; template_seed: written by the Template seed from the repo.",
+                        "description": "operator: written by a person; template_seed: written by the template seed.",
                         "enum": [
                             "operator",
                             "template_seed"
@@ -156,7 +156,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "sub": {
-                        "description": "The Keycloak subject of the token that wrote the version. Null when not known: the first versions, made from templates written before versions were kept.",
+                        "description": "The Keycloak subject of the token that wrote the version. Null when not known (a template's first versions).",
                         "type": "string"
                     }
                 },
@@ -322,7 +322,7 @@ const docTemplate = `{
             "handlers.ChannelResult": {
                 "properties": {
                     "attachments": {
-                        "description": "E-mail only: how many of the request's Mail attachments go with the mail (ADR 0082); left out when none.",
+                        "description": "E-mail only: how many of the request's Mail attachments go with the mail; left out when none.",
                         "type": "integer"
                     },
                     "failed": {
@@ -374,7 +374,7 @@ const docTemplate = `{
                 "properties": {
                     "actor": {
                         "$ref": "#/components/schemas/database.VersionAuthor",
-                        "description": "Who: an operator in the panel, or the Template seed; sub and name as their token carried them."
+                        "description": "Who: a person, or the template seed; sub and name as their token carried them."
                     },
                     "created_at": {
                         "type": "string"
@@ -406,7 +406,7 @@ const docTemplate = `{
             "handlers.CreatedMailTask": {
                 "properties": {
                     "attachments": {
-                        "description": "How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
+                        "description": "How many of the request's Mail attachments go with the mail: left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
                         "type": "integer"
                     },
                     "category": {
@@ -414,14 +414,14 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "erase_after_send": {
-                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.",
+                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send.",
                         "type": "boolean"
                     },
                     "id": {
                         "type": "string"
                     },
                     "purpose": {
-                        "description": "The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
+                        "description": "The send's purpose: islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -429,7 +429,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking": {
-                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
+                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (tracking-mode tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail and its recipient is tracked (has an account core lets be tracked).",
                         "type": "boolean"
                     }
                 },
@@ -536,7 +536,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "unnamed_count": {
-                        "description": "Of RecipientCount, those whose name is empty: a mail that greets its\nrecipient by name (the recipient name tag) prints the tag's fallback,\nor nothing, for them. The send page says how many.",
+                        "description": "Of recipient_count, those whose name is empty: a mail that greets its\nrecipient by name prints the name tag's fallback, or nothing, for them.",
                         "type": "integer"
                     }
                 },
@@ -643,7 +643,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
                         "type": "boolean"
                     },
                     "created_at": {
@@ -672,7 +672,7 @@ const docTemplate = `{
                         "description": "On the answer to an action: the mail it sent about itself. Absent when it sent none."
                     },
                     "own_event_statement": {
-                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
                         "type": "boolean"
                     },
                     "preview": {
@@ -686,7 +686,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalRecipient"
                     },
                     "purpose": {
-                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "description": "islem or duyuru. Null for a send queued while purposes were off: then a list, a group, a Forms source, an approved or a tracked send is duyuru, any other islem.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -747,11 +747,11 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalTemplate"
                     },
                     "tracking": {
-                        "description": "The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.",
+                        "description": "The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send; the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.",
                         "type": "boolean"
                     },
                     "transactional_statement": {
-                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send without the statement, every duyuru send).",
                         "type": "boolean"
                     },
                     "updated_at": {
@@ -847,7 +847,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
                         "type": "boolean"
                     },
                     "created_at": {
@@ -865,11 +865,11 @@ const docTemplate = `{
                         "description": "What happened to it last."
                     },
                     "own_event_statement": {
-                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "description": "islem or duyuru. Null for a send queued while purposes were off: then a list, a group, a Forms source, an approved or a tracked send is duyuru, any other islem.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -923,11 +923,11 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalTemplate"
                     },
                     "tracking": {
-                        "description": "The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.",
+                        "description": "The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send; the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.",
                         "type": "boolean"
                     },
                     "transactional_statement": {
-                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send without the statement, every duyuru send).",
                         "type": "boolean"
                     },
                     "updated_at": {
@@ -1028,7 +1028,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalTracking"
                     },
                     "tracking_withheld": {
-                        "description": "Always false: kept for older clients, which read true as opens and clicks withheld.",
+                        "description": "Deprecated: always false.",
                         "type": "boolean"
                     }
                 },
@@ -1107,12 +1107,12 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
                         "type": "boolean"
                     },
                     "content_access": {
                         "$ref": "#/components/schemas/handlers.ContentAccess",
-                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
+                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send whose content was masked, kept so; expired: past retention; not_kept: a sensitive send whose content was emptied.",
                         "enum": [
                             "available",
                             "masked",
@@ -1121,11 +1121,11 @@ const docTemplate = `{
                         ]
                     },
                     "content_expires_at": {
-                        "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
+                        "description": "When the send's content is emptied at the end of its retention period; null unless content_access is available or masked.",
                         "type": "string"
                     },
                     "content_sensitive": {
-                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "description": "Whether the send is sensitive (its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
                         "type": "boolean"
                     },
                     "created_at": {
@@ -1133,13 +1133,13 @@ const docTemplate = `{
                     },
                     "failures": {
                         "$ref": "#/components/schemas/handlers.FailureCounts",
-                        "description": "The send's failed recipients by class (docs/delivery-failures.md); each class always present. Their sum is the failed recipients, the skipped ones included."
+                        "description": "The send's failed recipients by class; each class always present. Their sum is the failed recipients, the skipped ones included."
                     },
                     "id": {
                         "type": "string"
                     },
                     "kind": {
-                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.",
+                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Gönderim onayı notice) or single (a person's single mail); the kind filter of GET /mail_tasks.",
                         "enum": [
                             "bulk",
                             "single",
@@ -1154,7 +1154,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
                         "type": "boolean"
                     },
                     "paused_at": {
@@ -1162,7 +1162,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "paused_reason": {
-                        "description": "operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.",
+                        "description": "operator (paused by hand) or failure_rate (too many of its recipients failed); null when not paused.",
                         "enum": [
                             "operator",
                             "failure_rate"
@@ -1170,7 +1170,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "purpose": {
-                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "description": "islem or duyuru. Null for a send queued while purposes were off: then a list, a group, a Forms source, an approved or a tracked send is duyuru, any other islem.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -1208,11 +1208,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking": {
-                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).",
+                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send; or it is a service's mail queued while SkyNotify tracked system mail.",
                         "type": "boolean"
                     },
                     "transactional_statement": {
-                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send without the statement, every duyuru send).",
                         "type": "boolean"
                     },
                     "uncertain": {
@@ -1241,7 +1241,7 @@ const docTemplate = `{
                         "description": "The numbers the event tells; null on an event that tells none."
                     },
                     "kind": {
-                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
+                        "description": "approval_* (the Gönderim onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
                         "enum": [
                             "approval_submitted",
                             "approval_resubmitted",
@@ -1269,7 +1269,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "reason": {
-                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.",
+                        "description": "paused: operator (by hand) or failure_rate (too many of its recipients failed); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.",
                         "enum": [
                             "operator",
                             "failure_rate",
@@ -1368,12 +1368,12 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed; KVKK notice s6 §5.10), as given; null when none was given, and on every islem send.",
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
                         "type": "boolean"
                     },
                     "content_access": {
                         "$ref": "#/components/schemas/handlers.ContentAccess",
-                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.",
+                        "description": "Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send whose content was masked, kept so; expired: past retention; not_kept: a sensitive send whose content was emptied.",
                         "enum": [
                             "available",
                             "masked",
@@ -1382,11 +1382,11 @@ const docTemplate = `{
                         ]
                     },
                     "content_expires_at": {
-                        "description": "When the content sweep empties the send's content; null unless content_access is available or masked.",
+                        "description": "When the send's content is emptied at the end of its retention period; null unless content_access is available or masked.",
                         "type": "string"
                     },
                     "content_sensitive": {
-                        "description": "Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
+                        "description": "Whether the send is sensitive (its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).",
                         "type": "boolean"
                     },
                     "created_at": {
@@ -1396,7 +1396,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "kind": {
-                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.",
+                        "description": "bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Gönderim onayı notice) or single (a person's single mail); the kind filter of GET /mail_tasks.",
                         "enum": [
                             "bulk",
                             "single",
@@ -1411,7 +1411,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work (KVKK notice s6 row 15), kept with the send's sender and time; null otherwise.",
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
                         "type": "boolean"
                     },
                     "paused_at": {
@@ -1419,7 +1419,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "paused_reason": {
-                        "description": "operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.",
+                        "description": "operator (paused by hand) or failure_rate (too many of its recipients failed); null when not paused.",
                         "enum": [
                             "operator",
                             "failure_rate"
@@ -1427,7 +1427,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "purpose": {
-                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "description": "islem or duyuru. Null for a send queued while purposes were off: then a list, a group, a Forms source, an approved or a tracked send is duyuru, any other islem.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -1453,11 +1453,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking": {
-                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).",
+                        "description": "Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send; or it is a service's mail queued while SkyNotify tracked system mail.",
                         "type": "boolean"
                     },
                     "transactional_statement": {
-                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send without the statement, every duyuru send).",
                         "type": "boolean"
                     }
                 },
@@ -1495,7 +1495,7 @@ const docTemplate = `{
             "handlers.NewsSendAvailability": {
                 "properties": {
                     "available": {
-                        "description": "True while SKYNOTIFY_NEWS_SEND=on: a News record may be previewed, tested and sent.",
+                        "description": "True when News records may be previewed, tested and sent.",
                         "type": "boolean"
                     },
                     "read_more": {
@@ -1550,7 +1550,7 @@ const docTemplate = `{
             "handlers.NewsSendResult": {
                 "properties": {
                     "attachments": {
-                        "description": "How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
+                        "description": "How many of the request's Mail attachments go with the mail: left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
                         "type": "integer"
                     },
                     "category": {
@@ -1561,7 +1561,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.NewsSendCounts"
                     },
                     "erase_after_send": {
-                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.",
+                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send.",
                         "type": "boolean"
                     },
                     "failed": {
@@ -1571,7 +1571,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "purpose": {
-                        "description": "The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
+                        "description": "The send's purpose: islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -1586,7 +1586,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.NewsSendSource"
                     },
                     "tracking": {
-                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
+                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (tracking-mode tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail and its recipient is tracked (has an account core lets be tracked).",
                         "type": "boolean"
                     }
                 },
@@ -1749,7 +1749,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "failure_class": {
-                        "description": "A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
+                        "description": "A failed recipient's class: transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
                         "enum": [
                             "transient",
                             "permanent",
@@ -1795,7 +1795,7 @@ const docTemplate = `{
             "handlers.QueueItemRef": {
                 "properties": {
                     "id": {
-                        "description": "The queue row: the part of a Message-ID \u003crow id@SMTP_FQDN\u003e before the @.",
+                        "description": "The queue row: the part of a Message-ID \u003crow id@domain\u003e before the @.",
                         "type": "string"
                     },
                     "task_id": {
@@ -1867,7 +1867,7 @@ const docTemplate = `{
             "handlers.Reactivation": {
                 "properties": {
                     "actor": {
-                        "description": "recipient: the person, on their link's page; operator: the panel.",
+                        "description": "recipient: the person, on their link's page; operator: a person with skynotify:unsubscribes:reactivate.",
                         "enum": [
                             "recipient",
                             "operator"
@@ -1913,7 +1913,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "content": {
-                        "description": "available, or deleted: the send's content was emptied (MAIL_CONTENT_RETENTION_DAYS, a sensitive send not kept) or this mail's own body was. GET /mail_tasks/{task_id}/queue/{id}/content opens it while available.",
+                        "description": "available, or deleted: the send's content was emptied (past retention, or a sensitive send not kept) or this mail's own body was. GET /mail_tasks/{task_id}/queue/{id}/content opens it while available.",
                         "enum": [
                             "available",
                             "deleted"
@@ -1946,7 +1946,7 @@ const docTemplate = `{
                         "description": "The send the mail was part of."
                     },
                     "sent_at": {
-                        "description": "When the relay took it; null when not sent (or sent by an image from before sent_at).",
+                        "description": "When the relay took it; null when not sent.",
                         "type": "string"
                     },
                     "skipped": {
@@ -2035,7 +2035,7 @@ const docTemplate = `{
             "handlers.RecipientHistoryTracking": {
                 "properties": {
                     "clicks": {
-                        "description": "Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
+                        "description": "Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (an older send, or one whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "first_likely_human_open_at": {
@@ -2080,7 +2080,7 @@ const docTemplate = `{
                     },
                     "content": {
                         "$ref": "#/components/schemas/handlers.ContentAccess",
-                        "description": "Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked (by an older release), expired, not_kept or unavailable.",
+                        "description": "Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked, expired, not_kept or unavailable.",
                         "enum": [
                             "available",
                             "masked",
@@ -2090,7 +2090,7 @@ const docTemplate = `{
                         ]
                     },
                     "content_expires_at": {
-                        "description": "When the content sweep empties the content; null unless content is available or masked.",
+                        "description": "When the content is emptied at the end of its retention period; null unless content is available or masked.",
                         "type": "string"
                     },
                     "error": {
@@ -2106,7 +2106,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "failure_class": {
-                        "description": "A failed row's class (docs/delivery-failures.md); null unless status is failed.",
+                        "description": "A failed row's class; null unless status is failed.",
                         "enum": [
                             "transient",
                             "permanent",
@@ -2132,7 +2132,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "message_id": {
-                        "description": "The mail's Message-ID as SkyNotify wrote it, \u003crow id@SMTP_FQDN\u003e; for mail sent through Microsoft Graph, whose Message-ID is Exchange's, its X-SkyNotify-Queue-Id header, which carries the same value. Null when the domain is not set.",
+                        "description": "The mail's Message-ID as SkyNotify wrote it, \u003crow id@domain\u003e; for mail sent through Microsoft Graph, whose Message-ID is Exchange's, its X-SkyNotify-Queue-Id header, which carries the same value. Null when the domain is not set.",
                         "type": "string"
                     },
                     "next_attempt_at": {
@@ -2154,7 +2154,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "sent_at": {
-                        "description": "When the relay (or Graph) took the mail; null when it was not sent, or sent by an image from before sent_at.",
+                        "description": "When the relay (or Graph) took the mail; null when it was not sent.",
                         "type": "string"
                     },
                     "skipped": {
@@ -2240,7 +2240,7 @@ const docTemplate = `{
                         "description": "click: the link clicked."
                     },
                     "masked_by": {
-                        "description": "content_viewed: none (opened as sent), variables or patterns (masked by an older release).",
+                        "description": "content_viewed: none (opened as sent), variables or patterns (masked).",
                         "enum": [
                             "none",
                             "variables",
@@ -2299,11 +2299,11 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "label": {
-                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for an older send, and once the link was emptied (with url).",
                         "type": "string"
                     },
                     "label_source": {
-                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for an older send.",
                         "enum": [
                             "text",
                             "alt",
@@ -2316,7 +2316,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "role": {
-                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for an older send, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
                         "enum": [
                             "content",
                             "system"
@@ -2439,7 +2439,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "refused_at": {
-                        "description": "When the Template seed was first refused with the content it asked for last; refused again with the same content, the time stays.",
+                        "description": "When the template seed was first refused with the content it asked for last; refused again with the same content, the time stays.",
                         "type": "string"
                     },
                     "rules": {
@@ -2536,7 +2536,7 @@ const docTemplate = `{
                     },
                     "seed_refusal": {
                         "$ref": "#/components/schemas/handlers.SeedRefusal",
-                        "description": "The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused."
+                        "description": "The template seed's write refused since the last one that went through, because a person changed the template; it waits until someone decides. Null when no seed is refused."
                     },
                     "sensitive_variables": {
                         "description": "The top-level variables whose values the content sweep masks whole in a sensitive send, as the Template seed states them; null: by name and shape only.",
@@ -2556,7 +2556,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "variable_labels": {
-                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "description": "The names a person reads for the template's variables, sorted by name: a person's label over the template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.VariableLabel"
                         },
@@ -2577,7 +2577,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "kind": {
-                        "description": "mailing_list, single, form, or — only on a Mail onayı request — people.",
+                        "description": "mailing_list, single, form, or — only on a Gönderim onayı request — people.",
                         "enum": [
                             "mailing_list",
                             "single",
@@ -2646,7 +2646,7 @@ const docTemplate = `{
             "handlers.SendSummary": {
                 "properties": {
                     "bulk_held_until": {
-                        "description": "Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503; SKYNOTIFY_THROTTLE_PAUSE): lists, groups and News sends wait, single mail goes. Null when not held.",
+                        "description": "Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503): lists, groups and News sends wait, single mail goes. Null when not held.",
                         "type": "string"
                     },
                     "daily_sent": {
@@ -2657,11 +2657,11 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "list_consent_available": {
-                        "description": "True while SKYNOTIFY_LIST_CONSENT=on, as tracking-mode says it: the list send form shows the own event statement box.",
+                        "description": "As tracking-mode list_consent_available says it.",
                         "type": "boolean"
                     },
                     "purpose_available": {
-                        "description": "True while SKYNOTIFY_MAIL_PURPOSE=on: a send names its purpose (islem or duyuru) and a duyuru send its category, and the purpose picks the mailbox it goes out from. The send form shows its purpose, category and statements only then; while it is false they are ignored.",
+                        "description": "True when a send names its purpose (islem or duyuru) and a duyuru send its category; the purpose picks the mailbox it goes out from. While it is false these fields are ignored.",
                         "type": "boolean"
                     },
                     "queue_counts": {
@@ -2678,7 +2678,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.SendCounts"
                     },
                     "sender_paused": {
-                        "description": "True while MAIL_SENDER=paused holds the sender back, as after a restore\nfrom backup: mail is queued and stays pending, and none is sent until\nthe variable is removed and SkyNotify redeployed.",
+                        "description": "True while sending is held back on the server, as after a restore from\nbackup: mail is queued and stays pending, and none is sent until sending\nis turned back on.",
                         "type": "boolean"
                     },
                     "time_zone": {
@@ -2686,11 +2686,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking_always": {
-                        "description": "True while SKYNOTIFY_TRACKING_OPERATOR=on with SKYNOTIFY_TRACKING=on: every person's send (a list, a group, people, a Forms source, a Mail onayı request) is tracked whether it asked or not, of any template. The send form then shows no tracking box: a send's tracking field is ignored.",
+                        "description": "True when every person's send (a list, a group, people, a Forms source, a Gönderim onayı request) is tracked whether it asked or not, of any template: a send's tracking field is ignored.",
                         "type": "boolean"
                     },
                     "tracking_available": {
-                        "description": "True while SKYNOTIFY_TRACKING=on: a send may ask for open and click tracking. The send form shows its tracking box only then.",
+                        "description": "True when a send may ask for open and click tracking.",
                         "type": "boolean"
                     }
                 },
@@ -2708,7 +2708,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "masked_by": {
-                        "description": "How the mail was masked when it was opened — variables or patterns, for a send masked by an older release — or none: opened as sent. masked_variables are the variables masked, [] for none.",
+                        "description": "How the mail was masked when it was opened — variables or patterns — or none: opened as sent. masked_variables are the variables masked, [] for none.",
                         "enum": [
                             "variables",
                             "patterns",
@@ -2743,11 +2743,11 @@ const docTemplate = `{
                         ]
                     },
                     "expires_at": {
-                        "description": "When the content sweep empties it; null when it is not shown.",
+                        "description": "When the content is emptied at the end of its retention period; null when it is not shown.",
                         "type": "string"
                     },
                     "html": {
-                        "description": "The HTML part: show it only in a sandboxed frame, with remote content\nblocked unless the operator asks for it. Masked (a send masked by an\nolder release), each masked value in its text is\n\u003cmark data-skynotify-masked=\"\"\u003e••••••\u003c/mark\u003e.",
+                        "description": "The HTML part: show it only in a sandboxed frame, with remote content\nblocked unless the reader asks for it. When masked, each masked value in\nits text is \u003cmark data-skynotify-masked=\"\"\u003e••••••\u003c/mark\u003e.",
                         "type": "string"
                     },
                     "id": {
@@ -2788,7 +2788,7 @@ const docTemplate = `{
                         "additionalProperties": {
                             "type": "integer"
                         },
-                        "description": "The ones that would get no mail by the failure class they would be written with (docs/delivery-failures.md): suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.",
+                        "description": "The ones that would get no mail by the failure class they would be written with: suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.",
                         "type": "object"
                     },
                     "no_consent": {
@@ -3045,7 +3045,7 @@ const docTemplate = `{
                     },
                     "seed_refusal": {
                         "$ref": "#/components/schemas/handlers.SeedRefusal",
-                        "description": "The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused."
+                        "description": "The template seed's write refused since the last one that went through, because a person changed the template; it waits until someone decides. Null when no seed is refused."
                     },
                     "sensitive_variables": {
                         "description": "The top-level variables whose values the content sweep masks whole in a sensitive send, as the Template seed states them; null: by name and shape only.",
@@ -3065,7 +3065,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "variable_labels": {
-                        "description": "The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
+                        "description": "The names a person reads for the template's variables, sorted by name: a person's label over the template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.",
                         "items": {
                             "$ref": "#/components/schemas/handlers.VariableLabel"
                         },
@@ -3096,7 +3096,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "html_content": {
-                        "description": "The Main source rendered as HTML, as the browser or the Template seed rendered it.",
+                        "description": "The Main source rendered as HTML, as the browser or the template seed rendered it.",
                         "type": "string"
                     },
                     "html_source": {
@@ -3120,7 +3120,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "name": {
-                        "description": "The template's name in this version; publishing it names the template so. Versions written before names were kept carry the name the template had then.",
+                        "description": "The template's name in this version; publishing it names the template so.",
                         "type": "string"
                     },
                     "plain_text_content": {
@@ -3132,7 +3132,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "requested_subject": {
-                        "description": "The subject the Template seed sent for its version. A seed writes it, so it is the subject; a seed version written before the seed's conflict rule may differ, having kept the subject an operator gave the template. Null on an operator's version and on the first versions, made from templates written before versions were kept.",
+                        "description": "The subject the template seed sent for its version. Null on a person's version and on a template's first versions.",
                         "type": "string"
                     },
                     "seq": {
@@ -3185,7 +3185,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "name": {
-                        "description": "The template's name in this version; publishing it names the template so. Versions written before names were kept carry the name the template had then.",
+                        "description": "The template's name in this version; publishing it names the template so.",
                         "type": "string"
                     },
                     "published_at": {
@@ -3193,7 +3193,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "requested_subject": {
-                        "description": "The subject the Template seed sent for its version. A seed writes it, so it is the subject; a seed version written before the seed's conflict rule may differ, having kept the subject an operator gave the template. Null on an operator's version and on the first versions, made from templates written before versions were kept.",
+                        "description": "The subject the template seed sent for its version. Null on a person's version and on a template's first versions.",
                         "type": "string"
                     },
                     "seq": {
@@ -3236,7 +3236,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "unique_clickers": {
-                        "description": "Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).",
+                        "description": "Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (an older send, or one whose theme's links could not be told apart).",
                         "type": "integer"
                     },
                     "unique_likely_human_opens": {
@@ -3263,11 +3263,11 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "label": {
-                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for an older send, and once the link was emptied (with url).",
                         "type": "string"
                     },
                     "label_source": {
-                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for an older send.",
                         "enum": [
                             "text",
                             "alt",
@@ -3280,7 +3280,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "role": {
-                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for an older send, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
                         "enum": [
                             "content",
                             "system"
@@ -3302,23 +3302,23 @@ const docTemplate = `{
             "handlers.TrackingMode": {
                 "properties": {
                     "list_consent_available": {
-                        "description": "True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.",
+                        "description": "True when an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none.",
                         "type": "boolean"
                     },
                     "promotional_available": {
-                        "description": "True while SKYNOTIFY_PROMOTIONAL=on (with purpose_available): a duyuru send may say it is promotional (commercial_content_absent false: its main purpose is promoting a product or a service, such as a discount code, a company's job posting, a sale or a raffle), and then goes only to those who consented to promotional mail, each with the link that withdraws that consent. False: such a send is refused (400 mail_task.commercial_content_not_allowed).",
+                        "description": "True when (with purpose_available) a duyuru send may say it is promotional (commercial_content_absent false: its main purpose is promoting a product or a service, such as a discount code, a company's job posting, a sale or a raffle), and then goes only to those who consented to promotional mail, each with the link that withdraws that consent. False: such a send is refused (400 mail_task.commercial_content_not_allowed).",
                         "type": "boolean"
                     },
                     "purpose_available": {
-                        "description": "True while SKYNOTIFY_MAIL_PURPOSE=on: a send names its purpose (islem or duyuru), and a duyuru send its category; tracking follows tracking_available and tracking_always whatever the purpose. False: the fields are ignored.",
+                        "description": "True when a send names its purpose (islem or duyuru), and a duyuru send its category; tracking follows tracking_available and tracking_always whatever the purpose. False: the fields are ignored.",
                         "type": "boolean"
                     },
                     "tracking_always": {
-                        "description": "True while SKYNOTIFY_TRACKING_OPERATOR=on too: every person's send is tracked, the send form shows no box and a send's tracking field is ignored.",
+                        "description": "True when every person's send is tracked: a send's tracking field is ignored.",
                         "type": "boolean"
                     },
                     "tracking_available": {
-                        "description": "True while SKYNOTIFY_TRACKING=on: a send may ask for open and click tracking.",
+                        "description": "True when a send may ask for open and click tracking.",
                         "type": "boolean"
                     }
                 },
@@ -3411,11 +3411,11 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "label": {
-                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).",
+                        "description": "The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for an older send, and once the link was emptied (with url).",
                         "type": "string"
                     },
                     "label_source": {
-                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.",
+                        "description": "Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for an older send.",
                         "enum": [
                             "text",
                             "alt",
@@ -3434,7 +3434,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "role": {
-                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
+                        "description": "content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for an older send, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.",
                         "enum": [
                             "content",
                             "system"
@@ -3518,7 +3518,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "label": {
-                        "description": "What the panel shows for it, in place of its name.",
+                        "description": "What an editor shows for the variable, in place of its name.",
                         "type": "string"
                     },
                     "name": {
@@ -3526,7 +3526,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "source": {
-                        "description": "Who wrote it: seed (the repo, through the Template seed) or operator (the panel). An operator's label wins over the seed's of the same name; removing it brings the seed's back.",
+                        "description": "Who wrote it: seed (written by the template seed) or operator (written by a person). A person's label wins over the seed's of the same name; removing it brings the seed's back.",
                         "enum": [
                             "seed",
                             "operator"
@@ -3681,18 +3681,18 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "description": "The sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
                         "type": "boolean"
                     },
                     "mail_list_id": {
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -3887,7 +3887,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "unsubscribe_url": {
-                        "description": "The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without \u003c \u003e , or \".",
+                        "description": "The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and may carry it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without \u003c \u003e , or \".",
                         "example": "https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB",
                         "maxLength": 960,
                         "type": "string"
@@ -4075,18 +4075,18 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "description": "The sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
                         "type": "boolean"
                     },
                     "form_source_id": {
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -4116,7 +4116,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/requests.NewsSendAudience"
                     },
                     "commercial_content_absent": {
-                        "description": "Required and true: the sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10): a short thanks to a sponsor or its logo is allowed.",
+                        "description": "Required and true: the sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed.",
                         "type": "boolean"
                     },
                     "format": {
@@ -4133,7 +4133,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "slug": {
-                        "description": "The record's slug in inscribed's news collection.",
+                        "description": "The News record's slug.",
                         "example": "bahar-donemi-kayitlari",
                         "maxLength": 200,
                         "type": "string"
@@ -4144,7 +4144,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking": {
-                        "description": "Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).",
+                        "description": "Open and click tracking, by the rules of every person's send.",
                         "type": "boolean"
                     }
                 },
@@ -4158,7 +4158,7 @@ const docTemplate = `{
             "requests.SendNotification": {
                 "properties": {
                     "attachments": {
-                        "description": "Mail attachments (ADR 0082), only with exactly one recipient (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 2 MB decoded in all. Only the e-mail carries them; the inbox ignores them. Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same notification.",
+                        "description": "Mail attachments, only with exactly one recipient (else 400 attachment.single_recipient_only): at most 2, PDF or PNG, 2 MB decoded in all. Only the e-mail carries them; the inbox ignores them. Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same notification.",
                         "items": {
                             "$ref": "#/components/schemas/requests.MailAttachment"
                         },
@@ -4204,7 +4204,7 @@ const docTemplate = `{
             "requests.SendSingleMail": {
                 "properties": {
                     "attachments": {
-                        "description": "A service's Mail attachments (ADR 0082): at most 2, PDF or PNG, 2 MB decoded in all; a person's token is refused (400 attachment.service_only). Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same mail.",
+                        "description": "A service's Mail attachments: at most 2, PDF or PNG, 2 MB decoded in all; a person's token is refused (400 attachment.service_only). Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same mail.",
                         "items": {
                             "$ref": "#/components/schemas/requests.MailAttachment"
                         },
@@ -4221,7 +4221,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "description": "The sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
                         "type": "boolean"
                     },
                     "erase_after_send": {
@@ -4229,11 +4229,11 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "own_event_statement": {
-                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -4253,7 +4253,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "tracking": {
-                        "description": "Open and click tracking for a mail a person sends (the compose form's people). Ignored (and answered false) while SkyNotify's tracking is off, and for a System template or a sensitive one (a template that says nothing counts as sensitive for one person). A service's token (account and transaction mail) does not ask: the field is ignored, and its mail is tracked only while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM), in the system lane, with no click address on a link a variable fills and none at all in a sensitive mail. The recipient's account is looked up in Keycloak by address before the send is queued: the one enabled user whose primary e-mail equals it (case-insensitively) and is verified; none such, or Keycloak not answering, is tracked without an account, and core decides for the account found (it says no only for an inactive account or while its brake is on).",
+                        "description": "Open and click tracking for a mail a person sends. Ignored (and answered false) while SkyNotify's tracking is off, and for a System template or a sensitive one (a template that says nothing counts as sensitive for one person). A service's token (account and transaction mail) does not ask: the field is ignored, and its mail is tracked only while SkyNotify tracks system mail, in the system lane, with no click address on a link a variable fills and none at all in a sensitive mail. The recipient's account is looked up in Keycloak by address before the send is queued: the one enabled user whose primary e-mail equals it (case-insensitively) and is verified; none such, or Keycloak not answering, is tracked without an account, and core decides for the account found (it says no only for an inactive account or while its brake is on).",
                         "type": "boolean"
                     },
                     "transactional_statement": {
@@ -4287,7 +4287,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "label": {
-                        "description": "What the panel shows for the variable, in place of its name.",
+                        "description": "What an editor shows for the variable, in place of its name.",
                         "example": "Etkinlik bağlantısı",
                         "maxLength": 80,
                         "type": "string"
@@ -4310,7 +4310,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "description": "The sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
                         "type": "boolean"
                     },
                     "mail_list_id": {
@@ -4318,11 +4318,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -4363,7 +4363,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "commercial_content_absent": {
-                        "description": "The sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10; ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "description": "The sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
                         "type": "boolean"
                     },
                     "form_source_id": {
@@ -4375,11 +4375,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "own_event_statement": {
-                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation; KVKK notice s6 row 15). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
                         "type": "boolean"
                     },
                     "purpose": {
-                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
                         "enum": [
                             "islem",
                             "duyuru"
@@ -4396,7 +4396,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "team_ids": {
-                        "description": "Team mail (ADR-0067 addendum of 2026-11-08): Teams the caller leads, as GET /me/team_audiences lists them, 1..50. Choose exactly one of this, mail_list_id, recipients or form_source_id. No skynotify:lists:read is needed; a picked Sub-team of a picked Team is dropped; each remaining Team is its own send once approved, always duyuru with its own category team:\u003cid\u003e:duyuru (purpose may be omitted or duyuru, category omitted or one of the picked Teams'); a person in two picked Teams gets one mail. A Leader without skynotify:access sends only the free announcement (template free.basic).",
+                        "description": "Team mail: Teams the caller leads, as GET /me/team_audiences lists them, 1..50. Choose exactly one of this, mail_list_id, recipients or form_source_id. No skynotify:lists:read is needed; a picked Sub-team of a picked Team is dropped; each remaining Team is its own send once approved, always duyuru with its own category team:\u003cid\u003e:duyuru (purpose may be omitted or duyuru, category omitted or one of the picked Teams'); a person in two picked Teams gets one mail. A Leader without skynotify:access sends only the free announcement (template free.basic).",
                         "items": {
                             "type": "string"
                         },
@@ -4487,7 +4487,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "react_email_content": {
-                        "description": "The template's JSX source: its .tsx file in the repo as it is, of which html_content and plain_text_content are the render. It becomes the version's JSX Main source, which the panel's JSX mode opens. Text with nothing but comments in it — the pointer comment the seed sent before it sent the source — is no source: html_content is then the HTML Main source.",
+                        "description": "The template's JSX source as it is, of which html_content and plain_text_content are the render. It becomes the version's JSX Main source. Text with nothing but comments in it is no source: html_content is then the HTML Main source.",
                         "type": "string"
                     },
                     "sensitive_variables": {
@@ -4507,11 +4507,11 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "system": {
-                        "description": "Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system (the Template seed's service account); without it, send what the template has.",
+                        "description": "Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system ; without it, send what the template has.",
                         "type": "boolean"
                     },
                     "variable_labels": {
-                        "description": "The names a person reads for the template's variables in the panel, from the repo: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.",
+                        "description": "The names a person reads for the template's variables: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.",
                         "items": {
                             "$ref": "#/components/schemas/requests.VariableLabel"
                         },
@@ -4538,7 +4538,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "label": {
-                        "description": "What the panel shows for it, in place of its name.",
+                        "description": "What an editor shows for the variable, in place of its name.",
                         "example": "Etkinlik bağlantısı",
                         "maxLength": 80,
                         "type": "string"
@@ -4569,7 +4569,7 @@ const docTemplate = `{
         },
         "securitySchemes": {
             "keycloak": {
-                "description": "Kişi girişi: Keycloak authorization code (PKCE). The person's own token; a route still checks its skynotify client role (resource_access.skynotify.roles). The realm's addresses are this deployment's KEYCLOAK_REALM_URL.",
+                "description": "Kişi girişi: Keycloak authorization code + PKCE. Uç, kişinin kendi skynotify rollerine bakar; belge sayfasındaki giriş yeni yetki vermez.",
                 "flows": {
                     "authorizationCode": {
                         "authorizationUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/auth",
@@ -4579,13 +4579,13 @@ const docTemplate = `{
                 "type": "oauth2"
             },
             "keycloakApp": {
-                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
+                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. Kapsam adları skynotify istemcisinin rolleridir (resource_access.skynotify.roles), OAuth kapsamı değildir. Yalnız servis hesabının token'ı kabul edilir; kişinin token'ı rolü taşısa da 403 alır.",
                 "flows": {
                     "clientCredentials": {
                         "scopes": {
-                            "skynotify:account:erase": "\t\tHesap silme komutu (core-erasure)",
-                            "skynotify:mails:send": "\t\t\tForms kitlesinin hazırlanması (forms)",
-                            "skynotify:tracking:withdraw": "\tTakibin geri alınması (core)"
+                            "skynotify:account:erase": "\t\tSilinen hesabın SkyNotify verisini silme",
+                            "skynotify:mails:send": "\t\t\tForms yanıtlarından alıcı kitlesi hazırlama",
+                            "skynotify:tracking:withdraw": "\tKişinin e-posta takibini geri alma"
                         },
                         "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
                     }
@@ -4595,11 +4595,6 @@ const docTemplate = `{
         }
     },
     "info": {
-        "contact": {
-            "email": "hello@enesgenc.dev",
-            "name": "Enes Genç",
-            "url": "https://enesgenc.dev"
-        },
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
         "version": "{{.Version}}"
@@ -4611,11 +4606,11 @@ const docTemplate = `{
     "paths": {
         "/account-erasures/{request_id}": {
             "put": {
-                "description": "Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Core must be erasing the person (core's account access marker while the gate reads Redis; otherwise SkyNotify's own record from core.account.erasure_started, or core's member read), or nothing is erased; the person is then blocked on /v1 before anything is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.",
+                "description": "Hesabı silinmekte olan kişinin SkyNotify'daki verisini siler. Kişinin hesabı core'da silinmekte olmalıdır; değilse hiçbir şey silinmez. Silmeden önce kişinin /v1 erişimi kapatılır. request_id ile tekrar istek kaydedilmiş 200 yanıtını döndürür; gönderimi süren e-posta varsa 202 döner ve Retry-After sonrası yeniden denenir. Her çağıran dakikada en çok 60 istek yapabilir. Hata yanıtları gövdeyi geri yansıtmaz.\n\nYetki: core'un hesap silme servis hesabı, skynotify:account:erase rolüyle. Kişinin token'ı rolü taşısa da 403 alır.",
                 "operationId": "eraseAccount",
                 "parameters": [
                     {
-                        "description": "The command's id (UUID)",
+                        "description": "Komutun kimliği (UUID)",
                         "in": "path",
                         "name": "request_id",
                         "required": true,
@@ -4630,11 +4625,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/handlers.AccountErasureCommand",
                                 "summary": "command",
-                                "description": "The command"
+                                "description": "Silme komutu"
                             }
                         }
                     },
-                    "description": "The command",
+                    "description": "Silme komutu",
                     "required": true
                 },
                 "responses": {
@@ -4656,7 +4651,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "status in_progress: mail in flight; try again after Retry-After"
+                        "description": "Durum in_progress: gönderimi süren e-posta var; Retry-After sonrası yeniden denenir"
                     },
                     "400": {
                         "content": {
@@ -4666,7 +4661,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "invalid_erasure_command"
+                        "description": "Komut geçersiz (invalid_erasure_command)"
                     },
                     "401": {
                         "content": {
@@ -4676,7 +4671,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "erasure_unauthorized: no token, one not proven, or a blocked caller"
+                        "description": "Token yok, doğrulanamadı ya da çağıran engelli (erasure_unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -4686,7 +4681,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "erasure_forbidden: not core-erasure's service account, not for skynotify, or without skynotify:account:erase (a person's token included)"
+                        "description": "Hesap silme servis hesabı değil, token SkyNotify için verilmemiş ya da skynotify:account:erase rolü yok; kişi token'ı da bu yanıtı alır (erasure_forbidden)"
                     },
                     "409": {
                         "content": {
@@ -4696,7 +4691,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "subject_not_blocked: core says the account is live"
+                        "description": "core'a göre hesap etkin (subject_not_blocked)"
                     },
                     "429": {
                         "content": {
@@ -4706,7 +4701,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "erasure_rate_limited"
+                        "description": "Dakikalık istek sınırı aşıldı (erasure_rate_limited)"
                     },
                     "503": {
                         "content": {
@@ -4716,7 +4711,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
+                        "description": "Token anahtarları, erişim kapısı ya da silme kaydı şu an okunamıyor (token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable); Retry-After başlığı döner"
                     },
                     "x-badges": [
                         {
@@ -4731,7 +4726,7 @@ const docTemplate = `{
                         ]
                     }
                 ],
-                "summary": "Erase a person's data (core's account erasure command)",
+                "summary": "Silinen hesabın verisini sil",
                 "tags": [
                     "Servisler arası"
                 ]
@@ -4739,7 +4734,7 @@ const docTemplate = `{
         },
         "/form_mail_sources": {
             "post": {
-                "description": "Application permission: only the configured Forms service account token (client credentials; client_id = azp = the Forms client) with SkyNotify's role skynotify:mails:send (skynotify:mails:write also passes), issued for skynotify, may create this source, after the existing bearer token verification, SkyNotify access and exact service identity checks. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Forms derives owner_sub, form metadata and recipients from its authorized HTTP caller. No mail or approval is created. The source expires after 30 minutes unless its owner consumes it. The configured recipient count and existing HTTP body limits reject excess input without truncation. The response is metadata only, with no recipient addresses, and is not cacheable.",
+                "description": "Forms yanıtlarından değişmeyen bir alıcı kitlesi (kaynak) hazırlar; e-posta ya da onay isteği oluşturmaz. Kaynağın sahibi, form bilgileri ve alıcılar Forms'tan gelir. Kaynak, sahibi kullanmazsa 30 dakika sonra geçersiz olur. Alıcı sayısı sınırı ve gövde boyutu sınırı aşan girdi kırpılmadan reddedilir. Yanıt yalnız kaynak bilgisidir, alıcı adresi taşımaz ve önbelleğe alınmaz.\n\nYetki: yalnız Forms servis hesabı; skynotify:access rolü ve skynotify:mails:send (ya da skynotify:mails:write) rolü gerekir. Kişinin token'ı rolü taşısa da 403 alır.",
                 "operationId": "createFormMailSource",
                 "requestBody": {
                     "content": {
@@ -4747,11 +4742,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.CreateFormMailSource",
                                 "summary": "source",
-                                "description": "Authorized Forms snapshot"
+                                "description": "Forms kitlesi"
                             }
                         }
                     },
-                    "description": "Authorized Forms snapshot",
+                    "description": "Forms kitlesi",
                     "required": true
                 },
                 "responses": {
@@ -4763,7 +4758,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Created"
+                        "description": "Hazırlanan kaynak"
                     },
                     "400": {
                         "content": {
@@ -4773,7 +4768,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Invalid snapshot, duplicate address or configured count limit exceeded"
+                        "description": "Kitle geçersiz, aynı adres iki kez ya da alıcı sayısı sınırı aşıldı"
                     },
                     "403": {
                         "content": {
@@ -4783,7 +4778,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The caller is not the configured Forms service or lacks current send-or-write permission"
+                        "description": "Çağıran Forms servis hesabı değil ya da gerekli rol yok"
                     },
                     "413": {
                         "content": {
@@ -4793,7 +4788,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Existing request body limit exceeded"
+                        "description": "Gövde boyutu sınırı aşıldı"
                     },
                     "503": {
                         "content": {
@@ -4803,7 +4798,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forms source preparation is not configured"
+                        "description": "Forms kaynağı hazırlama bu ortamda yapılandırılmamış"
                     },
                     "x-badges": [
                         {
@@ -4818,19 +4813,19 @@ const docTemplate = `{
                         ]
                     }
                 ],
-                "summary": "Prepare an immutable Forms audience",
+                "summary": "Forms alıcı kitlesi hazırla",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/form_mail_sources/{id}": {
             "get": {
-                "description": "Only the authenticated owner can read this metadata descriptor; approver or admin roles do not override ownership. Reading never consumes the source and never returns recipient addresses. The response is not cacheable. Historical send and approval audience metadata is read through those existing APIs instead.",
+                "description": "Hazırlanan kaynağın bilgisini döndürür; okumak kaynağı kullanmaz ve alıcı adresi dönmez. Yanıt önbelleğe alınmaz. Kaynağı kullanan gönderim ve onay isteğinin kitle bilgisi kendi uçlarından okunur.\n\nYetki: yalnız kaynağın sahibi; onaylayan ya da yönetici rolleri bunu değiştirmez.",
                 "operationId": "getFormMailSource",
                 "parameters": [
                     {
-                        "description": "Prepared source ID, distinct from the form ID",
+                        "description": "Kaynak kimliği (form kimliğinden farklı)",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -4858,7 +4853,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such source owned by the caller"
+                        "description": "Kaynak yok ya da çağıranın değil"
                     },
                     "409": {
                         "content": {
@@ -4868,7 +4863,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Source invalidated or already consumed"
+                        "description": "Kaynak geçersiz kılınmış ya da kullanılmış"
                     },
                     "410": {
                         "content": {
@@ -4878,7 +4873,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Prepare the Forms audience again"
+                        "description": "Kaynağın süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı"
                     }
                 },
                 "security": [
@@ -4886,19 +4881,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Read a prepared Forms audience",
+                "summary": "Forms alıcı kitlesini getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_approvals": {
             "get": {
-                "description": "An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "Onay isteklerini en yeni sunulan başta listeler; X-Total-Count süzgece uyan istek sayısını verir. Onaylayan ya da skynotify:mails:read rolünü taşıyan kişi herkesin isteklerini görür, mine=true ile yalnız kendininkileri; öteki kişiler yalnız kendi isteklerini görür. Süresi geçmiş ama henüz kapatılmamış istek expired olarak listelenir ve süzülür.\n\nYetki: skynotify:access rolü ya da ekip liderliği; herkesin isteklerini görmek için skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listMailApprovals",
                 "parameters": [
                     {
-                        "description": "Only requests in this state",
+                        "description": "Yalnız bu durumdaki istekler",
                         "in": "query",
                         "name": "state",
                         "schema": {
@@ -4914,7 +4909,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Only the caller's own requests",
+                        "description": "true ise yalnız çağıranın istekleri",
                         "in": "query",
                         "name": "mine",
                         "schema": {
@@ -4922,7 +4917,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Part of the template's name, key or subject, the list's name, the Forms form's title or the requester's name (at most 200 characters)",
+                        "description": "Şablon adında, anahtarında ya da konusunda, liste adında, Forms formunun başlığında ya da isteyenin adında geçen metin, en çok 200 karakter",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -4930,7 +4925,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -4938,7 +4933,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -4961,7 +4956,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of requests matching the filter",
+                                "description": "Süzgece uyan istek sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -4976,7 +4971,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error: an unknown state"
+                        "description": "Bilinmeyen durum (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -4986,7 +4981,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -4996,7 +4991,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5004,13 +4999,13 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List requests for approval",
+                "summary": "Onay isteklerini listele",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             },
             "post": {
-                "description": "Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.\n\nAlternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.\n\nEvery approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.",
+                "description": "Doldurulmuş bir gönderimi onaya sunar; skynotify:mails:approve rolünü taşıyan biri onaylayana kadar hiçbir e-posta gitmez. Gövde bir şablon ve tek bir alıcı kitlesi taşır: mail_list_id (liste ya da Keycloak grubu), recipients (1–100 kişi, her adres bir kez; her kişiye ayrı gönderim), form_source_id (çağıranın hazırladığı Forms kaynağı) ya da team_ids (Ekip e-postası). İstek şablonun yayımlanmış sürümüne bağlanır; şablonun her zorunlu değişkeninin değeri olmalı ve şablon bu değerlerle işlenebilmeli.\nİstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse, kaynağın süresi dolduktan sonra da, 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.\n\nYetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). Serbest duyuru şablonuyla (free.basic) gönderilen Ekip e-postası skynotify:templates:read rolünü de istemez. skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine, serbest duyuru şablonuyla Ekip e-postası sunabilir.",
                 "operationId": "submitMailApproval",
                 "requestBody": {
                     "content": {
@@ -5018,11 +5013,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SubmitMailApproval",
                                 "summary": "send",
-                                "description": "The send"
+                                "description": "Gönderim"
                             }
                         }
                     },
-                    "description": "The send",
+                    "description": "Gönderim",
                     "required": true
                 },
                 "responses": {
@@ -5034,7 +5029,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Same request for an exact Forms source retry"
+                        "description": "Aynı Forms kaynağıyla birebir aynı tekrar istek: ilk istek"
                     },
                     "201": {
                         "content": {
@@ -5044,7 +5039,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, pending, with notification"
+                        "description": "Bekleyen istek; onaylayanlara bildirimin sonucu notification alanında"
                     },
                     "400": {
                         "content": {
@@ -5054,7 +5049,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru)"
+                        "description": "Gövde geçersiz (validation.error; params.errors alan ve kodları verir), istek ek dosya almaz (attachment.not_allowed) ya da amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid)"
                     },
                     "403": {
                         "content": {
@@ -5064,7 +5059,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: params.missing_roles names what the caller lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read"
+                        "description": "Gerekli rol yok (server.forbidden; params.missing_roles eksik rolleri verir)"
                     },
                     "404": {
                         "content": {
@@ -5074,7 +5069,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such Forms source owned by the caller"
+                        "description": "Forms kaynağı yok ya da çağıranın değil"
                     },
                     "409": {
                         "content": {
@@ -5084,7 +5079,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forms source invalidated, consumed differently or busy"
+                        "description": "Forms kaynağı geçersiz kılınmış, başka bir istekte kullanılmış ya da meşgul"
                     },
                     "410": {
                         "content": {
@@ -5094,7 +5089,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Prepare the Forms audience again"
+                        "description": "Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
                     },
                     "422": {
                         "content": {
@@ -5104,7 +5099,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing (params.missing: [{name, source, reason}]) or mail_approval.unrenderable (params.error)"
+                        "description": "Şablon kullanılamıyor (mail_approval.template_unavailable), alıcı kitlesi kullanılamıyor (mail_approval.audience_unavailable), zorunlu değişken eksik (mail_approval.required_variables_missing; params.missing) ya da şablon işlenemiyor (mail_approval.unrenderable; params.error)"
                     },
                     "500": {
                         "content": {
@@ -5114,7 +5109,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5122,19 +5117,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Submit a send for approval",
+                "summary": "Gönderimi onaya sun",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}": {
             "get": {
-                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "İsteği bütünüyle döndürür: kaç kişiye ulaşacağı, bağlı olduğu şablon sürümüyle işlenmiş önizlemesi ve geçmişi. preview.html şablonu yazanın HTML'idir; yalnız korumalı (sandbox) bir iframe içinde gösterilmelidir. preview_recipient önizlemenin kimin adına işlendiğidir: kişilere gönderimde ilk kişi, listede isteyen kişi.\nOnaylanmış istekte result alanı gönderimlerin toplamlarını verir (gönderilen, atlanan, başarısız, bekleyen; takip edilen gönderimlerin açılma ve tıklama toplamları); kişi adı taşımaz. Toplamlar zamanında okunamazsa result, açılma ve tıklamalar okunamazsa tracking boş döner. Süresi geçmiş istek expired olarak okunur.\n\nYetki: skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur) ya da isteği sunan kişi. Öteki kişilere 404 döner.",
                 "operationId": "getMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5162,7 +5157,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -5172,7 +5167,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request, or not the caller's to see"
+                        "description": "İstek yok ya da çağıran göremez"
                     },
                     "500": {
                         "content": {
@@ -5182,7 +5177,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5190,19 +5185,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Read a request for approval",
+                "summary": "Onay isteğini getir",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/accept": {
             "post": {
-                "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.",
+                "description": "İsteyen, onaylayanın geri gönderdiği düzenlemeyi kabul eder; gönderim düzenlenmiş haliyle, onaydaki gibi tek sefer ve bağlı şablon sürümüyle kuyruğa girer. Kişilere giden istekte kişi başına bir gönderim oluşur.\n\nYetki: isteği sunan kişi. Ekip e-postası olmayan istekte skynotify:access rolü de gerekir.",
                 "operationId": "acceptMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5220,7 +5215,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, approved, with its task_ids"
+                        "description": "Onaylanmış istek; task_ids gönderimleri verir"
                     },
                     "403": {
                         "content": {
@@ -5230,7 +5225,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
+                        "description": "İsteyen değil (mail_approval.not_submitter) ya da skynotify:access rolü yok (server.forbidden; params.missing_roles)"
                     },
                     "404": {
                         "content": {
@@ -5240,7 +5235,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request, or not the caller's to see"
+                        "description": "İstek yok ya da çağıran göremez"
                     },
                     "409": {
                         "content": {
@@ -5250,7 +5245,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail as Approve"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired), meşgul (mail_approval.busy), değişmiş (mail_approval.changed), şablonun yeni sürümü yayımlanmış (mail_approval.template_republished), şablon ya da alıcı kitlesi kullanılamıyor (mail_approval.template_unavailable, mail_approval.audience_unavailable) ya da kitle boş (mail_approval.audience_empty); Ekip e-postasında onaydaki nedenler"
                     },
                     "500": {
                         "content": {
@@ -5260,7 +5255,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5268,19 +5263,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Accept an approver's edit and send it",
+                "summary": "Onaylayanın düzenlemesini kabul et ve gönder",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/approve": {
             "post": {
-                "description": "An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.\n\nThe submitter is mailed the mail.approval-resolved System template with Decision \"approved\". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.",
+                "description": "Bekleyen isteği onaylar ve hemen gönderim kuyruğuna alır; gönderen, isteği sunan kişi olarak görünür. body_variables verilirse onaylayanın düzenlemesi gider; her değişen değişken önceki ve yeni değeriyle geçmişe yazılır ve isteyene bildirilir. Listeye tek gönderim, kişilere kişi başına bir gönderim kuyruğa girer; hepsi birlikte girer ya da hiçbiri girmez.\nAynı istek aynı anda başka biri tarafından işleniyorsa 409 mail_approval.busy döner. Onaylanmış isteği düzenlemesiz yeniden onaylamak bir şey göndermez, isteği olduğu gibi döndürür. İsteyene karar e-postası gider. Ekip e-postasında artık liderlik edilmeyen ya da Keycloak'ta olmayan ekip düşülür ve geçmişe yazılır; kalanlar gider.\n\nYetki: skynotify:mails:approve rolü. Onaylayan kendi isteğini de onaylayabilir.",
                 "operationId": "approveMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5295,11 +5290,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.ApproveMailApproval",
                                 "summary": "approval",
-                                "description": "An edit and a note, both optional"
+                                "description": "Düzenleme ve not; ikisi de isteğe bağlı"
                             }
                         }
                     },
-                    "description": "An edit and a note, both optional"
+                    "description": "Düzenleme ve not; ikisi de isteğe bağlı"
                 },
                 "responses": {
                     "200": {
@@ -5310,7 +5305,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, approved, with its task_ids and notification"
+                        "description": "Onaylanmış istek; task_ids gönderimleri, notification bildirimin sonucunu verir"
                     },
                     "400": {
                         "content": {
@@ -5320,7 +5315,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE)"
+                        "description": "Gövde geçersiz (validation.error) ya da ekip kategorisinin ekibi yok (mail_task.category_unknown)"
                     },
                     "403": {
                         "content": {
@@ -5330,7 +5325,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not an approver"
+                        "description": "Onaylayan değil"
                     },
                     "404": {
                         "content": {
@@ -5340,7 +5335,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request"
+                        "description": "İstek yok"
                     },
                     "409": {
                         "content": {
@@ -5350,7 +5345,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict; params.state, params.allowed), süresi dolmuş (mail_approval.expired), meşgul (mail_approval.busy), değişmiş (mail_approval.changed), şablonun yeni sürümü yayımlanmış (mail_approval.template_republished; params.submitted_version_id, params.published_version_id), şablon ya da alıcı kitlesi kullanılamıyor (mail_approval.template_unavailable, mail_approval.audience_unavailable), kitle boş (mail_approval.audience_empty); Ekip e-postasında isteyen artık hiçbir ekibin lideri değil (mail_approval.team_leadership_lost; istek bu nedenle reddedilir) ya da özellik kapalı (mail_approval.team_mail_off)"
                     },
                     "422": {
                         "content": {
@@ -5360,7 +5355,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable)"
+                        "description": "Düzenleme zorunlu bir değişkeni boş bırakıyor (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
                     },
                     "500": {
                         "content": {
@@ -5370,7 +5365,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     },
                     "503": {
                         "content": {
@@ -5380,7 +5375,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
+                        "description": "Alıcıların tercihleri okunamadı (mail_task.preference_unavailable) ya da isteyenin liderlik ettiği ekipler okunamadı (team_mail.leadership_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez ve istek olduğu gibi kalır"
                     }
                 },
                 "security": [
@@ -5388,19 +5383,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Approve a request and send it",
+                "summary": "İsteği onayla ve gönder",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/decline": {
             "post": {
-                "description": "The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.",
+                "description": "İsteyen, onaylayanın geri gönderdiği düzenlemeyi reddeder; hiçbir şey gönderilmez. İsteyen isteği düzenleyip yeniden sunabilir.\n\nYetki: isteği sunan kişi.",
                 "operationId": "declineMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5415,11 +5410,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.DeclineMailApproval",
                                 "summary": "decline",
-                                "description": "A note"
+                                "description": "Not"
                             }
                         }
                     },
-                    "description": "A note"
+                    "description": "Not"
                 },
                 "responses": {
                     "200": {
@@ -5430,7 +5425,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, declined"
+                        "description": "Reddedilmiş düzenlemesiyle istek"
                     },
                     "400": {
                         "content": {
@@ -5440,7 +5435,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -5450,7 +5445,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.not_submitter"
+                        "description": "İsteyen değil (mail_approval.not_submitter)"
                     },
                     "404": {
                         "content": {
@@ -5460,7 +5455,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request, or not the caller's to see"
+                        "description": "İstek yok ya da çağıran göremez"
                     },
                     "409": {
                         "content": {
@@ -5470,7 +5465,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
                     },
                     "500": {
                         "content": {
@@ -5480,7 +5475,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5488,19 +5483,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Decline an approver's edit",
+                "summary": "Onaylayanın düzenlemesini reddet",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/reject": {
             "post": {
-                "description": "An approver refuses a pending request, with a reason. Nothing is sent. The submitter is mailed the mail.approval-resolved System template with Decision \"rejected\" and the reason as DecisionNote, and may edit and resubmit the request; the rejection stays in its history.",
+                "description": "Onaylayan bekleyen isteği bir gerekçeyle reddeder; hiçbir şey gönderilmez. İsteyene gerekçeyle birlikte karar e-postası gider; isteyen isteği düzenleyip yeniden sunabilir. Ret istek geçmişinde kalır.\n\nYetki: skynotify:mails:approve rolü.",
                 "operationId": "rejectMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5515,11 +5510,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.RejectMailApproval",
                                 "summary": "rejection",
-                                "description": "The reason"
+                                "description": "Ret gerekçesi"
                             }
                         }
                     },
-                    "description": "The reason",
+                    "description": "Ret gerekçesi",
                     "required": true
                 },
                 "responses": {
@@ -5531,7 +5526,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, rejected, with notification"
+                        "description": "Reddedilmiş istek; bildirimin sonucu notification alanında"
                     },
                     "400": {
                         "content": {
@@ -5541,7 +5536,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error: no reason, or a blank one"
+                        "description": "Gerekçe yok ya da boş (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -5551,7 +5546,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not an approver"
+                        "description": "Onaylayan değil"
                     },
                     "404": {
                         "content": {
@@ -5561,7 +5556,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request"
+                        "description": "İstek yok"
                     },
                     "409": {
                         "content": {
@@ -5571,7 +5566,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
                     },
                     "500": {
                         "content": {
@@ -5581,7 +5576,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5589,19 +5584,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Reject a request",
+                "summary": "İsteği reddet",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/resubmit": {
             "post": {
-                "description": "The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.",
+                "description": "Reddedilmiş ya da geri gönderilen düzenlemesi reddedilmiş isteği baştan doldurup yeniden sunar; gövde ilk sunuştaki gibi bütündür. İstek yeni yedi günlük süreyle yeniden bekler ve şablonun o an yayımlanmış sürümüne bağlanır; aynı istek kalır, geçmişi korunur. Onaylayanlara yeniden bildirim e-postası gider.\nForms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağın süresinin dolması var olan isteği bitirmez. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.\n\nYetki: isteği sunan kişi; roller ilk sunuştaki gibi denetlenir.",
                 "operationId": "resubmitMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5616,11 +5611,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SubmitMailApproval",
                                 "summary": "send",
-                                "description": "The send"
+                                "description": "Gönderim"
                             }
                         }
                     },
-                    "description": "The send",
+                    "description": "Gönderim",
                     "required": true
                 },
                 "responses": {
@@ -5632,7 +5627,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, pending, with notification"
+                        "description": "Yeniden bekleyen istek; bildirimin sonucu notification alanında"
                     },
                     "400": {
                         "content": {
@@ -5642,7 +5637,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; attachment.not_allowed; or the purpose as POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid"
+                        "description": "Gövde geçersiz (validation.error), istek ek dosya almaz (attachment.not_allowed) ya da amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid)"
                     },
                     "403": {
                         "content": {
@@ -5652,7 +5647,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.not_submitter, or server.forbidden with params.missing_roles as a submission"
+                        "description": "İsteyen değil (mail_approval.not_submitter) ya da gerekli rol yok (server.forbidden; params.missing_roles)"
                     },
                     "404": {
                         "content": {
@@ -5662,7 +5657,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request, or not the caller's to see"
+                        "description": "İstek yok ya da çağıran göremez"
                     },
                     "409": {
                         "content": {
@@ -5672,7 +5667,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict or mail_approval.busy"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict) ya da meşgul (mail_approval.busy)"
                     },
                     "422": {
                         "content": {
@@ -5682,7 +5677,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing or mail_approval.unrenderable"
+                        "description": "Şablon kullanılamıyor (mail_approval.template_unavailable), alıcı kitlesi kullanılamıyor (mail_approval.audience_unavailable), zorunlu değişken eksik (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
                     },
                     "500": {
                         "content": {
@@ -5692,7 +5687,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5700,19 +5695,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Resubmit a rejected or declined request",
+                "summary": "Reddedilen isteği yeniden sun",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_approvals/{id}/return": {
             "post": {
-                "description": "An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision \"returned\" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. body_variables is the whole edit and must differ from the request's.",
+                "description": "Onaylayan bekleyen isteği düzenler ve isteyene geri verir; hiçbir şey gönderilmez. Düzenleme geçmişe yazılır, istek yeni yedi günlük süreyle returned durumuna geçer ve isteyene karar e-postası gider. İsteyen düzenlemeyi kabul ederse gönderim düzenlenmiş haliyle gider; reddederse gitmez. body_variables düzenlemenin tamamıdır ve isteğinkinden farklı olmalıdır.\n\nYetki: skynotify:mails:approve rolü.",
                 "operationId": "returnMailApproval",
                 "parameters": [
                     {
-                        "description": "Request ID",
+                        "description": "İstek kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -5727,11 +5722,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.ReturnMailApproval",
                                 "summary": "edit",
-                                "description": "The edit and a note"
+                                "description": "Düzenleme ve not"
                             }
                         }
                     },
-                    "description": "The edit and a note",
+                    "description": "Düzenleme ve not",
                     "required": true
                 },
                 "responses": {
@@ -5743,7 +5738,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The request, returned, with notification"
+                        "description": "Geri gönderilmiş istek; bildirimin sonucu notification alanında"
                     },
                     "400": {
                         "content": {
@@ -5753,7 +5748,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -5763,7 +5758,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not an approver"
+                        "description": "Onaylayan değil"
                     },
                     "404": {
                         "content": {
@@ -5773,7 +5768,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such request"
+                        "description": "İstek yok"
                     },
                     "409": {
                         "content": {
@@ -5783,7 +5778,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
                     },
                     "422": {
                         "content": {
@@ -5793,7 +5788,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
+                        "description": "Düzenleme yok (mail_approval.no_edit), zorunlu değişken eksik (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
                     },
                     "500": {
                         "content": {
@@ -5803,7 +5798,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5811,19 +5806,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Return an edited request to its submitter",
+                "summary": "İsteği düzenleyip isteyene geri gönder",
                 "tags": [
-                    "Mail onayı"
+                    "Gönderim onayı"
                 ]
             }
         },
         "/mail_queue/{itemId}": {
             "get": {
-                "description": "The send a queue row belongs to, so a mail found by its Message-ID (\u003crow id@SMTP_FQDN\u003e; the caller takes the row id out of it) opens on its page, GET /mail_tasks/{task_id}/queue/{id}. Names no recipient; the page's read is the one recorded. Requires skynotify:mails:read. Never cached.",
+                "description": "Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (\u003csatır kimliği@gönderen alan adı\u003e) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} ucunda açılır. Alıcı adı dönmez. Bu uç okuma kaydı yazmaz; kayıt GET /mail_tasks/{task_id}/queue/{id} çağrılınca yazılır. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "findQueueItem",
                 "parameters": [
                     {
-                        "description": "Queue row ID (a UUID)",
+                        "description": "Kuyruk satırı kimliği (UUID)",
                         "in": "path",
                         "name": "itemId",
                         "required": true,
@@ -5851,7 +5846,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request: not a UUID"
+                        "description": "Kimlik UUID değil"
                     },
                     "403": {
                         "content": {
@@ -5861,7 +5856,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -5871,7 +5866,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Satır yok"
                     },
                     "500": {
                         "content": {
@@ -5881,7 +5876,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -5889,19 +5884,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Find the send of a queue row",
+                "summary": "Kuyruk satırının gönderimini bul",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks": {
             "get": {
-                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
+                "description": "Gönderimleri en yeni başta, sayfa sayfa döndürür; her biri durumu, duruma göre alıcı sayıları ve alıcı kitlesiyle gelir. Verilen her süzgeç uygulanır; X-Total-Count süzgece uyan gönderim sayısını verir. q şablonun adında, anahtarında ya da konusunda, liste adında, Forms formunun başlığında, onaylı gönderimin isteyeninde ya da kişilere gönderimde alıcının adresinde veya adında aranır; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.\n_sort=open_rate gönderimleri takip edilen alıcıların açma oranına göre sıralar; oranı olmayanlar sona gelir. Sayfadaki Keycloak grup adları 2 saniye içinde okunamazsa null döner.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "listMailTasks",
                 "parameters": [
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -5909,7 +5904,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -5917,7 +5912,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent)",
+                        "description": "Gönderim durumu: failed (bilerek atlananlar dışında başarısız alıcı var, bütün alıcılar atlanmış ya da bir dakika içinde hiçbiri kuyruğa girmemiş), sending (başarısız yok, bekleyen ya da işlenen var), sent (başarısız ve bekleyen yok, gönderilen var)",
                         "in": "query",
                         "name": "status",
                         "schema": {
@@ -5930,7 +5925,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Text to find (at most 200 characters)",
+                        "description": "Aranan metin, en çok 200 karakter",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -5938,7 +5933,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)",
+                        "description": "Bu tarihte ya da sonra oluşturulan gönderimler: YYYY-MM-DD (Europe/Istanbul) ya da RFC 3339 zaman (+ işareti %2B olarak kodlanır)",
                         "in": "query",
                         "name": "from",
                         "schema": {
@@ -5946,7 +5941,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)",
+                        "description": "Bu tarihte ya da önce oluşturulan gönderimler: YYYY-MM-DD (Europe/Istanbul, bütün gün) ya da RFC 3339 zaman (+ işareti %2B olarak kodlanır)",
                         "in": "query",
                         "name": "to",
                         "schema": {
@@ -5954,7 +5949,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Sends of any of these kinds, comma separated (kind=bulk,single) or repeated (kind=bulk\u0026kind=single): bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent), single (a person's single mail). kind=bulk,single is what people sent.",
+                        "description": "Gönderim türleri, virgülle (kind=bulk,single) ya da tekrarla (kind=bulk\u0026kind=single): bulk (liste, grup, Forms kaynağı, onaylı gönderim, haber), system (bir servisin ya da SkyNotify'ın gönderdiği), single (kişinin tek e-postası). Kişilerin gönderdikleri kind=bulk,single ile süzülür",
                         "in": "query",
                         "name": "kind",
                         "schema": {
@@ -5971,7 +5966,7 @@ const docTemplate = `{
                         "style": "form"
                     },
                     {
-                        "description": "Sends of this template",
+                        "description": "Bu şablonun gönderimleri",
                         "in": "query",
                         "name": "template_id",
                         "schema": {
@@ -5980,7 +5975,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Sends to this list or Keycloak group (mail_list_id)",
+                        "description": "Bu listeye ya da Keycloak grubuna gönderimler",
                         "in": "query",
                         "name": "list_id",
                         "schema": {
@@ -5989,7 +5984,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Sends by this sender (the sender's sub, as sent_by returns it)",
+                        "description": "Bu kişinin gönderimleri (sent_by alanındaki kişi kimliği)",
                         "in": "query",
                         "name": "sent_by",
                         "schema": {
@@ -5997,7 +5992,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Order",
+                        "description": "Sıralama",
                         "in": "query",
                         "name": "_sort",
                         "schema": {
@@ -6010,7 +6005,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Direction",
+                        "description": "Yön",
                         "in": "query",
                         "name": "_order",
                         "schema": {
@@ -6038,7 +6033,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of sends matching the filter",
+                                "description": "Süzgece uyan gönderim sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -6053,7 +6048,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -6063,7 +6058,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -6073,7 +6068,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -6081,13 +6076,13 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List all mail tasks",
+                "summary": "Gönderimleri listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             },
             "post": {
-                "description": "Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.",
+                "description": "Bir SkyNotify listesine ya da Keycloak grubuna gönderim oluşturur ve her alıcı için e-postayı kuyruğa alır. Listeye ve gruba gönderim her zaman duyurudur ve core'un verdiği kategoriyle yazılır (varsayılan club:duyuru); islem amacı reddedilir. Ek dosya alınmaz.\ntracking true ise takibine izin verilen her grup üyesine açılma pikseli ve izlenen bağlantılar eklenir. Takip bu ortamda kapalıysa ya da şablon sistem veya hassas şablonsa alan yok sayılır ve yanıt tracking false döner. Her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) alan yine yok sayılır ve gönderim takip edilir: hassas şablonda yalnız piksel, ötekilerde yalnız her alıcıya aynı giden bağlantılar izlenir.\n\nYetki: skynotify:mails:write rolü.",
                 "operationId": "createMailTask",
                 "requestBody": {
                     "content": {
@@ -6095,11 +6090,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.CreateMailTask",
                                 "summary": "task",
-                                "description": "Mail task details"
+                                "description": "Gönderim"
                             }
                         }
                     },
-                    "description": "Mail task details",
+                    "description": "Gönderim",
                     "required": true
                 },
                 "responses": {
@@ -6121,7 +6116,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
+                        "description": "Gövde geçersiz (validation.error), listeye ve gruba ek dosya gönderilemez (attachment.not_allowed), amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required) ya da ekip kategorisinin ekibi yok (mail_task.category_unknown)"
                     },
                     "422": {
                         "content": {
@@ -6131,7 +6126,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail.audience_unavailable: the Keycloak group is unknown or gone"
+                        "description": "Keycloak grubu yok (mail.audience_unavailable)"
                     },
                     "500": {
                         "content": {
@@ -6141,7 +6136,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     },
                     "503": {
                         "content": {
@@ -6151,7 +6146,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \\\"Toplu\tpostada\ttercih\\\"), core did not say whom the send may go to; nothing is queued"
+                        "description": "Alıcıların duyuru tercihleri okunamadı (mail_task.preference_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez"
                     }
                 },
                 "security": [
@@ -6159,15 +6154,15 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Create a new mail task",
+                "summary": "Listeye ya da gruba gönderim oluştur",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/form-source": {
             "post": {
-                "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry.",
+                "description": "Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek, kaynağın süresi dolduktan sonra da aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.\nGönderim takip edilmez ve yanıt tracking false döner; her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) istenen ne olursa olsun takip edilir. Amaç varsayılan olarak kategoriyle duyurudur; e-posta her yanıtlayanın kendi başvurusuyla ilgiliyse transactional_statement true ile islem olabilir.\n\nYetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta göndermeye izin verir; bu rolü taşıyan kişi kaynağı onaya sunar.",
                 "operationId": "sendFormMailSource",
                 "requestBody": {
                     "content": {
@@ -6175,11 +6170,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendFormSource",
                                 "summary": "send",
-                                "description": "Prepared source and mail content"
+                                "description": "Kaynak ve e-posta içeriği"
                             }
                         }
                     },
-                    "description": "Prepared source and mail content",
+                    "description": "Kaynak ve e-posta içeriği",
                     "required": true
                 },
                 "responses": {
@@ -6191,7 +6186,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Same task for an exact retry"
+                        "description": "Birebir tekrar istek: aynı gönderim"
                     },
                     "201": {
                         "content": {
@@ -6201,7 +6196,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "New task"
+                        "description": "Yeni gönderim"
                     },
                     "400": {
                         "content": {
@@ -6211,7 +6206,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed"
+                        "description": "İstek geçersiz ya da gövdede alıcı veya form bilgisi var; amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required); ekip kategorisinin ekibi yok (mail_task.category_unknown)"
                     },
                     "403": {
                         "content": {
@@ -6221,7 +6216,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Current skynotify:mails:write permission required: skynotify:mails:send opens single mails only, its holder submits the source for approval"
+                        "description": "skynotify:mails:write rolü yok"
                     },
                     "404": {
                         "content": {
@@ -6231,7 +6226,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such source owned by the caller"
+                        "description": "Kaynak yok ya da çağıranın değil"
                     },
                     "409": {
                         "content": {
@@ -6241,7 +6236,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Source invalidated, consumed differently or busy"
+                        "description": "Kaynak geçersiz kılınmış, başka biçimde kullanılmış ya da meşgul; amacı farklı tekrar istek de bu yanıtı alır (form_source.consumed)"
                     },
                     "410": {
                         "content": {
@@ -6251,7 +6246,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Prepare the Forms audience again"
+                        "description": "Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
                     },
                     "422": {
                         "content": {
@@ -6261,7 +6256,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Template or variables unavailable or invalid"
+                        "description": "Şablon ya da değişkenler kullanılamıyor ya da geçersiz"
                     },
                     "503": {
                         "content": {
@@ -6271,7 +6266,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Transactional sending unavailable; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
+                        "description": "Gönderim şu an yapılamıyor ya da alıcıların duyuru tercihleri okunamadı (mail_task.preference_unavailable; Retry-After); hiçbir şey kuyruğa girmez, kaynak kullanılmaz"
                     }
                 },
                 "security": [
@@ -6279,19 +6274,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Send to an immutable Forms audience",
+                "summary": "Forms alıcı kitlesine gönder",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/single": {
             "post": {
-                "description": "Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off, or for a System or sensitive template). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README \"Posta eki\"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.",
+                "description": "Bir şablonla tek bir alıcıya e-posta gönderir. Kişi gönderiminde amaç islem (transactional_statement true ile) ya da kategoriyle duyuru olabilir; amaç yazılmazsa club:duyuru kategorisinde duyurudur. Servis hesabının gönderimi her zaman islem'dir ve amaç alanları yok sayılır. Kişi gönderimi tracking ile açılma ve tıklama takibi isteyebilir; alıcının hesabı Keycloak'ta adresle aranır (birincil, doğrulanmış e-posta, etkin hesap) ve takibe core'un kaydı karar verir. Yanıt takibin uygulanıp uygulanmadığını söyler.\nYalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Anahtarsız tekrar istek e-postayı yeniden kuyruğa alır. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.\n\nYetki: skynotify:access rolüyle birlikte skynotify:mails:send ya da skynotify:mails:write rolü; bu rolleri taşıyan servis hesabı da çağırabilir.",
                 "operationId": "sendSingleMail",
                 "parameters": [
                     {
-                        "description": "A service's own key for this mail: 1 to 255 visible ASCII characters, the same on every retry; it names the record (a ticket, a response), never an address, a name or a person's subject",
+                        "description": "Servisin bu e-posta için kendi anahtarı: 1–255 görünür ASCII karakter, her tekrar denemede aynı; kaydı (bilet, yanıt) adlandırır, adres, ad ya da kişi kimliği taşımaz. Kişi token'ıyla gönderilemez",
                         "in": "header",
                         "name": "Idempotency-Key",
                         "schema": {
@@ -6305,11 +6300,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendSingleMail",
                                 "summary": "mail",
-                                "description": "Mail details"
+                                "description": "E-posta"
                             }
                         }
                     },
-                    "description": "Mail details",
+                    "description": "E-posta",
                     "required": true
                 },
                 "responses": {
@@ -6324,7 +6319,7 @@ const docTemplate = `{
                         "description": "Created",
                         "headers": {
                             "Idempotent-Replayed": {
-                                "description": "true when the answer is the first answer to this Idempotency-Key",
+                                "description": "Yanıt bu Idempotency-Key'in ilk yanıtıysa true",
                                 "schema": {
                                     "type": "string"
                                 }
@@ -6339,7 +6334,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request. A person's purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; mail_task.erase_after_send_not_allowed: a person's token asked for erase_after_send; mail_task.idempotency_key_invalid; mail_task.idempotency_key_not_allowed: a person's token sent an Idempotency-Key; attachment.service_only: a person's token sent attachments; attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
+                        "description": "Gövde geçersiz (validation.error); amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required); ekip kategorisinin ekibi yok (mail_task.category_unknown); kişi token'ı erase_after_send, Idempotency-Key ya da ek gönderdi (mail_task.erase_after_send_not_allowed, mail_task.idempotency_key_not_allowed, attachment.service_only); anahtar geçersiz (mail_task.idempotency_key_invalid); ek geçersiz (attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large; params.index hangi dosya olduğunu verir)"
                     },
                     "422": {
                         "content": {
@@ -6349,7 +6344,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.idempotency_key_reused: the key was used for a different mail"
+                        "description": "Anahtar farklı bir e-posta için kullanılmış (mail_task.idempotency_key_reused)"
                     },
                     "500": {
                         "content": {
@@ -6359,7 +6354,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     },
                     "503": {
                         "content": {
@@ -6369,7 +6364,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
+                        "description": "Kişinin duyurusunda alıcının tercihleri okunamadı (mail_task.preference_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez"
                     }
                 },
                 "security": [
@@ -6377,15 +6372,15 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Send a single email",
+                "summary": "Tek e-posta gönder",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/skip-count": {
             "post": {
-                "description": "Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.",
+                "description": "Gönderim gitmeden ya da onaya sunulmadan önce kaç alıcının e-posta almayacağını ve nedenini gönderimin kendi kurallarıyla sayar: gönderilmeyen adresler, örnekler için ayrılmış alan adları, duyurudan çıkanlar, core'daki tercihler, iletişim izinleri ve e-postanın işlenip işlenemediği. Hiçbir şey yazılmaz ya da gönderilmez; yalnız sayılar döner, adres, ad ya da satır dönmez. Gövde POST /mail_approvals gövdesi gibidir: bir şablon ve tek bir alıcı kitlesi (mail_list_id ya da 1–100 kişilik recipients), değişkenler ve amaç.\ncore cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Her sunucu süreci aynı anda en çok iki sayım çalıştırır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.\n\nYetki: listeye gönderimde skynotify:mails:write rolü ya da skynotify:templates:read ile skynotify:lists:read rolleri; kişilere gönderimde skynotify:mails:send ya da skynotify:mails:write rolü.",
                 "operationId": "countSkips",
                 "requestBody": {
                     "content": {
@@ -6393,11 +6388,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SkipCount",
                                 "summary": "send",
-                                "description": "The send as it would go"
+                                "description": "Gidecek haliyle gönderim"
                             }
                         }
                     },
-                    "description": "The send as it would go",
+                    "description": "Gidecek haliyle gönderim",
                     "required": true
                 },
                 "responses": {
@@ -6419,7 +6414,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error: no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people; a malformed address. The purpose's own refusals and mail_task.promotional_account_template, as POST /mail_tasks and POST /mail_tasks/single give them."
+                        "description": "Gövde geçersiz (validation.error): template_id yok, mail_list_id ile recipients'tan tam biri yok, 100'den çok kişi ya da bozuk adres; POST /mail_tasks ve POST /mail_tasks/single'ın amaç retleri ve hesap şablonuyla tanıtım e-postası (mail_task.promotional_account_template)"
                     },
                     "403": {
                         "content": {
@@ -6429,7 +6424,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: params.missing_roles names what the caller lacks for this audience"
+                        "description": "Bu alıcı kitlesi için gerekli rol yok (server.forbidden; params.missing_roles)"
                     },
                     "404": {
                         "content": {
@@ -6439,7 +6434,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The template or the list does not exist, or the list is archived"
+                        "description": "Şablon ya da liste yok ya da liste arşivlenmiş"
                     },
                     "422": {
                         "content": {
@@ -6449,7 +6444,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail.audience_unavailable: the Keycloak group is unknown or gone"
+                        "description": "Keycloak grubu yok (mail.audience_unavailable)"
                     },
                     "503": {
                         "content": {
@@ -6459,7 +6454,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "skip_count.busy (Retry-After 5): the process already runs two counts"
+                        "description": "Bu süreçte aynı anda iki sayım zaten çalışıyor (skip_count.busy); Retry-After 5"
                     }
                 },
                 "security": [
@@ -6467,19 +6462,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Count who a send would not reach",
+                "summary": "Gönderimin ulaşmayacağı alıcıları say",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/summary": {
             "get": {
-                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
+                "description": "Kuyruk satırlarını (alıcı başına bir satır) durumlarına göre, gönderimleri durumlarına göre (her biri gönderim listesinin o süzgeçle X-Total-Count değerine eşit), son days gün boyunca Europe/Istanbul gününe göre gönderilen e-posta sayısını (boş günler 0, eskiden yeniye, bugünle biter; by_stream system, duyuru, islem ayrımıyla) ve son gönderimleri döndürür. Ayrıca gönderenin bekletilip bekletilmediğini (sender_paused) ve takip ayarlarını verir. kind, gönderim listesindeki gibi send_counts, daily_sent ve recent_sends'i süzer; queue_counts bütün kuyruğu sayar.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getMailTaskSummary",
                 "parameters": [
                     {
-                        "description": "Days in the daily series, ending today in Europe/Istanbul (1-90)",
+                        "description": "Günlük serideki gün sayısı, bugünle biter (Europe/Istanbul), 1–90",
                         "in": "query",
                         "name": "days",
                         "schema": {
@@ -6488,7 +6483,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Latest sends to list, newest first (1-20)",
+                        "description": "Listelenecek son gönderim sayısı, en yeni başta, 1–20",
                         "in": "query",
                         "name": "recent",
                         "schema": {
@@ -6497,7 +6492,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Only sends of any of these kinds, comma separated or repeated, as the send list takes them: bulk, single, system",
+                        "description": "Yalnız bu türlerdeki gönderimler, virgülle ya da tekrarla, gönderim listesindeki gibi: bulk, single, system",
                         "in": "query",
                         "name": "kind",
                         "schema": {
@@ -6533,7 +6528,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -6543,7 +6538,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -6553,7 +6548,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -6561,15 +6556,15 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Summarise mail sends",
+                "summary": "Gönderim özetini getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/tracking-mode": {
             "get": {
-                "description": "tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.",
+                "description": "Kişi gönderimlerinin takip edilip edilemeyeceğini (tracking_available), hepsinin takip edilip edilmediğini (tracking_always), amaç ve kategori alanlarının kullanılıp kullanılmadığını (purpose_available) ve tanıtım içerikli duyurunun açık olup olmadığını (promotional_available) döndürür. Bir gönderime değil, servisin ayarına bağlıdır; yalnız onaya gönderim sunan kişi de okuyabilir.\n\nYetki: skynotify:access rolü.",
                 "operationId": "getTrackingMode",
                 "responses": {
                     "200": {
@@ -6590,7 +6585,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     }
                 },
                 "security": [
@@ -6598,19 +6593,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "How a person's send is tracked",
+                "summary": "Gönderimlerin takip ve amaç ayarlarını getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "description": "Gönderimi listedeki gibi durumu, alıcı sayıları ve alıcı kitlesiyle, ayrıca başarısız alıcıların sınıflarına göre sayılarıyla (failures) döndürür. retryable başarısızları yeniden denemenin şimdi geri koyacağı alıcı sayısı, retryable_uncertain include_uncertain ile eklenecek belirsiz alıcı sayısıdır. uncertain, e-postası gitmiş olabilecek alıcıları sayar: gönderim başlamış ama sonucu yazılmadan süreç durmuştur; bu alıcılara kendiliğinden yeniden gönderilmez. Yalnız sayılar döner.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getMailTask",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -6638,7 +6633,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -6648,7 +6643,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -6658,7 +6653,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "500": {
                         "content": {
@@ -6668,7 +6663,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -6676,19 +6671,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get a mail task by ID",
+                "summary": "Gönderimi getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/cancel": {
             "post": {
-                "description": "The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.",
+                "description": "Gönderimin bekleyen alıcıları denenmeden cancelled nedeniyle başarısız yazılır; recipient_counts.cancelled içinde sayılır ve gönderimi başarısız göstermez. O an gönderilenler tamamlanır. İptal edilmiş gönderime tekrar istek 200 döner.\n\nYetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.",
                 "operationId": "cancelMailTask",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -6716,7 +6711,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
                     },
                     "404": {
                         "content": {
@@ -6726,7 +6721,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "409": {
                         "content": {
@@ -6736,7 +6731,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk or mail_task.finished"
+                        "description": "Gönderim toplu değil (mail_task.not_bulk) ya da bitmiş (mail_task.finished)"
                     }
                 },
                 "security": [
@@ -6744,19 +6739,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Cancel a send",
+                "summary": "Gönderimi iptal et",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/content-views": {
             "get": {
-                "description": "Every opening of a recipient's mail of a sensitive send (GET /mail_tasks/{id}/queue/{itemId}/content answering available or masked), newest first: who, when, which queue row, and masked_by: none for mail opened as sent, variables or patterns for mail masked by an older release. Names no recipient. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "description": "Hassas gönderimdeki alıcı e-postalarının her açılışını en yeni başta döndürür: kim, ne zaman, hangi kuyruk satırı ve masked_by (gönderildiği gibi açılanda none). Alıcı adı dönmez; silinmiş hesap Silinmiş kullanıcı olarak görünür. Kayıtlar saklama süresinden sonra silinir. X-Total-Count açılış sayısını verir. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:audit:read rolü (skynotify:mails:read yetmez).",
                 "operationId": "listContentViews",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -6765,7 +6760,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -6773,7 +6768,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -6796,7 +6791,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of openings",
+                                "description": "Açılış sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -6811,7 +6806,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -6821,7 +6816,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -6831,7 +6826,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "500": {
                         "content": {
@@ -6841,7 +6836,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -6849,19 +6844,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List who opened a send's sensitive content",
+                "summary": "Hassas içeriği kimin açtığını listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/events": {
             "get": {
-                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
+                "description": "Gönderimin geçmişini eskiden yeniye döndürür: geldiği onay isteği (approval_*), oluşturulması (kimin kuyruğa aldığı: kişi, servis hesabı ya da SkyNotify), kuyruğa alınması (alıcı sayısı), her duraklatma (elle ya da başarısızlık oranıyla), sürdürme, iptal ve başarısızları yeniden deneme (retry_requested, counts.requeued) ve kimin yaptığı, saat başına sayılan otomatik denemeler (retried), bitişi (bekleyen ya da gönderilen alıcı kalmayınca) ve gönderimden sonra adresi olmadığı bildirilen alıcılar (bounced). Aynı andaki iki olay bu sırayla gelir.\nAlıcı kaydı tutmayan gönderimde (erase_after_send) queued ve finished olayı yoktur. Silinmiş hesap Silinmiş kullanıcı olarak görünür. Kayıtta olmayan gönderen adları Keycloak'tan 2 saniye içinde okunur, okunamazsa null döner. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "listMailTaskEvents",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -6892,7 +6887,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -6902,7 +6897,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -6912,7 +6907,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "500": {
                         "content": {
@@ -6922,7 +6917,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -6930,19 +6925,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List a send's events",
+                "summary": "Gönderimin olaylarını listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/pause": {
             "post": {
-                "description": "The bulk lane takes none of the send's rows until it is resumed; rows being sent finish. A paused send stays paused (200). The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK). A send may also pause itself when its recipients fail past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT (paused_reason failure_rate).",
+                "description": "Gönderim sürdürülene kadar satırlarından hiçbiri gönderilmez; o an gönderilenler tamamlanır. Duraklatılmış gönderime tekrar istek 200 döner. Başarısız alıcılar belirli bir sayıyı ve oranı aşınca gönderim kendiliğinden de duraklayabilir (paused_reason failure_rate).\n\nYetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.",
                 "operationId": "pauseMailTask",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -6970,7 +6965,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
+                        "description": "skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
                     },
                     "404": {
                         "content": {
@@ -6980,7 +6975,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "409": {
                         "content": {
@@ -6990,7 +6985,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
+                        "description": "Gönderim toplu değil (mail_task.not_bulk), iptal edilmiş (mail_task.cancelled) ya da bitmiş (mail_task.finished)"
                     }
                 },
                 "security": [
@@ -6998,19 +6993,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Pause a send",
+                "summary": "Gönderimi duraklat",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/queue": {
             "get": {
-                "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); failed still lists every failed row. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
+                "description": "Gönderimin alıcılarını, her biri bir kuyruk satırı olarak, en yeni başta döndürür; eşitlikte satır kimliğine göre sıralandığından sayfalar alıcı tekrarlamaz ya da atlamaz. status=skipped bilerek gönderilmeyen başarısız satırları (ayrılmış alan adı, gönderilmeyen ya da abonelikten çıkmış adres, tercih, iptal edilen gönderim) verir; failed bütün başarısız satırları verir. q adreste ya da adda aranır; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez. X-Total-Count süzgece uyan alıcı sayısını verir.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "listMailTaskQueueItems",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7019,7 +7014,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -7027,7 +7022,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -7035,7 +7030,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Recipient queue status, or skipped",
+                        "description": "Kuyruk durumu ya da skipped",
                         "in": "query",
                         "name": "status",
                         "schema": {
@@ -7050,7 +7045,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Part of an address or a name (at most 200 characters)",
+                        "description": "Adres ya da ad parçası, en çok 200 karakter",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -7073,7 +7068,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of recipients matching the filter",
+                                "description": "Süzgece uyan alıcı sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -7088,7 +7083,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -7098,7 +7093,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -7108,7 +7103,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7116,19 +7111,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get mail queue items for a task",
+                "summary": "Gönderimin alıcılarını listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/queue/{itemId}": {
             "get": {
-                "description": "One recipient's mail of the send (Posta takibi): its delivery (status, failure_class, error, last_failure, attempts, next_attempt_at, manual_retries, sent_at, undelivered, suppressed_but_sent), its tracking and its content's state, and events, oldest first: queued, sent, bounced (delivery reports and the relay's refusals, codes only), suppressed, skipped, open and click (each with its client class; a click with its link), and content_viewed (who opened its sensitive content) for skynotify:audit:read alone. A manual retry is not an event: manual_retries counts them. Openings and clicks are gone 90 days after the send's last mail went out (tracking_expired). message_id is \u003crow id@SMTP_FQDN\u003e. Requires skynotify:mails:read, as the send's queue and content do. Each read, whose (the row's address as its SHA-256) and by whom, is recorded before it is answered, as a read of GET /recipients/history is. Never cached.",
+                "description": "Gönderimdeki bir alıcının e-postasını döndürür: teslim bilgisi (durum, başarısızlık sınıfı, hata, deneme sayısı, sonraki deneme, gönderilme zamanı), takip durumu, içeriğin durumu ve olaylar (eskiden yeniye: queued, sent, bounced, suppressed, skipped, open, click; content_viewed yalnız skynotify:audit:read rolüyle). Elle yeniden deneme olay değildir, manual_retries sayar. Açılma ve tıklamalar gönderimin son e-postasından 90 gün sonra silinir (tracking_expired). message_id \u003csatır kimliği@gönderen alan adı\u003e biçimindedir.\nHer okuma, yanıttan önce okuyanla ve adresin SHA-256 özetiyle kaydedilir. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getQueueItem",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7137,7 +7132,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Queue row ID",
+                        "description": "Kuyruk satırı kimliği",
                         "in": "path",
                         "name": "itemId",
                         "required": true,
@@ -7165,7 +7160,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -7175,7 +7170,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -7185,7 +7180,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such row in this send"
+                        "description": "Bu gönderimde böyle bir satır yok"
                     },
                     "500": {
                         "content": {
@@ -7195,7 +7190,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7203,19 +7198,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get one recipient's mail and its events",
+                "summary": "Alıcının e-postasını ve olaylarını getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/queue/{itemId}/content": {
             "get": {
-                "description": "The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent (Yusuf, 2026-11-24). access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.",
+                "description": "Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür. Uç içeriği maskelemez; access masked ise içerik saklanırken maskelenmiştir. access içeriğin durumunu verir: available (gönderildiği gibi), masked (saklanırken maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.\nHassas gönderimin içeriğinin her açılışı kaydedilir (GET /mail_tasks/{id}/content-views). HTML ağdan içerik yükleyebilir (görsel, takip pikseli); korumalı (sandbox) ve uzak içerik varsayılan olarak engellenmiş biçimde gösterilmelidir. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getQueueItemContent",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7224,7 +7219,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Queue row ID",
+                        "description": "Kuyruk satırı kimliği",
                         "in": "path",
                         "name": "itemId",
                         "required": true,
@@ -7252,7 +7247,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -7262,7 +7257,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -7272,7 +7267,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Satır yok"
                     },
                     "500": {
                         "content": {
@@ -7282,7 +7277,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7290,19 +7285,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get one recipient's mail as kept",
+                "summary": "Alıcıya gönderilen e-postanın içeriğini getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/resume": {
             "post": {
-                "description": "The bulk lane takes the send's rows again; its failures so far are accepted and its failure rate counts afresh. A send that is not paused is left as it is (200). Who may pause it may resume it.",
+                "description": "Gönderimin satırları yeniden gönderilir; o ana kadarki başarısızlıklar kabul edilir ve başarısızlık oranı sıfırdan sayılır. Duraklatılmamış gönderim olduğu gibi kalır (200).\n\nYetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.",
                 "operationId": "resumeMailTask",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7330,7 +7325,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
                     },
                     "404": {
                         "content": {
@@ -7340,7 +7335,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "409": {
                         "content": {
@@ -7350,7 +7345,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk or mail_task.cancelled"
+                        "description": "Gönderim toplu değil (mail_task.not_bulk) ya da iptal edilmiş (mail_task.cancelled)"
                     }
                 },
                 "security": [
@@ -7358,19 +7353,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Resume a paused send",
+                "summary": "Duraklatılmış gönderimi sürdür",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/retry-failed": {
             "post": {
-                "description": "Puts a bulk send's failed recipients worth another try back to pending: those whose five automatic attempts ran out on a failure worth trying again (failures.transient). Each starts its automatic attempts afresh and goes through the send's checks again as it is taken (preference, contact consent, unsubscribe). One whose address was suppressed since is not sent: counted in left.suppressed, and written suppressed when the retry put others back (an uncertain one stays uncertain). A retry that puts nothing back writes nothing. A recipient refused for good, suppressed, said no to, in a reserved domain, whose mail did not render or skipped by a cancel is never put back, whatever is asked. Nor one put back 3 times already, one whose mail Account erasure emptied, or one that carried a Mail attachment (its file is not kept once it fails). include_uncertain puts back the uncertain recipients too (their mail may have gone out, so they may get it twice): skynotify:mails:approve only. The send's failure rate counts afresh (as a resume). A paused send's recipients wait until it is resumed (paused true). Two retries at once put the rows back once: the second finds nothing to retry. Each retry is written to the send's events (retry_requested), by whoever asked. The send's own sender with skynotify:mails:write, or anyone with skynotify:mails:approve (or a direct sender: a person with skynotify:mails:write and skynotify:mails:send).",
+                "description": "Toplu gönderimin yeniden denemeye değer başarısız alıcılarını (beş otomatik denemesi geçici bir hatayla biten; failures.transient) yeniden bekleyen yapar. Her biri otomatik denemelere baştan başlar ve alınırken gönderimin denetimlerinden (tercih, iletişim izni, abonelikten çıkış) yeniden geçer. Bu arada gönderilmeyen adreslere eklenen alıcıya gönderilmez ve left.suppressed içinde sayılır. Kalıcı reddedilen, gönderilmeyen adreslerde olan, ayrılmış alan adındaki, işlenemeyen, iptalle atlanan, 3 kez geri konmuş, içeriği hesap silmeyle boşaltılmış ya da ek dosya taşıyan alıcı hiçbir durumda geri konmaz.\ninclude_uncertain, e-postası gitmiş olabilecek belirsiz alıcıları da geri koyar (iki kez alabilirler); yalnız skynotify:mails:approve rolüyle. Başarısızlık oranı sıfırdan sayılır. Duraklatılmış gönderimin alıcıları gönderim sürdürülene kadar bekler (paused true). Aynı anda gelen iki istek satırları bir kez geri koyar. Her yeniden deneme gönderimin olaylarına yazılır (retry_requested).\n\nYetki: skynotify:mails:write rolüyle gönderimin sahibi, skynotify:mails:approve rolü ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.",
                 "operationId": "retryFailedSends",
                 "parameters": [
                     {
-                        "description": "Task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7385,11 +7380,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/handlers.RetryFailedRequest",
                                 "summary": "request",
-                                "description": "Optional; an empty body retries the transient failures only"
+                                "description": "İsteğe bağlı; boş gövde yalnız geçici hataları yeniden dener"
                             }
                         }
                     },
-                    "description": "Optional; an empty body retries the transient failures only"
+                    "description": "İsteğe bağlı; boş gövde yalnız geçici hataları yeniden dener"
                 },
                 "responses": {
                     "200": {
@@ -7410,7 +7405,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz"
                     },
                     "403": {
                         "content": {
@@ -7420,7 +7415,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden: neither the send's sender nor skynotify:mails:approve; or mail_task.retry_uncertain_forbidden"
+                        "description": "Ne gönderimin sahibi ne skynotify:mails:approve rolü var; ya da belirsiz alıcıları geri koyma yetkisi yok (mail_task.retry_uncertain_forbidden)"
                     },
                     "404": {
                         "content": {
@@ -7430,7 +7425,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "409": {
                         "content": {
@@ -7440,7 +7435,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk, mail_task.cancelled, mail_task.content_cleared, mail_task.retry_window_passed (queued more than 7 days ago) or mail_task.nothing_to_retry (params.left: what was left, as RetryLeft)"
+                        "description": "Gönderim toplu değil (mail_task.not_bulk), iptal edilmiş (mail_task.cancelled), içeriği boşaltılmış (mail_task.content_cleared), 7 günden önce kuyruğa alınmış (mail_task.retry_window_passed) ya da yeniden denenecek alıcı yok (mail_task.nothing_to_retry; params.left)"
                     }
                 },
                 "security": [
@@ -7448,19 +7443,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Retry a send's failures",
+                "summary": "Gönderimin başarısızlarını yeniden dene",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/tracking": {
             "get": {
-                "description": "Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.",
+                "description": "Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; alıcı token'ı ve bağlantı token'ı dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld alanı kullanımdan kalktı; her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getMailTaskTracking",
                 "parameters": [
                     {
-                        "description": "Mail task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7488,7 +7483,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -7498,7 +7493,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     }
                 },
                 "security": [
@@ -7506,19 +7501,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Tracking counts, per-link counts and hour/day series",
+                "summary": "Gönderimin takip sayılarını getir",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mail_tasks/{id}/tracking/recipients": {
             "get": {
-                "description": "Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).",
+                "description": "Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; alıcı token'ı ve bağlantı token'ı dönmez. Son e-postadan 90 gün sonra 410 döner.\n\nYetki: skynotify:mails:read rolü ya da gönderimi gönderen kişi (kişi token'ıyla). Sistemin gönderdiği e-postalar yalnız rolle okunur.",
                 "operationId": "listMailTaskTrackingRecipients",
                 "parameters": [
                     {
-                        "description": "Mail task ID",
+                        "description": "Gönderim kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7527,7 +7522,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "opened, not_opened, clicked, automated_only",
+                        "description": "Süzgeç: opened, not_opened, clicked, automated_only",
                         "in": "query",
                         "name": "filter",
                         "schema": {
@@ -7535,7 +7530,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Page (1–1000000)",
+                        "description": "Sayfa, 1–1000000",
                         "in": "query",
                         "name": "page",
                         "schema": {
@@ -7543,7 +7538,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Rows per page (1–100, default 25)",
+                        "description": "Sayfa boyutu, 1–100; varsayılan 25",
                         "in": "query",
                         "name": "page_size",
                         "schema": {
@@ -7570,7 +7565,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -7580,7 +7575,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Gönderim yok"
                     },
                     "410": {
                         "content": {
@@ -7590,7 +7585,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Gone"
+                        "description": "Takip verisinin süresi dolmuş"
                     }
                 },
                 "security": [
@@ -7598,19 +7593,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Recipient opening and click observations",
+                "summary": "Alıcıların açma ve tıklamalarını listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/mailing_lists": {
             "get": {
-                "description": "Get a list of all mailing lists (internal + Keycloak groups) with pagination. q keeps the internal lists whose name or description contains it and the Keycloak groups whose name or path does (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.",
+                "description": "SkyNotify listelerini ve Keycloak gruplarını sayfa sayfa döndürür; X-Total-Count toplamı verir. q, adında ya da açıklamasında geçen listeleri ve adında ya da yolunda geçen grupları süzer; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.\n\nYetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listMailingLists",
                 "parameters": [
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -7618,7 +7613,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -7626,7 +7621,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Lifecycle filter: current, inactive, all",
+                        "description": "Durum süzgeci: current (etkin), inactive (arşivlenmiş), all",
                         "in": "query",
                         "name": "lifecycle",
                         "schema": {
@@ -7640,7 +7635,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Part of a name (at most 200 characters)",
+                        "description": "Ad parçası, en çok 200 karakter",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -7670,7 +7665,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "500": {
                         "content": {
@@ -7680,7 +7675,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7688,13 +7683,13 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List all mailing lists",
+                "summary": "Listeleri listele",
                 "tags": [
                     "Listeler"
                 ]
             },
             "post": {
-                "description": "Create a new mailing list with the provided name.",
+                "description": "Verilen adla yeni bir e-posta listesi oluşturur.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "createMailingList",
                 "requestBody": {
                     "content": {
@@ -7702,11 +7697,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.CreateMailingList",
                                 "summary": "list",
-                                "description": "List details"
+                                "description": "Liste"
                             }
                         }
                     },
-                    "description": "List details",
+                    "description": "Liste",
                     "required": true
                 },
                 "responses": {
@@ -7728,7 +7723,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "500": {
                         "content": {
@@ -7738,7 +7733,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7746,7 +7741,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Create a new mailing list",
+                "summary": "Liste oluştur",
                 "tags": [
                     "Listeler"
                 ]
@@ -7754,11 +7749,11 @@ const docTemplate = `{
         },
         "/mailing_lists/{id}": {
             "delete": {
-                "description": "Archive a mailing list without removing recipients or historical mail tasks. Repeating the request is safe.",
+                "description": "Listeyi arşivler; alıcıları ve geçmiş gönderimleri silinmez. Tekrar istek aynı sonucu verir.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "deleteMailingList",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7769,7 +7764,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Arşivlendi"
                     },
                     "400": {
                         "content": {
@@ -7779,7 +7774,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "404": {
                         "content": {
@@ -7789,7 +7784,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Liste yok"
                     },
                     "500": {
                         "content": {
@@ -7799,7 +7794,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7807,17 +7802,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Archive a mailing list",
+                "summary": "Listeyi arşivle",
                 "tags": [
                     "Listeler"
                 ]
             },
             "get": {
-                "description": "Get details of a specific mailing list by its ID. Falls back to Keycloak groups. An archived internal list is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
+                "description": "Listeyi kimliğiyle döndürür; kimlik bir SkyNotify listesi değilse Keycloak grubuna bakar. Arşivlenmiş liste yalnız lifecycle all ya da inactive ise döner; geri yüklemeden önce bakmak içindir, arşivlenmiş listeye yazılamaz.\n\nYetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "getMailingList",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7826,7 +7821,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Which lists it may be: current, inactive, all",
+                        "description": "Listenin hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all",
                         "in": "query",
                         "name": "lifecycle",
                         "schema": {
@@ -7859,7 +7854,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "404": {
                         "content": {
@@ -7869,7 +7864,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Liste yok"
                     },
                     "500": {
                         "content": {
@@ -7879,7 +7874,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7887,17 +7882,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get a mailing list by ID",
+                "summary": "Listeyi getir",
                 "tags": [
                     "Listeler"
                 ]
             },
             "patch": {
-                "description": "Update an existing mailing list with the provided ID and details.",
+                "description": "Listenin adını değiştirir.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "updateMailingList",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7912,11 +7907,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.UpdateMailingList",
                                 "summary": "list",
-                                "description": "List details"
+                                "description": "Liste"
                             }
                         }
                     },
-                    "description": "List details",
+                    "description": "Liste",
                     "required": true
                 },
                 "responses": {
@@ -7938,7 +7933,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "404": {
                         "content": {
@@ -7948,7 +7943,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Liste yok"
                     },
                     "500": {
                         "content": {
@@ -7958,7 +7953,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -7966,7 +7961,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Update a mailing list",
+                "summary": "Listeyi güncelle",
                 "tags": [
                     "Listeler"
                 ]
@@ -7974,11 +7969,11 @@ const docTemplate = `{
         },
         "/mailing_lists/{id}/recipients": {
             "get": {
-                "description": "Get all recipients in a mailing list or Keycloak group with pagination.",
+                "description": "SkyNotify listesinin ya da Keycloak grubunun alıcılarını sayfa sayfa döndürür; X-Total-Count toplamı verir.\n\nYetki: skynotify:lists:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listRecipients",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -7987,7 +7982,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Which lists it may be: current, inactive, all (an archived internal list's recipients, read as they were)",
+                        "description": "Listenin hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all; inactive ya da all arşivlenmiş listenin alıcılarını da döndürür",
                         "in": "query",
                         "name": "lifecycle",
                         "schema": {
@@ -8001,7 +7996,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -8009,7 +8004,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -8039,7 +8034,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "404": {
                         "content": {
@@ -8049,7 +8044,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Neither an internal list nor a Keycloak group"
+                        "description": "Ne SkyNotify listesi ne Keycloak grubu"
                     },
                     "500": {
                         "content": {
@@ -8059,7 +8054,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -8067,17 +8062,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List recipients of a mailing list",
+                "summary": "Listenin alıcılarını listele",
                 "tags": [
                     "Listeler"
                 ]
             },
             "post": {
-                "description": "Add a new recipient or link an existing one by email to a mailing list.",
+                "description": "Listeye yeni bir alıcı ekler; bu adreste bir alıcı zaten varsa onu listeye bağlar.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "addRecipient",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8092,11 +8087,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.AddRecipient",
                                 "summary": "recipient",
-                                "description": "Recipient details"
+                                "description": "Alıcı"
                             }
                         }
                     },
-                    "description": "Recipient details",
+                    "description": "Alıcı",
                     "required": true
                 },
                 "responses": {
@@ -8118,7 +8113,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "500": {
                         "content": {
@@ -8128,7 +8123,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -8136,7 +8131,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Add a recipient to a mailing list",
+                "summary": "Listeye alıcı ekle",
                 "tags": [
                     "Listeler"
                 ]
@@ -8144,11 +8139,11 @@ const docTemplate = `{
         },
         "/mailing_lists/{id}/recipients/{recipientId}": {
             "delete": {
-                "description": "Remove a specific recipient from a mailing list by their IDs.",
+                "description": "Alıcıyı listeden çıkarır.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "removeRecipient",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8157,7 +8152,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Recipient ID",
+                        "description": "Alıcı kimliği",
                         "in": "path",
                         "name": "recipientId",
                         "required": true,
@@ -8168,7 +8163,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Çıkarıldı"
                     },
                     "400": {
                         "content": {
@@ -8178,7 +8173,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "500": {
                         "content": {
@@ -8188,7 +8183,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -8196,7 +8191,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Remove a recipient from a mailing list",
+                "summary": "Alıcıyı listeden çıkar",
                 "tags": [
                     "Listeler"
                 ]
@@ -8204,11 +8199,11 @@ const docTemplate = `{
         },
         "/mailing_lists/{id}/restore": {
             "post": {
-                "description": "Restore an archived internal mailing list. Repeating the request is safe.",
+                "description": "Arşivlenmiş SkyNotify listesini yeniden etkin yapar. Tekrar istek aynı sonucu verir.\n\nYetki: skynotify:lists:write rolü.",
                 "operationId": "restoreMailingList",
                 "parameters": [
                     {
-                        "description": "List ID",
+                        "description": "Liste kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8236,7 +8231,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Liste yok"
                     },
                     "409": {
                         "content": {
@@ -8246,7 +8241,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Conflict"
+                        "description": "Kayıt mevcut veriyle çakışıyor (server.conflict)"
                     }
                 },
                 "security": [
@@ -8254,7 +8249,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Restore an archived mailing list",
+                "summary": "Arşivlenmiş listeyi geri yükle",
                 "tags": [
                     "Listeler"
                 ]
@@ -8262,7 +8257,7 @@ const docTemplate = `{
         },
         "/me/email-delivery": {
             "get": {
-                "description": "The caller's own addresses on the suppression list: the rows suppressed with their sub, and the rows of the addresses their token says are theirs — Keycloak's email (only when email_verified is true) and school_email — compared lower-cased and trimmed, each once, oldest first. since is when the address was first suppressed. No source, code or id; no parameter: someone else's address cannot be asked about. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed. Served with Cache-Control: no-store.",
+                "description": "Çağıran kişinin gönderilmeyen adreslerdeki adreslerini en eskiden başlayarak döndürür: kişi kimliğiyle kaydedilenler ve token'ın kişiye ait söylediği adresler (email_verified true ise email, ayrıca school_email), küçük harfe çevrilip boşlukları atılarak, her biri bir kez. since adresin ilk kez gönderilmeyen adreslere girdiği zamandır. Kaynak, kod ya da kayıt kimliği dönmez; parametre yoktur, başkasının adresi sorulamaz. Yanıt önbelleğe alınmaz.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "getEmailDelivery",
                 "responses": {
                     "200": {
@@ -8283,7 +8278,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized: no live token, or one not issued for SkyNotify"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8293,7 +8288,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required: a service's token"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     }
                 },
                 "security": [
@@ -8301,7 +8296,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Which of my addresses mail does not reach",
+                "summary": "E-postanın ulaşmadığı kendi adreslerini getir",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8309,11 +8304,11 @@ const docTemplate = `{
         },
         "/me/inbox": {
             "get": {
-                "description": "The caller's own inbox items, newest first, a page at a time: next_cursor goes into cursor for the next page, null on the last. Archived items are left out unless archived says include or only; an item past its expiry (90 days, or sooner) is never served. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.",
+                "description": "Çağıran kişinin gelen kutusundaki öğeleri en yeni başta, sayfa sayfa döndürür; sonraki sayfa için next_cursor cursor parametresine verilir, son sayfada null'dır. Arşivlenmiş öğeler archived include ya da only değilse dönmez; süresi dolan öğe (en geç 90 gün) hiç dönmez.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "listInbox",
                 "parameters": [
                     {
-                        "description": "The next_cursor of the page before",
+                        "description": "Önceki sayfanın next_cursor değeri",
                         "in": "query",
                         "name": "cursor",
                         "schema": {
@@ -8321,7 +8316,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Items per page, 1 to 100",
+                        "description": "Sayfa boyutu, 1–100",
                         "in": "query",
                         "name": "limit",
                         "schema": {
@@ -8330,7 +8325,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "exclude, include or only",
+                        "description": "Arşivlenmiş öğeler: exclude (hariç), include (dahil) ya da only (yalnız)",
                         "in": "query",
                         "name": "archived",
                         "schema": {
@@ -8358,7 +8353,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "inbox.invalid_query; inbox.invalid_cursor"
+                        "description": "Parametre geçersiz (inbox.invalid_query) ya da cursor geçersiz (inbox.invalid_cursor)"
                     },
                     "401": {
                         "content": {
@@ -8368,7 +8363,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized: no live token, or one not issued for SkyNotify"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8378,7 +8373,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required: a service's token"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     }
                 },
                 "security": [
@@ -8386,7 +8381,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List my inbox",
+                "summary": "Kendi gelen kutusunu listele",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8394,7 +8389,7 @@ const docTemplate = `{
         },
         "/me/inbox/counts": {
             "get": {
-                "description": "What the caller's badge shows: their items not yet seen and not yet read, archived and expired ones left out.",
+                "description": "Çağıran kişinin henüz görmediği ve okumadığı öğelerin sayısını döndürür; arşivlenmiş ve süresi dolmuş öğeler sayılmaz.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "getInboxCounts",
                 "responses": {
                     "200": {
@@ -8415,7 +8410,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8425,7 +8420,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     }
                 },
                 "security": [
@@ -8433,7 +8428,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Count my unseen and unread items",
+                "summary": "Kendi görülmemiş ve okunmamış öğelerini say",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8441,7 +8436,7 @@ const docTemplate = `{
         },
         "/me/inbox/read-all": {
             "post": {
-                "description": "Every item of the caller's inbox not yet read (archived ones left out) is marked read, and seen. Nobody else's item changes.",
+                "description": "Çağıran kişinin arşivlenmemiş ve okunmamış bütün öğelerini okundu ve görüldü olarak işaretler.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "markAllInboxRead",
                 "responses": {
                     "200": {
@@ -8462,7 +8457,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8472,7 +8467,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     }
                 },
                 "security": [
@@ -8480,7 +8475,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark all my items read",
+                "summary": "Kendi bütün öğelerini okundu olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8488,7 +8483,7 @@ const docTemplate = `{
         },
         "/me/inbox/seen-all": {
             "post": {
-                "description": "Every item of the caller's inbox not yet seen (archived ones left out) is marked seen: the badge goes to 0. Nobody else's item changes.",
+                "description": "Çağıran kişinin arşivlenmemiş ve görülmemiş bütün öğelerini görüldü olarak işaretler; görülmemiş sayısı 0 olur.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "markAllInboxSeen",
                 "responses": {
                     "200": {
@@ -8509,7 +8504,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8519,7 +8514,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     }
                 },
                 "security": [
@@ -8527,7 +8522,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark all my items seen",
+                "summary": "Kendi bütün öğelerini görüldü olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8535,11 +8530,11 @@ const docTemplate = `{
         },
         "/me/inbox/{id}/archive": {
             "post": {
-                "description": "The item leaves the inbox's default list and its counts (archived=only lists it). It still goes at its expiry.",
+                "description": "Öğe varsayılan listeden ve sayılardan çıkar; archived=only ile listelenir. Süresi dolunca yine silinir.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "archiveInboxItem",
                 "parameters": [
                     {
-                        "description": "The item",
+                        "description": "Öğe kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8567,7 +8562,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8577,7 +8572,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     },
                     "404": {
                         "content": {
@@ -8587,7 +8582,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.not_found: not the caller's, not there, or expired"
+                        "description": "Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
                     }
                 },
                 "security": [
@@ -8595,7 +8590,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Archive one of my items",
+                "summary": "Öğeyi arşivle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8603,11 +8598,11 @@ const docTemplate = `{
         },
         "/me/inbox/{id}/read": {
             "post": {
-                "description": "The caller opened the item; read is seen too. A mark already there keeps its time.",
+                "description": "Öğenin açıldığını kaydeder; okunan öğe görülmüş de sayılır. İşaret zaten varsa zamanı değişmez.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "markInboxItemRead",
                 "parameters": [
                     {
-                        "description": "The item",
+                        "description": "Öğe kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8635,7 +8630,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8645,7 +8640,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     },
                     "404": {
                         "content": {
@@ -8655,7 +8650,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.not_found: not the caller's, not there, or expired"
+                        "description": "Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
                     }
                 },
                 "security": [
@@ -8663,7 +8658,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark one of my items read",
+                "summary": "Öğeyi okundu olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8671,11 +8666,11 @@ const docTemplate = `{
         },
         "/me/inbox/{id}/seen": {
             "post": {
-                "description": "The item was shown to the caller. A mark already there keeps its time.",
+                "description": "Öğenin çağıran kişiye gösterildiğini kaydeder. İşaret zaten varsa zamanı değişmez.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "markInboxItemSeen",
                 "parameters": [
                     {
-                        "description": "The item",
+                        "description": "Öğe kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8703,7 +8698,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8713,7 +8708,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     },
                     "404": {
                         "content": {
@@ -8723,7 +8718,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.not_found: not the caller's, not there, or expired"
+                        "description": "Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
                     }
                 },
                 "security": [
@@ -8731,7 +8726,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark one of my items seen",
+                "summary": "Öğeyi görüldü olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8739,11 +8734,11 @@ const docTemplate = `{
         },
         "/me/inbox/{id}/unread": {
             "post": {
-                "description": "Takes the read mark off; seen stays.",
+                "description": "Okundu işaretini kaldırır; görüldü işareti kalır.\n\nYetki: kişinin SkyNotify için verilmiş kendi token'ı (aud skynotify); rol gerekmez.",
                 "operationId": "markInboxItemUnread",
                 "parameters": [
                     {
-                        "description": "The item",
+                        "description": "Öğe kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -8771,7 +8766,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized"
+                        "description": "Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -8781,7 +8776,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "auth.person_required"
+                        "description": "Servis hesabı token'ı (auth.person_required)"
                     },
                     "404": {
                         "content": {
@@ -8791,7 +8786,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.not_found: not the caller's, not there, or expired"
+                        "description": "Öğe yok, çağıranın değil ya da süresi dolmuş (server.not_found)"
                     }
                 },
                 "security": [
@@ -8799,7 +8794,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark one of my items unread",
+                "summary": "Öğeyi okunmadı olarak işaretle",
                 "tags": [
                     "Gelen kutusu"
                 ]
@@ -8807,7 +8802,7 @@ const docTemplate = `{
         },
         "/me/team_audiences": {
             "get": {
-                "description": "Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.",
+                "description": "core'a göre çağıranın lideri olduğu ekipleri (lider grubunda doğrudan bulunduğu her ekip ve altındaki bütün alt ekipler) yol sırasıyla döndürür; ağaç parent_id ve depth ile verilir. Her ekip ulaşacağı kişi sayısı (ekibin ve alt ekiplerinin adresi olan üyeleri, her kişi bir kez; adres ya da ad dönmez) ve sabit kategorisiyle gelir. core'un yanıtı en çok bir dakika eski olabilir; gönderim sunulurken yeniden sorulur. Boş liste çağıranın hiçbir ekibin lideri olmadığını gösterir.\n\nYetki: skynotify:access rolü ya da bir ekibin liderliği.",
                 "operationId": "listTeamAudiences",
                 "responses": {
                     "200": {
@@ -8828,7 +8823,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "A token without skynotify:access whose aud does not name SkyNotify"
+                        "description": "skynotify:access rolü olmayan ve aud'u SkyNotify'ı içermeyen token"
                     },
                     "403": {
                         "content": {
@@ -8838,7 +8833,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Neither skynotify:access nor a Team the caller leads; auth.person_required for a service account's token without skynotify:access"
+                        "description": "Ne skynotify:access rolü ne liderlik edilen ekip var; skynotify:access rolü olmayan servis hesabı token'ı (auth.person_required)"
                     },
                     "404": {
                         "content": {
@@ -8848,7 +8843,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "team_mail.off: SKYNOTIFY_TEAM_SEND is off"
+                        "description": "Ekip e-postası bu ortamda kapalı (team_mail.off)"
                     },
                     "503": {
                         "content": {
@@ -8858,7 +8853,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "team_mail.leadership_unavailable (Retry-After): core did not say which Teams the caller leads"
+                        "description": "core çağıranın liderlik ettiği ekipleri söylemedi (team_mail.leadership_unavailable); Retry-After başlığı döner"
                     }
                 },
                 "security": [
@@ -8866,15 +8861,15 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "The Teams the caller may send Team mail to",
+                "summary": "Ekip e-postası için kendi ekiplerini listele",
                 "tags": [
-                    "Ekip postası"
+                    "Ekip e-postası"
                 ]
             }
         },
         "/news_sends": {
             "post": {
-                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
+                "description": "slug ile haberi okur, alıcıları core'a sorar (bütün üyeler ya da alt ekipleri ve takipçileriyle bazı ekipler; kategoriyi kapatan, kapalı, doğrulanmamış ya da adressiz hesaplar dışarıda kalır) ve club.news şablonunu her alıcıya core'un kategorisinde duyuru olarak, alıcının kendi abonelikten çıkış bağlantısıyla kuyruğa alır. Gönderim haberi o anki haliyle saklar; sonraki düzenleme e-postayı değiştirmez. Ek dosya alınmaz.\nBir haberin e-postası bir adrese bir kez gider: daha önce başka bir kitleye gönderimle ulaşılan adres dışarıda kalır ve already_received içinde sayılır. Aynı haber aynı kitleye yeniden gönderilirse 409 news_send.already_sent o gönderimin kimliğiyle döner. İptal edilen gönderimin e-postayı almamış alıcıları haber yeniden gönderilince alır. Özellik bu ortamda kapalıysa 503 news_send.not_enabled döner.\n\nYetki: skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi; servis hesabı gönderemez.",
                 "operationId": "sendNews",
                 "requestBody": {
                     "content": {
@@ -8882,11 +8877,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendNews",
                                 "summary": "send",
-                                "description": "The record, the audience and the mail"
+                                "description": "Haber, alıcı kitlesi ve e-posta"
                             }
                         }
                     },
-                    "description": "The record, the audience and the mail",
+                    "description": "Haber, alıcı kitlesi ve e-posta",
                     "required": true
                 },
                 "responses": {
@@ -8908,7 +8903,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
+                        "description": "Gövde geçersiz (validation.error), ek dosya alınmaz (attachment.not_allowed), tanıtım içermediği beyanı yok (news_send.commercial_statement_required), ekipler geçersiz (news_send.teams_invalid), ekip yok (news_send.team_unknown) ya da slug çok uzun (news_send.slug_too_long)"
                     },
                     "403": {
                         "content": {
@@ -8918,7 +8913,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
+                        "description": "skynotify:mails:write ve skynotify:mails:send rollerinin ikisi birden yok (server.forbidden)"
                     },
                     "404": {
                         "content": {
@@ -8928,7 +8923,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_found: unknown or archived"
+                        "description": "Haber yok ya da arşivlenmiş (news_send.not_found)"
                     },
                     "409": {
                         "content": {
@@ -8938,7 +8933,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                        "description": "Haber bu kitleye zaten gönderilmiş (news_send.already_sent; params.task_id), iptal edilen gönderim hâlâ bitiyor (news_send.cancel_finishing; params.task_id), haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
                     },
                     "422": {
                         "content": {
@@ -8948,7 +8943,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.no_recipients (params: the counts)"
+                        "description": "Gönderilecek kimse kalmadı (news_send.no_recipients; params sayıları verir)"
                     },
                     "503": {
                         "content": {
@@ -8958,7 +8953,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+                        "description": "Haber gönderimi kapalı (news_send.not_enabled), haber servisi cevap vermiyor (news_send.cms_unavailable) ya da alıcı kitlesi okunamadı (news_send.audience_unavailable); hiçbir şey kuyruğa girmez"
                     }
                 },
                 "security": [
@@ -8966,7 +8961,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mail a published News record to an audience",
+                "summary": "Yayımlanmış haberi bir alıcı kitlesine gönder",
                 "tags": [
                     "Haber gönderimleri"
                 ]
@@ -8974,7 +8969,7 @@ const docTemplate = `{
         },
         "/news_sends/availability": {
             "get": {
-                "description": "available while SKYNOTIFY_NEWS_SEND=on; the send form shows \"Haberden gönder\" only then. A setting of SkyNotify, not of any send.",
+                "description": "Haberlerin e-postayla gönderilip gönderilemeyeceğini döndürür (available). Bir gönderime değil, servisin ayarına bağlıdır.\n\nYetki: skynotify:access rolü.",
                 "operationId": "getNewsSendAvailability",
                 "responses": {
                     "200": {
@@ -8995,7 +8990,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     }
                 },
                 "security": [
@@ -9003,7 +8998,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Whether News records may be mailed",
+                "summary": "Haber gönderiminin açık olup olmadığını getir",
                 "tags": [
                     "Haber gönderimleri"
                 ]
@@ -9011,7 +9006,7 @@ const docTemplate = `{
         },
         "/news_sends/count": {
             "post": {
-                "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued.",
+                "description": "Gönderimin ulaşacağı kitleyi core'a gönderimdeki gibi saydırır: üyeler, takipçiler ve dışarıda kalanlar (tercihini kapatan, hesabı kapalı, doğrulanmamış, adresi olmayan); adres okunmaz, sık çağrılabilir. already_received, bu haberin e-postasının daha önceki gönderimlerle ulaştığı adres sayısıdır; dışarıda kalan kesin sayı gönderimin yanıtındadır. Hiçbir şey kuyruğa girmez.\n\nYetki: skynotify:mails:write rolü.",
                 "operationId": "countNewsSendRecipients",
                 "requestBody": {
                     "content": {
@@ -9019,11 +9014,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.CountNewsSend",
                                 "summary": "count",
-                                "description": "The record and the audience"
+                                "description": "Haber ve alıcı kitlesi"
                             }
                         }
                     },
-                    "description": "The record and the audience",
+                    "description": "Haber ve alıcı kitlesi",
                     "required": true
                 },
                 "responses": {
@@ -9045,7 +9040,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid; news_send.team_unknown"
+                        "description": "Gövde geçersiz (validation.error), ekipler geçersiz (news_send.teams_invalid) ya da ekip yok (news_send.team_unknown)"
                     },
                     "403": {
                         "content": {
@@ -9055,7 +9050,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -9065,7 +9060,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_found"
+                        "description": "Haber yok (news_send.not_found)"
                     },
                     "409": {
                         "content": {
@@ -9075,7 +9070,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.private_record; news_send.template_missing"
+                        "description": "Haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
                     },
                     "503": {
                         "content": {
@@ -9085,7 +9080,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
+                        "description": "Haber gönderimi kapalı (news_send.not_enabled), haber servisi cevap vermiyor (news_send.cms_unavailable) ya da alıcı kitlesi okunamadı (news_send.audience_unavailable)"
                     }
                 },
                 "security": [
@@ -9093,7 +9088,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Count who a News send would reach",
+                "summary": "Haber gönderiminin alıcılarını say",
                 "tags": [
                     "Haber gönderimleri"
                 ]
@@ -9101,7 +9096,7 @@ const docTemplate = `{
         },
         "/news_sends/preview": {
             "post": {
-                "description": "The subject, the HTML and the plain text a send of these fields would queue, rendered on the server with the club.news template exactly as the send renders (desktop and mobile previews show the same HTML), for the caller as its reader: your name and address, the sample unsubscribe link (the preferences page, which changes nothing) and words for why you got it in core's shape. A real recipient's are core's. Nothing is queued; commercial_content_absent is not asked here.",
+                "description": "Bu alanlarla yapılacak gönderimin kuyruğa alacağı konu, HTML ve düz metni, gönderimdeki gibi club.news şablonuyla sunucuda işler. Alıcı yerine çağıran kişi kullanılır: adı ve adresi, örnek abonelikten çıkış bağlantısı (tercihler sayfası, bir şey değiştirmez) ve e-postanın neden geldiğini anlatan metin. Hiçbir şey kuyruğa girmez; commercial_content_absent burada sorulmaz.\n\nYetki: skynotify:mails:write rolü.",
                 "operationId": "previewNewsSend",
                 "requestBody": {
                     "content": {
@@ -9109,11 +9104,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendNews",
                                 "summary": "send",
-                                "description": "The record and the mail, as POST /news_sends takes them"
+                                "description": "Haber ve e-posta, POST /news_sends gövdesindeki gibi"
                             }
                         }
                     },
-                    "description": "The record and the mail, as POST /news_sends takes them",
+                    "description": "Haber ve e-posta, POST /news_sends gövdesindeki gibi",
                     "required": true
                 },
                 "responses": {
@@ -9135,7 +9130,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid"
+                        "description": "Gövde geçersiz (validation.error) ya da ekipler geçersiz (news_send.teams_invalid)"
                     },
                     "403": {
                         "content": {
@@ -9145,7 +9140,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -9155,7 +9150,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_found"
+                        "description": "Haber yok (news_send.not_found)"
                     },
                     "409": {
                         "content": {
@@ -9165,7 +9160,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.private_record; news_send.template_missing"
+                        "description": "Haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
                     },
                     "503": {
                         "content": {
@@ -9175,7 +9170,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable"
+                        "description": "Haber gönderimi kapalı (news_send.not_enabled) ya da haber servisi cevap vermiyor (news_send.cms_unavailable)"
                     }
                 },
                 "security": [
@@ -9183,7 +9178,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Render a News send's mail",
+                "summary": "Haber gönderiminin e-postasını önizle",
                 "tags": [
                     "Haber gönderimleri"
                 ]
@@ -9191,7 +9186,7 @@ const docTemplate = `{
         },
         "/news_sends/test": {
             "post": {
-                "description": "Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with \"[Deneme]\"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's \"already received\". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.",
+                "description": "Bu alanlarla yapılacak gönderimin e-postasını yalnız çağıranın doğrulanmış birincil adresine (token'daki) gönderir; gövdede adres alanı yoktur. Konu \"[Deneme]\" ile başlar, abonelikten çıkış bağlantısı örnek bağlantıdır. E-posta gönderimdeki gibi duyuru olarak gider ama haber gönderimi sayılmaz: haberin raporlarına girmez ve adresi \"zaten aldı\" saymaz. Kişi başına dakikada en çok 3 deneme gönderilir. commercial_content_absent burada sorulmaz.\n\nYetki: skynotify:mails:write rolü.",
                 "operationId": "sendNewsTest",
                 "requestBody": {
                     "content": {
@@ -9199,11 +9194,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendNews",
                                 "summary": "send",
-                                "description": "The record and the mail, as POST /news_sends takes them"
+                                "description": "Haber ve e-posta, POST /news_sends gövdesindeki gibi"
                             }
                         }
                     },
-                    "description": "The record and the mail, as POST /news_sends takes them",
+                    "description": "Haber ve e-posta, POST /news_sends gövdesindeki gibi",
                     "required": true
                 },
                 "responses": {
@@ -9225,7 +9220,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid"
+                        "description": "Gövde geçersiz (validation.error) ya da ekipler geçersiz (news_send.teams_invalid)"
                     },
                     "403": {
                         "content": {
@@ -9235,7 +9230,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: no skynotify:mails:write"
+                        "description": "skynotify:mails:write rolü yok (server.forbidden)"
                     },
                     "404": {
                         "content": {
@@ -9245,7 +9240,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_found"
+                        "description": "Haber yok (news_send.not_found)"
                     },
                     "409": {
                         "content": {
@@ -9255,7 +9250,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.no_test_address; news_send.private_record; news_send.template_missing"
+                        "description": "Çağıranın doğrulanmış adresi yok (news_send.no_test_address), haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
                     },
                     "429": {
                         "content": {
@@ -9265,7 +9260,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.test_rate_limited"
+                        "description": "Dakikalık deneme sınırı aşıldı (news_send.test_rate_limited); Retry-After başlığı döner"
                     },
                     "503": {
                         "content": {
@@ -9275,7 +9270,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable"
+                        "description": "Haber gönderimi kapalı (news_send.not_enabled) ya da haber servisi cevap vermiyor (news_send.cms_unavailable)"
                     }
                 },
                 "security": [
@@ -9283,7 +9278,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Send a News send's mail to yourself",
+                "summary": "Haber gönderiminin e-postasını kendine gönder",
                 "tags": [
                     "Haber gönderimleri"
                 ]
@@ -9291,7 +9286,7 @@ const docTemplate = `{
         },
         "/notification_types": {
             "get": {
-                "description": "Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels and its lane.",
+                "description": "Arşivlenmişler dahil bütün bildirim türlerini anahtarlarıyla döndürür: tercih kategorisi, zorunlu olup olmadığı, varsayılan kanalları ve kuyruk şeridi.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listNotificationTypes",
                 "responses": {
                     "200": {
@@ -9315,7 +9310,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     }
                 },
                 "security": [
@@ -9323,7 +9318,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the notification types",
+                "summary": "Bildirim türlerini listele",
                 "tags": [
                     "Bildirimler"
                 ]
@@ -9331,10 +9326,11 @@ const docTemplate = `{
         },
         "/notification_types/{key}": {
             "get": {
+                "description": "Bildirim türünü anahtarıyla döndürür.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "getNotificationType",
                 "parameters": [
                     {
-                        "description": "The type's key",
+                        "description": "Tür anahtarı",
                         "in": "path",
                         "name": "key",
                         "required": true,
@@ -9362,7 +9358,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -9372,7 +9368,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Tür yok"
                     }
                 },
                 "security": [
@@ -9380,17 +9376,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get a notification type",
+                "summary": "Bildirim türünü getir",
                 "tags": [
                     "Bildirimler"
                 ]
             },
             "put": {
-                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it; its archive stays as it is. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
+                "description": "Anahtarın türünü verilen haliyle yazar: tercih kategorisi (null: yok), zorunlu olup olmadığı (zorunlu türde tercihlere bakılmaz), varsayılan kanalları (email, inbox), kuyruk şeridi ve gelen kutusuna gidiyorsa gelen kutusu metni (title, summary, link; bildirimin değişkenleri üzerinde Go text/template). link / ile başlayan uygulama içi yol ya da yildizskylab.com veya alt alan adlarında şema ve alan adı açık yazılmış bir https adresidir. Var olan tür gelen kutusu metniyle birlikte üzerine yazılır; arşiv durumu değişmez. Türün e-posta biçimi aynı anahtarlı şablondur (PUT /templates/by-key/{key}).\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "putNotificationType",
                 "parameters": [
                     {
-                        "description": "The type's key, the Template key's alphabet",
+                        "description": "Tür anahtarı; şablon anahtarlarıyla aynı karakterler",
                         "in": "path",
                         "name": "key",
                         "required": true,
@@ -9405,11 +9401,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.PutNotificationType",
                                 "summary": "body",
-                                "description": "The type"
+                                "description": "Tür"
                             }
                         }
                     },
-                    "description": "The type",
+                    "description": "Tür",
                     "required": true
                 },
                 "responses": {
@@ -9431,7 +9427,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
+                        "description": "Gövde geçersiz (validation.error), kategori geçersiz (notification_type.invalid_category), gelen kutusu metni gerekli (notification_type.inbox_variant_required), kullanılmıyor (notification_type.inbox_variant_unused) ya da geçersiz (notification_type.inbox_variant_invalid; params.part)"
                     },
                     "403": {
                         "content": {
@@ -9441,7 +9437,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     }
                 },
                 "security": [
@@ -9449,7 +9445,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "State a notification type (Template seed)",
+                "summary": "Bildirim türünü yaz",
                 "tags": [
                     "Bildirimler"
                 ]
@@ -9457,11 +9453,11 @@ const docTemplate = `{
         },
         "/notifications": {
             "post": {
-                "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
+                "description": "Olan şeyi (type) ve kime gittiğini (recipients, Keycloak kişi kimliği) alır; SkyNotify her kişinin kanallarını seçer: türün varsayılan kanalları, isteğe bağlı türde yalnız kişinin allowed_channels içindekiler, yalnız kişinin adresi olan kanallar. E-posta istekteki adrese, yoksa kişinin Keycloak'taki birincil adresine gider; Keycloak'ta olmayan kişi, kapalı hesap ve doğrulanmamış adres atlanır ve sayılır. Gelen kutusu allowed_channels'a bakmaz: her alıcıya türün gelen kutusu metniyle bir öğe yazılır ve 90 gün ya da expires_at'e kadar tutulur.\nToplu şeritteki isteğe bağlı tür, alıcıya unsubscribe_url verebilir; e-posta onu .UnsubscribeUrl olarak işler ve List-Unsubscribe başlıklarında (RFC 8058) taşıyabilir. Idempotency-Key zorunludur: aynı çağırandan aynı anahtarla gelen tekrar istek ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Tek alıcılı bildirim POST /mail_tasks/single kurallarıyla ek dosya taşıyabilir; ekler yalnız e-postaya eklenir.\n\nYetki: skynotify:notifications:send ve skynotify:access rollerini taşıyan servis hesabı. Kişinin token'ı rolü taşısa da 403 alır.",
                 "operationId": "sendNotification",
                 "parameters": [
                     {
-                        "description": "The notification's own key: 1 to 255 visible ASCII characters, the same on every retry",
+                        "description": "Bildirimin kendi anahtarı: 1–255 görünür ASCII karakter, her tekrar denemede aynı",
                         "in": "header",
                         "name": "Idempotency-Key",
                         "required": true,
@@ -9476,11 +9472,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SendNotification",
                                 "summary": "notification",
-                                "description": "The notification"
+                                "description": "Bildirim"
                             }
                         }
                     },
-                    "description": "The notification",
+                    "description": "Bildirim",
                     "required": true
                 },
                 "responses": {
@@ -9495,7 +9491,7 @@ const docTemplate = `{
                         "description": "Created",
                         "headers": {
                             "Idempotent-Replayed": {
-                                "description": "true when the answer is the first answer to this Idempotency-Key",
+                                "description": "Yanıt bu Idempotency-Key'in ilk yanıtıysa true",
                                 "schema": {
                                     "type": "string"
                                 }
@@ -9510,7 +9506,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
+                        "description": "Gövde geçersiz (validation.error); anahtar yok (notification.idempotency_key_required); alıcı alanı geçersiz (notification.allowed_channels_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required; params.recipient alıcının sırası); expires_at geçmişte (notification.expires_at_past); ek geçersiz (attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large; params.index hangi dosya olduğunu verir)"
                     },
                     "403": {
                         "content": {
@@ -9520,7 +9516,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: no skynotify:notifications:send; auth.service_account_required: a person's token"
+                        "description": "skynotify:notifications:send rolü yok (server.forbidden) ya da kişi token'ı (auth.service_account_required)"
                     },
                     "409": {
                         "content": {
@@ -9530,7 +9526,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing"
+                        "description": "Tür e-postayla gidiyor ama aynı anahtarlı şablonu yok (notification.email_variant_missing) ya da gelen kutusu metni yok (notification.inbox_variant_missing)"
                     },
                     "422": {
                         "content": {
@@ -9540,7 +9536,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification.type_unknown; notification.idempotency_key_reused"
+                        "description": "Bilinmeyen tür (notification.type_unknown) ya da anahtar farklı bir bildirim için kullanılmış (notification.idempotency_key_reused)"
                     },
                     "503": {
                         "content": {
@@ -9550,7 +9546,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification.directory_unavailable: Keycloak did not answer; nothing was queued"
+                        "description": "Keycloak cevap vermedi; hiçbir şey kuyruğa girmedi (notification.directory_unavailable)"
                     }
                 },
                 "security": [
@@ -9558,7 +9554,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Send a notification to people",
+                "summary": "Kişilere bildirim gönder",
                 "tags": [
                     "Bildirimler"
                 ]
@@ -9566,11 +9562,11 @@ const docTemplate = `{
         },
         "/recipients/history": {
             "get": {
-                "description": "Every mail SkyNotify queued to the address, compared whole and case-insensitively, newest first with the row id breaking ties: the send it was part of, whether it went (status, skipped, undelivered), its openings and clicks within the recipient's 90-day window, and whether its content is still kept. Every caller with skynotify:mails:read reads every address's history; each read, whose and by whom, is recorded before it is answered (the address as its SHA-256), kept SENT_CONTENT_VIEWS_RETENTION_DAYS. Mail whose address an account erasure or the recipient retention run emptied, and a send that keeps no record of its recipient (erase_after_send), is not found. X-Total-Count counts every row to the address. Never cached.",
+                "description": "SkyNotify'ın adrese kuyruğa aldığı her e-postayı en yeni başta döndürür; adres bütün olarak ve büyük-küçük harf gözetilmeden karşılaştırılır. Her satır ait olduğu gönderimi, gidip gitmediğini (status, skipped, undelivered), alıcının 90 günlük süresi içindeki açılma ve tıklamalarını ve içeriğin hâlâ saklanıp saklanmadığını verir. Adresi hesap silmeyle ya da saklama süresiyle boşaltılan e-postalar ve alıcı kaydı tutmayan gönderimler (erase_after_send) dönmez. X-Total-Count adrese giden bütün satırları sayar.\nHer okuma, yanıttan önce okuyanla ve adresin SHA-256 özetiyle kaydedilir. Yanıt önbelleğe alınmaz.\n\nYetki: skynotify:mails:read rolü.",
                 "operationId": "getRecipientHistory",
                 "parameters": [
                     {
-                        "description": "The address (at most 320 bytes)",
+                        "description": "Adres, en çok 320 bayt",
                         "in": "query",
                         "name": "email",
                         "required": true,
@@ -9579,7 +9575,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -9587,7 +9583,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -9610,7 +9606,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of mails queued to the address",
+                                "description": "Adrese kuyruğa alınan e-posta sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -9625,7 +9621,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation_error: email missing or not an address"
+                        "description": "email yok ya da adres değil (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -9635,7 +9631,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -9645,7 +9641,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -9653,19 +9649,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the mail queued to an address",
+                "summary": "Bir adrese gönderilen e-postaları listele",
                 "tags": [
-                    "Mail gönderimleri"
+                    "Gönderimler"
                 ]
             }
         },
         "/suppressions": {
             "get": {
-                "description": "One list of two records, most recent first. reason bounce: an address mail is not sent to after one permanent failure (a relay's refusal of the address, or a delivery status notification saying it does not exist), in every stream; account mail (keycloak.*, account.* templates) is still sent to it and flagged. reason unsubscribed: an address that left the duyuru stream through SkyNotify's one-click link; mail of the islem stream still goes to it. Nothing leaves the list by itself: an operator removes a bounce, the person (or an operator with skynotify:unsubscribes:reactivate, at their request) reverses an unsubscribe, or Account erasure does. reason keeps one of the two; q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read (who reads the sends reads this and writes nothing: DK, ADR-0077).",
+                "description": "İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hesap e-postaları dışında hiçbir e-posta gönderilmez, hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını skynotify:suppressions:manage rolünü taşıyan kişi kaldırır; çıkışı kişinin kendisi ya da kişinin isteğiyle skynotify:unsubscribes:reactivate rolünü taşıyan kişi geri alır; hesap silme de kaydı kaldırır.\nreason türü, q adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.\n\nYetki: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listSuppressions",
                 "parameters": [
                     {
-                        "description": "Only bounce or only unsubscribed rows",
+                        "description": "Yalnız bounce ya da yalnız unsubscribed kayıtlar",
                         "in": "query",
                         "name": "reason",
                         "schema": {
@@ -9677,7 +9673,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Part of an address",
+                        "description": "Adres parçası",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -9685,7 +9681,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -9693,7 +9689,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index (at most 100 rows a page)",
+                        "description": "Bitiş sırası; sayfada en çok 100 kayıt",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -9716,7 +9712,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of rows matching reason and q",
+                                "description": "reason ve q süzgecine uyan kayıt sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -9731,7 +9727,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -9741,7 +9737,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -9751,7 +9747,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -9759,19 +9755,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the suppression list",
+                "summary": "Gönderilmeyen adresleri listele",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/suppressions/bounces": {
             "get": {
-                "description": "Of the e-mails sent in the last days days (1 to 90, 7 by default), how many a delivery status notification later said did not reach their address (hard), failed otherwise (soft) or were delayed, and hard_rate = hard / sent. reader is each sender mailbox's last poll and counts, without the reader's place in the mailbox. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only). No address of a person.",
+                "description": "Son days gün içinde gönderilen e-postalardan kaçının teslim raporuna göre adrese ulaşmadığını (hard), başka nedenle ulaşmadığını (soft) ya da geciktiğini ve hard_rate = hard / sent oranını verir. reader, her gönderen posta kutusunun son okunma zamanı ve sayılarıdır. Yanıtta kişi adresi yoktur.\n\nYetki: skynotify:suppressions:manage ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listBounces",
                 "parameters": [
                     {
-                        "description": "The window, in days (1 to 90)",
+                        "description": "Gün sayısı, 1–90; varsayılan 7",
                         "in": "query",
                         "name": "days",
                         "schema": {
@@ -9798,7 +9794,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -9808,7 +9804,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -9818,7 +9814,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -9826,19 +9822,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "The bounce rate and the NDR reader's state",
+                "summary": "Geri dönme oranını ve geri dönen e-posta okuyucusunun durumunu getir",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/suppressions/reactivations": {
             "get": {
-                "description": "Who reversed an unsubscribe and when — the person themself, or an operator with the reason they gave — newest first, without the address. Needs skynotify:unsubscribes:reactivate or skynotify:mails:read (reads only). X-Total-Count counts them.",
+                "description": "Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte skynotify:unsubscribes:reactivate rolünü taşıyan kişi. X-Total-Count toplamı verir.\n\nYetki: skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listSuppressionReactivations",
                 "parameters": [
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -9846,7 +9842,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index (at most 100 rows a page)",
+                        "description": "Bitiş sırası; sayfada en çok 100 kayıt",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -9869,7 +9865,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of reversals",
+                                "description": "Geri alma sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -9884,7 +9880,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -9894,7 +9890,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -9902,19 +9898,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the reversals of unsubscribes",
+                "summary": "Abonelikten çıkış geri almalarını listele",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/suppressions/soft-bounces": {
             "get": {
-                "description": "The addresses that had 3 or more soft bounces (a full mailbox, a policy refusal, a time-out: a permanent failure other than \"no such address\") in the last 30 days, most recent first: how many mails, when the last one was and its codes, never its text. A soft bounce never suppresses (ADR 0073 decision 5), so these addresses are not on the suppression list and mail still goes to them; an address already suppressed is left out. A mail counts once however many reports it had; only reports that named the mail's own address count. The window and the threshold are fixed. q keeps the addresses that contain it, case-insensitively; X-Total-Count counts them. Needs skynotify:suppressions:manage or skynotify:mails:read (reads only).",
+                "description": "Son 30 günde 3 ya da daha çok geçici hata (dolu posta kutusu, politika reddi, zaman aşımı gibi) alan adresleri en yeni başta döndürür: kaç e-posta, sonuncusunun zamanı ve kodları; hata metni dönmez. Geçici hata adresi gönderilmeyen adreslere eklemez, bu adreslere e-posta gitmeye devam eder; zaten gönderilmeyen adreslerdeki adres listelenmez. Bir e-posta, kaç rapor alırsa alsın bir kez sayılır. Süre ve eşik sabittir.\nq adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.\n\nYetki: skynotify:suppressions:manage ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listSoftBounces",
                 "parameters": [
                     {
-                        "description": "Part of an address",
+                        "description": "Adres parçası",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -9922,7 +9918,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -9930,7 +9926,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index (at most 100 rows a page)",
+                        "description": "Bitiş sırası; sayfada en çok 100 kayıt",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -9953,7 +9949,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of addresses matching q",
+                                "description": "q süzgecine uyan adres sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -9968,7 +9964,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "403": {
                         "content": {
@@ -9978,7 +9974,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "500": {
                         "content": {
@@ -9988,7 +9984,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -9996,19 +9992,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the addresses with repeated soft bounces",
+                "summary": "Tekrar tekrar geçici hata alan adresleri listele",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/suppressions/{id}": {
             "delete": {
-                "description": "A bounce row only: mail is sent to the address again. The removal is recorded — who, when, and the suppression's source, code, count and first failure — without the address. The address is named by the list's id, so it is never in a URL. An unsubscribed row is 409 suppression.use_reactivate: the person left the stream themself.",
+                "description": "Yalnız bounce kaydını kaldırır; adrese yeniden e-posta gönderilir. Kaldırma, adres olmadan kaydedilir (kim, ne zaman, kaydın kaynağı, kodu, sayısı ve ilk hata). Adres kayıt kimliğiyle belirtilir, URL'de hiç yer almaz. unsubscribed kaydı bu uçla kaldırılamaz; çıkışı geri almak için reactivate kullanılır.\n\nYetki: skynotify:suppressions:manage rolü.",
                 "operationId": "deleteSuppression",
                 "parameters": [
                     {
-                        "description": "Suppression ID",
+                        "description": "Kayıt kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10019,7 +10015,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Kaldırıldı"
                     },
                     "400": {
                         "content": {
@@ -10029,7 +10025,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -10039,7 +10035,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -10049,7 +10045,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Kayıt yok"
                     },
                     "409": {
                         "content": {
@@ -10059,7 +10055,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "suppression.use_reactivate: an unsubscribe, not a bounce"
+                        "description": "Kayıt bir abonelikten çıkış, geri dönen e-posta değil (suppression.use_reactivate)"
                     },
                     "500": {
                         "content": {
@@ -10069,7 +10065,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10077,19 +10073,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Remove an address from the suppression list",
+                "summary": "Adresi gönderilmeyen adreslerden kaldır",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/suppressions/{id}/reactivate": {
             "post": {
-                "description": "Only when the person asks, or after a mistake (ADR 0072 decision 7): duyuru mail is sent to the address again. Needs skynotify:unsubscribes:reactivate. The reason is required (10 to 500 printable characters) and must not contain an address. The reversal is recorded — who, when, the reason, and the record's stream, source and date — without the address. A bounce row is 409 suppression.use_delete.",
+                "description": "Yalnız kişi isterse ya da bir hata düzeltilirken kullanılır: adrese yeniden duyuru e-postası gider. Gerekçe zorunludur (10–500 yazdırılabilir karakter) ve adres içeremez. Geri alma, adres olmadan kaydedilir (kim, ne zaman, gerekçe, kaydın akışı, kaynağı ve tarihi).\n\nYetki: skynotify:unsubscribes:reactivate rolü.",
                 "operationId": "reactivateSuppression",
                 "parameters": [
                     {
-                        "description": "Suppression ID (an unsubscribed row)",
+                        "description": "Kayıt kimliği (unsubscribed kaydı)",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10104,16 +10100,16 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/handlers.ReactivateRequest",
                                 "summary": "body",
-                                "description": "Why"
+                                "description": "Gerekçe"
                             }
                         }
                     },
-                    "description": "Why",
+                    "description": "Gerekçe",
                     "required": true
                 },
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Geri alındı"
                     },
                     "400": {
                         "content": {
@@ -10123,7 +10119,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "suppression.reason_required, suppression.reason_has_address, or a malformed id"
+                        "description": "Gerekçe yok (suppression.reason_required), gerekçe adres içeriyor (suppression.reason_has_address) ya da kimlik geçersiz"
                     },
                     "403": {
                         "content": {
@@ -10133,7 +10129,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -10143,7 +10139,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Kayıt yok"
                     },
                     "409": {
                         "content": {
@@ -10153,7 +10149,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "suppression.use_delete: a bounce, not an unsubscribe"
+                        "description": "Kayıt geri dönen e-posta, abonelikten çıkış değil (suppression.use_delete)"
                     },
                     "500": {
                         "content": {
@@ -10163,7 +10159,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10171,19 +10167,19 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Reverse an address's unsubscribe",
+                "summary": "Adresin abonelikten çıkışını geri al",
                 "tags": [
-                    "Bastırma listesi"
+                    "Gönderilmeyen adresler"
                 ]
             }
         },
         "/templates": {
             "get": {
-                "description": "Get a list of all email templates with pagination. q keeps the templates whose name, key or subject contains it (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.",
+                "description": "Şablonları sayfa sayfa döndürür; X-Total-Count toplamı verir. q, adında, anahtarında ya da konusunda geçen şablonları süzer; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listTemplates",
                 "parameters": [
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -10191,7 +10187,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -10199,7 +10195,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Lifecycle filter: current, inactive, all",
+                        "description": "Durum süzgeci: current (etkin), inactive (arşivlenmiş), all",
                         "in": "query",
                         "name": "lifecycle",
                         "schema": {
@@ -10213,7 +10209,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Part of a name, key or subject (at most 200 characters)",
+                        "description": "Ad, anahtar ya da konu parçası, en çok 200 karakter",
                         "in": "query",
                         "name": "q",
                         "schema": {
@@ -10243,7 +10239,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "500": {
                         "content": {
@@ -10253,7 +10249,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10261,13 +10257,13 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List all email templates",
+                "summary": "Şablonları listele",
                 "tags": [
                     "Şablonlar"
                 ]
             },
             "post": {
-                "description": "Create a new email template with the provided name, HTML content, and plain text content. Records the content as the template's first version: an operator's, published at once. The subject, plain text and HTML content must parse as Go templates the way the mailer parses them.",
+                "description": "Ad, konu, HTML ve düz metin içerikle yeni bir e-posta şablonu oluşturur; içerik şablonun ilk sürümü olarak kaydedilir ve hemen yayımlanır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmelidir.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "createTemplate",
                 "requestBody": {
                     "content": {
@@ -10275,11 +10271,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.CreateTemplate",
                                 "summary": "template",
-                                "description": "Template details"
+                                "description": "Şablon"
                             }
                         }
                     },
-                    "description": "Template details",
+                    "description": "Şablon",
                     "required": true
                 },
                 "responses": {
@@ -10301,7 +10297,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "422": {
                         "content": {
@@ -10311,7 +10307,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The subject, plain text or HTML content does not parse (template.unparseable, params.part)"
+                        "description": "Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part)"
                     },
                     "500": {
                         "content": {
@@ -10321,7 +10317,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10329,7 +10325,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Create a new email template",
+                "summary": "Şablon oluştur",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -10337,11 +10333,11 @@ const docTemplate = `{
         },
         "/templates/by-key/{key}": {
             "get": {
-                "description": "Get a template by its stable key (for example keycloak.verify-email).",
+                "description": "Şablonu kalıcı anahtarıyla (ör. keycloak.verify-email) döndürür.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur). Ekip lideri bu rol olmadan yalnız serbest duyuru şablonunu (free.basic) okur.",
                 "operationId": "getTemplateByKey",
                 "parameters": [
                     {
-                        "description": "Template key",
+                        "description": "Şablon anahtarı",
                         "in": "path",
                         "name": "key",
                         "required": true,
@@ -10369,7 +10365,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     }
                 },
                 "security": [
@@ -10377,17 +10373,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get an email template by key",
+                "summary": "Şablonu anahtarıyla getir",
                 "tags": [
                     "Şablonlar"
                 ]
             },
             "put": {
-                "description": "The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.\n\nWhether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles [\"skynotify:templates:system\"], params.field \"system\", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.\n\nNeither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).",
+                "description": "Şablonları koddan yükleyen servis hesabının (seed) yoludur. Anahtar yeniyse şablonu oluşturur, varsa konusu dahil içeriğini değiştirir ve arşivdeyse geri yükler; sonuç seed sürümü olarak kaydedilir ve hemen yayımlanır. react_email_content bir JSX kaynağı taşıyorsa sürümün ana kaynağı JSX olur, yoksa HTML. Gönderilen zorunlu değişkenler ve variable_labels yazılır, gönderilmeyenler korunur; kişinin verdiği aynı adlı etiket geçerli kalır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli ve HTML bütün zorunlu değişkenleri kullanmalıdır; yoksa hiçbir şey yazılmaz.\nsystem alanı yalnız skynotify:templates:system rolüyle değişir; bu rol yoksa system şablondaki değerle (yeni anahtarda false) aynı olmalıdır.\nSon seed'den sonra bir kişinin değiştirdiği şablon 409 template.seed_conflict ile reddedilir ve hiçbir şey yazılmaz; params.rules hangi koşulun tuttuğunu verir: published_by_operator (gönderilen sürüm son seed sürümü değil), newer_operator_version (son seed sürümünden sonra kişi sürümü ya da taslağı var), operator_subject (seed kişinin yazdığı konuyu ezecek). Yalnız etiketleri değiştiren ya da şablonu yayımlanmış haliyle bırakacak seed reddedilmez. Ret, başarılı bir seed'e kadar şablonun seed_refusal alanında kalır. force=true kişinin değişikliğinin üstüne yine de yazar; kişi sürümleri geçmişte kalır ve geri yüklenebilir, yanıttaki overrode neyin ezildiğini verir.\n\nYetki: skynotify:templates:write rolü (seed servis hesabı da skynotify:access rolünü taşımalı); system alanını değiştirmek için skynotify:templates:system rolü.",
                 "operationId": "upsertTemplateByKey",
                 "parameters": [
                     {
-                        "description": "Template key",
+                        "description": "Şablon anahtarı",
                         "in": "path",
                         "name": "key",
                         "required": true,
@@ -10396,7 +10392,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Write even over an operator's change since the last seed",
+                        "description": "true ise son seed'den sonraki kişi değişikliğinin üstüne yazar",
                         "in": "query",
                         "name": "force",
                         "schema": {
@@ -10410,11 +10406,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.UpsertTemplateByKey",
                                 "summary": "template",
-                                "description": "Template details"
+                                "description": "Şablon"
                             }
                         }
                     },
-                    "description": "Template details",
+                    "description": "Şablon",
                     "required": true
                 },
                 "responses": {
@@ -10426,7 +10422,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The template; forced over an operator's change, also what it overrode"
+                        "description": "Şablon; force ile yazıldıysa ezilen değişiklik overrode alanında"
                     },
                     "400": {
                         "content": {
@@ -10436,7 +10432,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request (validation.error, force included)"
+                        "description": "Gövde ya da force geçersiz (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -10446,7 +10442,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.forbidden: system differs from what the template has (false for a new key) and the caller lacks skynotify:templates:system; params: missing_roles, field (system), system (the mark the template has)"
+                        "description": "system şablondaki değerden farklı ve skynotify:templates:system rolü yok (server.forbidden; params.missing_roles, params.field, params.system)"
                     },
                     "409": {
                         "content": {
@@ -10456,7 +10452,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.seed_conflict: an operator changed the template since the last seed; params: key, template_id, rules, published_version, last_seed_version, operator_versions (each a version summary, as the history serves it), subject (sent now) and requested_subject (the seed's)"
+                        "description": "Son seed'den sonra bir kişi şablonu değiştirmiş (template.seed_conflict; params: key, template_id, rules, published_version, last_seed_version, operator_versions, subject, requested_subject)"
                     },
                     "422": {
                         "content": {
@@ -10466,7 +10462,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
+                        "description": "Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing)"
                     },
                     "500": {
                         "content": {
@@ -10476,7 +10472,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10484,7 +10480,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Create or replace a template addressed by key",
+                "summary": "Şablonu anahtarıyla oluştur ya da değiştir",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -10492,11 +10488,11 @@ const docTemplate = `{
         },
         "/templates/{id}": {
             "delete": {
-                "description": "Archive an email template without removing historical mail tasks or queue items. Repeating the request is safe.",
+                "description": "Şablonu arşivler; geçmiş gönderimler ve kuyruk kayıtları silinmez. Tekrar istek aynı sonucu verir.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "deleteTemplate",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10507,7 +10503,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Arşivlendi"
                     },
                     "400": {
                         "content": {
@@ -10517,7 +10513,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Kimlik geçersiz"
                     },
                     "404": {
                         "content": {
@@ -10527,7 +10523,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     },
                     "500": {
                         "content": {
@@ -10537,7 +10533,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10545,17 +10541,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Archive an email template",
+                "summary": "Şablonu arşivle",
                 "tags": [
                     "Şablonlar"
                 ]
             },
             "get": {
-                "description": "Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.",
+                "description": "Şablonu kimliğiyle döndürür. Arşivlenmiş şablon yalnız lifecycle all ya da inactive ise döner; geri yüklemeden önce bakmak içindir, arşivlenmiş şablona yazılamaz.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "getTemplate",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10564,7 +10560,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Which templates it may be: current, inactive, all",
+                        "description": "Şablonun hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all",
                         "in": "query",
                         "name": "lifecycle",
                         "schema": {
@@ -10597,7 +10593,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "404": {
                         "content": {
@@ -10607,7 +10603,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     },
                     "500": {
                         "content": {
@@ -10617,7 +10613,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10625,17 +10621,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Get an email template by ID",
+                "summary": "Şablonu getir",
                 "tags": [
                     "Şablonlar"
                 ]
             },
             "patch": {
-                "description": "Update an existing email template with the provided ID and details. Records the content the template ends up with as an operator's version, published at once. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable of the template, or nothing is written.",
+                "description": "Şablonu günceller; ortaya çıkan içerik yeni bir sürüm olarak kaydedilir ve hemen yayımlanır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli, HTML şablonun her zorunlu değişkenini kullanmalıdır; yoksa hiçbir şey yazılmaz.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "updateTemplate",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10650,11 +10646,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.UpdateTemplate",
                                 "summary": "template",
-                                "description": "Template details"
+                                "description": "Şablon"
                             }
                         }
                     },
-                    "description": "Template details",
+                    "description": "Şablon",
                     "required": true
                 },
                 "responses": {
@@ -10676,7 +10672,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "404": {
                         "content": {
@@ -10686,7 +10682,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     },
                     "409": {
                         "content": {
@@ -10696,7 +10692,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed"
+                        "description": "Sistem şablonunun ya da kimlik bilgisi taşıyan şablonun anahtarı değiştirilemez ve kaldırılamaz (template.system_key_immutable, template.sensitive_key_immutable)"
                     },
                     "422": {
                         "content": {
@@ -10706,7 +10702,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
+                        "description": "Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing)"
                     },
                     "500": {
                         "content": {
@@ -10716,7 +10712,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10724,7 +10720,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Update an email template",
+                "summary": "Şablonu güncelle",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -10732,11 +10728,11 @@ const docTemplate = `{
         },
         "/templates/{id}/content-sensitive": {
             "put": {
-                "description": "Sets the template's content_sensitive, as the panel's switch does: true makes its sends sensitive — their links are never counted (the pixel only) and every opening of their content is recorded; false makes them not — for sends from then on: a send sensitive when it was queued stays so. Neither hides anything: whoever holds skynotify:mails:read reads every send's content as sent (Yusuf, 2026-11-24). A template whose mail carries a credential (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) is locked sensitive and answers 409 template.content_sensitive_locked to false. Each change is recorded with who made it and the value before and after (GET /templates/{id}/content-sensitive/events); setting the value the template has records nothing. No version is written and updated_at stays. An archived template is 404.",
+                "description": "Şablonun content_sensitive değerini değiştirir. true ise bundan sonraki gönderimler hassastır: bağlantıları sayılmaz (yalnız piksel) ve içeriğinin her açılışı kaydedilir; false bunu kaldırır. Kuyruğa girdiği anda hassas olan gönderim öyle kalır. İkisi de içeriği gizlemez; skynotify:mails:read rolü her gönderimin içeriğini gönderildiği gibi okur.\nKimlik bilgisi taşıyan şablonlar (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) hep hassastır; false 409 döner. Her değişiklik kimin yaptığı ve önceki ile yeni değerle kaydedilir (GET /templates/{id}/content-sensitive/events); aynı değeri yazmak kayıt oluşturmaz. Sürüm yazılmaz, updated_at değişmez. Arşivlenmiş şablon 404 döner.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "setContentSensitive",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10751,11 +10747,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SetContentSensitive",
                                 "summary": "body",
-                                "description": "The new value"
+                                "description": "Yeni değer"
                             }
                         }
                     },
-                    "description": "The new value",
+                    "description": "Yeni değer",
                     "required": true
                 },
                 "responses": {
@@ -10777,7 +10773,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Gövde geçersiz"
                     },
                     "403": {
                         "content": {
@@ -10787,7 +10783,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -10797,7 +10793,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "409": {
                         "content": {
@@ -10807,7 +10803,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.content_sensitive_locked: the template carries a credential and stays sensitive; params.key"
+                        "description": "Şablon kimlik bilgisi taşıdığı için hassas kalır (template.content_sensitive_locked; params.key)"
                     },
                     "500": {
                         "content": {
@@ -10817,7 +10813,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -10825,7 +10821,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Set whether a template's sends are sensitive",
+                "summary": "Şablonun hassaslığını ayarla",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -10833,11 +10829,11 @@ const docTemplate = `{
         },
         "/templates/{id}/content-sensitive/events": {
             "get": {
-                "description": "Every change of whether the template's sends show their content, newest first: who (an operator or the Template seed), when, before and after. Archived templates included.",
+                "description": "Şablonun content_sensitive değerindeki her değişikliği en yeni başta döndürür: kim (kişi ya da seed), ne zaman, önceki ve yeni değer. Arşivlenmiş şablonlar dahildir. X-Total-Count değişiklik sayısını verir.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listContentSensitiveEvents",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10846,7 +10842,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -10854,7 +10850,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -10877,7 +10873,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of changes",
+                                "description": "Değişiklik sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -10892,7 +10888,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "Parametre geçersiz"
                     },
                     "404": {
                         "content": {
@@ -10902,7 +10898,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     }
                 },
                 "security": [
@@ -10910,7 +10906,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List the changes of a template's content_sensitive",
+                "summary": "Şablonun hassaslık değişikliklerini listele",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -10918,11 +10914,11 @@ const docTemplate = `{
         },
         "/templates/{id}/drafts": {
             "post": {
-                "description": "Records an operator's draft of a Mail template: a version that is sent to nobody until it is published. The template row, which is what is sent, does not change. Changing which source is the Main source is a save too: send the new main_mode and the render its source gives.\n\nThe editor renders the Main source; the server stores the render it is given. It checks what it can without rendering: the fields are there and not blank, the Main source's Authoring mode holds a source, the base is a published version of this template, a Visual source is a JSON object, a JSX source has code in it, and — as every write of a version is checked, by requiredvars — the subject, plain text and HTML parse as the mailer's Go templates (422 template.unparseable, params.part naming subject, plain_text or html) and the HTML references every Required variable of the template as it stands now (422 template.required_variables_missing, params.missing: [{name, source, reason}]). An archived template is not found.\n\nEach save is a new version; an operator's newest version, while unpublished, is their draft in progress. A save continues it when it started from the same base, or else starts from the base. Sources left out, or null, are kept from the version the save continues, so a save never drops a source; so is the name, and a name sent renames the template when the draft is published. A save that changes nothing records nothing and answers 200 with the version it continues.",
+                "description": "Şablonun bir taslağını kaydeder: yayımlanana kadar kimseye gönderilmeyen bir sürüm. Gönderilen şablon değişmez. Ana kaynağı değiştirmek de bir kayıttır: yeni main_mode ve kaynağın işlenmiş çıktısı gönderilir. Sunucu işlemez, verilen çıktıyı saklar; konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli, HTML şablonun o anki her zorunlu değişkenini kullanmalı ve taban, şablonun yayımlanmış bir sürümü olmalıdır.\nHer kayıt yeni bir sürümdür; kişinin yayımlanmamış en yeni sürümü onun süren taslağıdır. Aynı tabandan başlayan kayıt o taslağı sürdürür. Gönderilmeyen ya da null kaynaklar ve ad sürdürülen sürümden alınır; gönderilen ad, taslak yayımlanınca şablonun adı olur. Hiçbir şey değiştirmeyen kayıt bir şey yazmaz ve sürdürdüğü sürümle 200 döner.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "saveTemplateDraft",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -10937,11 +10933,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SaveTemplateDraft",
                                 "summary": "draft",
-                                "description": "The draft"
+                                "description": "Taslak"
                             }
                         }
                     },
-                    "description": "The draft",
+                    "description": "Taslak",
                     "required": true
                 },
                 "responses": {
@@ -10953,7 +10949,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Nothing changed: the version the save would have repeated"
+                        "description": "Değişiklik yok: kaydın tekrarlayacağı sürüm"
                     },
                     "201": {
                         "content": {
@@ -10963,7 +10959,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The draft, written"
+                        "description": "Yazılan taslak"
                     },
                     "400": {
                         "content": {
@@ -10973,7 +10969,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error (params.errors, sorted by field), template.invalid_base or template.main_source_missing"
+                        "description": "Gövde geçersiz (validation.error; params.errors alana göre sıralı), taban geçersiz (template.invalid_base) ya da ana kaynak yok (template.main_source_missing)"
                     },
                     "403": {
                         "content": {
@@ -10983,7 +10979,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -10993,7 +10989,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such template, or it is archived"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "422": {
                         "content": {
@@ -11003,7 +10999,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.unparseable: params.part (subject, plain_text or html) does not parse, params.error is the parser's message; or template.required_variables_missing: params.missing names each Required variable the HTML drops, with its source (contract or operator) and reason"
+                        "description": "Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part, params.error) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing: name, source, reason)"
                     },
                     "500": {
                         "content": {
@@ -11013,7 +11009,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11021,7 +11017,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Save a draft of a template",
+                "summary": "Şablon taslağı kaydet",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11029,11 +11025,11 @@ const docTemplate = `{
         },
         "/templates/{id}/required-variables": {
             "post": {
-                "description": "Adds a variable to the template's operator Required variables: from then on every save and publish must keep referencing it. The published body must reference it already — a Required variable is a promise about the mail being sent — counted as the save check counts (inside a conditional section counts; a comment, plain text, a range or with element's field, or index . do not). A variable the contract set holds is required already and stays the contract's; asking for one, or for one operators marked, changes nothing. Changes no version.",
+                "description": "Değişkeni şablonun zorunlu değişkenlerine ekler; bundan sonra her kayıt ve yayımlama onu kullanmalıdır. Yayımlanmış gövde değişkeni şimdiden kullanmalıdır: koşullu bölümün içi sayılır; yorum, düz metin, range ya da with öğesinin alanı ve index . sayılmaz. Gönderen servisin sözleşmesindeki değişken zaten zorunludur; onu ya da zaten zorunlu olanı eklemek bir şey değiştirmez. Sürüm yazılmaz.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "addRequiredVariable",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11048,11 +11044,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.AddRequiredVariable",
                                 "summary": "variable",
-                                "description": "The variable to require"
+                                "description": "Zorunlu yapılacak değişken"
                             }
                         }
                     },
-                    "description": "The variable to require",
+                    "description": "Zorunlu yapılacak değişken",
                     "required": true
                 },
                 "responses": {
@@ -11074,7 +11070,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The name is not a variable name (validation.error)"
+                        "description": "Ad bir değişken adı değil (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -11084,7 +11080,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11094,7 +11090,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such template in use: unknown or archived"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "422": {
                         "content": {
@@ -11104,7 +11100,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The published body does not reference the variable (template.required_variables_missing) or does not parse (template.unparseable, params.part \"html\")"
+                        "description": "Yayımlanmış gövde değişkeni kullanmıyor (template.required_variables_missing) ya da ayrıştırılamıyor (template.unparseable; params.part html)"
                     },
                     "500": {
                         "content": {
@@ -11114,7 +11110,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11122,7 +11118,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Mark a variable of a template required",
+                "summary": "Şablon değişkenini zorunlu yap",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11130,11 +11126,11 @@ const docTemplate = `{
         },
         "/templates/{id}/required-variables/{name}": {
             "delete": {
-                "description": "Removes a variable from the template's operator Required variables. A contract variable — the sending service's, written by the Template seed — cannot be released here. Releasing a variable that is not required changes nothing. Changes no version.",
+                "description": "Kişilerin zorunlu yaptığı bir değişkeni zorunlu değişkenlerden çıkarır. Gönderen servisin sözleşmesindeki değişken bu uçla çıkarılamaz. Zorunlu olmayan değişkeni çıkarmak bir şey değiştirmez. Sürüm yazılmaz.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "removeRequiredVariable",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11143,7 +11139,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Variable name",
+                        "description": "Değişken adı",
                         "in": "path",
                         "name": "name",
                         "required": true,
@@ -11171,7 +11167,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The name is not a variable name (template.invalid_variable_name)"
+                        "description": "Ad bir değişken adı değil (template.invalid_variable_name)"
                     },
                     "403": {
                         "content": {
@@ -11181,7 +11177,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11191,7 +11187,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such template in use: unknown or archived"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "409": {
                         "content": {
@@ -11201,7 +11197,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The variable is in the contract set (template.required_variable_in_contract, params.name)"
+                        "description": "Değişken servisin sözleşmesinde (template.required_variable_in_contract; params.name)"
                     },
                     "500": {
                         "content": {
@@ -11211,7 +11207,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11219,7 +11215,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Release a variable operators marked required",
+                "summary": "Değişkenin zorunluluğunu kaldır",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11227,11 +11223,11 @@ const docTemplate = `{
         },
         "/templates/{id}/restore": {
             "post": {
-                "description": "Restore an archived email template. Repeating the request is safe.",
+                "description": "Arşivlenmiş şablonu yeniden etkin yapar. Tekrar istek aynı sonucu verir.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "restoreTemplate",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11259,7 +11255,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     },
                     "409": {
                         "content": {
@@ -11269,7 +11265,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Conflict"
+                        "description": "Kayıt mevcut veriyle çakışıyor (server.conflict)"
                     }
                 },
                 "security": [
@@ -11277,7 +11273,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Restore an archived email template",
+                "summary": "Arşivlenmiş şablonu geri yükle",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11285,11 +11281,11 @@ const docTemplate = `{
         },
         "/templates/{id}/variable-labels/{name}": {
             "delete": {
-                "description": "Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.",
+                "description": "Kişinin verdiği etiketi kaldırır; varsa seed'in etiketi, yoksa addan üretilen etiket görünür. Seed'in etiketleri bu uçla kaldırılmaz. Olmayan etiketi kaldırmak bir şey değiştirmez. Sürüm yazılmaz.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "removeVariableLabel",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11298,7 +11294,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Variable name",
+                        "description": "Değişken adı",
                         "in": "path",
                         "name": "name",
                         "required": true,
@@ -11326,7 +11322,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The name is not a variable name (template.invalid_variable_name)"
+                        "description": "Ad bir değişken adı değil (template.invalid_variable_name)"
                     },
                     "403": {
                         "content": {
@@ -11336,7 +11332,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11346,7 +11342,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such template in use: unknown or archived"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "500": {
                         "content": {
@@ -11356,7 +11352,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11364,17 +11360,17 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Remove an operator's label of a variable",
+                "summary": "Değişkenin etiketini kaldır",
                 "tags": [
                     "Şablonlar"
                 ]
             },
             "put": {
-                "description": "Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.",
+                "description": "Bir değişken için düzenleme ekranında adın yerine gösterilen etiketi ve isteğe bağlı açıklamasını yazar. Kişinin önceki etiketinin yerine geçer ve seed'in aynı adlı etiketinden önce gelir. Bir şablonda en çok 100 kişi etiketi olur. Değişkenin gövdede kullanılması gerekmez. Sürüm yazılmaz; onay bekleyen istek etkilenmez.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "setVariableLabel",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11383,7 +11379,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Variable name",
+                        "description": "Değişken adı",
                         "in": "path",
                         "name": "name",
                         "required": true,
@@ -11398,11 +11394,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.SetVariableLabel",
                                 "summary": "label",
-                                "description": "The label"
+                                "description": "Etiket"
                             }
                         }
                     },
-                    "description": "The label",
+                    "description": "Etiket",
                     "required": true
                 },
                 "responses": {
@@ -11424,7 +11420,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The name is not a variable name (template.invalid_variable_name), the label is blank or too long, or the template would hold more than 100 operators' labels (validation.error)"
+                        "description": "Ad bir değişken adı değil (template.invalid_variable_name), etiket boş ya da çok uzun, ya da şablon 100'den çok etiket taşıyacak (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -11434,7 +11430,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11444,7 +11440,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "No such template in use: unknown or archived"
+                        "description": "Şablon yok ya da arşivlenmiş"
                     },
                     "500": {
                         "content": {
@@ -11454,7 +11450,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11462,7 +11458,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Label a variable of a template",
+                "summary": "Şablon değişkenine etiket ver",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11470,11 +11466,11 @@ const docTemplate = `{
         },
         "/templates/{id}/versions": {
             "get": {
-                "description": "A Mail template's version history, newest first: who wrote each version (an operator, by the name their token carried, or a Template seed), when, whether it is published or a draft (published_at null), which Authoring mode is its Main source, the published version it started from, and which version the template sends (current). Sources and render are left out; read one version for them. An archived template's history stays readable.",
+                "description": "Şablonun sürüm geçmişini en yeni başta döndürür: her sürümü kimin yazdığı (token'daki adıyla kişi ya da seed), ne zaman, yayımlanmış mı taslak mı (published_at null), ana kaynağın türü, başladığı yayımlanmış sürüm ve şablonun gönderdiği sürüm (current). Kaynaklar ve işlenmiş çıktı dönmez; onlar için sürüm tek tek okunur. Arşivlenmiş şablonun geçmişi de okunur.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "listTemplateVersions",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11483,7 +11479,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Start index",
+                        "description": "Başlangıç sırası",
                         "in": "query",
                         "name": "_start",
                         "schema": {
@@ -11491,7 +11487,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "Bitiş sırası",
                         "in": "query",
                         "name": "_end",
                         "schema": {
@@ -11499,7 +11495,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Which versions: published ones, drafts (discarded ones included, flagged), or all",
+                        "description": "Hangi sürümler: published (yayımlanmış), draft (taslaklar; vazgeçilenler işaretli olarak dahil) ya da all",
                         "in": "query",
                         "name": "state",
                         "schema": {
@@ -11528,7 +11524,7 @@ const docTemplate = `{
                         "description": "OK",
                         "headers": {
                             "X-Total-Count": {
-                                "description": "Number of versions the template has in that state",
+                                "description": "Şablonun bu durumdaki sürüm sayısı",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -11543,7 +11539,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error: an unknown state"
+                        "description": "Bilinmeyen durum (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -11553,7 +11549,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11563,7 +11559,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon yok"
                     },
                     "500": {
                         "content": {
@@ -11573,7 +11569,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11581,7 +11577,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "List a template's versions",
+                "summary": "Şablonun sürümlerini listele",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11589,11 +11585,11 @@ const docTemplate = `{
         },
         "/templates/{id}/versions/{versionId}": {
             "get": {
-                "description": "One Mail template version whole: its sources (at most one per Authoring mode, null where it has none), which is the Main source, and the Main source's render as HTML and plain text. A version of another template is not found.",
+                "description": "Şablonun bir sürümünü bütünüyle döndürür: kaynakları (her tür için en çok bir, olmayan null), hangisinin ana kaynak olduğu ve ana kaynağın HTML ve düz metin çıktısı. Başka şablonun sürümü 404 döner.\n\nYetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).",
                 "operationId": "getTemplateVersion",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11602,7 +11598,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Version ID",
+                        "description": "Sürüm kimliği",
                         "in": "path",
                         "name": "versionId",
                         "required": true,
@@ -11630,7 +11626,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11640,7 +11636,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Şablon ya da sürüm yok"
                     },
                     "500": {
                         "content": {
@@ -11650,7 +11646,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11658,7 +11654,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Read one version of a template",
+                "summary": "Şablonun bir sürümünü getir",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11666,11 +11662,11 @@ const docTemplate = `{
         },
         "/templates/{id}/versions/{versionId}/discard": {
             "post": {
-                "description": "Gives up a draft: it stays in the history, readable and restorable, but it is nobody's draft in progress any more — it leaves the template's drafts, and the next save starts from the published version — and it is never published. Any operator with the write role can discard any draft. Discarding a discarded draft changes nothing and answers the same way. Answers with the version as discarding left it.",
+                "description": "Taslaktan vazgeçer: geçmişte okunabilir ve geri yüklenebilir kalır, ama artık kimsenin süren taslağı değildir ve yayımlanamaz; sonraki kayıt yayımlanmış sürümden başlar. Yazma rolü olan herkes her taslaktan vazgeçebilir. Vazgeçilmiş taslağa tekrar istek bir şey değiştirmez. Yanıt sürümün yeni halidir.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "discardTemplateVersion",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11679,7 +11675,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Version ID of the draft",
+                        "description": "Taslağın sürüm kimliği",
                         "in": "path",
                         "name": "versionId",
                         "required": true,
@@ -11707,7 +11703,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11717,7 +11713,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such template or version, or the template is archived"
+                        "description": "Şablon ya da sürüm yok ya da şablon arşivlenmiş"
                     },
                     "409": {
                         "content": {
@@ -11727,7 +11723,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.not_a_draft: the version is published"
+                        "description": "Sürüm yayımlanmış (template.not_a_draft)"
                     },
                     "500": {
                         "content": {
@@ -11737,7 +11733,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11745,7 +11741,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Discard a draft",
+                "summary": "Taslaktan vazgeç",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11753,11 +11749,11 @@ const docTemplate = `{
         },
         "/templates/{id}/versions/{versionId}/publish": {
             "post": {
-                "description": "Makes a draft the version the template sends: the draft is marked published and copied onto the template row — name, subject, HTML and plain text, and react_email_content: the JSX source when JSX is the Main source, an empty string otherwise, so the old panel never re-renders a JSX source that is not what is sent — in one transaction. Answers with the template as publishing left it. Publishing the version the template already sends changes nothing and answers the same way. The draft is checked again as it was when saved, against the template's Required variables as they stand at publishing.\n\nA draft is stale when its base_version_id is not the template's published_version_id: someone published after it was started, and publishing it would quietly revert their version. That is refused with 409 template.stale_base, whose params name version_id (the draft), base_version_id (what it started from) and published_version_id (what is sent now), so both can be shown side by side. The operator's confirmation names the version they saw: {\"force\": {\"over_version_id\": \u003cpublished_version_id from the conflict\u003e}} publishes the draft over it, and the replaced version stays in the history. If another version was published since, the confirmation is refused with a fresh 409 naming it.",
+                "description": "Taslağı şablonun gönderilen sürümü yapar: ad, konu, HTML, düz metin ve react_email_content (ana kaynak JSX ise JSX kaynağı, değilse boş metin) tek işlemde şablona kopyalanır. Yanıt şablonun yeni halidir; zaten gönderilen sürümü yayımlamak bir şey değiştirmez. Taslak, şablonun yayımlama anındaki zorunlu değişkenlerine göre yeniden denetlenir.\nbase_version_id şablonun published_version_id değerinden farklıysa taslak eskidir: başlatıldıktan sonra başka bir sürüm yayımlanmıştır. Bu durumda 409 template.stale_base döner; params version_id, base_version_id ve published_version_id verir. Gövdede {\"force\": {\"over_version_id\": \u003cçakışmadaki published_version_id\u003e}} taslağı yine de yayımlar ve değişen sürüm geçmişte kalır. Arada başka bir sürüm yayımlandıysa yeni bir 409 döner.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "publishTemplateVersion",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11766,7 +11762,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Version ID of the draft",
+                        "description": "Taslağın sürüm kimliği",
                         "in": "path",
                         "name": "versionId",
                         "required": true,
@@ -11781,11 +11777,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.PublishTemplateVersion",
                                 "summary": "publish",
-                                "description": "The version a stale draft is published over"
+                                "description": "Eski taslağın üzerine yayımlanacağı sürüm"
                             }
                         }
                     },
-                    "description": "The version a stale draft is published over"
+                    "description": "Eski taslağın üzerine yayımlanacağı sürüm"
                 },
                 "responses": {
                     "200": {
@@ -11806,7 +11802,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error"
+                        "description": "Gövde geçersiz (validation.error)"
                     },
                     "403": {
                         "content": {
@@ -11816,7 +11812,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11826,7 +11822,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such template or version, or the template is archived"
+                        "description": "Şablon ya da sürüm yok ya da şablon arşivlenmiş"
                     },
                     "409": {
                         "content": {
@@ -11836,7 +11832,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.stale_base, template.not_a_draft or template.draft_discarded"
+                        "description": "Taslak eski sürümden başlamış (template.stale_base), sürüm taslak değil (template.not_a_draft) ya da taslaktan vazgeçilmiş (template.draft_discarded)"
                     },
                     "422": {
                         "content": {
@@ -11846,7 +11842,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.unparseable (params.part: subject, plain_text or html), or template.required_variables_missing: the draft drops a Required variable the template has now, a variable marked since it was saved included (params.missing: [{name, source, reason}])"
+                        "description": "Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da taslak şablonun şimdiki bir zorunlu değişkenini kullanmıyor (template.required_variables_missing; params.missing)"
                     },
                     "500": {
                         "content": {
@@ -11856,7 +11852,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11864,7 +11860,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Publish a draft",
+                "summary": "Taslağı yayımla",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11872,11 +11868,11 @@ const docTemplate = `{
         },
         "/templates/{id}/versions/{versionId}/restore": {
             "post": {
-                "description": "Copies any version of the template — its subject, sources, Main source and render — into a new draft by the caller, started from the version published now. Nothing that is sent changes; the draft is published like any other. Another operator's draft can be restored too. When the copy would repeat the version it continues — the caller's draft in progress on the published version, or else the published version — nothing is recorded and that version is answered with 200.",
+                "description": "Şablonun herhangi bir sürümünü (konu, kaynaklar, ana kaynak ve işlenmiş çıktı) çağıranın yeni taslağına kopyalar; taslak şu an yayımlanmış sürümden başlar. Gönderilen hiçbir şey değişmez; taslak öteki taslaklar gibi yayımlanır. Başka bir kişinin taslağı da geri yüklenebilir. Kopya sürdürdüğü sürümü tekrarlayacaksa hiçbir şey yazılmaz ve o sürüm 200 ile döner.\n\nYetki: skynotify:templates:write rolü.",
                 "operationId": "restoreTemplateVersion",
                 "parameters": [
                     {
-                        "description": "Template ID",
+                        "description": "Şablon kimliği",
                         "in": "path",
                         "name": "id",
                         "required": true,
@@ -11885,7 +11881,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Version ID",
+                        "description": "Sürüm kimliği",
                         "in": "path",
                         "name": "versionId",
                         "required": true,
@@ -11903,7 +11899,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Nothing changed: the version the copy would have repeated"
+                        "description": "Değişiklik yok: kopyanın tekrarlayacağı sürüm"
                     },
                     "201": {
                         "content": {
@@ -11913,7 +11909,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "The draft, written"
+                        "description": "Yazılan taslak"
                     },
                     "403": {
                         "content": {
@@ -11923,7 +11919,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Forbidden"
+                        "description": "Yetki yok"
                     },
                     "404": {
                         "content": {
@@ -11933,7 +11929,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such template or version, or the template is archived"
+                        "description": "Şablon ya da sürüm yok ya da şablon arşivlenmiş"
                     },
                     "422": {
                         "content": {
@@ -11943,7 +11939,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.unparseable: the copy would not parse; or template.required_variables_missing: it drops a Required variable the template has now (params.missing: [{name, source, reason}]) — checked as a saved draft is"
+                        "description": "Kopya ayrıştırılamıyor (template.unparseable) ya da şablonun şimdiki bir zorunlu değişkenini kullanmıyor (template.required_variables_missing; params.missing)"
                     },
                     "500": {
                         "content": {
@@ -11953,7 +11949,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Internal Server Error"
+                        "description": "Sunucu hatası"
                     }
                 },
                 "security": [
@@ -11961,7 +11957,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Restore a version as a draft",
+                "summary": "Sürümü taslak olarak geri yükle",
                 "tags": [
                     "Şablonlar"
                 ]
@@ -11969,11 +11965,11 @@ const docTemplate = `{
         },
         "/tracking-withdrawals/{sub}": {
             "put": {
-                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.",
+                "description": "Kullanımdan kalktı: çağıranı ve kişi kimliğini denetler, 204 döner ve hiçbir şey değiştirmez. Her çağıran dakikada en çok 120 istek yapabilir. Hata yanıtları kişi kimliğini geri yansıtmaz.\n\nYetki: core'un servis hesabı, skynotify:tracking:withdraw rolüyle. Kişinin token'ı rolü taşısa da 403 alır.",
                 "operationId": "withdrawTracking",
                 "parameters": [
                     {
-                        "description": "The person's Keycloak subject (lower-case UUID)",
+                        "description": "Kişinin Keycloak kimliği (küçük harfli UUID)",
                         "in": "path",
                         "name": "sub",
                         "required": true,
@@ -11984,7 +11980,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "Alındı; hiçbir şey değişmez"
                     },
                     "400": {
                         "content": {
@@ -11994,7 +11990,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "invalid_withdrawal_subject"
+                        "description": "Kişi kimliği geçersiz (invalid_withdrawal_subject)"
                     },
                     "401": {
                         "content": {
@@ -12004,7 +12000,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "withdrawal_unauthorized"
+                        "description": "Token yok ya da doğrulanamadı (withdrawal_unauthorized)"
                     },
                     "403": {
                         "content": {
@@ -12014,7 +12010,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "withdrawal_forbidden: not core's service account, not for skynotify, or without skynotify:tracking:withdraw (a person's token included)"
+                        "description": "core'un servis hesabı değil, token SkyNotify için verilmemiş ya da skynotify:tracking:withdraw rolü yok; kişi token'ı da bu yanıtı alır (withdrawal_forbidden)"
                     },
                     "429": {
                         "content": {
@@ -12024,7 +12020,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "withdrawal_rate_limited"
+                        "description": "Dakikalık istek sınırı aşıldı (withdrawal_rate_limited)"
                     },
                     "503": {
                         "content": {
@@ -12034,7 +12030,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "token_keys_unavailable, access_gate_unavailable (with Retry-After)"
+                        "description": "Token anahtarları ya da erişim kapısı şu an okunamıyor (token_keys_unavailable, access_gate_unavailable); Retry-After başlığı döner"
                     },
                     "x-badges": [
                         {
@@ -12049,7 +12045,7 @@ const docTemplate = `{
                         ]
                     }
                 ],
-                "summary": "Tracking withdrawal (core): answered, nothing changes",
+                "summary": "Kişinin takibini geri al",
                 "tags": [
                     "Servisler arası"
                 ]
@@ -12059,27 +12055,27 @@ const docTemplate = `{
     "openapi": "3.1.0",
     "tags": [
         {
-            "description": "Mail şablonları: taslak, sürüm, yayın ve değişkenler.",
+            "description": "E-posta şablonları: taslak, sürüm, yayımlama, zorunlu değişkenler ve değişken etiketleri.",
             "name": "Şablonlar"
         },
         {
-            "description": "Mail listeleri ve alıcıları.",
+            "description": "E-posta listeleri ve alıcıları.",
             "name": "Listeler"
         },
         {
-            "description": "Toplu ve tek mail gönderimleri: oluşturma, durdurma, sürdürme, kuyruk, olaylar, takip sayıları; Forms'un hazırladığı kitle.",
-            "name": "Mail gönderimleri"
+            "description": "Toplu ve tek e-posta gönderimleri: oluşturma, duraklatma, sürdürme, iptal, kuyruk, olaylar ve takip sayıları; Forms yanıtlarından hazırlanan alıcı kitlesi.",
+            "name": "Gönderimler"
         },
         {
-            "description": "Gönderme izni olmayan üyenin gönderimi, onaylayan karar verene kadar bekler.",
-            "name": "Mail onayı"
+            "description": "Doğrudan gönderme yetkisi olmayan kişinin gönderimi, onaylayan karar verene kadar bekler.",
+            "name": "Gönderim onayı"
         },
         {
-            "description": "Lider'in core'un söylediği ekiplerine duyurusu; Mail onayından geçer (SKYNOTIFY_TEAM_SEND).",
-            "name": "Ekip postası"
+            "description": "Ekip liderinin kendi ekiplerine gönderdiği duyuru; Gönderim onayından geçer. Özellik bu ortamda kapalıysa bu uç 404 döner.",
+            "name": "Ekip e-postası"
         },
         {
-            "description": "Yayımlanmış Haber kaydının bir kitleye maille gönderimi: sayım, önizleme, deneme.",
+            "description": "Yayımlanmış haberin bir alıcı kitlesine e-postayla gönderimi: alıcı sayısı, önizleme, deneme gönderimi.",
             "name": "Haber gönderimleri"
         },
         {
@@ -12087,15 +12083,15 @@ const docTemplate = `{
             "name": "Bildirimler"
         },
         {
-            "description": "Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.",
+            "description": "Çağıran kişinin kendi bildirimleri (liste, sayılar, okundu, görüldü, arşiv) ve e-postanın ulaşmadığı adresleri.",
             "name": "Gelen kutusu"
         },
         {
-            "description": "Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.",
-            "name": "Bastırma listesi"
+            "description": "E-posta gönderilmeyen adresler: abonelikten çıkanlar, geri dönen e-postalar ve bunların yeniden açılması.",
+            "name": "Gönderilmeyen adresler"
         },
         {
-            "description": "Uygulama izni: başka bir SKY LAB servisinin kendi servis hesabı token'ı (client credentials) ve SkyNotify rolüyle çağırdığı uçlar; kişinin token'ı rolü ne olursa olsun reddedilir.",
+            "description": "Başka bir SKY LAB servisinin kendi servis hesabı token'ıyla (client credentials) ve skynotify rolüyle çağırdığı uçlar. Uygulama izni gerekir.",
             "name": "Servisler arası"
         }
     ],
@@ -12110,7 +12106,7 @@ const docTemplate = `{
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
 	Title:            "SkyNotify",
-	Description:      "This is the API documentation for SkyNotify.",
+	Description:      "SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.\n\nYetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Token isteyen uçlar, servis hesabının token'ı da dahil, ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar, ekip liderinin Ekip e-postası uçları, /account-erasures ve /tracking-withdrawals istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.\n\nHatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Token isteyen her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",

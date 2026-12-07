@@ -31,9 +31,9 @@ type UpsertTemplateByKey struct {
 	Subject          string `json:"subject" validate:"required"`
 	HTMLContent      string `json:"html_content" validate:"required"`
 	PlainTextContent string `json:"plain_text_content" validate:"required"`
-	// The template's JSX source: its .tsx file in the repo as it is, of which html_content and plain_text_content are the render. It becomes the version's JSX Main source, which the panel's JSX mode opens. Text with nothing but comments in it — the pointer comment the seed sent before it sent the source — is no source: html_content is then the HTML Main source.
+	// The template's JSX source as it is, of which html_content and plain_text_content are the render. It becomes the version's JSX Main source. Text with nothing but comments in it is no source: html_content is then the HTML Main source.
 	ReactEmailContent string `json:"react_email_content" validate:"required"`
-	// Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system (the Template seed's service account); without it, send what the template has.
+	// Whether the template is a system template: one another service sends by its key, which cannot be archived or renamed; an account.* or keycloak.* one also goes past the suppression list. Changing it — true for a new key, or other than what the template has — takes skynotify:templates:system ; without it, send what the template has.
 	System bool `json:"system"`
 	// Whether this template's sends are sensitive: true for mail that carries a code or a one-time link — its links are never counted and every opening of its content is recorded — false for any other. Nothing is hidden either way: whoever holds skynotify:mails:read reads each mail as sent. Leave it out (or null) to keep what the template has; a template that never said leaves it to the kind of send, a single mail sensitive and a send to many not.
 	ContentSensitive *bool `json:"content_sensitive"`
@@ -41,7 +41,7 @@ type UpsertTemplateByKey struct {
 	ContractRequiredVariables *[]ContractVariable `json:"contract_required_variables" validate:"omitempty,max=50,dive"`
 	// The variables whose values carry a credential — a code, a one-time link, a pass phrase — named as the body reaches them with .Name, at the top level. Kept for the seed's contract; since masking stopped nothing is masked by it. Leave it out (or null) to keep the list the template has; send [] to clear it.
 	SensitiveVariables *[]string `json:"sensitive_variables" validate:"omitempty,max=50,dive,variablename" example:"code,link"`
-	// The names a person reads for the template's variables in the panel, from the repo: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.
+	// The names a person reads for the template's variables: they replace the seed's labels, and an operator's label of the same name still wins. Changing them records no version. Leave the field out (or null) to keep the labels the template has; send [] to clear them.
 	VariableLabels *[]VariableLabel `json:"variable_labels" validate:"omitempty,max=100,dive"`
 }
 
@@ -49,7 +49,7 @@ type UpsertTemplateByKey struct {
 type VariableLabel struct {
 	// The variable, as the body reaches it with .Name.
 	Name string `json:"name" validate:"required,variablename" example:"EventUrl"`
-	// What the panel shows for it, in place of its name.
+	// What an editor shows for the variable, in place of its name.
 	Label string `json:"label" validate:"required,max=80" example:"Etkinlik bağlantısı"`
 	// A sentence on what goes in it; left out or null for none.
 	Description *string `json:"description" validate:"omitempty,max=300" example:"Etkinliğin sitedeki sayfası."`
@@ -57,7 +57,7 @@ type VariableLabel struct {
 
 // SetVariableLabel is an operator's label for one variable of a template.
 type SetVariableLabel struct {
-	// What the panel shows for the variable, in place of its name.
+	// What an editor shows for the variable, in place of its name.
 	Label string `json:"label" validate:"required,max=80" example:"Etkinlik bağlantısı"`
 	// A sentence on what goes in it; left out or null for none.
 	Description *string `json:"description" validate:"omitempty,max=300" example:"Etkinliğin sitedeki sayfası."`

@@ -110,21 +110,23 @@ type AccountErasureReceipt struct {
 
 // Erase godoc
 //
-//	@Summary		Erase a person's data (core's account erasure command)
-//	@Description	Application permission: only core-erasure's service account token (client credentials; client_id = azp = core-erasure) with SkyNotify's role skynotify:account:erase, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Core must be erasing the person (core's account access marker while the gate reads Redis; otherwise SkyNotify's own record from core.account.erasure_started, or core's member read), or nothing is erased; the person is then blocked on /v1 before anything is erased. Idempotent on request_id: a repeat answers the stored 200. Each caller has a budget of 60 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the body.
+//	@Summary		Silinen hesabın verisini sil
+//	@Description	Hesabı silinmekte olan kişinin SkyNotify'daki verisini siler. Kişinin hesabı core'da silinmekte olmalıdır; değilse hiçbir şey silinmez. Silmeden önce kişinin /v1 erişimi kapatılır. request_id ile tekrar istek kaydedilmiş 200 yanıtını döndürür; gönderimi süren e-posta varsa 202 döner ve Retry-After sonrası yeniden denenir. Her çağıran dakikada en çok 60 istek yapabilir. Hata yanıtları gövdeyi geri yansıtmaz.
+//	@Description
+//	@Description	Yetki: core'un hesap silme servis hesabı, skynotify:account:erase rolüyle. Kişinin token'ı rolü taşısa da 403 alır.
 //	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
-//	@Param			request_id	path		string					true	"The command's id (UUID)"
-//	@Param			command		body		AccountErasureCommand	true	"The command"
+//	@Param			request_id	path		string					true	"Komutun kimliği (UUID)"
+//	@Param			command		body		AccountErasureCommand	true	"Silme komutu"
 //	@Success		200			{object}	AccountErasureReceipt
-//	@Success		202			{object}	AccountErasureReceipt	"status in_progress: mail in flight; try again after Retry-After"
-//	@Failure		400			{object}	apperrors.Problem		"invalid_erasure_command"
-//	@Failure		401			{object}	apperrors.Problem		"erasure_unauthorized: no token, one not proven, or a blocked caller"
-//	@Failure		403			{object}	apperrors.Problem		"erasure_forbidden: not core-erasure's service account, not for skynotify, or without skynotify:account:erase (a person's token included)"
-//	@Failure		409			{object}	apperrors.Problem		"subject_not_blocked: core says the account is live"
-//	@Failure		429			{object}	apperrors.Problem		"erasure_rate_limited"
-//	@Failure		503			{object}	apperrors.Problem		"token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable (with Retry-After)"
+//	@Success		202			{object}	AccountErasureReceipt	"Durum in_progress: gönderimi süren e-posta var; Retry-After sonrası yeniden denenir"
+//	@Failure		400			{object}	apperrors.Problem		"Komut geçersiz (invalid_erasure_command)"
+//	@Failure		401			{object}	apperrors.Problem		"Token yok, doğrulanamadı ya da çağıran engelli (erasure_unauthorized)"
+//	@Failure		403			{object}	apperrors.Problem		"Hesap silme servis hesabı değil, token SkyNotify için verilmemiş ya da skynotify:account:erase rolü yok; kişi token'ı da bu yanıtı alır (erasure_forbidden)"
+//	@Failure		409			{object}	apperrors.Problem		"core'a göre hesap etkin (subject_not_blocked)"
+//	@Failure		429			{object}	apperrors.Problem		"Dakikalık istek sınırı aşıldı (erasure_rate_limited)"
+//	@Failure		503			{object}	apperrors.Problem		"Token anahtarları, erişim kapısı ya da silme kaydı şu an okunamıyor (token_keys_unavailable, access_gate_unavailable, subject_block_unverifiable, erasure_store_unavailable); Retry-After başlığı döner"
 //	@Security		keycloakApp[skynotify:account:erase]
 //	@ID				eraseAccount
 //	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]

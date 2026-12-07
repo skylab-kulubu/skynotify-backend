@@ -49,7 +49,7 @@ type TrackingAggregate struct {
 	UniqueOpens             int            `json:"unique_opens"`
 	UniqueLikelyHumanOpens  int            `json:"unique_likely_human_opens"`
 	AutomatedOnlyRecipients *int           `json:"automated_only_recipients,omitempty"`
-	// Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).
+	// Recipients who clicked one of the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (an older send, or one whose theme's links could not be told apart).
 	UniqueClickers *int `json:"unique_clickers"`
 	// Every link of the send, with its role: show only content links.
 	ClicksByLink []TrackingLinkCounts `json:"clicks_by_link"`
@@ -69,11 +69,11 @@ type TrackingLinkCounts struct {
 // ticket skynotify-frontend-rewrite 22): each <a> of a mail is a link of its
 // own, two buttons to one address two links.
 type TrackingLinkName struct {
-	// The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).
+	// The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for an older send, and once the link was emptied (with url).
 	Label *string `json:"label"`
-	// Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for a send from before links were named.
+	// Where label comes from: text, alt, none (an image without alt text) or personal (the text differed between recipients, not kept: show the target instead); null for an older send.
 	LabelSource *string `json:"label_source" enums:"text,alt,none,personal"`
-	// content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for a send from before links were named, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.
+	// content: a link of the mail itself (a button, a link in its text); system: a link the theme adds and marks so. Null for an older send, or one whose mail carries the theme without its frame mark (its links cannot be told from the theme's): show neither. Kept when url and label are emptied.
 	Role *string `json:"role" enums:"content,system"`
 }
 
@@ -154,14 +154,16 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 
 // GetTracking godoc
 //
-//	@Summary		Tracking counts, per-link counts and hour/day series
-//	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimin takip sayılarını getir
+//	@Description	Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; alıcı token'ı ve bağlantı token'ı dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld alanı kullanımdan kalktı; her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id	path		string	true	"Mail task ID"
+//	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.TrackingSummary
-//	@Failure		403	{object}	apperrors.Problem
-//	@Failure		404	{object}	apperrors.Problem
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
 //	@ID				getMailTaskTracking
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/tracking [get]
@@ -246,18 +248,20 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 
 // GetTrackingRecipients godoc
 //
-//	@Summary		Recipient opening and click observations
-//	@Description	Requires skynotify:mails:read, or being the send's own sender (sent_by equals token sub, a person's token: a service's token reads the mail it sent only with the role). Mail the system sends (account and transaction mail in the system lane, SkyNotify's own Mail onayı notices included, though sent_by names the person who acted) is read with the role only. Lists every recipient of the send, tracked or not (tracked, tracking_skip_reason). First likely human opening falls back to a non-automated click, marked click_inferred. Returns 410 90 days after the last mail went out, even if retention has not run. Does not return tracking tokens. Each clicked link has its position and full target url, as sent (nothing masked).
-//	@Tags			Mail gönderimleri
+//	@Summary		Alıcıların açma ve tıklamalarını listele
+//	@Description	Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; alıcı token'ı ve bağlantı token'ı dönmez. Son e-postadan 90 gün sonra 410 döner.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü ya da gönderimi gönderen kişi (kişi token'ıyla). Sistemin gönderdiği e-postalar yalnız rolle okunur.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			id			path		string	true	"Mail task ID"
-//	@Param			filter		query		string	false	"opened, not_opened, clicked, automated_only"
-//	@Param			page		query		int		false	"Page (1–1000000)"
-//	@Param			page_size	query		int		false	"Rows per page (1–100, default 25)"
+//	@Param			id			path		string	true	"Gönderim kimliği"
+//	@Param			filter		query		string	false	"Süzgeç: opened, not_opened, clicked, automated_only"
+//	@Param			page		query		int		false	"Sayfa, 1–1000000"
+//	@Param			page_size	query		int		false	"Sayfa boyutu, 1–100; varsayılan 25"
 //	@Success		200			{object}	handlers.TrackingRecipientPage
-//	@Failure		403			{object}	apperrors.Problem
-//	@Failure		404			{object}	apperrors.Problem
-//	@Failure		410			{object}	apperrors.Problem
+//	@Failure		403			{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404			{object}	apperrors.Problem	"Gönderim yok"
+//	@Failure		410			{object}	apperrors.Problem	"Takip verisinin süresi dolmuş"
 //	@ID				listMailTaskTrackingRecipients
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/tracking/recipients [get]

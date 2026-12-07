@@ -211,7 +211,7 @@ type MailApprovalItem struct {
 	TeamIDs []uuid.UUID `json:"team_ids"`
 	// What happened to it last.
 	LastEvent *MailApprovalEvent `json:"last_event"`
-	// The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
+	// The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send; the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved, as submitted. Null for a request submitted while SkyNotify's purposes were off: approved while they are on, it goes as duyuru, club:duyuru.
 	SendPurposeFields
@@ -330,25 +330,24 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 
 // Submit godoc
 //
-//	@Summary		Submit a send for approval
-//	@Description	Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.
+//	@Summary		Gönderimi onaya sun
+//	@Description	Doldurulmuş bir gönderimi onaya sunar; skynotify:mails:approve rolünü taşıyan biri onaylayana kadar hiçbir e-posta gitmez. Gövde bir şablon ve tek bir alıcı kitlesi taşır: mail_list_id (liste ya da Keycloak grubu), recipients (1–100 kişi, her adres bir kez; her kişiye ayrı gönderim), form_source_id (çağıranın hazırladığı Forms kaynağı) ya da team_ids (Ekip e-postası). İstek şablonun yayımlanmış sürümüne bağlanır; şablonun her zorunlu değişkeninin değeri olmalı ve şablon bu değerlerle işlenebilmeli.
+//	@Description	İstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse, kaynağın süresi dolduktan sonra da, 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.
 //	@Description
-//	@Description	Alternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.
-//	@Description
-//	@Description	Every approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.
-//	@Tags			Mail onayı
+//	@Description	Yetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). Serbest duyuru şablonuyla (free.basic) gönderilen Ekip e-postası skynotify:templates:read rolünü de istemez. skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine, serbest duyuru şablonuyla Ekip e-postası sunabilir.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			send	body		requests.SubmitMailApproval	true	"The send"
-//	@Success		201		{object}	handlers.MailApproval		"The request, pending, with notification"
-//	@Success		200		{object}	handlers.MailApproval		"Same request for an exact Forms source retry"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru)"
-//	@Failure		403		{object}	apperrors.Problem			"server.forbidden: params.missing_roles names what the caller lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read"
-//	@Failure		404		{object}	apperrors.Problem			"No such Forms source owned by the caller"
-//	@Failure		409		{object}	apperrors.Problem			"Forms source invalidated, consumed differently or busy"
-//	@Failure		410		{object}	apperrors.Problem			"Prepare the Forms audience again"
-//	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing (params.missing: [{name, source, reason}]) or mail_approval.unrenderable (params.error)"
-//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			send	body		requests.SubmitMailApproval	true	"Gönderim"
+//	@Success		201		{object}	handlers.MailApproval		"Bekleyen istek; onaylayanlara bildirimin sonucu notification alanında"
+//	@Success		200		{object}	handlers.MailApproval		"Aynı Forms kaynağıyla birebir aynı tekrar istek: ilk istek"
+//	@Failure		400		{object}	apperrors.Problem			"Gövde geçersiz (validation.error; params.errors alan ve kodları verir), istek ek dosya almaz (attachment.not_allowed) ya da amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid)"
+//	@Failure		403		{object}	apperrors.Problem			"Gerekli rol yok (server.forbidden; params.missing_roles eksik rolleri verir)"
+//	@Failure		404		{object}	apperrors.Problem			"Forms kaynağı yok ya da çağıranın değil"
+//	@Failure		409		{object}	apperrors.Problem			"Forms kaynağı geçersiz kılınmış, başka bir istekte kullanılmış ya da meşgul"
+//	@Failure		410		{object}	apperrors.Problem			"Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
+//	@Failure		422		{object}	apperrors.Problem			"Şablon kullanılamıyor (mail_approval.template_unavailable), alıcı kitlesi kullanılamıyor (mail_approval.audience_unavailable), zorunlu değişken eksik (mail_approval.required_variables_missing; params.missing) ya da şablon işlenemiyor (mail_approval.unrenderable; params.error)"
+//	@Failure		500		{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				submitMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals [post]
@@ -460,20 +459,22 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 
 // List godoc
 //
-//	@Summary		List requests for approval
-//	@Description	An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
-//	@Tags			Mail onayı
+//	@Summary		Onay isteklerini listele
+//	@Description	Onay isteklerini en yeni sunulan başta listeler; X-Total-Count süzgece uyan istek sayısını verir. Onaylayan ya da skynotify:mails:read rolünü taşıyan kişi herkesin isteklerini görür, mine=true ile yalnız kendininkileri; öteki kişiler yalnız kendi isteklerini görür. Süresi geçmiş ama henüz kapatılmamış istek expired olarak listelenir ve süzülür.
+//	@Description
+//	@Description	Yetki: skynotify:access rolü ya da ekip liderliği; herkesin isteklerini görmek için skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur).
+//	@Tags			Gönderim onayı
 //	@Produce		json
-//	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired)
-//	@Param			mine	query		bool	false	"Only the caller's own requests"
-//	@Param			q		query		string	false	"Part of the template's name, key or subject, the list's name, the Forms form's title or the requester's name (at most 200 characters)"
-//	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
+//	@Param			state	query		string	false	"Yalnız bu durumdaki istekler"	Enums(pending,returned,approved,rejected,declined,expired)
+//	@Param			mine	query		bool	false	"true ise yalnız çağıranın istekleri"
+//	@Param			q		query		string	false	"Şablon adında, anahtarında ya da konusunda, liste adında, Forms formunun başlığında ya da isteyenin adında geçen metin, en çok 200 karakter"
+//	@Param			_start	query		int		false	"Başlangıç sırası"
+//	@Param			_end	query		int		false	"Bitiş sırası"
 //	@Success		200		{array}		handlers.MailApprovalItem
-//	@Header			200		{integer}	X-Total-Count		"Number of requests matching the filter"
-//	@Failure		400		{object}	apperrors.Problem	"validation.error: an unknown state"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Header			200		{integer}	X-Total-Count		"Süzgece uyan istek sayısı"
+//	@Failure		400		{object}	apperrors.Problem	"Bilinmeyen durum (validation.error)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listMailApprovals
 //	@Security		keycloak
 //	@Router			/mail_approvals [get]
@@ -538,15 +539,18 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 
 // Get godoc
 //
-//	@Summary		Read a request for approval
-//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
-//	@Tags			Mail onayı
+//	@Summary		Onay isteğini getir
+//	@Description	İsteği bütünüyle döndürür: kaç kişiye ulaşacağı, bağlı olduğu şablon sürümüyle işlenmiş önizlemesi ve geçmişi. preview.html şablonu yazanın HTML'idir; yalnız korumalı (sandbox) bir iframe içinde gösterilmelidir. preview_recipient önizlemenin kimin adına işlendiğidir: kişilere gönderimde ilk kişi, listede isteyen kişi.
+//	@Description	Onaylanmış istekte result alanı gönderimlerin toplamlarını verir (gönderilen, atlanan, başarısız, bekleyen; takip edilen gönderimlerin açılma ve tıklama toplamları); kişi adı taşımaz. Toplamlar zamanında okunamazsa result, açılma ve tıklamalar okunamazsa tracking boş döner. Süresi geçmiş istek expired olarak okunur.
+//	@Description
+//	@Description	Yetki: skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur) ya da isteği sunan kişi. Öteki kişilere 404 döner.
+//	@Tags			Gönderim onayı
 //	@Produce		json
-//	@Param			id	path		string	true	"Request ID"
+//	@Param			id	path		string	true	"İstek kimliği"
 //	@Success		200	{object}	handlers.MailApproval
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"No such request, or not the caller's to see"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404	{object}	apperrors.Problem	"İstek yok ya da çağıran göremez"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id} [get]
@@ -578,23 +582,24 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 
 // Approve godoc
 //
-//	@Summary		Approve a request and send it
-//	@Description	An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
+//	@Summary		İsteği onayla ve gönder
+//	@Description	Bekleyen isteği onaylar ve hemen gönderim kuyruğuna alır; gönderen, isteği sunan kişi olarak görünür. body_variables verilirse onaylayanın düzenlemesi gider; her değişen değişken önceki ve yeni değeriyle geçmişe yazılır ve isteyene bildirilir. Listeye tek gönderim, kişilere kişi başına bir gönderim kuyruğa girer; hepsi birlikte girer ya da hiçbiri girmez.
+//	@Description	Aynı istek aynı anda başka biri tarafından işleniyorsa 409 mail_approval.busy döner. Onaylanmış isteği düzenlemesiz yeniden onaylamak bir şey göndermez, isteği olduğu gibi döndürür. İsteyene karar e-postası gider. Ekip e-postasında artık liderlik edilmeyen ya da Keycloak'ta olmayan ekip düşülür ve geçmişe yazılır; kalanlar gider.
 //	@Description
-//	@Description	The submitter is mailed the mail.approval-resolved System template with Decision "approved". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.
-//	@Tags			Mail onayı
+//	@Description	Yetki: skynotify:mails:approve rolü. Onaylayan kendi isteğini de onaylayabilir.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string							true	"Request ID"
-//	@Param			approval	body		requests.ApproveMailApproval	false	"An edit and a note, both optional"
-//	@Success		200			{object}	handlers.MailApproval			"The request, approved, with its task_ids and notification"
-//	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE)"
-//	@Failure		403			{object}	apperrors.Problem				"Not an approver"
-//	@Failure		404			{object}	apperrors.Problem				"No such request"
-//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
-//	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable)"
-//	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
-//	@Failure		503			{object}	apperrors.Problem				"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
+//	@Param			id			path		string							true	"İstek kimliği"
+//	@Param			approval	body		requests.ApproveMailApproval	false	"Düzenleme ve not; ikisi de isteğe bağlı"
+//	@Success		200			{object}	handlers.MailApproval			"Onaylanmış istek; task_ids gönderimleri, notification bildirimin sonucunu verir"
+//	@Failure		400			{object}	apperrors.Problem				"Gövde geçersiz (validation.error) ya da ekip kategorisinin ekibi yok (mail_task.category_unknown)"
+//	@Failure		403			{object}	apperrors.Problem				"Onaylayan değil"
+//	@Failure		404			{object}	apperrors.Problem				"İstek yok"
+//	@Failure		409			{object}	apperrors.Problem				"İsteğin durumu uygun değil (mail_approval.state_conflict; params.state, params.allowed), süresi dolmuş (mail_approval.expired), meşgul (mail_approval.busy), değişmiş (mail_approval.changed), şablonun yeni sürümü yayımlanmış (mail_approval.template_republished; params.submitted_version_id, params.published_version_id), şablon ya da alıcı kitlesi kullanılamıyor (mail_approval.template_unavailable, mail_approval.audience_unavailable), kitle boş (mail_approval.audience_empty); Ekip e-postasında isteyen artık hiçbir ekibin lideri değil (mail_approval.team_leadership_lost; istek bu nedenle reddedilir) ya da özellik kapalı (mail_approval.team_mail_off)"
+//	@Failure		422			{object}	apperrors.Problem				"Düzenleme zorunlu bir değişkeni boş bırakıyor (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
+//	@Failure		500			{object}	apperrors.Problem				"Sunucu hatası"
+//	@Failure		503			{object}	apperrors.Problem				"Alıcıların tercihleri okunamadı (mail_task.preference_unavailable) ya da isteyenin liderlik ettiği ekipler okunamadı (team_mail.leadership_unavailable); Retry-After başlığı döner, hiçbir şey kuyruğa girmez ve istek olduğu gibi kalır"
 //	@ID				approveMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/approve [post]
@@ -633,20 +638,22 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 
 // Return godoc
 //
-//	@Summary		Return an edited request to its submitter
-//	@Description	An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision "returned" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. body_variables is the whole edit and must differ from the request's.
-//	@Tags			Mail onayı
+//	@Summary		İsteği düzenleyip isteyene geri gönder
+//	@Description	Onaylayan bekleyen isteği düzenler ve isteyene geri verir; hiçbir şey gönderilmez. Düzenleme geçmişe yazılır, istek yeni yedi günlük süreyle returned durumuna geçer ve isteyene karar e-postası gider. İsteyen düzenlemeyi kabul ederse gönderim düzenlenmiş haliyle gider; reddederse gitmez. body_variables düzenlemenin tamamıdır ve isteğinkinden farklı olmalıdır.
+//	@Description
+//	@Description	Yetki: skynotify:mails:approve rolü.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"Request ID"
-//	@Param			edit	body		requests.ReturnMailApproval	true	"The edit and a note"
-//	@Success		200		{object}	handlers.MailApproval		"The request, returned, with notification"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error"
-//	@Failure		403		{object}	apperrors.Problem			"Not an approver"
-//	@Failure		404		{object}	apperrors.Problem			"No such request"
-//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
-//	@Failure		422		{object}	apperrors.Problem			"mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
-//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			id		path		string						true	"İstek kimliği"
+//	@Param			edit	body		requests.ReturnMailApproval	true	"Düzenleme ve not"
+//	@Success		200		{object}	handlers.MailApproval		"Geri gönderilmiş istek; bildirimin sonucu notification alanında"
+//	@Failure		400		{object}	apperrors.Problem			"Gövde geçersiz (validation.error)"
+//	@Failure		403		{object}	apperrors.Problem			"Onaylayan değil"
+//	@Failure		404		{object}	apperrors.Problem			"İstek yok"
+//	@Failure		409		{object}	apperrors.Problem			"İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
+//	@Failure		422		{object}	apperrors.Problem			"Düzenleme yok (mail_approval.no_edit), zorunlu değişken eksik (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
+//	@Failure		500		{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				returnMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/return [post]
@@ -681,19 +688,21 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 
 // Reject godoc
 //
-//	@Summary		Reject a request
-//	@Description	An approver refuses a pending request, with a reason. Nothing is sent. The submitter is mailed the mail.approval-resolved System template with Decision "rejected" and the reason as DecisionNote, and may edit and resubmit the request; the rejection stays in its history.
-//	@Tags			Mail onayı
+//	@Summary		İsteği reddet
+//	@Description	Onaylayan bekleyen isteği bir gerekçeyle reddeder; hiçbir şey gönderilmez. İsteyene gerekçeyle birlikte karar e-postası gider; isteyen isteği düzenleyip yeniden sunabilir. Ret istek geçmişinde kalır.
+//	@Description
+//	@Description	Yetki: skynotify:mails:approve rolü.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string						true	"Request ID"
-//	@Param			rejection	body		requests.RejectMailApproval	true	"The reason"
-//	@Success		200			{object}	handlers.MailApproval		"The request, rejected, with notification"
-//	@Failure		400			{object}	apperrors.Problem			"validation.error: no reason, or a blank one"
-//	@Failure		403			{object}	apperrors.Problem			"Not an approver"
-//	@Failure		404			{object}	apperrors.Problem			"No such request"
-//	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
-//	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			id			path		string						true	"İstek kimliği"
+//	@Param			rejection	body		requests.RejectMailApproval	true	"Ret gerekçesi"
+//	@Success		200			{object}	handlers.MailApproval		"Reddedilmiş istek; bildirimin sonucu notification alanında"
+//	@Failure		400			{object}	apperrors.Problem			"Gerekçe yok ya da boş (validation.error)"
+//	@Failure		403			{object}	apperrors.Problem			"Onaylayan değil"
+//	@Failure		404			{object}	apperrors.Problem			"İstek yok"
+//	@Failure		409			{object}	apperrors.Problem			"İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
+//	@Failure		500			{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				rejectMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/reject [post]
@@ -722,16 +731,18 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 
 // Accept godoc
 //
-//	@Summary		Accept an approver's edit and send it
-//	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.
-//	@Tags			Mail onayı
+//	@Summary		Onaylayanın düzenlemesini kabul et ve gönder
+//	@Description	İsteyen, onaylayanın geri gönderdiği düzenlemeyi kabul eder; gönderim düzenlenmiş haliyle, onaydaki gibi tek sefer ve bağlı şablon sürümüyle kuyruğa girer. Kişilere giden istekte kişi başına bir gönderim oluşur.
+//	@Description
+//	@Description	Yetki: isteği sunan kişi. Ekip e-postası olmayan istekte skynotify:access rolü de gerekir.
+//	@Tags			Gönderim onayı
 //	@Produce		json
-//	@Param			id	path		string					true	"Request ID"
-//	@Success		200	{object}	handlers.MailApproval	"The request, approved, with its task_ids"
-//	@Failure		403	{object}	apperrors.Problem		"mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
-//	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
-//	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail as Approve"
-//	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@Param			id	path		string					true	"İstek kimliği"
+//	@Success		200	{object}	handlers.MailApproval	"Onaylanmış istek; task_ids gönderimleri verir"
+//	@Failure		403	{object}	apperrors.Problem		"İsteyen değil (mail_approval.not_submitter) ya da skynotify:access rolü yok (server.forbidden; params.missing_roles)"
+//	@Failure		404	{object}	apperrors.Problem		"İstek yok ya da çağıran göremez"
+//	@Failure		409	{object}	apperrors.Problem		"İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired), meşgul (mail_approval.busy), değişmiş (mail_approval.changed), şablonun yeni sürümü yayımlanmış (mail_approval.template_republished), şablon ya da alıcı kitlesi kullanılamıyor (mail_approval.template_unavailable, mail_approval.audience_unavailable) ya da kitle boş (mail_approval.audience_empty); Ekip e-postasında onaydaki nedenler"
+//	@Failure		500	{object}	apperrors.Problem		"Sunucu hatası"
 //	@ID				acceptMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/accept [post]
@@ -754,19 +765,21 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 
 // Decline godoc
 //
-//	@Summary		Decline an approver's edit
-//	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.
-//	@Tags			Mail onayı
+//	@Summary		Onaylayanın düzenlemesini reddet
+//	@Description	İsteyen, onaylayanın geri gönderdiği düzenlemeyi reddeder; hiçbir şey gönderilmez. İsteyen isteği düzenleyip yeniden sunabilir.
+//	@Description
+//	@Description	Yetki: isteği sunan kişi.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string							true	"Request ID"
-//	@Param			decline	body		requests.DeclineMailApproval	false	"A note"
-//	@Success		200		{object}	handlers.MailApproval			"The request, declined"
-//	@Failure		400		{object}	apperrors.Problem				"validation.error"
-//	@Failure		403		{object}	apperrors.Problem				"mail_approval.not_submitter"
-//	@Failure		404		{object}	apperrors.Problem				"No such request, or not the caller's to see"
-//	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
-//	@Failure		500		{object}	apperrors.Problem				"Internal Server Error"
+//	@Param			id		path		string							true	"İstek kimliği"
+//	@Param			decline	body		requests.DeclineMailApproval	false	"Not"
+//	@Success		200		{object}	handlers.MailApproval			"Reddedilmiş düzenlemesiyle istek"
+//	@Failure		400		{object}	apperrors.Problem				"Gövde geçersiz (validation.error)"
+//	@Failure		403		{object}	apperrors.Problem				"İsteyen değil (mail_approval.not_submitter)"
+//	@Failure		404		{object}	apperrors.Problem				"İstek yok ya da çağıran göremez"
+//	@Failure		409		{object}	apperrors.Problem				"İsteğin durumu uygun değil (mail_approval.state_conflict), süresi dolmuş (mail_approval.expired) ya da meşgul (mail_approval.busy)"
+//	@Failure		500		{object}	apperrors.Problem				"Sunucu hatası"
 //	@ID				declineMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/decline [post]
@@ -790,21 +803,23 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 
 // Resubmit godoc
 //
-//	@Summary		Resubmit a rejected or declined request
-//	@Description	The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
-//	@Description	A Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.
-//	@Tags			Mail onayı
+//	@Summary		Reddedilen isteği yeniden sun
+//	@Description	Reddedilmiş ya da geri gönderilen düzenlemesi reddedilmiş isteği baştan doldurup yeniden sunar; gövde ilk sunuştaki gibi bütündür. İstek yeni yedi günlük süreyle yeniden bekler ve şablonun o an yayımlanmış sürümüne bağlanır; aynı istek kalır, geçmişi korunur. Onaylayanlara yeniden bildirim e-postası gider.
+//	@Description	Forms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağın süresinin dolması var olan isteği bitirmez. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.
+//	@Description
+//	@Description	Yetki: isteği sunan kişi; roller ilk sunuştaki gibi denetlenir.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"Request ID"
-//	@Param			send	body		requests.SubmitMailApproval	true	"The send"
-//	@Success		200		{object}	handlers.MailApproval		"The request, pending, with notification"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error; attachment.not_allowed; or the purpose as POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid"
-//	@Failure		403		{object}	apperrors.Problem			"mail_approval.not_submitter, or server.forbidden with params.missing_roles as a submission"
-//	@Failure		404		{object}	apperrors.Problem			"No such request, or not the caller's to see"
-//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict or mail_approval.busy"
-//	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing or mail_approval.unrenderable"
-//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
+//	@Param			id		path		string						true	"İstek kimliği"
+//	@Param			send	body		requests.SubmitMailApproval	true	"Gönderim"
+//	@Success		200		{object}	handlers.MailApproval		"Yeniden bekleyen istek; bildirimin sonucu notification alanında"
+//	@Failure		400		{object}	apperrors.Problem			"Gövde geçersiz (validation.error), istek ek dosya almaz (attachment.not_allowed) ya da amaç ve kategori geçersiz (mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid)"
+//	@Failure		403		{object}	apperrors.Problem			"İsteyen değil (mail_approval.not_submitter) ya da gerekli rol yok (server.forbidden; params.missing_roles)"
+//	@Failure		404		{object}	apperrors.Problem			"İstek yok ya da çağıran göremez"
+//	@Failure		409		{object}	apperrors.Problem			"İsteğin durumu uygun değil (mail_approval.state_conflict) ya da meşgul (mail_approval.busy)"
+//	@Failure		422		{object}	apperrors.Problem			"Şablon kullanılamıyor (mail_approval.template_unavailable), alıcı kitlesi kullanılamıyor (mail_approval.audience_unavailable), zorunlu değişken eksik (mail_approval.required_variables_missing) ya da şablon işlenemiyor (mail_approval.unrenderable)"
+//	@Failure		500		{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				resubmitMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/resubmit [post]

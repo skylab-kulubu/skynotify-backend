@@ -3,14 +3,12 @@ info:
   title: SkyNotify status
   version: 1.0.0
   description: >-
-    Liveness, readiness and this document, outside /v1 and without
-    authentication (docs/health-and-shutdown.md). Merged into the served
-    document by `make docs` (internal/apidoc).
+    Servisin canlılığı, hazırlığı ve bu belge; /v1 dışında, kimlik gerekmez.
 servers:
   - url: /api/skynotify
 tags:
   - name: Durum
-    description: Servisin canlılığı, hazırlığı ve bu belge; kimliksiz.
+    description: Servisin canlılığı, hazırlığı ve bu belge. Kimlik gerekmez.
 security: []
 paths:
   /health:
@@ -18,21 +16,28 @@ paths:
       operationId: getHealth
       tags: [Durum]
       security: []
-      summary: Liveness
-      description: 204 while the process answers; release checks read it.
+      summary: Canlılığı denetle
+      description: >-
+        Süreç cevap veriyorsa 204 döner.
+
+
+        Yetki: gerekmez.
       responses:
         '204':
-          description: The process answers.
+          description: Süreç cevap veriyor
   /ready:
     get:
       operationId: getReadiness
       tags: [Durum]
       security: []
-      summary: Readiness
+      summary: Hazırlığı denetle
       description: >-
-        204 when the task is not shutting down, its database answers and, in
-        enforce mode, the account access gate answers. gate=skip (the
-        container's health check) leaves the gate out.
+        Servis kapanmıyorsa, veritabanı cevap veriyorsa ve hesap erişim
+        kapısı (zorunlu kipte) cevap veriyorsa 204 döner. gate=skip erişim
+        kapısını denetlemez.
+
+
+        Yetki: gerekmez.
       parameters:
         - name: gate
           in: query
@@ -40,12 +45,12 @@ paths:
           schema:
             type: string
             enum: [skip]
-          description: skip leaves the account access gate out.
+          description: skip ise hesap erişim kapısı denetlenmez
       responses:
         '204':
-          description: Ready.
+          description: Hazır
         '503':
-          description: Not ready (an RFC 7807 problem; Cache-Control no-store, Retry-After 1).
+          description: Hazır değil; Cache-Control no-store ve Retry-After 1 başlıklarıyla
           content:
             application/problem+json:
               schema:
@@ -55,11 +60,13 @@ paths:
       operationId: getOpenApiDocument
       tags: [Durum]
       security: []
-      summary: OpenAPI belgesi
+      summary: OpenAPI belgesini getir
       description: >-
-        SkyNotify'ın bütün belgelenmiş uçlarını anlatan OpenAPI 3.1 belgesi
-        (bu belge); api.yildizskylab.com kökündeki API belge sayfası bunu
-        okur. Kimliksiz.
+        SkyNotify'ın bütün belgelenmiş uçlarını anlatan OpenAPI 3.1 belgesini
+        (bu belge) döndürür.
+
+
+        Yetki: gerekmez.
       responses:
         '200':
           description: OpenAPI 3.1 belgesi

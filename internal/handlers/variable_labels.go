@@ -18,11 +18,11 @@ import (
 type VariableLabel struct {
 	// The variable, as the body reaches it with .Name.
 	Name string `json:"name"`
-	// What the panel shows for it, in place of its name.
+	// What an editor shows for the variable, in place of its name.
 	Label string `json:"label"`
 	// A sentence on what goes in it; null for none.
 	Description *string `json:"description"`
-	// Who wrote it: seed (the repo, through the Template seed) or operator (the panel). An operator's label wins over the seed's of the same name; removing it brings the seed's back.
+	// Who wrote it: seed (written by the template seed) or operator (written by a person). A person's label wins over the seed's of the same name; removing it brings the seed's back.
 	Source string `json:"source" enums:"seed,operator"`
 }
 
@@ -92,19 +92,21 @@ func labelSet(sent *[]requests.VariableLabel) ([]byte, error) {
 
 // SetVariableLabel godoc
 //
-//	@Summary		Label a variable of a template
-//	@Description	Writes an operator's label for a variable: the name the panel shows in its place, and optionally a sentence on what goes in it. It replaces the operator's label written before and wins over the Template seed's of the same name. A template holds at most 100 operators' labels. The variable need not be referenced by the body. Changes no version, so a request waiting on approval is not republished.
+//	@Summary		Şablon değişkenine etiket ver
+//	@Description	Bir değişken için düzenleme ekranında adın yerine gösterilen etiketi ve isteğe bağlı açıklamasını yazar. Kişinin önceki etiketinin yerine geçer ve seed'in aynı adlı etiketinden önce gelir. Bir şablonda en çok 100 kişi etiketi olur. Değişkenin gövdede kullanılması gerekmez. Sürüm yazılmaz; onay bekleyen istek etkilenmez.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string						true	"Template ID"
-//	@Param			name	path		string						true	"Variable name"
-//	@Param			label	body		requests.SetVariableLabel	true	"The label"
+//	@Param			id		path		string						true	"Şablon kimliği"
+//	@Param			name	path		string						true	"Değişken adı"
+//	@Param			label	body		requests.SetVariableLabel	true	"Etiket"
 //	@Success		200		{object}	handlers.Template
-//	@Failure		400		{object}	apperrors.Problem	"The name is not a variable name (template.invalid_variable_name), the label is blank or too long, or the template would hold more than 100 operators' labels (validation.error)"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Ad bir değişken adı değil (template.invalid_variable_name), etiket boş ya da çok uzun, ya da şablon 100'den çok etiket taşıyacak (validation.error)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok ya da arşivlenmiş"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				setVariableLabel
 //	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [put]
@@ -153,17 +155,19 @@ func (h *templateHandlerImpl) SetVariableLabel(c fiber.Ctx) error {
 
 // RemoveVariableLabel godoc
 //
-//	@Summary		Remove an operator's label of a variable
-//	@Description	Removes the operator's label of a variable, so the Template seed's shows again, or none: the panel then shows a label made from the name. The seed's labels are the repo's and are not removed here. Removing a label that is not there changes nothing. Changes no version.
+//	@Summary		Değişkenin etiketini kaldır
+//	@Description	Kişinin verdiği etiketi kaldırır; varsa seed'in etiketi, yoksa addan üretilen etiket görünür. Seed'in etiketleri bu uçla kaldırılmaz. Olmayan etiketi kaldırmak bir şey değiştirmez. Sürüm yazılmaz.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id		path		string	true	"Template ID"
-//	@Param			name	path		string	true	"Variable name"
+//	@Param			id		path		string	true	"Şablon kimliği"
+//	@Param			name	path		string	true	"Değişken adı"
 //	@Success		200		{object}	handlers.Template
-//	@Failure		400		{object}	apperrors.Problem	"The name is not a variable name (template.invalid_variable_name)"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"No such template in use: unknown or archived"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Ad bir değişken adı değil (template.invalid_variable_name)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Şablon yok ya da arşivlenmiş"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				removeVariableLabel
 //	@Security		keycloak
 //	@Router			/templates/{id}/variable-labels/{name} [delete]

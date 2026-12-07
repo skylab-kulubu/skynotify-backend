@@ -87,11 +87,11 @@ type Template struct {
 	MainMode *string `json:"main_mode" enums:"jsx,visual,html"`
 	// Each operator's draft in progress, newest first: the newest version an operator wrote of the template, while it is neither published nor discarded. An operator's earlier drafts are superseded and not listed. A draft whose base_version_id is not published_version_id is stale: a newer version was published after it was started, and publishing it takes force.
 	Drafts []TemplateVersionSummary `json:"drafts"`
-	// The Template seed refused since the last seed that went through, because an operator changed the template (ADR-0047): a repo change waiting on a decision. Null when no seed is refused.
+	// The template seed's write refused since the last one that went through, because a person changed the template; it waits until someone decides. Null when no seed is refused.
 	SeedRefusal *SeedRefusal `json:"seed_refusal"`
 	// The template's mail carries a credential (a code, a one-time or account link, a ticket's code): it stays sensitive, and content_sensitive cannot be set to false.
 	ContentSensitiveLocked bool `json:"content_sensitive_locked"`
-	// The names a person reads for the template's variables, sorted by name: an operator's label over the Template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.
+	// The names a person reads for the template's variables, sorted by name: a person's label over the template seed's. A variable with none is shown by a name made from its own. Not every variable has one, and one may name a variable the body no longer references.
 	VariableLabels []VariableLabel `json:"variable_labels"`
 }
 
@@ -147,16 +147,18 @@ func getPaginationParams(c fiber.Ctx) (int32, int32) {
 
 // CreateTemplate godoc
 //
-//	@Summary		Create a new email template
-//	@Description	Create a new email template with the provided name, HTML content, and plain text content. Records the content as the template's first version: an operator's, published at once. The subject, plain text and HTML content must parse as Go templates the way the mailer parses them.
+//	@Summary		Şablon oluştur
+//	@Description	Ad, konu, HTML ve düz metin içerikle yeni bir e-posta şablonu oluşturur; içerik şablonun ilk sürümü olarak kaydedilir ve hemen yayımlanır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmelidir.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			template	body		requests.CreateTemplate	true	"Template details"
+//	@Param			template	body		requests.CreateTemplate	true	"Şablon"
 //	@Success		201			{object}	handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part)"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		422			{object}	apperrors.Problem	"Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				createTemplate
 //	@Security		keycloak
 //	@Router			/templates [post]
@@ -191,17 +193,19 @@ func (h *templateHandlerImpl) CreateTemplate(c fiber.Ctx) error {
 
 // GetTemplates godoc
 //
-//	@Summary		List all email templates
-//	@Description	Get a list of all email templates with pagination. q keeps the templates whose name, key or subject contains it (any case, Turkish capitals included; I, ı, İ and i alike); X-Total-Count counts them.
+//	@Summary		Şablonları listele
+//	@Description	Şablonları sayfa sayfa döndürür; X-Total-Count toplamı verir. q, adında, anahtarında ya da konusunda geçen şablonları süzer; büyük-küçük harf ve Türkçe I, ı, İ, i farkı gözetilmez.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			_start		query		int		false	"Start index"
-//	@Param			_end		query		int		false	"End index"
-//	@Param			lifecycle	query		string	false	"Lifecycle filter: current, inactive, all"	Enums(current,inactive,all)	default(current)
-//	@Param			q			query		string	false	"Part of a name, key or subject (at most 200 characters)"
+//	@Param			_start		query		int		false	"Başlangıç sırası"
+//	@Param			_end		query		int		false	"Bitiş sırası"
+//	@Param			lifecycle	query		string	false	"Durum süzgeci: current (etkin), inactive (arşivlenmiş), all"	Enums(current,inactive,all)	default(current)
+//	@Param			q			query		string	false	"Ad, anahtar ya da konu parçası, en çok 200 karakter"
 //	@Success		200			{array}		handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				listTemplates
 //	@Security		keycloak
 //	@Router			/templates [get]
@@ -252,16 +256,18 @@ func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 
 // GetTemplate godoc
 //
-//	@Summary		Get an email template by ID
-//	@Description	Get details of a specific email template by its ID. An archived template is not found unless lifecycle asks for it (all, or inactive for an archived one only): it is read as it was, to look at before restoring it; every write still refuses it.
+//	@Summary		Şablonu getir
+//	@Description	Şablonu kimliğiyle döndürür. Arşivlenmiş şablon yalnız lifecycle all ya da inactive ise döner; geri yüklemeden önce bakmak içindir, arşivlenmiş şablona yazılamaz.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id			path		string	true	"Template ID"
-//	@Param			lifecycle	query		string	false	"Which templates it may be: current, inactive, all"	Enums(current,inactive,all)	default(current)
+//	@Param			id			path		string	true	"Şablon kimliği"
+//	@Param			lifecycle	query		string	false	"Şablonun hangi durumda olabileceği: current (etkin), inactive (arşivlenmiş), all"	Enums(current,inactive,all)	default(current)
 //	@Success		200			{object}	handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon yok"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id} [get]
@@ -294,19 +300,21 @@ func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 
 // UpdateTemplate godoc
 //
-//	@Summary		Update an email template
-//	@Description	Update an existing email template with the provided ID and details. Records the content the template ends up with as an operator's version, published at once. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable of the template, or nothing is written.
+//	@Summary		Şablonu güncelle
+//	@Description	Şablonu günceller; ortaya çıkan içerik yeni bir sürüm olarak kaydedilir ve hemen yayımlanır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli, HTML şablonun her zorunlu değişkenini kullanmalıdır; yoksa hiçbir şey yazılmaz.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			id			path		string					true	"Template ID"
-//	@Param			template	body		requests.UpdateTemplate	true	"Template details"
+//	@Param			id			path		string					true	"Şablon kimliği"
+//	@Param			template	body		requests.UpdateTemplate	true	"Şablon"
 //	@Success		200			{object}	handlers.Template
-//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		409			{object}	apperrors.Problem	"template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed"
-//	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
-//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400			{object}	apperrors.Problem	"Gövde geçersiz (validation.error)"
+//	@Failure		404			{object}	apperrors.Problem	"Şablon yok"
+//	@Failure		409			{object}	apperrors.Problem	"Sistem şablonunun ya da kimlik bilgisi taşıyan şablonun anahtarı değiştirilemez ve kaldırılamaz (template.system_key_immutable, template.sensitive_key_immutable)"
+//	@Failure		422			{object}	apperrors.Problem	"Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing)"
+//	@Failure		500			{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				updateTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id} [patch]
@@ -368,15 +376,17 @@ func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
 
 // DeleteTemplate godoc
 //
-//	@Summary		Archive an email template
-//	@Description	Archive an email template without removing historical mail tasks or queue items. Repeating the request is safe.
+//	@Summary		Şablonu arşivle
+//	@Description	Şablonu arşivler; geçmiş gönderimler ve kuyruk kayıtları silinmez. Tekrar istek aynı sonucu verir.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id	path	string	true	"Template ID"
-//	@Success		204	"No Content"
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id	path	string	true	"Şablon kimliği"
+//	@Success		204	"Arşivlendi"
+//	@Failure		400	{object}	apperrors.Problem	"Kimlik geçersiz"
+//	@Failure		404	{object}	apperrors.Problem	"Şablon yok"
+//	@Failure		500	{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				deleteTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id} [delete]
@@ -405,14 +415,16 @@ func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
 
 // RestoreTemplate godoc
 //
-//	@Summary		Restore an archived email template
-//	@Description	Restore an archived email template. Repeating the request is safe.
+//	@Summary		Arşivlenmiş şablonu geri yükle
+//	@Description	Arşivlenmiş şablonu yeniden etkin yapar. Tekrar istek aynı sonucu verir.
+//	@Description
+//	@Description	Yetki: skynotify:templates:write rolü.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			id	path		string	true	"Template ID"
+//	@Param			id	path		string	true	"Şablon kimliği"
 //	@Success		200	{object}	handlers.Template
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"Conflict"
+//	@Failure		404	{object}	apperrors.Problem	"Şablon yok"
+//	@Failure		409	{object}	apperrors.Problem	"Kayıt mevcut veriyle çakışıyor (server.conflict)"
 //	@ID				restoreTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id}/restore [post]
@@ -538,13 +550,15 @@ func sensitiveVariables(sent *[]string) []string {
 
 // GetTemplateByKey godoc
 //
-//	@Summary		Get an email template by key
-//	@Description	Get a template by its stable key (for example keycloak.verify-email).
+//	@Summary		Şablonu anahtarıyla getir
+//	@Description	Şablonu kalıcı anahtarıyla (ör. keycloak.verify-email) döndürür.
+//	@Description
+//	@Description	Yetki: skynotify:templates:read ya da skynotify:mails:read rolü (yalnız okur). Ekip lideri bu rol olmadan yalnız serbest duyuru şablonunu (free.basic) okur.
 //	@Tags			Şablonlar
 //	@Produce		json
-//	@Param			key	path		string	true	"Template key"
+//	@Param			key	path		string	true	"Şablon anahtarı"
 //	@Success		200	{object}	handlers.Template
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
+//	@Failure		404	{object}	apperrors.Problem	"Şablon yok"
 //	@ID				getTemplateByKey
 //	@Security		keycloak
 //	@Router			/templates/by-key/{key} [get]
@@ -564,24 +578,24 @@ func (h *templateHandlerImpl) GetTemplateByKey(c fiber.Ctx) error {
 
 // UpsertTemplateByKey godoc
 //
-//	@Summary		Create or replace a template addressed by key
-//	@Description	The Template seed's path: creates the template when the key is new and replaces its content — the subject included — when it already exists. Un-archives the template so a seed always leaves a usable template behind. Records the content the template ends up with as a Template seed version, published at once; react_email_content holding a JSX source (anything but whitespace and comments, so not the seed's old pointer comment) makes it the version's JSX Main source, and otherwise the HTML content is the HTML Main source. Writes the contract Required variables when sent, and keeps them when not; so with the variable labels (variable_labels), which change no version: a seed that changes only them goes through even over an operator's change, and an operator's label of the same name keeps winning. The subject, plain text and HTML content must parse as Go templates, and the HTML content must reference every Required variable — the contract set it ends up with and the operators' — or nothing is written.
+//	@Summary		Şablonu anahtarıyla oluştur ya da değiştir
+//	@Description	Şablonları koddan yükleyen servis hesabının (seed) yoludur. Anahtar yeniyse şablonu oluşturur, varsa konusu dahil içeriğini değiştirir ve arşivdeyse geri yükler; sonuç seed sürümü olarak kaydedilir ve hemen yayımlanır. react_email_content bir JSX kaynağı taşıyorsa sürümün ana kaynağı JSX olur, yoksa HTML. Gönderilen zorunlu değişkenler ve variable_labels yazılır, gönderilmeyenler korunur; kişinin verdiği aynı adlı etiket geçerli kalır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli ve HTML bütün zorunlu değişkenleri kullanmalıdır; yoksa hiçbir şey yazılmaz.
+//	@Description	system alanı yalnız skynotify:templates:system rolüyle değişir; bu rol yoksa system şablondaki değerle (yeni anahtarda false) aynı olmalıdır.
+//	@Description	Son seed'den sonra bir kişinin değiştirdiği şablon 409 template.seed_conflict ile reddedilir ve hiçbir şey yazılmaz; params.rules hangi koşulun tuttuğunu verir: published_by_operator (gönderilen sürüm son seed sürümü değil), newer_operator_version (son seed sürümünden sonra kişi sürümü ya da taslağı var), operator_subject (seed kişinin yazdığı konuyu ezecek). Yalnız etiketleri değiştiren ya da şablonu yayımlanmış haliyle bırakacak seed reddedilmez. Ret, başarılı bir seed'e kadar şablonun seed_refusal alanında kalır. force=true kişinin değişikliğinin üstüne yine de yazar; kişi sürümleri geçmişte kalır ve geri yüklenebilir, yanıttaki overrode neyin ezildiğini verir.
 //	@Description
-//	@Description	Whether the template is a system template (system) is changed only with skynotify:templates:system, which the Template seed's service account holds: without it, system must be what the template has — false for a new key — or the write is refused with 403 server.forbidden (params.missing_roles ["skynotify:templates:system"], params.field "system", params.system the mark it has) and nothing is written. So skynotify:templates:write still rewrites a system template's content here, and never makes or unmakes one.
-//	@Description
-//	@Description	Neither the seed nor an operator silently overwrites the other (ADR-0047). A template an operator changed since the last seed is refused with 409 template.seed_conflict and nothing is written, when any of these holds (params.rules lists each that does): published_by_operator — the version the template sends is not the last Template seed version; newer_operator_version — an operator wrote a version after the last seed version, a draft included and a discarded draft not; operator_subject — the subject sent is an operator's that the seed would overwrite: neither the one the last seed version asked for nor the one asked for now (for a template whose last seed version is the migration's first one, which does not know what the seed asked for: the seed asks for a subject other than the one sent). The refusal is kept on the template as seed_refusal until a seed goes through. A seed that would leave the template as its published version already is overwrites nothing and is never refused. force=true writes over the operator's change anyway, as a published Template seed version; their versions stay in the history and can be restored, and the answer names what was overridden in overrode (left out when nothing was).
+//	@Description	Yetki: skynotify:templates:write rolü (seed servis hesabı da skynotify:access rolünü taşımalı); system alanını değiştirmek için skynotify:templates:system rolü.
 //	@Tags			Şablonlar
 //	@Accept			json
 //	@Produce		json
-//	@Param			key			path		string							true	"Template key"
-//	@Param			force		query		bool							false	"Write even over an operator's change since the last seed"
-//	@Param			template	body		requests.UpsertTemplateByKey	true	"Template details"
-//	@Success		200			{object}	handlers.SeededTemplate			"The template; forced over an operator's change, also what it overrode"
-//	@Failure		400			{object}	apperrors.Problem				"Bad Request (validation.error, force included)"
-//	@Failure		403			{object}	apperrors.Problem				"server.forbidden: system differs from what the template has (false for a new key) and the caller lacks skynotify:templates:system; params: missing_roles, field (system), system (the mark the template has)"
-//	@Failure		409			{object}	apperrors.Problem				"template.seed_conflict: an operator changed the template since the last seed; params: key, template_id, rules, published_version, last_seed_version, operator_versions (each a version summary, as the history serves it), subject (sent now) and requested_subject (the seed's)"
-//	@Failure		422			{object}	apperrors.Problem				"The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
-//	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
+//	@Param			key			path		string							true	"Şablon anahtarı"
+//	@Param			force		query		bool							false	"true ise son seed'den sonraki kişi değişikliğinin üstüne yazar"
+//	@Param			template	body		requests.UpsertTemplateByKey	true	"Şablon"
+//	@Success		200			{object}	handlers.SeededTemplate			"Şablon; force ile yazıldıysa ezilen değişiklik overrode alanında"
+//	@Failure		400			{object}	apperrors.Problem				"Gövde ya da force geçersiz (validation.error)"
+//	@Failure		403			{object}	apperrors.Problem				"system şablondaki değerden farklı ve skynotify:templates:system rolü yok (server.forbidden; params.missing_roles, params.field, params.system)"
+//	@Failure		409			{object}	apperrors.Problem				"Son seed'den sonra bir kişi şablonu değiştirmiş (template.seed_conflict; params: key, template_id, rules, published_version, last_seed_version, operator_versions, subject, requested_subject)"
+//	@Failure		422			{object}	apperrors.Problem				"Konu, düz metin ya da HTML ayrıştırılamıyor (template.unparseable; params.part) ya da HTML zorunlu bir değişkeni kullanmıyor (template.required_variables_missing; params.missing)"
+//	@Failure		500			{object}	apperrors.Problem				"Sunucu hatası"
 //	@ID				upsertTemplateByKey
 //	@Security		keycloak
 //	@Router			/templates/by-key/{key} [put]

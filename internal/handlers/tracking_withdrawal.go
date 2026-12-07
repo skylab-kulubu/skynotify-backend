@@ -57,17 +57,19 @@ const (
 
 // Withdraw godoc
 //
-//	@Summary		Tracking withdrawal (core): answered, nothing changes
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.
+//	@Summary		Kişinin takibini geri al
+//	@Description	Kullanımdan kalktı: çağıranı ve kişi kimliğini denetler, 204 döner ve hiçbir şey değiştirmez. Her çağıran dakikada en çok 120 istek yapabilir. Hata yanıtları kişi kimliğini geri yansıtmaz.
+//	@Description
+//	@Description	Yetki: core'un servis hesabı, skynotify:tracking:withdraw rolüyle. Kişinin token'ı rolü taşısa da 403 alır.
 //	@Tags			Servisler arası
 //	@Produce		json
-//	@Param			sub	path	string	true	"The person's Keycloak subject (lower-case UUID)"
-//	@Success		204
-//	@Failure		400	{object}	apperrors.Problem	"invalid_withdrawal_subject"
-//	@Failure		401	{object}	apperrors.Problem	"withdrawal_unauthorized"
-//	@Failure		403	{object}	apperrors.Problem	"withdrawal_forbidden: not core's service account, not for skynotify, or without skynotify:tracking:withdraw (a person's token included)"
-//	@Failure		429	{object}	apperrors.Problem	"withdrawal_rate_limited"
-//	@Failure		503	{object}	apperrors.Problem	"token_keys_unavailable, access_gate_unavailable (with Retry-After)"
+//	@Param			sub	path	string	true	"Kişinin Keycloak kimliği (küçük harfli UUID)"
+//	@Success		204	"Alındı; hiçbir şey değişmez"
+//	@Failure		400	{object}	apperrors.Problem	"Kişi kimliği geçersiz (invalid_withdrawal_subject)"
+//	@Failure		401	{object}	apperrors.Problem	"Token yok ya da doğrulanamadı (withdrawal_unauthorized)"
+//	@Failure		403	{object}	apperrors.Problem	"core'un servis hesabı değil, token SkyNotify için verilmemiş ya da skynotify:tracking:withdraw rolü yok; kişi token'ı da bu yanıtı alır (withdrawal_forbidden)"
+//	@Failure		429	{object}	apperrors.Problem	"Dakikalık istek sınırı aşıldı (withdrawal_rate_limited)"
+//	@Failure		503	{object}	apperrors.Problem	"Token anahtarları ya da erişim kapısı şu an okunamıyor (token_keys_unavailable, access_gate_unavailable); Retry-After başlığı döner"
 //	@Security		keycloakApp[skynotify:tracking:withdraw]
 //	@ID				withdrawTracking
 //	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]

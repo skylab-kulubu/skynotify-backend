@@ -32,7 +32,7 @@ var (
 
 // NewsSendAvailability answers GET /v1/news_sends/availability.
 type NewsSendAvailability struct {
-	// True while SKYNOTIFY_NEWS_SEND=on: a News record may be previewed, tested and sent.
+	// True when News records may be previewed, tested and sent.
 	Available bool `json:"available"`
 	// Where the mail's "Sitede oku" opens: home (the site's home page) or pages (the record's own page).
 	ReadMore string `json:"read_more" enums:"home,pages"`
@@ -40,12 +40,14 @@ type NewsSendAvailability struct {
 
 // Availability godoc
 //
-//	@Summary		Whether News records may be mailed
-//	@Description	available while SKYNOTIFY_NEWS_SEND=on; the send form shows "Haberden gönder" only then. A setting of SkyNotify, not of any send.
+//	@Summary		Haber gönderiminin açık olup olmadığını getir
+//	@Description	Haberlerin e-postayla gönderilip gönderilemeyeceğini döndürür (available). Bir gönderime değil, servisin ayarına bağlıdır.
+//	@Description
+//	@Description	Yetki: skynotify:access rolü.
 //	@Tags			Haber gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.NewsSendAvailability
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
 //	@ID				getNewsSendAvailability
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
@@ -89,18 +91,20 @@ func sampleRecipient(c fiber.Ctx, params requests.SendNews, kind string) mailer.
 
 // Preview godoc
 //
-//	@Summary		Render a News send's mail
-//	@Description	The subject, the HTML and the plain text a send of these fields would queue, rendered on the server with the club.news template exactly as the send renders (desktop and mobile previews show the same HTML), for the caller as its reader: your name and address, the sample unsubscribe link (the preferences page, which changes nothing) and words for why you got it in core's shape. A real recipient's are core's. Nothing is queued; commercial_content_absent is not asked here.
+//	@Summary		Haber gönderiminin e-postasını önizle
+//	@Description	Bu alanlarla yapılacak gönderimin kuyruğa alacağı konu, HTML ve düz metni, gönderimdeki gibi club.news şablonuyla sunucuda işler. Alıcı yerine çağıran kişi kullanılır: adı ve adresi, örnek abonelikten çıkış bağlantısı (tercihler sayfası, bir şey değiştirmez) ve e-postanın neden geldiğini anlatan metin. Hiçbir şey kuyruğa girmez; commercial_content_absent burada sorulmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolü.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
-//	@Param			send	body		requests.SendNews	true	"The record and the mail, as POST /news_sends takes them"
+//	@Param			send	body		requests.SendNews	true	"Haber ve e-posta, POST /news_sends gövdesindeki gibi"
 //	@Success		200		{object}	mailer.Rendered
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error) ya da ekipler geçersiz (news_send.teams_invalid)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Haber yok (news_send.not_found)"
+//	@Failure		409		{object}	apperrors.Problem	"Haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
+//	@Failure		503		{object}	apperrors.Problem	"Haber gönderimi kapalı (news_send.not_enabled) ya da haber servisi cevap vermiyor (news_send.cms_unavailable)"
 //	@ID				previewNewsSend
 //	@Security		keycloak
 //	@Router			/news_sends/preview [post]
@@ -127,19 +131,21 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 
 // Test godoc
 //
-//	@Summary		Send a News send's mail to yourself
-//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.
+//	@Summary		Haber gönderiminin e-postasını kendine gönder
+//	@Description	Bu alanlarla yapılacak gönderimin e-postasını yalnız çağıranın doğrulanmış birincil adresine (token'daki) gönderir; gövdede adres alanı yoktur. Konu "[Deneme]" ile başlar, abonelikten çıkış bağlantısı örnek bağlantıdır. E-posta gönderimdeki gibi duyuru olarak gider ama haber gönderimi sayılmaz: haberin raporlarına girmez ve adresi "zaten aldı" saymaz. Kişi başına dakikada en çok 3 deneme gönderilir. commercial_content_absent burada sorulmaz.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolü.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
-//	@Param			send	body		requests.SendNews	true	"The record and the mail, as POST /news_sends takes them"
+//	@Param			send	body		requests.SendNews	true	"Haber ve e-posta, POST /news_sends gövdesindeki gibi"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid"
-//	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:mails:write"
-//	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
-//	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error) ya da ekipler geçersiz (news_send.teams_invalid)"
+//	@Failure		403		{object}	apperrors.Problem	"skynotify:mails:write rolü yok (server.forbidden)"
+//	@Failure		404		{object}	apperrors.Problem	"Haber yok (news_send.not_found)"
+//	@Failure		409		{object}	apperrors.Problem	"Çağıranın doğrulanmış adresi yok (news_send.no_test_address), haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
+//	@Failure		429		{object}	apperrors.Problem	"Dakikalık deneme sınırı aşıldı (news_send.test_rate_limited); Retry-After başlığı döner"
+//	@Failure		503		{object}	apperrors.Problem	"Haber gönderimi kapalı (news_send.not_enabled) ya da haber servisi cevap vermiyor (news_send.cms_unavailable)"
 //	@ID				sendNewsTest
 //	@Security		keycloak
 //	@Router			/news_sends/test [post]
@@ -217,18 +223,20 @@ type NewsSendCount struct {
 
 // Count godoc
 //
-//	@Summary		Count who a News send would reach
-//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued.
+//	@Summary		Haber gönderiminin alıcılarını say
+//	@Description	Gönderimin ulaşacağı kitleyi core'a gönderimdeki gibi saydırır: üyeler, takipçiler ve dışarıda kalanlar (tercihini kapatan, hesabı kapalı, doğrulanmamış, adresi olmayan); adres okunmaz, sık çağrılabilir. already_received, bu haberin e-postasının daha önceki gönderimlerle ulaştığı adres sayısıdır; dışarıda kalan kesin sayı gönderimin yanıtındadır. Hiçbir şey kuyruğa girmez.
+//	@Description
+//	@Description	Yetki: skynotify:mails:write rolü.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
-//	@Param			count	body		requests.CountNewsSend	true	"The record and the audience"
+//	@Param			count	body		requests.CountNewsSend	true	"Haber ve alıcı kitlesi"
 //	@Success		200		{object}	handlers.NewsSendCount
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid; news_send.team_unknown"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
+//	@Failure		400		{object}	apperrors.Problem	"Gövde geçersiz (validation.error), ekipler geçersiz (news_send.teams_invalid) ya da ekip yok (news_send.team_unknown)"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		404		{object}	apperrors.Problem	"Haber yok (news_send.not_found)"
+//	@Failure		409		{object}	apperrors.Problem	"Haber herkese açık değil (news_send.private_record) ya da şablon yok (news_send.template_missing)"
+//	@Failure		503		{object}	apperrors.Problem	"Haber gönderimi kapalı (news_send.not_enabled), haber servisi cevap vermiyor (news_send.cms_unavailable) ya da alıcı kitlesi okunamadı (news_send.audience_unavailable)"
 //	@ID				countNewsSendRecipients
 //	@Security		keycloak
 //	@Router			/news_sends/count [post]

@@ -191,7 +191,7 @@ type SendAudience struct {
 	// The original snapshot count, fixed when Forms prepared the source.
 	RecipientCount *int       `json:"recipient_count,omitempty"`
 	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
-	// mailing_list, single, form, or — only on a Mail onayı request — people.
+	// mailing_list, single, form, or — only on a Gönderim onayı request — people.
 	Kind              string     `json:"kind" enums:"mailing_list,single,people,form"`
 	MailListID        *uuid.UUID `json:"mail_list_id"`
 	Name              *string    `json:"name"`
@@ -206,19 +206,19 @@ type SendAudience struct {
 type SendSummary struct {
 	TimeZone    string      `json:"time_zone" example:"Europe/Istanbul"`
 	QueueCounts QueueCounts `json:"queue_counts"`
-	// True while MAIL_SENDER=paused holds the sender back, as after a restore
-	// from backup: mail is queued and stays pending, and none is sent until
-	// the variable is removed and SkyNotify redeployed.
+	// True while sending is held back on the server, as after a restore from
+	// backup: mail is queued and stays pending, and none is sent until sending
+	// is turned back on.
 	SenderPaused bool `json:"sender_paused"`
-	// True while SKYNOTIFY_TRACKING=on: a send may ask for open and click tracking. The send form shows its tracking box only then.
+	// True when a send may ask for open and click tracking.
 	TrackingAvailable bool `json:"tracking_available"`
-	// True while SKYNOTIFY_TRACKING_OPERATOR=on with SKYNOTIFY_TRACKING=on: every person's send (a list, a group, people, a Forms source, a Mail onayı request) is tracked whether it asked or not, of any template. The send form then shows no tracking box: a send's tracking field is ignored.
+	// True when every person's send (a list, a group, people, a Forms source, a Gönderim onayı request) is tracked whether it asked or not, of any template: a send's tracking field is ignored.
 	TrackingAlways bool `json:"tracking_always"`
-	// True while SKYNOTIFY_MAIL_PURPOSE=on: a send names its purpose (islem or duyuru) and a duyuru send its category, and the purpose picks the mailbox it goes out from. The send form shows its purpose, category and statements only then; while it is false they are ignored.
+	// True when a send names its purpose (islem or duyuru) and a duyuru send its category; the purpose picks the mailbox it goes out from. While it is false these fields are ignored.
 	PurposeAvailable bool `json:"purpose_available"`
-	// True while SKYNOTIFY_LIST_CONSENT=on, as tracking-mode says it: the list send form shows the own event statement box.
+	// As tracking-mode list_consent_available says it.
 	ListConsentAvailable bool `json:"list_consent_available"`
-	// Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503; SKYNOTIFY_THROTTLE_PAUSE): lists, groups and News sends wait, single mail goes. Null when not held.
+	// Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503): lists, groups and News sends wait, single mail goes. Null when not held.
 	BulkHeldUntil *time.Time     `json:"bulk_held_until"`
 	SendCounts    SendCounts     `json:"send_counts"`
 	DailySent     []DailySent    `json:"daily_sent"`
@@ -229,26 +229,28 @@ type SendSummary struct {
 // to show its box, or to say that every send is tracked. It names no send and
 // no person.
 type TrackingMode struct {
-	// True while SKYNOTIFY_TRACKING=on: a send may ask for open and click tracking.
+	// True when a send may ask for open and click tracking.
 	TrackingAvailable bool `json:"tracking_available"`
-	// True while SKYNOTIFY_TRACKING_OPERATOR=on too: every person's send is tracked, the send form shows no box and a send's tracking field is ignored.
+	// True when every person's send is tracked: a send's tracking field is ignored.
 	TrackingAlways bool `json:"tracking_always"`
-	// True while SKYNOTIFY_MAIL_PURPOSE=on: a send names its purpose (islem or duyuru), and a duyuru send its category; tracking follows tracking_available and tracking_always whatever the purpose. False: the fields are ignored.
+	// True when a send names its purpose (islem or duyuru), and a duyuru send its category; tracking follows tracking_available and tracking_always whatever the purpose. False: the fields are ignored.
 	PurposeAvailable bool `json:"purpose_available"`
-	// True while SKYNOTIFY_PROMOTIONAL=on (with purpose_available): a duyuru send may say it is promotional (commercial_content_absent false: its main purpose is promoting a product or a service, such as a discount code, a company's job posting, a sale or a raffle), and then goes only to those who consented to promotional mail, each with the link that withdraws that consent. False: such a send is refused (400 mail_task.commercial_content_not_allowed).
+	// True when (with purpose_available) a duyuru send may say it is promotional (commercial_content_absent false: its main purpose is promoting a product or a service, such as a discount code, a company's job posting, a sale or a raffle), and then goes only to those who consented to promotional mail, each with the link that withdraws that consent. False: such a send is refused (400 mail_task.commercial_content_not_allowed).
 	PromotionalAvailable bool `json:"promotional_available"`
-	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
+	// True when an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none.
 	ListConsentAvailable bool `json:"list_consent_available"`
 }
 
 // GetTrackingMode godoc
 //
-//	@Summary		How a person's send is tracked
-//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderimlerin takip ve amaç ayarlarını getir
+//	@Description	Kişi gönderimlerinin takip edilip edilemeyeceğini (tracking_available), hepsinin takip edilip edilmediğini (tracking_always), amaç ve kategori alanlarının kullanılıp kullanılmadığını (purpose_available) ve tanıtım içerikli duyurunun açık olup olmadığını (promotional_available) döndürür. Bir gönderime değil, servisin ayarına bağlıdır; yalnız onaya gönderim sunan kişi de okuyabilir.
+//	@Description
+//	@Description	Yetki: skynotify:access rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
+//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
 //	@ID				getTrackingMode
 //	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
@@ -258,17 +260,19 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 
 // GetSummary godoc
 //
-//	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
-//	@Tags			Mail gönderimleri
+//	@Summary		Gönderim özetini getir
+//	@Description	Kuyruk satırlarını (alıcı başına bir satır) durumlarına göre, gönderimleri durumlarına göre (her biri gönderim listesinin o süzgeçle X-Total-Count değerine eşit), son days gün boyunca Europe/Istanbul gününe göre gönderilen e-posta sayısını (boş günler 0, eskiden yeniye, bugünle biter; by_stream system, duyuru, islem ayrımıyla) ve son gönderimleri döndürür. Ayrıca gönderenin bekletilip bekletilmediğini (sender_paused) ve takip ayarlarını verir. kind, gönderim listesindeki gibi send_counts, daily_sent ve recent_sends'i süzer; queue_counts bütün kuyruğu sayar.
+//	@Description
+//	@Description	Yetki: skynotify:mails:read rolü.
+//	@Tags			Gönderimler
 //	@Produce		json
-//	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
-//	@Param			recent	query		int			false	"Latest sends to list, newest first (1-20)"																			default(5)
-//	@Param			kind	query		[]string	false	"Only sends of any of these kinds, comma separated or repeated, as the send list takes them: bulk, single, system"	Enums(bulk,single,system)	collectionFormat(csv)
+//	@Param			days	query		int			false	"Günlük serideki gün sayısı, bugünle biter (Europe/Istanbul), 1–90"												default(30)
+//	@Param			recent	query		int			false	"Listelenecek son gönderim sayısı, en yeni başta, 1–20"															default(5)
+//	@Param			kind	query		[]string	false	"Yalnız bu türlerdeki gönderimler, virgülle ya da tekrarla, gönderim listesindeki gibi: bulk, single, system"	Enums(bulk,single,system)	collectionFormat(csv)
 //	@Success		200		{object}	handlers.SendSummary
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
-//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
-//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@Failure		400		{object}	apperrors.Problem	"Parametre geçersiz"
+//	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getMailTaskSummary
 //	@Security		keycloak
 //	@Router			/mail_tasks/summary [get]
