@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // Why a row of a send that asked for tracking is not tracked
@@ -100,12 +102,13 @@ type CoreClient struct {
 	http     *http.Client
 }
 
-// NewCoreClient asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 10 second timeout; the caller's context bounds a call
+// NewCoreClient asks core at coreURL (CORE_URL). A nil client is an
+// http.Client with obs.Transport (the request's X-Request-Id and traceparent
+// go on to core) and a 10 second timeout; the caller's context bounds a call
 // as well.
 func NewCoreClient(coreURL string, tokens TokenSource, client *http.Client) *CoreClient {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &CoreClient{endpoint: strings.TrimRight(coreURL, "/") + ResolvePath, tokens: tokens, http: client}
 }

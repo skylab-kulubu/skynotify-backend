@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // The purposes SkyNotify reads the audience of.
@@ -82,12 +84,12 @@ type Client struct {
 	http   *http.Client
 }
 
-// NewClient asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 10 second timeout; the caller's context bounds a call
-// as well.
+// NewClient asks core at coreURL (CORE_URL). A nil client is an http.Client
+// with obs.Transport (the request's X-Request-Id and traceparent go on to
+// core) and a 10 second timeout; the caller's context bounds a call as well.
 func NewClient(coreURL string, tokens TokenSource, client *http.Client) *Client {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &Client{base: strings.TrimRight(coreURL, "/"), tokens: tokens, http: client}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -63,16 +64,19 @@ type coreEventsRun struct {
 // startCoreEvents starts the cleanup of consumed_events always and, with
 // EVENTS_ENABLED=true, the consumer of skynotify.core. The consumer connects
 // in the background: a broker that is down holds nothing up, the log and
-// /v1/metrics say so. Both stop when ctx ends.
-func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool) (*coreEventsRun, error) {
+// /v1/metrics say so. Both stop when ctx ends. The consumer's and the
+// cleanup's lines go to logger (the event's name in msg; the consumer's with
+// its span's trace_id and span_id); the handler's own line to eventsLogf.
+func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool, logger *slog.Logger) (*coreEventsRun, error) {
 	records := events.NewPostgres(db)
-	run := &coreEventsRun{cleanup: events.NewRetention(records, eventsLogf)}
+	run := &coreEventsRun{cleanup: events.NewRetention(records, nil)}
+	run.cleanup.SetLogger(logger)
 	run.stopped = append(run.stopped, stopping{name: "the consumed events cleanup", done: run.cleanup.Run(ctx)})
 	if !config.Enabled {
 		return run, nil
 	}
 	run.handler = coreevents.NewHandler(time.Now, eventsLogf)
-	consumer, err := events.NewConsumer(config.Broker, records, events.Options{RetryExchange: coreevents.RetryExchange, Logf: eventsLogf})
+	consumer, err := events.NewConsumer(config.Broker, records, events.Options{RetryExchange: coreevents.RetryExchange, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -84,23 +88,29 @@ func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool)
 	return run, nil
 }
 
-// eventsLogf writes a line of the events packages (a JSON object) at its own
-// level: one that says "level":"warn" is a warning, "level":"error" an
-// error, the rest info.
+// eventsLogf writes a JSON line of SkyNotify's events handler (its logf) at
+// its own level: one that says "level":"warn" is a warning, "level":"error"
+// an error, the rest info. The object's members become the log line's own
+// and its event the message (as skykit-go's slog lines have it); a line that
+// is not a JSON object is the message as it is.
 func eventsLogf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
-	var level struct {
-		Level string `json:"level"`
-	}
-	_ = json.Unmarshal([]byte(line), &level)
-	switch level.Level {
-	case "error":
-		log.Error().Msg(line)
-	case "warn":
-		log.Warn().Msg(line)
-	default:
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(line), &fields); err != nil || fields == nil {
 		log.Info().Msg(line)
+		return
 	}
+	level, _ := fields["level"].(string)
+	delete(fields, "level")
+	event := log.Info()
+	switch level {
+	case "error":
+		event = log.Error()
+	case "warn":
+		event = log.Warn()
+	}
+	msg, _ := fields["event"].(string)
+	event.Fields(fields).Msg(msg)
 }
 
 // Prometheus is the consumer's metrics (enabled 0 when off), the cleanup's

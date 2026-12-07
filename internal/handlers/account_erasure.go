@@ -205,7 +205,7 @@ func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 	// write of theirs lands after their erasure, whatever token they still
 	// hold, once the gate reads the own record.
 	if err := h.subjects.Block(c.Context(), command.subjectID); err != nil {
-		log.Error().Str("request_id", logID).Msg("account erasure could not record the block")
+		log.Error().Ctx(c.Context()).Str("erasure_request_id", logID).Msg("account erasure could not record the block")
 		return erasureUnavailable(c, logID, erasureStoreUnavailable, erasureRetryAfter)
 	}
 
@@ -215,7 +215,7 @@ func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 		Emails:    command.emails,
 	})
 	if errors.Is(err, database.ErrAccountErasureInProgress) {
-		log.Info().Str("request_id", logID).Msg("account erasure waits for mail in flight")
+		log.Info().Ctx(c.Context()).Str("erasure_request_id", logID).Msg("account erasure waits for mail in flight")
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(erasureRetryAfter))
 		return erasureJSON(c, fiber.StatusAccepted, struct {
 			RequestID string `json:"request_id"`
@@ -229,7 +229,7 @@ func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 	if err != nil {
 		return erasureStoreFailed(c, logID, err)
 	}
-	log.Info().Str("request_id", logID).Interface("counts", counts).Msg("account erasure completed")
+	log.Info().Ctx(c.Context()).Str("erasure_request_id", logID).Interface("counts", counts).Msg("account erasure completed")
 	return erasureCompleted(c, receipt, counts)
 }
 
@@ -370,7 +370,7 @@ func erasureJSON(c fiber.Ctx, status int, body any) error {
 }
 
 func erasureProblem(c fiber.Ctx, requestID string, status int, code, title string) error {
-	log.Warn().Str("request_id", requestID).Str("code", code).Msg("account erasure not done")
+	log.Warn().Ctx(c.Context()).Str("erasure_request_id", requestID).Str("code", code).Msg("account erasure not done")
 	raw, err := json.Marshal(struct {
 		Type   string `json:"type"`
 		Title  string `json:"title"`
@@ -397,6 +397,6 @@ func erasureStoreFailed(c fiber.Ctx, requestID string, err error) error {
 	if errors.As(err, &pgErr) {
 		state = pgErr.Code
 	}
-	log.Error().Str("request_id", requestID).Str("sqlstate", state).Msg("account erasure store failed")
+	log.Error().Ctx(c.Context()).Str("erasure_request_id", requestID).Str("sqlstate", state).Msg("account erasure store failed")
 	return erasureUnavailable(c, requestID, erasureStoreUnavailable, erasureRetryAfter)
 }

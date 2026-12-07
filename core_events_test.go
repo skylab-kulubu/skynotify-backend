@@ -61,25 +61,28 @@ func TestEventsConfigFromEnv(t *testing.T) {
 }
 
 // The events packages' lines keep their level: a warning stays a warning,
-// an error an error, the rest is info.
+// an error an error, the rest is info. A JSON line's members are the log
+// line's own (not a string in it), its event the message.
 func TestEventsLogfKeepsTheLevel(t *testing.T) {
 	var out bytes.Buffer
 	previous := log.Logger
 	log.Logger = zerolog.New(&out)
 	t.Cleanup(func() { log.Logger = previous })
-	for line, want := range map[string]string{
-		`{"event":"events_retry","level":"warn","queue":%q}`: "warn",
-		`{"event":"x","level":"error","queue":%q}`:           "error",
-		`{"event":"events_handled","queue":%q}`:              "info",
-		`not json %s`:                                        "info",
+	for line, want := range map[string]struct{ level, event, msg string }{
+		`{"event":"events_retry","level":"warn","queue":%q}`: {"warn", "events_retry", "events_retry"},
+		`{"event":"x","level":"error","queue":%q}`:           {"error", "x", "x"},
+		`{"event":"events_handled","queue":%q}`:              {"info", "events_handled", "events_handled"},
+		`not json %s`:                                        {"info", "", "not json skynotify.core"},
 	} {
 		out.Reset()
 		eventsLogf(line, "skynotify.core")
-		var got struct {
-			Level string `json:"level"`
+		var got map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["level"] != want.level ||
+			got[zerolog.MessageFieldName] != want.msg || (want.event != "" && (got["event"] != want.event || got["queue"] != "skynotify.core")) {
+			t.Errorf("%s: %s, want %+v (%v)", line, out.String(), want, err)
 		}
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Level != want {
-			t.Errorf("%s: level %q, want %q (%v)", line, got.Level, want, err)
+		if strings.Count(out.String(), `"level"`) != 1 {
+			t.Errorf("%s: level twice: %s", line, out.String())
 		}
 	}
 }

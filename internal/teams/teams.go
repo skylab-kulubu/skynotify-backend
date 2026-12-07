@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 )
 
@@ -119,12 +120,12 @@ type cached struct {
 	at    time.Time
 }
 
-// NewCore asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 5 second timeout; the caller's context bounds a call as
-// well.
+// NewCore asks core at coreURL (CORE_URL). A nil client is an http.Client
+// with obs.Transport (the request's X-Request-Id and traceparent go on to
+// core) and a 5 second timeout; the caller's context bounds a call as well.
 func NewCore(coreURL string, tokens TokenSource, client *http.Client) *Core {
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+		client = &http.Client{Timeout: 5 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &Core{base: strings.TrimRight(coreURL, "/"), tokens: tokens, http: client, now: time.Now, cache: map[string]cached{}}
 }

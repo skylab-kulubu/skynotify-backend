@@ -414,7 +414,7 @@ type SMTPConfig struct {
 // NewMailer makes the mailer. sender is MAIL_SENDER (SenderFromEnv); anything
 // but SenderPaused sends.
 func NewMailer(db *database.Store, smtpConfig SMTPConfig, sender Sender, opts ...Option) Transactional {
-	logger := log.With().Str("service", "mailer").Logger()
+	logger := log.With().Str("component", "mailer").Logger()
 	if sender != SenderPaused {
 		sender = SenderOn
 	}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"strings"
 
@@ -173,11 +174,11 @@ type AttachmentInfo struct {
 // send, how many files and their bytes together. No name, no file, no
 // person. stored is how many went with the row (0: none, or the row failed
 // at queueing).
-func logAttachmentsQueued(taskID uuid.UUID, attachments []mailer.Attachment, stored int) {
+func logAttachmentsQueued(ctx context.Context, taskID uuid.UUID, attachments []mailer.Attachment, stored int) {
 	if len(attachments) == 0 {
 		return
 	}
-	log.Info().Str("event", "mail_attachments_queued").Str("task_id", taskID.String()).
+	log.Info().Ctx(ctx).Str("event", "mail_attachments_queued").Str("task_id", taskID.String()).
 		Int("attachments", stored).Int("bytes", mailer.AttachmentBytes(attachments[:stored])).
 		Int("not_stored", len(attachments)-stored).Msg("queued a mail with attachments")
 }

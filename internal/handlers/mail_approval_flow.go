@@ -1428,7 +1428,7 @@ func (h *mailApprovalHandlerImpl) approvalGroupNames(ctx context.Context, views 
 		names[id] = nil
 		group, err := h.kc.GetGroup(ctx, id.String())
 		if err != nil {
-			log.Warn().Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of an approval request")
+			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of an approval request")
 			continue
 		}
 		if group != nil && group.Name != nil {
@@ -1450,7 +1450,7 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 	case view.InternalMailList:
 		n, err := h.db.CountRecipientsByMailingListId(ctx, *view.MailApproval.MailListID)
 		if err != nil {
-			log.Warn().Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's list")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's list")
 			return nil
 		}
 		count = n
@@ -1459,7 +1459,7 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 		defer cancel()
 		members, err := h.kc.GetGroupMembers(ctx, view.MailApproval.MailListID.String())
 		if err != nil {
-			log.Warn().Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's Keycloak group")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's Keycloak group")
 			return nil
 		}
 		count = int64(len(membersWithAddress(members)))

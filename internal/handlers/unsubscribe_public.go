@@ -104,7 +104,7 @@ func (h *UnsubscribePublicHandler) finish(c fiber.Ctx, start time.Time, result *
 		h.unavailablePage(c)
 	}
 	// Only these fields: an error can carry the token or the address.
-	log.Info().Str("endpoint", "unsubscribe").Str("method", c.Method()).Str("result", *result).
+	log.Info().Ctx(c.Context()).Str("endpoint", "unsubscribe").Str("method", c.Method()).Str("result", *result).
 		Dur("duration", time.Since(start)).Msg("mail unsubscribe")
 }
 

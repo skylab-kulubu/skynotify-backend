@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -75,10 +74,10 @@ func (h *emailDeliveryHandlerImpl) Get(c fiber.Ctx) error {
 	for _, row := range rows {
 		out.Undeliverable = append(out.Undeliverable, UndeliverableAddress{Address: row.Address, Since: row.FirstSeen.UTC()})
 	}
-	// The count and the request's id only: never an address or the sub.
-	log.Info().
+	// The count and the request's id (request_id, from the context) only:
+	// never an address or the sub.
+	log.Info().Ctx(c.Context()).
 		Str("event", "email_delivery_read").
-		Str("correlation_id", requestid.FromContext(c)).
 		Int("undeliverable", len(out.Undeliverable)).
 		Msg("a person read their e-mail delivery")
 	c.Set(fiber.HeaderCacheControl, "no-store")

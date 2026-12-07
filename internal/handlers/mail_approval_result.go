@@ -61,13 +61,13 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 	counts, err := h.db.CountMailTasksOutcomes(ctx, taskIDs)
 	cancel()
 	if err != nil {
-		log.Warn().Err(err).Str("approval_id", approvalID.String()).Msg("could not count an approved request's sends; read without result")
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not count an approved request's sends; read without result")
 		return nil
 	}
 	result := &MailApprovalResult{Sent: counts.Sent, Skipped: counts.Skipped, Failed: counts.Failed, Pending: counts.Pending}
 	sends, err := h.trackedSends(c.Context(), taskIDs)
 	if err != nil {
-		log.Warn().Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's opens and clicks; result without tracking")
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's opens and clicks; result without tracking")
 		return result
 	}
 	result.Tracking = approvalTracking(sends)

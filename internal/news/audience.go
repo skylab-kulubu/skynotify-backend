@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // ResolvePath is core's News audience (core docs/news-audience.md; role
@@ -101,12 +103,12 @@ type Core struct {
 	http   *http.Client
 }
 
-// NewCore asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 10 second timeout; the caller's context bounds a call
-// as well.
+// NewCore asks core at coreURL (CORE_URL). A nil client is an http.Client
+// with obs.Transport (the request's X-Request-Id and traceparent go on to
+// core) and a 10 second timeout; the caller's context bounds a call as well.
 func NewCore(coreURL string, tokens TokenSource, client *http.Client) *Core {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &Core{base: strings.TrimRight(coreURL, "/"), tokens: tokens, http: client}
 }
