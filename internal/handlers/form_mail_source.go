@@ -290,7 +290,7 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 //	@Summary		Forms alıcı kitlesi hazırla
 //	@Description	Forms yanıtlarından değişmeyen bir alıcı kitlesi (kaynak) hazırlar; e-posta ya da onay isteği oluşturmaz. Kaynağın sahibi, form bilgileri ve alıcılar Forms'tan gelir. Kaynak, sahibi kullanmazsa 30 dakika sonra geçersiz olur. Alıcı sayısı sınırı ve gövde boyutu sınırı aşan girdi kırpılmadan reddedilir. Yanıt yalnız kaynak bilgisidir, alıcı adresi taşımaz ve önbelleğe alınmaz.
 //	@Description
-//	@Description	Yetki: yalnız Forms servis hesabı, skynotify:mails:send rolüyle (skynotify:mails:write de geçer). Kişinin token'ı rolü taşısa da 403 alır.
+//	@Description	Yetki: yalnız Forms servis hesabı; skynotify:access rolü ve skynotify:mails:send (ya da skynotify:mails:write) rolü gerekir. Kişinin token'ı rolü taşısa da 403 alır.
 //	@Tags			Gönderimler
 //	@Param			source	body	requests.CreateFormMailSource	true	"Forms kitlesi"
 //	@Accept			json
@@ -395,10 +395,10 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 // SendFormSource godoc
 //
 //	@Summary		Forms alıcı kitlesine gönder
-//	@Description	Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.
+//	@Description	Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek, kaynağın süresi dolduktan sonra da aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.
 //	@Description	Gönderim takip edilmez ve yanıt tracking false döner; her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) istenen ne olursa olsun takip edilir. Amaç varsayılan olarak kategoriyle duyurudur; e-posta her yanıtlayanın kendi başvurusuyla ilgiliyse transactional_statement true ile islem olabilir.
 //	@Description
-//	@Description	Yetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta açar; bu rolü taşıyan kişi kaynağı onaya sunar.
+//	@Description	Yetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta göndermeye izin verir; bu rolü taşıyan kişi kaynağı onaya sunar.
 //	@Tags			Gönderimler
 //	@Param			send	body	requests.SendFormSource	true	"Kaynak ve e-posta içeriği"
 //	@Accept			json
@@ -409,7 +409,7 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Failure		403	{object}	apperrors.Problem			"skynotify:mails:write rolü yok"
 //	@Failure		404	{object}	apperrors.Problem			"Kaynak yok ya da çağıranın değil"
 //	@Failure		409	{object}	apperrors.Problem			"Kaynak geçersiz kılınmış, başka biçimde kullanılmış ya da meşgul; amacı farklı tekrar istek de bu yanıtı alır (form_source.consumed)"
-//	@Failure		410	{object}	apperrors.Problem			"Kaynağın süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı"
+//	@Failure		410	{object}	apperrors.Problem			"Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
 //	@Failure		422	{object}	apperrors.Problem			"Şablon ya da değişkenler kullanılamıyor ya da geçersiz"
 //	@Failure		503	{object}	apperrors.Problem			"Gönderim şu an yapılamıyor ya da alıcıların duyuru tercihleri okunamadı (mail_task.preference_unavailable; Retry-After); hiçbir şey kuyruğa girmez, kaynak kullanılmaz"
 //	@ID				sendFormMailSource

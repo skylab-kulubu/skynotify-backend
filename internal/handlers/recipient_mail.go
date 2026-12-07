@@ -73,7 +73,7 @@ type RecipientMail struct {
 	TrackingExpired bool `json:"tracking_expired"`
 	// Whether the mail's content is kept, as GET /mail_tasks/{id}/queue/{itemId}/content answers access: available, masked, expired, not_kept or unavailable.
 	Content ContentAccess `json:"content" enums:"available,masked,expired,not_kept,unavailable"`
-	// When the content sweep empties the content; null unless content is available or masked.
+	// When the content is emptied at the end of its retention period; null unless content is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`
@@ -358,7 +358,7 @@ type QueueItemRef struct {
 // FindQueueItem godoc
 //
 //	@Summary		Kuyruk satırının gönderimini bul
-//	@Description	Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (<satır kimliği@gönderen alan adı>) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} sayfasında açılır. Alıcı adı dönmez; kaydedilen okuma o sayfanın okumasıdır. Yanıt önbelleğe alınmaz.
+//	@Description	Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (<satır kimliği@gönderen alan adı>) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} ucunda açılır. Alıcı adı dönmez. Bu uç okuma kaydı yazmaz; kayıt GET /mail_tasks/{task_id}/queue/{id} çağrılınca yazılır. Yanıt önbelleğe alınmaz.
 //	@Description
 //	@Description	Yetki: skynotify:mails:read rolü.
 //	@Tags			Gönderimler

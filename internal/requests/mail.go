@@ -11,7 +11,7 @@ import (
 // Keycloak group, a Forms source, a Mail onayı request and a person's single
 // mail alike. category and the two statements come only with a purpose.
 type SendPurpose struct {
-	// islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.
+	// islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Gönderim onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.
 	Purpose *string `json:"purpose" enums:"islem,duyuru"`
 	// core's category of a duyuru send: club:duyuru, club:haber, team:<Keycloak group id>:duyuru or team:<id>:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).
 	Category *string `json:"category" example:"club:duyuru"`

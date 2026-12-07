@@ -922,16 +922,16 @@ components:
           - expired
           - not_kept
         content_expires_at:
-          description: When the content sweep empties the send's content; null unless
-            content_access is available or masked.
+          description: When the send's content is emptied at the end of its retention
+            period; null unless content_access is available or masked.
           type: string
         content_sensitive:
-          description: 'Whether the send is sensitive (mail_task_content_sensitive():
-            its template carries a code or a one-time link, is locked so by its key,
-            said so when the send was queued, or says nothing for a single mail).
-            Its content is shown as sent all the same; each opening of a recipient''s
-            mail is recorded (GET /mail_tasks/{id}/content-views), its links are not
-            counted and its variables are not listed (body_variables null).'
+          description: Whether the send is sensitive (its template carries a code
+            or a one-time link, is locked so by its key, said so when the send was
+            queued, or says nothing for a single mail). Its content is shown as sent
+            all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views),
+            its links are not counted and its variables are not listed (body_variables
+            null).
           type: boolean
         created_at:
           type: string
@@ -945,8 +945,8 @@ components:
           description: 'bulk (a list, a group, a Forms source, an approved send, a
             News send), system (mail a service or SkyNotify sent: a core notification,
             a service''s single mail such as a login code, a ticket or a Forms confirmation,
-            a Mail onayı notice) or single (a person''s single mail); the kind filter
-            of GET /mail_tasks.'
+            a Gönderim onayı notice) or single (a person''s single mail); the kind
+            filter of GET /mail_tasks.'
           enum:
           - bulk
           - single
@@ -1043,10 +1043,10 @@ components:
           $ref: '#/components/schemas/handlers.MailTaskEventCounts'
           description: The numbers the event tells; null on an event that tells none.
         kind:
-          description: approval_* (the Mail onayı request the send was queued from,
-            as GET /mail_approvals/{id} tells its history), created, queued, paused,
-            resumed, retry_requested (a person retried the send's failures), retried,
-            cancelled, finished or bounced.
+          description: approval_* (the Gönderim onayı request the send was queued
+            from, as GET /mail_approvals/{id} tells its history), created, queued,
+            paused, resumed, retry_requested (a person retried the send's failures),
+            retried, cancelled, finished or bounced.
           enum:
           - approval_submitted
           - approval_resubmitted
@@ -1174,16 +1174,16 @@ components:
           - expired
           - not_kept
         content_expires_at:
-          description: When the content sweep empties the send's content; null unless
-            content_access is available or masked.
+          description: When the send's content is emptied at the end of its retention
+            period; null unless content_access is available or masked.
           type: string
         content_sensitive:
-          description: 'Whether the send is sensitive (mail_task_content_sensitive():
-            its template carries a code or a one-time link, is locked so by its key,
-            said so when the send was queued, or says nothing for a single mail).
-            Its content is shown as sent all the same; each opening of a recipient''s
-            mail is recorded (GET /mail_tasks/{id}/content-views), its links are not
-            counted and its variables are not listed (body_variables null).'
+          description: Whether the send is sensitive (its template carries a code
+            or a one-time link, is locked so by its key, said so when the send was
+            queued, or says nothing for a single mail). Its content is shown as sent
+            all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views),
+            its links are not counted and its variables are not listed (body_variables
+            null).
           type: boolean
         created_at:
           type: string
@@ -1193,8 +1193,8 @@ components:
           description: 'bulk (a list, a group, a Forms source, an approved send, a
             News send), system (mail a service or SkyNotify sent: a core notification,
             a service''s single mail such as a login code, a ticket or a Forms confirmation,
-            a Mail onayı notice) or single (a person''s single mail); the kind filter
-            of GET /mail_tasks.'
+            a Gönderim onayı notice) or single (a person''s single mail); the kind
+            filter of GET /mail_tasks.'
           enum:
           - bulk
           - single
@@ -1751,8 +1751,8 @@ components:
           - not_kept
           - unavailable
         content_expires_at:
-          description: When the content sweep empties the content; null unless content
-            is available or masked.
+          description: When the content is emptied at the end of its retention period;
+            null unless content is available or masked.
           type: string
         error:
           description: 'Why it failed or was skipped (the relay''s reply, suppressed:…,
@@ -2198,7 +2198,7 @@ components:
             from form_id.'
           type: string
         kind:
-          description: mailing_list, single, form, or — only on a Mail onayı request
+          description: mailing_list, single, form, or — only on a Gönderim onayı request
             — people.
           enum:
           - mailing_list
@@ -2286,8 +2286,8 @@ components:
           type: string
         tracking_always:
           description: 'True when every person''s send (a list, a group, people, a
-            Forms source, a Mail onayı request) is tracked whether it asked or not,
-            of any template: a send''s tracking field is ignored.'
+            Forms source, a Gönderim onayı request) is tracked whether it asked or
+            not, of any template: a send''s tracking field is ignored.'
           type: boolean
         tracking_available:
           description: True when a send may ask for open and click tracking.
@@ -2330,7 +2330,8 @@ components:
           - not_kept
           - unavailable
         expires_at:
-          description: When the content sweep empties it; null when it is not shown.
+          description: When the content is emptied at the end of its retention period;
+            null when it is not shown.
           type: string
         html:
           description: |-
@@ -3132,7 +3133,7 @@ components:
           type: boolean
         purpose:
           description: 'islem: about the recipient''s own application or transaction,
-            only to people one by one (POST /mail_tasks/single, a Mail onayı request
+            only to people one by one (POST /mail_tasks/single, a Gönderim onayı request
             to people) or to a Forms source''s respondents, with transactional_statement
             true, never with a category, tracked as any send; it goes out from bilgi@
             without List-Unsubscribe and skips the unsubscribe record. duyuru: an
@@ -3483,7 +3484,7 @@ components:
           type: boolean
         purpose:
           description: 'islem: about the recipient''s own application or transaction,
-            only to people one by one (POST /mail_tasks/single, a Mail onayı request
+            only to people one by one (POST /mail_tasks/single, a Gönderim onayı request
             to people) or to a Forms source''s respondents, with transactional_statement
             true, never with a category, tracked as any send; it goes out from bilgi@
             without List-Unsubscribe and skips the unsubscribe record. duyuru: an
@@ -3642,7 +3643,7 @@ components:
           type: boolean
         purpose:
           description: 'islem: about the recipient''s own application or transaction,
-            only to people one by one (POST /mail_tasks/single, a Mail onayı request
+            only to people one by one (POST /mail_tasks/single, a Gönderim onayı request
             to people) or to a Forms source''s respondents, with transactional_statement
             true, never with a category, tracked as any send; it goes out from bilgi@
             without List-Unsubscribe and skips the unsubscribe record. duyuru: an
@@ -3745,7 +3746,7 @@ components:
           type: boolean
         purpose:
           description: 'islem: about the recipient''s own application or transaction,
-            only to people one by one (POST /mail_tasks/single, a Mail onayı request
+            only to people one by one (POST /mail_tasks/single, a Gönderim onayı request
             to people) or to a Forms source''s respondents, with transactional_statement
             true, never with a category, tracked as any send; it goes out from bilgi@
             without List-Unsubscribe and skips the unsubscribe record. duyuru: an
@@ -3817,7 +3818,7 @@ components:
           type: boolean
         purpose:
           description: 'islem: about the recipient''s own application or transaction,
-            only to people one by one (POST /mail_tasks/single, a Mail onayı request
+            only to people one by one (POST /mail_tasks/single, a Gönderim onayı request
             to people) or to a Forms source''s respondents, with transactional_statement
             true, never with a category, tracked as any send; it goes out from bilgi@
             without List-Unsubscribe and skips the unsubscribe record. duyuru: an
@@ -4028,7 +4029,7 @@ info:
   description: |-
     SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.
 
-    Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
+    Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Token isteyen uçlar, servis hesabının token'ı da dahil, ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar, ekip liderinin Ekip e-postası uçları, /account-erasures ve /tracking-withdrawals istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
 
     Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Token isteyen her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
   title: SkyNotify
@@ -4125,7 +4126,7 @@ paths:
       description: |-
         Forms yanıtlarından değişmeyen bir alıcı kitlesi (kaynak) hazırlar; e-posta ya da onay isteği oluşturmaz. Kaynağın sahibi, form bilgileri ve alıcılar Forms'tan gelir. Kaynak, sahibi kullanmazsa 30 dakika sonra geçersiz olur. Alıcı sayısı sınırı ve gövde boyutu sınırı aşan girdi kırpılmadan reddedilir. Yanıt yalnız kaynak bilgisidir, alıcı adresi taşımaz ve önbelleğe alınmaz.
 
-        Yetki: yalnız Forms servis hesabı, skynotify:mails:send rolüyle (skynotify:mails:write de geçer). Kişinin token'ı rolü taşısa da 403 alır.
+        Yetki: yalnız Forms servis hesabı; skynotify:access rolü ve skynotify:mails:send (ya da skynotify:mails:write) rolü gerekir. Kişinin token'ı rolü taşısa da 403 alır.
       operationId: createFormMailSource
       requestBody:
         content:
@@ -4297,13 +4298,13 @@ paths:
       - keycloak: []
       summary: Onay isteklerini listele
       tags:
-      - Mail onayı
+      - Gönderim onayı
     post:
       description: |-
         Doldurulmuş bir gönderimi onaya sunar; skynotify:mails:approve rolünü taşıyan biri onaylayana kadar hiçbir e-posta gitmez. Gövde bir şablon ve tek bir alıcı kitlesi taşır: mail_list_id (liste ya da Keycloak grubu), recipients (1–100 kişi, her adres bir kez; her kişiye ayrı gönderim), form_source_id (çağıranın hazırladığı Forms kaynağı) ya da team_ids (Ekip e-postası). İstek şablonun yayımlanmış sürümüne bağlanır; şablonun her zorunlu değişkeninin değeri olmalı ve şablon bu değerlerle işlenebilmeli.
-        İstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.
+        İstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse, kaynağın süresi dolduktan sonra da, 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.
 
-        Yetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine Ekip e-postası sunabilir.
+        Yetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). Serbest duyuru şablonuyla (free.basic) gönderilen Ekip e-postası skynotify:templates:read rolünü de istemez. skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine, serbest duyuru şablonuyla Ekip e-postası sunabilir.
       operationId: submitMailApproval
       requestBody:
         content:
@@ -4364,7 +4365,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Forms kaynağının süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı
+          description: Kullanılmamış kaynağın süresi dolmuş (form_source.expired);
+            alıcı kitlesi yeniden hazırlanmalı
         "422":
           content:
             application/json:
@@ -4384,7 +4386,7 @@ paths:
       - keycloak: []
       summary: Gönderimi onaya sun
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}:
     get:
       description: |-
@@ -4429,7 +4431,7 @@ paths:
       - keycloak: []
       summary: Onay isteğini getir
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/accept:
     post:
       description: |-
@@ -4485,7 +4487,7 @@ paths:
       - keycloak: []
       summary: Onaylayanın düzenlemesini kabul et ve gönder
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/approve:
     post:
       description: |-
@@ -4522,8 +4524,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Gövde geçersiz (validation.error) ya da duyurunun ekibi bir
-            ekip değil (mail_task.category_unknown)
+          description: Gövde geçersiz (validation.error) ya da ekip kategorisinin
+            ekibi yok (mail_task.category_unknown)
         "403":
           content:
             application/json:
@@ -4575,7 +4577,7 @@ paths:
       - keycloak: []
       summary: İsteği onayla ve gönder
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/decline:
     post:
       description: |-
@@ -4640,7 +4642,7 @@ paths:
       - keycloak: []
       summary: Onaylayanın düzenlemesini reddet
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/reject:
     post:
       description: |-
@@ -4706,12 +4708,12 @@ paths:
       - keycloak: []
       summary: İsteği reddet
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/resubmit:
     post:
       description: |-
         Reddedilmiş ya da geri gönderilen düzenlemesi reddedilmiş isteği baştan doldurup yeniden sunar; gövde ilk sunuştaki gibi bütündür. İstek yeni yedi günlük süreyle yeniden bekler ve şablonun o an yayımlanmış sürümüne bağlanır; aynı istek kalır, geçmişi korunur. Onaylayanlara yeniden bildirim e-postası gider.
-        Forms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.
+        Forms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağın süresinin dolması var olan isteği bitirmez. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.
 
         Yetki: isteği sunan kişi; roller ilk sunuştaki gibi denetlenir.
       operationId: resubmitMailApproval
@@ -4787,7 +4789,7 @@ paths:
       - keycloak: []
       summary: Reddedilen isteği yeniden sun
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_approvals/{id}/return:
     post:
       description: |-
@@ -4860,11 +4862,11 @@ paths:
       - keycloak: []
       summary: İsteği düzenleyip isteyene geri gönder
       tags:
-      - Mail onayı
+      - Gönderim onayı
   /mail_queue/{itemId}:
     get:
       description: |-
-        Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (<satır kimliği@gönderen alan adı>) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} sayfasında açılır. Alıcı adı dönmez; kaydedilen okuma o sayfanın okumasıdır. Yanıt önbelleğe alınmaz.
+        Bir kuyruk satırının ait olduğu gönderimi döndürür; böylece Message-ID'siyle (<satır kimliği@gönderen alan adı>) bulunan e-posta GET /mail_tasks/{task_id}/queue/{id} ucunda açılır. Alıcı adı dönmez. Bu uç okuma kaydı yazmaz; kayıt GET /mail_tasks/{task_id}/queue/{id} çağrılınca yazılır. Yanıt önbelleğe alınmaz.
 
         Yetki: skynotify:mails:read rolü.
       operationId: findQueueItem
@@ -5100,7 +5102,7 @@ paths:
             Retry-After başlığı döner, hiçbir şey kuyruğa girmez
       security:
       - keycloak: []
-      summary: Listeye gönderim oluştur
+      summary: Listeye ya da gruba gönderim oluştur
       tags:
       - Gönderimler
   /mail_tasks/{id}:
@@ -5158,7 +5160,7 @@ paths:
       description: |-
         Gönderimin bekleyen alıcıları denenmeden cancelled nedeniyle başarısız yazılır; recipient_counts.cancelled içinde sayılır ve gönderimi başarısız göstermez. O an gönderilenler tamamlanır. İptal edilmiş gönderime tekrar istek 200 döner.
 
-        Yetki: gönderimi duraklatabilen kişi.
+        Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
       operationId: cancelMailTask
       parameters:
       - description: Gönderim kimliği
@@ -5179,7 +5181,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Yetki yok
+          description: skynotify:mails:write rolü yok ya da gönderim başkasının ve
+            skynotify:mails:send rolü yok
         "404":
           content:
             application/json:
@@ -5343,7 +5346,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Ne doğrudan gönderen ne gönderimin sahibi
+          description: skynotify:mails:write rolü yok ya da gönderim başkasının ve
+            skynotify:mails:send rolü yok
         "404":
           content:
             application/json:
@@ -5499,7 +5503,7 @@ paths:
   /mail_tasks/{id}/queue/{itemId}/content:
     get:
       description: |-
-        Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür; hiçbir şey maskelenmez. access içeriğin durumunu verir: available (gönderildiği gibi), masked (maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.
+        Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür. Uç içeriği maskelemez; access masked ise içerik saklanırken maskelenmiştir. access içeriğin durumunu verir: available (gönderildiği gibi), masked (saklanırken maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.
         Hassas gönderimin içeriğinin her açılışı kaydedilir (GET /mail_tasks/{id}/content-views). HTML ağdan içerik yükleyebilir (görsel, takip pikseli); korumalı (sandbox) ve uzak içerik varsayılan olarak engellenmiş biçimde gösterilmelidir. Yanıt önbelleğe alınmaz.
 
         Yetki: skynotify:mails:read rolü.
@@ -5558,7 +5562,7 @@ paths:
       description: |-
         Gönderimin satırları yeniden gönderilir; o ana kadarki başarısızlıklar kabul edilir ve başarısızlık oranı sıfırdan sayılır. Duraklatılmamış gönderim olduğu gibi kalır (200).
 
-        Yetki: gönderimi duraklatabilen kişi.
+        Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
       operationId: resumeMailTask
       parameters:
       - description: Gönderim kimliği
@@ -5579,7 +5583,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Yetki yok
+          description: skynotify:mails:write rolü yok ya da gönderim başkasının ve
+            skynotify:mails:send rolü yok
         "404":
           content:
             application/json:
@@ -5665,7 +5670,7 @@ paths:
   /mail_tasks/{id}/tracking:
     get:
       description: |-
-        Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; kişi ve bağlantı belirteci dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.
+        Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; alıcı token'ı ve bağlantı token'ı dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld alanı kullanımdan kalktı; her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.
 
         Yetki: skynotify:mails:read rolü.
       operationId: getMailTaskTracking
@@ -5703,7 +5708,7 @@ paths:
   /mail_tasks/{id}/tracking/recipients:
     get:
       description: |-
-        Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; takip belirteci dönmez. Son e-postadan 90 gün sonra 410 döner.
+        Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; alıcı token'ı ve bağlantı token'ı dönmez. Son e-postadan 90 gün sonra 410 döner.
 
         Yetki: skynotify:mails:read rolü ya da gönderimi gönderen kişi (kişi token'ıyla). Sistemin gönderdiği e-postalar yalnız rolle okunur.
       operationId: listMailTaskTrackingRecipients
@@ -5762,10 +5767,10 @@ paths:
   /mail_tasks/form-source:
     post:
       description: |-
-        Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.
+        Kaynağın sahibi, kaynaktaki sabit alıcılara tek bir toplu gönderim kuyruğa alır; kaynağın kullanılması, gönderim ve kuyruk satırları birlikte yazılır. Alıcılar ve form bilgileri tarayıcıdan alınmaz. Aynı kaynak, şablon, değişkenler, takip ve amaçla gelen birebir tekrar istek, kaynağın süresi dolduktan sonra da aynı gönderimi döndürür; farklı içerik ya da hedef reddedilir.
         Gönderim takip edilmez ve yanıt tracking false döner; her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) istenen ne olursa olsun takip edilir. Amaç varsayılan olarak kategoriyle duyurudur; e-posta her yanıtlayanın kendi başvurusuyla ilgiliyse transactional_statement true ile islem olabilir.
 
-        Yetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta açar; bu rolü taşıyan kişi kaynağı onaya sunar.
+        Yetki: skynotify:mails:write rolü ve kaynağın sahibi olmak. skynotify:mails:send rolü yalnız tek e-posta göndermeye izin verir; bu rolü taşıyan kişi kaynağı onaya sunar.
       operationId: sendFormMailSource
       requestBody:
         content:
@@ -5823,7 +5828,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Kaynağın süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı
+          description: Kullanılmamış kaynağın süresi dolmuş (form_source.expired);
+            alıcı kitlesi yeniden hazırlanmalı
         "422":
           content:
             application/json:
@@ -5847,9 +5853,9 @@ paths:
     post:
       description: |-
         Bir şablonla tek bir alıcıya e-posta gönderir. Kişi gönderiminde amaç islem (transactional_statement true ile) ya da kategoriyle duyuru olabilir; amaç yazılmazsa club:duyuru kategorisinde duyurudur. Servis hesabının gönderimi her zaman islem'dir ve amaç alanları yok sayılır. Kişi gönderimi tracking ile açılma ve tıklama takibi isteyebilir; alıcının hesabı Keycloak'ta adresle aranır (birincil, doğrulanmış e-posta, etkin hesap) ve takibe core'un kaydı karar verir. Yanıt takibin uygulanıp uygulanmadığını söyler.
-        Yalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.
+        Yalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Anahtarsız tekrar istek e-postayı yeniden kuyruğa alır. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.
 
-        Yetki: skynotify:mails:send ya da skynotify:mails:write rolü; bu rolü taşıyan servis hesabı da çağırabilir.
+        Yetki: skynotify:access rolüyle birlikte skynotify:mails:send ya da skynotify:mails:write rolü; bu rolleri taşıyan servis hesabı da çağırabilir.
       operationId: sendSingleMail
       parameters:
       - description: 'Servisin bu e-posta için kendi anahtarı: 1–255 görünür ASCII
@@ -5923,7 +5929,7 @@ paths:
     post:
       description: |-
         Gönderim gitmeden ya da onaya sunulmadan önce kaç alıcının e-posta almayacağını ve nedenini gönderimin kendi kurallarıyla sayar: gönderilmeyen adresler, örnekler için ayrılmış alan adları, duyurudan çıkanlar, core'daki tercihler, iletişim izinleri ve e-postanın işlenip işlenemediği. Hiçbir şey yazılmaz ya da gönderilmez; yalnız sayılar döner, adres, ad ya da satır dönmez. Gövde POST /mail_approvals gövdesi gibidir: bir şablon ve tek bir alıcı kitlesi (mail_list_id ya da 1–100 kişilik recipients), değişkenler ve amaç.
-        core cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Aynı anda en çok iki sayım çalışır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.
+        core cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Her sunucu süreci aynı anda en çok iki sayım çalıştırır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.
 
         Yetki: listeye gönderimde skynotify:mails:write rolü ya da skynotify:templates:read ile skynotify:lists:read rolleri; kişilere gönderimde skynotify:mails:send ya da skynotify:mails:write rolü.
       operationId: countSkips
@@ -5975,8 +5981,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Aynı anda iki sayım zaten çalışıyor (skip_count.busy); Retry-After
-            5
+          description: Bu süreçte aynı anda iki sayım zaten çalışıyor (skip_count.busy);
+            Retry-After 5
       security:
       - keycloak: []
       summary: Gönderimin ulaşmayacağı alıcıları say
@@ -6621,7 +6627,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6665,7 +6671,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6709,7 +6715,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6753,7 +6759,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6790,7 +6796,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6821,7 +6827,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -6852,7 +6858,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Token yok ya da geçersiz (server.unauthorized)
+          description: Token yok, geçersiz ya da SkyNotify için verilmemiş (server.unauthorized)
         "403":
           content:
             application/json:
@@ -7319,7 +7325,7 @@ paths:
         Olan şeyi (type) ve kime gittiğini (recipients, Keycloak kişi kimliği) alır; SkyNotify her kişinin kanallarını seçer: türün varsayılan kanalları, isteğe bağlı türde yalnız kişinin allowed_channels içindekiler, yalnız kişinin adresi olan kanallar. E-posta istekteki adrese, yoksa kişinin Keycloak'taki birincil adresine gider; Keycloak'ta olmayan kişi, kapalı hesap ve doğrulanmamış adres atlanır ve sayılır. Gelen kutusu allowed_channels'a bakmaz: her alıcıya türün gelen kutusu metniyle bir öğe yazılır ve 90 gün ya da expires_at'e kadar tutulur.
         Toplu şeritteki isteğe bağlı tür, alıcıya unsubscribe_url verebilir; e-posta onu .UnsubscribeUrl olarak işler ve List-Unsubscribe başlıklarında (RFC 8058) taşıyabilir. Idempotency-Key zorunludur: aynı çağırandan aynı anahtarla gelen tekrar istek ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Tek alıcılı bildirim POST /mail_tasks/single kurallarıyla ek dosya taşıyabilir; ekler yalnız e-postaya eklenir.
 
-        Yetki: skynotify:notifications:send rolünü taşıyan servis hesabı. Kişinin token'ı rolü taşısa da 403 alır.
+        Yetki: skynotify:notifications:send ve skynotify:access rollerini taşıyan servis hesabı. Kişinin token'ı rolü taşısa da 403 alır.
       operationId: sendNotification
       parameters:
       - description: 'Bildirimin kendi anahtarı: 1–255 görünür ASCII karakter, her
@@ -7438,7 +7444,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: email yok ya da adres değil (validation_error)
+          description: email yok ya da adres değil (validation.error)
         "403":
           content:
             application/json:
@@ -7459,7 +7465,7 @@ paths:
   /suppressions:
     get:
       description: |-
-        İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hiçbir e-posta gönderilmez, yalnız hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını yetkili kaldırır, çıkışı kişi (ya da kişinin isteğiyle yetkili) geri alır ya da hesap silme kaldırır.
+        İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hesap e-postaları dışında hiçbir e-posta gönderilmez, hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını skynotify:suppressions:manage rolünü taşıyan kişi kaldırır; çıkışı kişinin kendisi ya da kişinin isteğiyle skynotify:unsubscribes:reactivate rolünü taşıyan kişi geri alır; hesap silme de kaydı kaldırır.
         reason türü, q adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.
 
         Yetki: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
@@ -7685,7 +7691,7 @@ paths:
   /suppressions/reactivations:
     get:
       description: |-
-        Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte yetkili. X-Total-Count toplamı verir.
+        Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte skynotify:unsubscribes:reactivate rolünü taşıyan kişi. X-Total-Count toplamı verir.
 
         Yetki: skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
       operationId: listSuppressionReactivations
@@ -8122,7 +8128,7 @@ paths:
           description: Sunucu hatası
       security:
       - keycloak: []
-      summary: Şablonun gönderimlerini hassas olarak işaretle
+      summary: Şablonun hassaslığını ayarla
       tags:
       - Şablonlar
   /templates/{id}/content-sensitive/events:
@@ -8907,9 +8913,9 @@ paths:
       description: |-
         Şablonları koddan yükleyen servis hesabının (seed) yoludur. Anahtar yeniyse şablonu oluşturur, varsa konusu dahil içeriğini değiştirir ve arşivdeyse geri yükler; sonuç seed sürümü olarak kaydedilir ve hemen yayımlanır. react_email_content bir JSX kaynağı taşıyorsa sürümün ana kaynağı JSX olur, yoksa HTML. Gönderilen zorunlu değişkenler ve variable_labels yazılır, gönderilmeyenler korunur; kişinin verdiği aynı adlı etiket geçerli kalır. Konu, düz metin ve HTML Go şablonu olarak ayrıştırılabilmeli ve HTML bütün zorunlu değişkenleri kullanmalıdır; yoksa hiçbir şey yazılmaz.
         system alanı yalnız skynotify:templates:system rolüyle değişir; bu rol yoksa system şablondaki değerle (yeni anahtarda false) aynı olmalıdır.
-        Son seed'den sonra bir kişinin değiştirdiği şablon 409 template.seed_conflict ile reddedilir ve hiçbir şey yazılmaz; params.rules hangi koşulun tuttuğunu verir: published_by_operator (gönderilen sürüm son seed sürümü değil), newer_operator_version (son seed sürümünden sonra kişi sürümü ya da taslağı var), operator_subject (seed kişinin yazdığı konuyu ezecek). Ret, başarılı bir seed'e kadar şablonun seed_refusal alanında kalır. force=true kişinin değişikliğinin üstüne yine de yazar; kişi sürümleri geçmişte kalır ve geri yüklenebilir, yanıttaki overrode neyin ezildiğini verir.
+        Son seed'den sonra bir kişinin değiştirdiği şablon 409 template.seed_conflict ile reddedilir ve hiçbir şey yazılmaz; params.rules hangi koşulun tuttuğunu verir: published_by_operator (gönderilen sürüm son seed sürümü değil), newer_operator_version (son seed sürümünden sonra kişi sürümü ya da taslağı var), operator_subject (seed kişinin yazdığı konuyu ezecek). Yalnız etiketleri değiştiren ya da şablonu yayımlanmış haliyle bırakacak seed reddedilmez. Ret, başarılı bir seed'e kadar şablonun seed_refusal alanında kalır. force=true kişinin değişikliğinin üstüne yine de yazar; kişi sürümleri geçmişte kalır ve geri yüklenebilir, yanıttaki overrode neyin ezildiğini verir.
 
-        Yetki: skynotify:templates:write rolü; system alanını değiştirmek için skynotify:templates:system rolü.
+        Yetki: skynotify:templates:write rolü (seed servis hesabı da skynotify:access rolünü taşımalı); system alanını değiştirmek için skynotify:templates:system rolü.
       operationId: upsertTemplateByKey
       parameters:
       - description: Şablon anahtarı
@@ -9051,9 +9057,9 @@ tags:
   name: Gönderimler
 - description: Doğrudan gönderme yetkisi olmayan kişinin gönderimi, onaylayan karar
     verene kadar bekler.
-  name: Mail onayı
-- description: Ekip liderinin kendi ekiplerine gönderdiği duyuru; Mail onayından geçer.
-    Özellik bu ortamda kapalıysa bu uç 404 döner.
+  name: Gönderim onayı
+- description: Ekip liderinin kendi ekiplerine gönderdiği duyuru; Gönderim onayından
+    geçer. Özellik bu ortamda kapalıysa bu uç 404 döner.
   name: Ekip e-postası
 - description: 'Yayımlanmış haberin bir alıcı kitlesine e-postayla gönderimi: alıcı
     sayısı, önizleme, deneme gönderimi.'

@@ -332,10 +332,10 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //
 //	@Summary		Gönderimi onaya sun
 //	@Description	Doldurulmuş bir gönderimi onaya sunar; skynotify:mails:approve rolünü taşıyan biri onaylayana kadar hiçbir e-posta gitmez. Gövde bir şablon ve tek bir alıcı kitlesi taşır: mail_list_id (liste ya da Keycloak grubu), recipients (1–100 kişi, her adres bir kez; her kişiye ayrı gönderim), form_source_id (çağıranın hazırladığı Forms kaynağı) ya da team_ids (Ekip e-postası). İstek şablonun yayımlanmış sürümüne bağlanır; şablonun her zorunlu değişkeninin değeri olmalı ve şablon bu değerlerle işlenebilmeli.
-//	@Description	İstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.
+//	@Description	İstek yedi gün bekler; o sürede karar verilmezse süresi dolar ve gönderilmez. Gönderim amacı islem yalnız kişilere ya da Forms kaynağına gönderilebilir; amacı yazılmayan istek duyurudur (club:duyuru). Aynı Forms kaynağıyla birebir aynı istek tekrar gelirse, kaynağın süresi dolduktan sonra da, 200 ve aynı istek döner. Onaylayanlara bildirim e-postası gider; gidip gitmediği yanıttaki notification alanındadır, istek her durumda kaydedilir.
 //	@Description
-//	@Description	Yetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine Ekip e-postası sunabilir.
-//	@Tags			Mail onayı
+//	@Description	Yetki: skynotify:templates:read rolü; listeye gönderimde ayrıca skynotify:lists:read rolü (Forms kaynağı ve Ekip e-postası için gerekmez). Serbest duyuru şablonuyla (free.basic) gönderilen Ekip e-postası skynotify:templates:read rolünü de istemez. skynotify:access rolü olmayan ekip lideri yalnız kendi ekiplerine, serbest duyuru şablonuyla Ekip e-postası sunabilir.
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SubmitMailApproval	true	"Gönderim"
@@ -345,7 +345,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Failure		403		{object}	apperrors.Problem			"Gerekli rol yok (server.forbidden; params.missing_roles eksik rolleri verir)"
 //	@Failure		404		{object}	apperrors.Problem			"Forms kaynağı yok ya da çağıranın değil"
 //	@Failure		409		{object}	apperrors.Problem			"Forms kaynağı geçersiz kılınmış, başka bir istekte kullanılmış ya da meşgul"
-//	@Failure		410		{object}	apperrors.Problem			"Forms kaynağının süresi dolmuş; alıcı kitlesi yeniden hazırlanmalı"
+//	@Failure		410		{object}	apperrors.Problem			"Kullanılmamış kaynağın süresi dolmuş (form_source.expired); alıcı kitlesi yeniden hazırlanmalı"
 //	@Failure		422		{object}	apperrors.Problem			"Şablon kullanılamıyor (mail_approval.template_unavailable), alıcı kitlesi kullanılamıyor (mail_approval.audience_unavailable), zorunlu değişken eksik (mail_approval.required_variables_missing; params.missing) ya da şablon işlenemiyor (mail_approval.unrenderable; params.error)"
 //	@Failure		500		{object}	apperrors.Problem			"Sunucu hatası"
 //	@ID				submitMailApproval
@@ -463,7 +463,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //	@Description	Onay isteklerini en yeni sunulan başta listeler; X-Total-Count süzgece uyan istek sayısını verir. Onaylayan ya da skynotify:mails:read rolünü taşıyan kişi herkesin isteklerini görür, mine=true ile yalnız kendininkileri; öteki kişiler yalnız kendi isteklerini görür. Süresi geçmiş ama henüz kapatılmamış istek expired olarak listelenir ve süzülür.
 //	@Description
 //	@Description	Yetki: skynotify:access rolü ya da ekip liderliği; herkesin isteklerini görmek için skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur).
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Produce		json
 //	@Param			state	query		string	false	"Yalnız bu durumdaki istekler"	Enums(pending,returned,approved,rejected,declined,expired)
 //	@Param			mine	query		bool	false	"true ise yalnız çağıranın istekleri"
@@ -544,7 +544,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 //	@Description	Onaylanmış istekte result alanı gönderimlerin toplamlarını verir (gönderilen, atlanan, başarısız, bekleyen; takip edilen gönderimlerin açılma ve tıklama toplamları); kişi adı taşımaz. Toplamlar zamanında okunamazsa result, açılma ve tıklamalar okunamazsa tracking boş döner. Süresi geçmiş istek expired olarak okunur.
 //	@Description
 //	@Description	Yetki: skynotify:mails:approve ya da skynotify:mails:read rolü (yalnız okur) ya da isteği sunan kişi. Öteki kişilere 404 döner.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Produce		json
 //	@Param			id	path		string	true	"İstek kimliği"
 //	@Success		200	{object}	handlers.MailApproval
@@ -587,13 +587,13 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Description	Aynı istek aynı anda başka biri tarafından işleniyorsa 409 mail_approval.busy döner. Onaylanmış isteği düzenlemesiz yeniden onaylamak bir şey göndermez, isteği olduğu gibi döndürür. İsteyene karar e-postası gider. Ekip e-postasında artık liderlik edilmeyen ya da Keycloak'ta olmayan ekip düşülür ve geçmişe yazılır; kalanlar gider.
 //	@Description
 //	@Description	Yetki: skynotify:mails:approve rolü. Onaylayan kendi isteğini de onaylayabilir.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string							true	"İstek kimliği"
 //	@Param			approval	body		requests.ApproveMailApproval	false	"Düzenleme ve not; ikisi de isteğe bağlı"
 //	@Success		200			{object}	handlers.MailApproval			"Onaylanmış istek; task_ids gönderimleri, notification bildirimin sonucunu verir"
-//	@Failure		400			{object}	apperrors.Problem				"Gövde geçersiz (validation.error) ya da duyurunun ekibi bir ekip değil (mail_task.category_unknown)"
+//	@Failure		400			{object}	apperrors.Problem				"Gövde geçersiz (validation.error) ya da ekip kategorisinin ekibi yok (mail_task.category_unknown)"
 //	@Failure		403			{object}	apperrors.Problem				"Onaylayan değil"
 //	@Failure		404			{object}	apperrors.Problem				"İstek yok"
 //	@Failure		409			{object}	apperrors.Problem				"İsteğin durumu uygun değil (mail_approval.state_conflict; params.state, params.allowed), süresi dolmuş (mail_approval.expired), meşgul (mail_approval.busy), değişmiş (mail_approval.changed), şablonun yeni sürümü yayımlanmış (mail_approval.template_republished; params.submitted_version_id, params.published_version_id), şablon ya da alıcı kitlesi kullanılamıyor (mail_approval.template_unavailable, mail_approval.audience_unavailable), kitle boş (mail_approval.audience_empty); Ekip e-postasında isteyen artık hiçbir ekibin lideri değil (mail_approval.team_leadership_lost; istek bu nedenle reddedilir) ya da özellik kapalı (mail_approval.team_mail_off)"
@@ -642,7 +642,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 //	@Description	Onaylayan bekleyen isteği düzenler ve isteyene geri verir; hiçbir şey gönderilmez. Düzenleme geçmişe yazılır, istek yeni yedi günlük süreyle returned durumuna geçer ve isteyene karar e-postası gider. İsteyen düzenlemeyi kabul ederse gönderim düzenlenmiş haliyle gider; reddederse gitmez. body_variables düzenlemenin tamamıdır ve isteğinkinden farklı olmalıdır.
 //	@Description
 //	@Description	Yetki: skynotify:mails:approve rolü.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"İstek kimliği"
@@ -692,7 +692,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //	@Description	Onaylayan bekleyen isteği bir gerekçeyle reddeder; hiçbir şey gönderilmez. İsteyene gerekçeyle birlikte karar e-postası gider; isteyen isteği düzenleyip yeniden sunabilir. Ret istek geçmişinde kalır.
 //	@Description
 //	@Description	Yetki: skynotify:mails:approve rolü.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string						true	"İstek kimliği"
@@ -735,7 +735,7 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 //	@Description	İsteyen, onaylayanın geri gönderdiği düzenlemeyi kabul eder; gönderim düzenlenmiş haliyle, onaydaki gibi tek sefer ve bağlı şablon sürümüyle kuyruğa girer. Kişilere giden istekte kişi başına bir gönderim oluşur.
 //	@Description
 //	@Description	Yetki: isteği sunan kişi. Ekip e-postası olmayan istekte skynotify:access rolü de gerekir.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Produce		json
 //	@Param			id	path		string					true	"İstek kimliği"
 //	@Success		200	{object}	handlers.MailApproval	"Onaylanmış istek; task_ids gönderimleri verir"
@@ -769,7 +769,7 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 //	@Description	İsteyen, onaylayanın geri gönderdiği düzenlemeyi reddeder; hiçbir şey gönderilmez. İsteyen isteği düzenleyip yeniden sunabilir.
 //	@Description
 //	@Description	Yetki: isteği sunan kişi.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string							true	"İstek kimliği"
@@ -805,10 +805,10 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 //
 //	@Summary		Reddedilen isteği yeniden sun
 //	@Description	Reddedilmiş ya da geri gönderilen düzenlemesi reddedilmiş isteği baştan doldurup yeniden sunar; gövde ilk sunuştaki gibi bütündür. İstek yeni yedi günlük süreyle yeniden bekler ve şablonun o an yayımlanmış sürümüne bağlanır; aynı istek kalır, geçmişi korunur. Onaylayanlara yeniden bildirim e-postası gider.
-//	@Description	Forms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.
+//	@Description	Forms kaynaklı istekte form_source_id ve alıcılar değişmez; yalnız içerik ya da şablon değişebilir. Kaynağın süresinin dolması var olan isteği bitirmez. Kaynağı değiştirmek ya da listeye veya elle yazılan alıcılara geçmek 409 döner.
 //	@Description
 //	@Description	Yetki: isteği sunan kişi; roller ilk sunuştaki gibi denetlenir.
-//	@Tags			Mail onayı
+//	@Tags			Gönderim onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"İstek kimliği"

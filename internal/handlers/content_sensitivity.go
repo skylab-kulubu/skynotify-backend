@@ -135,7 +135,7 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 
 // SetContentSensitive godoc
 //
-//	@Summary		Şablonun gönderimlerini hassas olarak işaretle
+//	@Summary		Şablonun hassaslığını ayarla
 //	@Description	Şablonun content_sensitive değerini değiştirir. true ise bundan sonraki gönderimler hassastır: bağlantıları sayılmaz (yalnız piksel) ve içeriğinin her açılışı kaydedilir; false bunu kaldırır. Kuyruğa girdiği anda hassas olan gönderim öyle kalır. İkisi de içeriği gizlemez; skynotify:mails:read rolü her gönderimin içeriğini gönderildiği gibi okur.
 //	@Description	Kimlik bilgisi taşıyan şablonlar (keycloak.*, account.*, core.contact-consent-confirm, event.ticket-created, event.reminder) hep hassastır; false 409 döner. Her değişiklik kimin yaptığı ve önceki ile yeni değerle kaydedilir (GET /templates/{id}/content-sensitive/events); aynı değeri yazmak kayıt oluşturmaz. Sürüm yazılmaz, updated_at değişmez. Arşivlenmiş şablon 404 döner.
 //	@Description

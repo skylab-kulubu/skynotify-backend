@@ -191,7 +191,7 @@ type SendAudience struct {
 	// The original snapshot count, fixed when Forms prepared the source.
 	RecipientCount *int       `json:"recipient_count,omitempty"`
 	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
-	// mailing_list, single, form, or — only on a Mail onayı request — people.
+	// mailing_list, single, form, or — only on a Gönderim onayı request — people.
 	Kind              string     `json:"kind" enums:"mailing_list,single,people,form"`
 	MailListID        *uuid.UUID `json:"mail_list_id"`
 	Name              *string    `json:"name"`
@@ -212,7 +212,7 @@ type SendSummary struct {
 	SenderPaused bool `json:"sender_paused"`
 	// True when a send may ask for open and click tracking.
 	TrackingAvailable bool `json:"tracking_available"`
-	// True when every person's send (a list, a group, people, a Forms source, a Mail onayı request) is tracked whether it asked or not, of any template: a send's tracking field is ignored.
+	// True when every person's send (a list, a group, people, a Forms source, a Gönderim onayı request) is tracked whether it asked or not, of any template: a send's tracking field is ignored.
 	TrackingAlways bool `json:"tracking_always"`
 	// True when a send names its purpose (islem or duyuru) and a duyuru send its category; the purpose picks the mailbox it goes out from. While it is false these fields are ignored.
 	PurposeAvailable bool `json:"purpose_available"`

@@ -109,7 +109,7 @@ type RecipientHistorySend struct {
 //	@Param			_end	query		int		false	"Bitiş sırası"
 //	@Success		200		{array}		handlers.RecipientHistoryItem
 //	@Header			200		{integer}	X-Total-Count		"Adrese kuyruğa alınan e-posta sayısı"
-//	@Failure		400		{object}	apperrors.Problem	"email yok ya da adres değil (validation_error)"
+//	@Failure		400		{object}	apperrors.Problem	"email yok ya da adres değil (validation.error)"
 //	@Failure		403		{object}	apperrors.Problem	"Yetki yok"
 //	@Failure		500		{object}	apperrors.Problem	"Sunucu hatası"
 //	@ID				getRecipientHistory

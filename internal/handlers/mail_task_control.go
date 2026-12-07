@@ -45,7 +45,7 @@ const (
 //	@Produce		json
 //	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Ne doğrudan gönderen ne gönderimin sahibi"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
 //	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
 //	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk), iptal edilmiş (mail_task.cancelled) ya da bitmiş (mail_task.finished)"
 //	@ID				pauseMailTask
@@ -58,12 +58,12 @@ func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c,
 //	@Summary		Duraklatılmış gönderimi sürdür
 //	@Description	Gönderimin satırları yeniden gönderilir; o ana kadarki başarısızlıklar kabul edilir ve başarısızlık oranı sıfırdan sayılır. Duraklatılmamış gönderim olduğu gibi kalır (200).
 //	@Description
-//	@Description	Yetki: gönderimi duraklatabilen kişi.
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
 //	@Tags			Gönderimler
 //	@Produce		json
 //	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
 //	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
 //	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk) ya da iptal edilmiş (mail_task.cancelled)"
 //	@ID				resumeMailTask
@@ -76,12 +76,12 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 //	@Summary		Gönderimi iptal et
 //	@Description	Gönderimin bekleyen alıcıları denenmeden cancelled nedeniyle başarısız yazılır; recipient_counts.cancelled içinde sayılır ve gönderimi başarısız göstermez. O an gönderilenler tamamlanır. İptal edilmiş gönderime tekrar istek 200 döner.
 //	@Description
-//	@Description	Yetki: gönderimi duraklatabilen kişi.
+//	@Description	Yetki: skynotify:mails:write rolüyle gönderimin sahibi, ya da skynotify:mails:write ve skynotify:mails:send rollerinin ikisini taşıyan kişi.
 //	@Tags			Gönderimler
 //	@Produce		json
 //	@Param			id	path		string	true	"Gönderim kimliği"
 //	@Success		200	{object}	handlers.MailTaskItem
-//	@Failure		403	{object}	apperrors.Problem	"Yetki yok"
+//	@Failure		403	{object}	apperrors.Problem	"skynotify:mails:write rolü yok ya da gönderim başkasının ve skynotify:mails:send rolü yok"
 //	@Failure		404	{object}	apperrors.Problem	"Gönderim yok"
 //	@Failure		409	{object}	apperrors.Problem	"Gönderim toplu değil (mail_task.not_bulk) ya da bitmiş (mail_task.finished)"
 //	@ID				cancelMailTask

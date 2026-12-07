@@ -21,7 +21,7 @@ paths:
         required: true
         schema:
           type: string
-        description: Alıcı belirteci; geçersiz ya da kapalı belirteç aynı yanıtı alır
+        description: Alıcı token'ı; geçersiz ya da kapalı token aynı yanıtı alır
     get:
       operationId: trackingOpen
       tags: [Takip]
@@ -29,7 +29,7 @@ paths:
       summary: Açılma pikselini getir
       description: >-
         Veritabanı hatasında bile her zaman aynı 43 baytlık saydam GIF'i
-        döndürür. Takip kapalıysa, belirteç kapalıysa, e-postanın üzerinden 90
+        döndürür. Takip kapalıysa, token kapalıysa, e-postanın üzerinden 90
         gün geçtiyse ya da istek sınırı aşıldıysa açılma kaydedilmez. Çerez ve
         CORS başlığı gönderilmez; yanıt önbelleğe alınmaz.
 
@@ -37,7 +37,7 @@ paths:
         Yetki: gerekmez.
       responses:
         '200':
-          description: Saydam piksel; belirtecin durumundan bağımsız
+          description: Saydam piksel; token'ın durumundan bağımsız
           content:
             image/gif:
               schema:
@@ -50,13 +50,13 @@ paths:
       summary: Açılma pikselinin başlıklarını getir
       description: >-
         GET ile aynı başlıkları gövdesiz döndürür. Kaydedilen HEAD istekleri
-        scanner_likely (büyük olasılıkla tarayıcı yazılım) olarak sınıflanır.
+        scanner_likely (büyük olasılıkla e-posta güvenlik tarayıcısı) olarak sınıflanır.
 
 
         Yetki: gerekmez.
       responses:
         '200':
-          description: Saydam pikselin başlıkları; belirtecin durumundan bağımsız
+          description: Saydam pikselin başlıkları; token'ın durumundan bağımsız
   /t/c/{rt}/{lt}:
     parameters:
       - name: rt
@@ -64,13 +64,13 @@ paths:
         required: true
         schema:
           type: string
-        description: Alıcı belirteci; geçersiz, kapalı ya da uyuşmayan belirteçte de kaydetmeden yönlendirilir
+        description: Alıcı token'ı; geçersiz, kapalı ya da uyuşmayan token'da da kaydetmeden yönlendirilir
       - name: lt
         in: path
         required: true
         schema:
           type: string
-        description: Kaydedilmiş bağlantının belirteci; serbest hedef adresi alınmaz
+        description: Bağlantı token'ı (kaydedilmiş bağlantı); serbest hedef adresi alınmaz
     get:
       operationId: trackingClick
       tags: [Takip]

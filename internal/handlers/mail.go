@@ -140,7 +140,7 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 
 // CreateTask godoc
 //
-//	@Summary		Listeye gönderim oluştur
+//	@Summary		Listeye ya da gruba gönderim oluştur
 //	@Description	Bir SkyNotify listesine ya da Keycloak grubuna gönderim oluşturur ve her alıcı için e-postayı kuyruğa alır. Listeye ve gruba gönderim her zaman duyurudur ve core'un verdiği kategoriyle yazılır (varsayılan club:duyuru); islem amacı reddedilir. Ek dosya alınmaz.
 //	@Description	tracking true ise takibine izin verilen her grup üyesine açılma pikseli ve izlenen bağlantılar eklenir. Takip bu ortamda kapalıysa ya da şablon sistem veya hassas şablonsa alan yok sayılır ve yanıt tracking false döner. Her kişi gönderimi takip ediliyorsa (GET /mail_tasks/tracking-mode yanıtında tracking_always true) alan yine yok sayılır ve gönderim takip edilir: hassas şablonda yalnız piksel, ötekilerde yalnız her alıcıya aynı giden bağlantılar izlenir.
 //	@Description
@@ -251,9 +251,9 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 //
 //	@Summary		Tek e-posta gönder
 //	@Description	Bir şablonla tek bir alıcıya e-posta gönderir. Kişi gönderiminde amaç islem (transactional_statement true ile) ya da kategoriyle duyuru olabilir; amaç yazılmazsa club:duyuru kategorisinde duyurudur. Servis hesabının gönderimi her zaman islem'dir ve amaç alanları yok sayılır. Kişi gönderimi tracking ile açılma ve tıklama takibi isteyebilir; alıcının hesabı Keycloak'ta adresle aranır (birincil, doğrulanmış e-posta, etkin hesap) ve takibe core'un kaydı karar verir. Yanıt takibin uygulanıp uygulanmadığını söyler.
-//	@Description	Yalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.
+//	@Description	Yalnız servis hesabı için: erase_after_send true ise alıcının kaydı tutulmaz, gönderim takip edilmez ve sonuç yazılınca satır silinir (alıcı Silinmiş kullanıcı olarak görünür). Idempotency-Key ile aynı servisten aynı anahtarla gelen tekrar istek 72 saat boyunca ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Anahtarsız tekrar istek e-postayı yeniden kuyruğa alır. En çok 2 ek dosya gönderilebilir: application/pdf ya da image/png, toplam 2 MB, standart base64; dosya adı [A-Za-z0-9._-] karakterlerine indirgenir. Ekler sonuç yazılana kadar saklanır; yanıttaki attachments kaç ekin gittiğini verir.
 //	@Description
-//	@Description	Yetki: skynotify:mails:send ya da skynotify:mails:write rolü; bu rolü taşıyan servis hesabı da çağırabilir.
+//	@Description	Yetki: skynotify:access rolüyle birlikte skynotify:mails:send ya da skynotify:mails:write rolü; bu rolleri taşıyan servis hesabı da çağırabilir.
 //	@Tags			Gönderimler
 //	@Accept			json
 //	@Produce		json
@@ -447,13 +447,13 @@ type MailTaskItem struct {
 	Status          SendStatus   `json:"status"`
 	RecipientCounts QueueTotals  `json:"recipient_counts"`
 	Audience        SendAudience `json:"audience"`
-	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice) or single (a person's single mail); the kind filter of GET /mail_tasks.
+	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Gönderim onayı notice) or single (a person's single mail); the kind filter of GET /mail_tasks.
 	Kind string `json:"kind" enums:"bulk,single,system"`
 	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send whose content was masked, kept so; expired: past retention; not_kept: a sensitive send whose content was emptied.
 	ContentAccess ContentAccess `json:"content_access" enums:"available,masked,expired,not_kept"`
-	// Whether the send is sensitive (mail_task_content_sensitive(): its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).
+	// Whether the send is sensitive (its template carries a code or a one-time link, is locked so by its key, said so when the send was queued, or says nothing for a single mail). Its content is shown as sent all the same; each opening of a recipient's mail is recorded (GET /mail_tasks/{id}/content-views), its links are not counted and its variables are not listed (body_variables null).
 	ContentSensitive bool `json:"content_sensitive"`
-	// When the content sweep empties the send's content; null unless content_access is available or masked.
+	// When the send's content is emptied at the end of its retention period; null unless content_access is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
 	// Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send; or it is a service's mail queued while SkyNotify tracked system mail.
 	Tracking bool `json:"tracking"`

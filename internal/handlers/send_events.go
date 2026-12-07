@@ -71,7 +71,7 @@ const skynotifyName = "Notify"
 
 // MailTaskEvent is one event of a send.
 type MailTaskEvent struct {
-	// approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.
+	// approval_* (the Gönderim onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.
 	Kind string `json:"kind" enums:"approval_submitted,approval_resubmitted,approval_edited,approval_returned,approval_accepted,approval_declined,approval_approved,approval_rejected,approval_expired,created,queued,paused,resumed,retry_requested,retried,cancelled,finished,bounced"`
 	// When it happened. retried: the first retry of the hour; finished: about when the last recipient was answered (its sending, or the attempt that failed it); bounced: the latest report.
 	At time.Time `json:"at"`

@@ -142,7 +142,7 @@ type SentMailContent struct {
 	// blocked unless the reader asks for it. When masked, each masked value in
 	// its text is <mark data-skynotify-masked="">••••••</mark>.
 	HTML *string `json:"html"`
-	// When the content sweep empties it; null when it is not shown.
+	// When the content is emptied at the end of its retention period; null when it is not shown.
 	ExpiresAt *time.Time `json:"expires_at"`
 	// Masked content only: the send's variables masked, by their path (link,
 	// code, answers[0].url), and how — variables (rendered again with them
@@ -159,7 +159,7 @@ const viewMaskedByNone = "none"
 // GetQueueItemContent godoc
 //
 //	@Summary		Alıcıya gönderilen e-postanın içeriğini getir
-//	@Description	Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür; hiçbir şey maskelenmez. access içeriğin durumunu verir: available (gönderildiği gibi), masked (maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.
+//	@Description	Alıcıya gönderilen konu, düz metin ve HTML'i saklandığı haliyle döndürür. Uç içeriği maskelemez; access masked ise içerik saklanırken maskelenmiştir. access içeriğin durumunu verir: available (gönderildiği gibi), masked (saklanırken maskelenmiş; masked_variables, masked_by), expired (saklama süresi, varsayılan 365 gün, dolmuş), not_kept (hassas içerik saklanmamış), unavailable (hesap silme boşaltmış ya da hiç işlenmemiş). Alanlar yalnız available ve masked durumunda doludur.
 //	@Description	Hassas gönderimin içeriğinin her açılışı kaydedilir (GET /mail_tasks/{id}/content-views). HTML ağdan içerik yükleyebilir (görsel, takip pikseli); korumalı (sandbox) ve uzak içerik varsayılan olarak engellenmiş biçimde gösterilmelidir. Yanıt önbelleğe alınmaz.
 //	@Description
 //	@Description	Yetki: skynotify:mails:read rolü.

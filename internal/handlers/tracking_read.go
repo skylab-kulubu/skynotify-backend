@@ -155,7 +155,7 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 // GetTracking godoc
 //
 //	@Summary		Gönderimin takip sayılarını getir
-//	@Description	Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; kişi ve bağlantı belirteci dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.
+//	@Description	Gönderimin açılma ve tıklama sayılarını, bağlantı başına tıklamaları ve saat ve gün serilerini döndürür; alıcı token'ı ve bağlantı token'ı dönmez. clicks_by_link'teki her bağlantının url'si gönderildiği gibidir; bağlantı boşaltılmışsa null'dır (url_cleared_reason expired ya da erased). 90 gün sonra yalnız saklanan toplamlar döner ya da null: en az 10 takip edilen alıcısı olan gönderimde kalıcı, daha azında gönderimden bir yıl sonrasına kadar. withheld alanı kullanımdan kalktı; her zaman false döner. recipients_readable çağıranın gönderimin alıcılarını okuyup okuyamayacağını söyler.
 //	@Description
 //	@Description	Yetki: skynotify:mails:read rolü.
 //	@Tags			Gönderimler
@@ -249,7 +249,7 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 // GetTrackingRecipients godoc
 //
 //	@Summary		Alıcıların açma ve tıklamalarını listele
-//	@Description	Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; takip belirteci dönmez. Son e-postadan 90 gün sonra 410 döner.
+//	@Description	Takip edilsin edilmesin gönderimin her alıcısını döndürür (tracked, tracking_skip_reason). İlk olası insan açılışı yoksa otomatik olmayan bir tıklamadan çıkarılır (click_inferred). Tıklanan her bağlantının sırası ve gönderildiği gibi url'si döner; alıcı token'ı ve bağlantı token'ı dönmez. Son e-postadan 90 gün sonra 410 döner.
 //	@Description
 //	@Description	Yetki: skynotify:mails:read rolü ya da gönderimi gönderen kişi (kişi token'ıyla). Sistemin gönderdiği e-postalar yalnız rolle okunur.
 //	@Tags			Gönderimler

@@ -22,8 +22,8 @@ paths:
           type: string
           pattern: '^[A-Za-z0-9_-]+$'
         description: >-
-          E-postadaki bağlantının belirteci (base64url). Süresi dolmaz; geçersiz
-          kılınmış bir anahtarla üretilmiş belirteç 400 döner ve tercihler
+          E-postadaki bağlantının token'ı (base64url). Süresi dolmaz; geçersiz
+          kılınmış bir anahtarla üretilmiş token 400 döner ve tercihler
           sayfasının bağlantısını gösterir
     get:
       operationId: unsubscribePage
@@ -31,9 +31,9 @@ paths:
       security: []
       summary: Abonelikten çıkış sayfasını getir
       description: >-
-        Bir sayfa gösterir ve hiçbir şey değiştirmez (e-posta tarayıcıları
-        bağlantıyı açar): maskelenmiş adres ve çıkış düğmesi, adres zaten
-        çıkmışsa yeniden abone olma düğmesi. HEAD aynı yanıtı gövdesiz verir.
+        Bir sayfa gösterir ve hiçbir şey değiştirmez (e-posta güvenlik
+        tarayıcıları bağlantıyı açar): maskelenmiş adres ve çıkış düğmesi,
+        adres zaten çıkmışsa yeniden abone olma düğmesi. HEAD aynı yanıtı gövdesiz verir.
         Her istemci adresi dakikada en çok 120 GET isteği yapabilir.
 
 
@@ -45,7 +45,7 @@ paths:
             text/html: {}
         '400':
           description: >-
-            Belirteç açılmıyor: değiştirilmiş ya da kesilmiş (Bağlantı geçersiz)
+            Token açılmıyor: değiştirilmiş ya da kesilmiş (Bağlantı geçersiz)
             ya da anahtarı geçersiz kılınmış (Bağlantı artık geçerli değil,
             tercihler sayfasının bağlantısıyla)
           content:
@@ -89,7 +89,7 @@ paths:
             text/html: {}
         '400':
           description: >-
-            Ne tek tık çıkış ne bilinen bir eylem, ya da belirteç açılmıyor (tek
+            Ne tek tık çıkış ne bilinen bir eylem, ya da token açılmıyor (tek
             tık çıkışta text/plain invalid link)
         '404':
           description: Abonelikten çıkış bağlantısı bu ortamda kapalı

@@ -72,7 +72,7 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 //
 //	@Summary		Gönderimin ulaşmayacağı alıcıları say
 //	@Description	Gönderim gitmeden ya da onaya sunulmadan önce kaç alıcının e-posta almayacağını ve nedenini gönderimin kendi kurallarıyla sayar: gönderilmeyen adresler, örnekler için ayrılmış alan adları, duyurudan çıkanlar, core'daki tercihler, iletişim izinleri ve e-postanın işlenip işlenemediği. Hiçbir şey yazılmaz ya da gönderilmez; yalnız sayılar döner, adres, ad ya da satır dönmez. Gövde POST /mail_approvals gövdesi gibidir: bir şablon ve tek bir alıcı kitlesi (mail_list_id ya da 1–100 kişilik recipients), değişkenler ve amaç.
-//	@Description	core cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Aynı anda en çok iki sayım çalışır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.
+//	@Description	core cevap vermezse sayım yine döner; söylenmeyen kısım unknown içinde adlandırılır. Gönderim ucunun reddedeceği gönderim burada da reddedilir. Her sunucu süreci aynı anda en çok iki sayım çalıştırır; fazlası 503 döner. Bir sayım en çok 20 saniye sürer; aşarsa iptal edilip hata döner.
 //	@Description
 //	@Description	Yetki: listeye gönderimde skynotify:mails:write rolü ya da skynotify:templates:read ile skynotify:lists:read rolleri; kişilere gönderimde skynotify:mails:send ya da skynotify:mails:write rolü.
 //	@Tags			Gönderimler
@@ -84,7 +84,7 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 //	@Failure		403		{object}	apperrors.Problem	"Bu alıcı kitlesi için gerekli rol yok (server.forbidden; params.missing_roles)"
 //	@Failure		404		{object}	apperrors.Problem	"Şablon ya da liste yok ya da liste arşivlenmiş"
 //	@Failure		422		{object}	apperrors.Problem	"Keycloak grubu yok (mail.audience_unavailable)"
-//	@Failure		503		{object}	apperrors.Problem	"Aynı anda iki sayım zaten çalışıyor (skip_count.busy); Retry-After 5"
+//	@Failure		503		{object}	apperrors.Problem	"Bu süreçte aynı anda iki sayım zaten çalışıyor (skip_count.busy); Retry-After 5"
 //	@ID				countSkips
 //	@Security		keycloak
 //	@Router			/mail_tasks/skip-count [post]

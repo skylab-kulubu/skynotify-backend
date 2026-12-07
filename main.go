@@ -57,7 +57,7 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@version		1.0
 //	@description	SKY LAB'ın e-posta ve bildirim servisi: e-posta şablonları, listeler, gönderimler ve onayları, bildirimler, kişinin gelen kutusu ve e-posta gönderilmeyen adresler.
 //	@description
-//	@description	Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Kişi uçları ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar ve ekip liderinin Ekip e-postası için kullandığı uçlar istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
+//	@description	Yetki satırlarındaki roller skynotify istemcisinin rolleridir (ör. skynotify:mails:read). Token isteyen uçlar, servis hesabının token'ı da dahil, ayrıca skynotify:access rolünü ister; /me ile başlayan uçlar, ekip liderinin Ekip e-postası uçları, /account-erasures ve /tracking-withdrawals istemez. skynotify:mails:read rolü gönderimleri, şablonları, listeleri ve gönderilmeyen adresleri okur, değiştiremez.
 //	@description
 //	@description	Hatalar RFC 9457 problem+json gövdesiyle döner; code alanı hatanın adıdır, params alanı ayrıntıyı taşır. Token isteyen her uç, kişinin hesap durumu okunamazsa 503 dönebilir; bu işlemlerde ayrıca yazılmaz.
 
@@ -70,11 +70,11 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@tag.name			Gönderimler
 //	@tag.description	Toplu ve tek e-posta gönderimleri: oluşturma, duraklatma, sürdürme, iptal, kuyruk, olaylar ve takip sayıları; Forms yanıtlarından hazırlanan alıcı kitlesi.
 
-//	@tag.name			Mail onayı
+//	@tag.name			Gönderim onayı
 //	@tag.description	Doğrudan gönderme yetkisi olmayan kişinin gönderimi, onaylayan karar verene kadar bekler.
 
 //	@tag.name			Ekip e-postası
-//	@tag.description	Ekip liderinin kendi ekiplerine gönderdiği duyuru; Mail onayından geçer. Özellik bu ortamda kapalıysa bu uç 404 döner.
+//	@tag.description	Ekip liderinin kendi ekiplerine gönderdiği duyuru; Gönderim onayından geçer. Özellik bu ortamda kapalıysa bu uç 404 döner.
 
 //	@tag.name			Haber gönderimleri
 //	@tag.description	Yayımlanmış haberin bir alıcı kitlesine e-postayla gönderimi: alıcı sayısı, önizleme, deneme gönderimi.

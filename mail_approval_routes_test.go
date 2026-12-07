@@ -1685,7 +1685,7 @@ func TestOpenAPIDocumentDescribesMailApproval(t *testing.T) {
 			if ok {
 				ok = json.Unmarshal(raw, &operation) == nil
 			}
-			if !ok || len(operation.Tags) != 1 || operation.Tags[0] != "Mail onayı" || operation.Responses["409"] == nil && method == "post" && path != "/mail_approvals" {
+			if !ok || len(operation.Tags) != 1 || operation.Tags[0] != "Gönderim onayı" || operation.Responses["409"] == nil && method == "post" && path != "/mail_approvals" {
 				t.Errorf("%s %s documented as %+v", method, path, operation)
 			}
 		}

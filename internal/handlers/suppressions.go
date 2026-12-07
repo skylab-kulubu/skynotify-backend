@@ -119,7 +119,7 @@ type Suppression struct {
 // List godoc
 //
 //	@Summary		Gönderilmeyen adresleri listele
-//	@Description	İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hiçbir e-posta gönderilmez, yalnız hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını yetkili kaldırır, çıkışı kişi (ya da kişinin isteğiyle yetkili) geri alır ya da hesap silme kaldırır.
+//	@Description	İki tür kaydı tek listede, en yeni başta döndürür. reason bounce: bir kez kalıcı olarak teslim edilemeyen adres; hesap e-postaları dışında hiçbir e-posta gönderilmez, hesap e-postaları (keycloak.* ve account.* şablonları) işaretlenerek gider. reason unsubscribed: abonelikten çıkış bağlantısıyla duyurulardan çıkan adres; islem amaçlı e-postalar gitmeye devam eder. Kayıtlar kendiliğinden kalkmaz: bounce kaydını skynotify:suppressions:manage rolünü taşıyan kişi kaldırır; çıkışı kişinin kendisi ya da kişinin isteğiyle skynotify:unsubscribes:reactivate rolünü taşıyan kişi geri alır; hesap silme de kaydı kaldırır.
 //	@Description	reason türü, q adres parçasını süzer (büyük-küçük harf gözetilmez); X-Total-Count toplamı verir.
 //	@Description
 //	@Description	Yetki: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
@@ -343,7 +343,7 @@ type Reactivation struct {
 // Reactivations godoc
 //
 //	@Summary		Abonelikten çıkış geri almalarını listele
-//	@Description	Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte yetkili. X-Total-Count toplamı verir.
+//	@Description	Çıkışı kimin ve ne zaman geri aldığını en yeni başta, adres olmadan döndürür: kişinin kendisi ya da gerekçesiyle birlikte skynotify:unsubscribes:reactivate rolünü taşıyan kişi. X-Total-Count toplamı verir.
 //	@Description
 //	@Description	Yetki: skynotify:unsubscribes:reactivate ya da skynotify:mails:read rolü (yalnız okur).
 //	@Tags			Gönderilmeyen adresler

@@ -275,7 +275,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //	@Description	Olan şeyi (type) ve kime gittiğini (recipients, Keycloak kişi kimliği) alır; SkyNotify her kişinin kanallarını seçer: türün varsayılan kanalları, isteğe bağlı türde yalnız kişinin allowed_channels içindekiler, yalnız kişinin adresi olan kanallar. E-posta istekteki adrese, yoksa kişinin Keycloak'taki birincil adresine gider; Keycloak'ta olmayan kişi, kapalı hesap ve doğrulanmamış adres atlanır ve sayılır. Gelen kutusu allowed_channels'a bakmaz: her alıcıya türün gelen kutusu metniyle bir öğe yazılır ve 90 gün ya da expires_at'e kadar tutulur.
 //	@Description	Toplu şeritteki isteğe bağlı tür, alıcıya unsubscribe_url verebilir; e-posta onu .UnsubscribeUrl olarak işler ve List-Unsubscribe başlıklarında (RFC 8058) taşıyabilir. Idempotency-Key zorunludur: aynı çağırandan aynı anahtarla gelen tekrar istek ilk yanıtı döndürür (Idempotent-Replayed: true) ve hiçbir şey kuyruğa almaz; aynı anahtarla farklı istek 422 döner. Tek alıcılı bildirim POST /mail_tasks/single kurallarıyla ek dosya taşıyabilir; ekler yalnız e-postaya eklenir.
 //	@Description
-//	@Description	Yetki: skynotify:notifications:send rolünü taşıyan servis hesabı. Kişinin token'ı rolü taşısa da 403 alır.
+//	@Description	Yetki: skynotify:notifications:send ve skynotify:access rollerini taşıyan servis hesabı. Kişinin token'ı rolü taşısa da 403 alır.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
