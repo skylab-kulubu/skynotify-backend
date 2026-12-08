@@ -10,7 +10,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/msauth"
 )
 
-// Sender lanes (hub ticket skynotify-bounce-isleme 10; Yusuf, 2026-10-20): a
+// Sender lanes (Yusuf, 2026-10-20): a
 // mail goes out from one of three shared mailboxes by what it is, each with
 // its own display name, all with Reply-To the club's human address:
 //
@@ -18,7 +18,7 @@ import (
 //     login or sign-up code, an address verification, a password reset): a
 //     System template whose key is keycloak.* or account.* (AccountMail, the
 //     same rule the suppression list exempts by).
-//   - duyuru: the broadcast stream (ADR 0072 decision 2): a send whose
+//   - duyuru: the broadcast stream (ADR 0072): a send whose
 //     purpose is duyuru — a list, a Keycloak group, and by default a Forms
 //     form's respondents, an approved send and a single mail an operator
 //     asks tracking for. An operator's mail to an audience.
@@ -95,7 +95,7 @@ type SendLanes struct {
 	Purpose bool
 }
 
-// A send's purpose (mail_tasks.purpose; ADR 0072 decision 2): which message
+// A send's purpose (mail_tasks.purpose; ADR 0072): which message
 // stream its mail is in.
 const (
 	// PurposeIslem is the transactional stream (hesap@, bilgi@): no
@@ -245,7 +245,7 @@ func SendLanesFromEnv(getenv func(string) string) (SendLanes, error) {
 
 // LaneOf is the sender lane of a mail: hesap for account mail (a System
 // template keyed keycloak.* or account.*), whatever its stream; otherwise its
-// purpose's (ADR 0072 decision 2): duyuru for duyuru, bilgi for islem. A send
+// purpose's (ADR 0072): duyuru for duyuru, bilgi for islem. A send
 // without a purpose (nil: queued before purposes, or while
 // SKYNOTIFY_MAIL_PURPOSE was off, or read while it is off) is read by the rule
 // of before: duyuru for the bulk lane, bilgi for the system lane. key and
@@ -313,8 +313,7 @@ func WithSendLanes(lanes SendLanes) Option {
 // WithDSNRequest asks the relay for delivery status notifications of a
 // failure only, with the returned mail's headers only (RFC 3461 RET=HDRS,
 // NOTIFY=FAILURE), when its EHLO offers DSN: the NDR reader's reports carry
-// less of the mail (hub ticket skynotify-bounce-isleme 04, ADR 0073 decision
-// 9). main turns it on with SKYNOTIFY_BOUNCE_READER.
+// less of the mail (ADR 0073). main turns it on with SKYNOTIFY_BOUNCE_READER.
 func WithDSNRequest(on bool) Option { return func(m *mailerImpl) { m.requestDSN = on } }
 
 // tokenSource is a scope's access token (msauth.TokenSource).

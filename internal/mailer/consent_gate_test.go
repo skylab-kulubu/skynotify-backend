@@ -486,7 +486,7 @@ func queueToOne(t *testing.T, m mailer.Transactional, template uuid.UUID, purpos
 }
 
 // With SKYNOTIFY_LIST_CONSENT on the rule a list's duyuru follows holds for
-// every duyuru (KVKK s6 §5.14; hub ticket kvkk-s6-yayin-oncesi 23): a send
+// every duyuru (KVKK s6 §5.14): a send
 // to a Forms source's respondents and a person's mail to one address go to
 // an address without an account only with its announcement consent;
 // "suppressed: no_announcement_consent" otherwise. An account's address

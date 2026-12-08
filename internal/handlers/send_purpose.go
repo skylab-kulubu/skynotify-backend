@@ -12,8 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// A send's purpose and category (ADR 0072 decision 2; Yusuf, 2026-10-21;
-// hub ticket abonelik-cikisi 03; README, "Gönderim amacı ve kategori"). While
+// A send's purpose and category (ADR 0072; Yusuf, 2026-10-21; README, "Gönderim amacı ve kategori"). While
 // SKYNOTIFY_MAIL_PURPOSE is on, every send a person queues or submits is
 // written with a purpose, which picks its stream (mailer.LaneOf):
 //
@@ -32,7 +31,7 @@ import (
 //   - a service's single mail is always islem, whatever it says;
 //   - a person's send whose body names no purpose (an older client) is
 //     duyuru, club:duyuru: a list, a group, a Forms source, a Mail onayı
-//     request and a single mail, tracked or not (ADR 0072 decision 2: "Seçmezse
+//     request and a single mail, tracked or not (ADR 0072: "Seçmezse
 //     posta duyurudur").
 //
 // While it is off the fields are ignored and nothing is written: every send

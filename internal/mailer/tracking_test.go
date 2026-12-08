@@ -230,7 +230,7 @@ func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink 
 }
 
 // A tracked send to a Keycloak group: each person core lets be tracked, and
-// the member SkyNotify knows by address only (B9), gets a token of their own;
+// the member SkyNotify knows by address only, gets a token of their own;
 // whom core says no for gets why not; core is asked once about the people
 // with an id, and only them. The links every recipient has are
 // registered with a token each; a personal one, a mail address, an
@@ -279,7 +279,7 @@ func TestATrackedGroupSendGivesATokenToWhomCoreAllows(t *testing.T) {
 	}
 
 	// The two anchors to the shared address are two links, each named as
-	// the mail writes it (hub ticket skynotify-frontend-rewrite 22); the
+	// the mail writes it; the
 	// template has no theme, so both are the mail's own.
 	links := linksOf(t, db, task)
 	if len(links) != 2 {
@@ -324,7 +324,7 @@ func TestCoreIsAskedBeforeTheSendsTransaction(t *testing.T) {
 // A send queued in a caller's transaction (a Mail onayı approval) never asks
 // core in it: it takes what the caller asked core before the transaction
 // (ResolveTracking). Whoever is not in that answer — a member who joined the
-// group since, or no answer at all — is tracked (B9), and the send goes out.
+// group since, or no answer at all — is tracked, and the send goes out.
 func TestASendInATransactionTracksWhomCoreWasNotAskedAbout(t *testing.T) {
 	captureMailerLogs(t)
 	db := trackingQueue(t)
@@ -439,7 +439,7 @@ func TestNoTokenWhereTrackingNeverGoes(t *testing.T) {
 	}
 }
 
-// A core that cannot say is everyone tracked in that send (B9), and the
+// A core that cannot say is everyone tracked in that send, and the
 // send goes on: every row is queued with a token, the common link
 // registered.
 func TestASendCoreCannotAnswerForTracksEveryoneAndGoesOut(t *testing.T) {
@@ -502,7 +502,7 @@ func (c *slowCore) Resolve(ctx context.Context, _ []uuid.UUID) (map[uuid.UUID]tr
 }
 
 // A send gives core 5 seconds and no more: past them everyone in the send is
-// tracked (B9) and it goes out.
+// tracked and it goes out.
 func TestASendGivesCoreFiveSeconds(t *testing.T) {
 	captureMailerLogs(t)
 	db := trackingQueue(t)
@@ -574,7 +574,7 @@ func TestTrackingOffIgnoresTheRequest(t *testing.T) {
 	}
 }
 
-// A mailing list's people are known by address only: since B9 each is
+// A mailing list's people are known by address only: since 2026-11-24 each is
 // tracked, and core is not asked.
 func TestAListSendTracksEveryoneWithoutAskingCore(t *testing.T) {
 	captureMailerLogs(t)
@@ -693,7 +693,7 @@ func sendAll(t *testing.T, db *database.Store, m mailer.Transactional, relay *an
 // A tracked mail goes out with the pixel right after <body> and the links
 // every recipient has pointing at /t/c with the recipient's token; personal
 // links, mail addresses, unsubscribe and data-skynotify-notrack links are as
-// they were, and nothing else is added: no sentence, no /t/x link (T8). The
+// they were, and nothing else is added: no sentence, no /t/x link. The
 // plain text is as kept. The mail kept (body_html) is byte for byte what was
 // rendered, before the send and after it; an untracked recipient's mail is
 // exactly it. The relay's acceptance is recorded in sent_at.

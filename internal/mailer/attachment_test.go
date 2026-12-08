@@ -19,7 +19,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// Mail attachments (ADR 0082 decision 6; hub ticket bilet-qr-ve-pdf 08): a
+// Mail attachments (ADR 0082): a
 // service's file goes with its mail to one person. Over SMTP the mail is
 // multipart/mixed, the body first, then each file a base64 part with
 // Content-Disposition attachment; Graph's JSON carries each file as a

@@ -15,7 +15,7 @@ import (
 )
 
 // The contact consents applied (KVKK aydınlatma s6 §5.8, §5.10, §5.14, rows
-// 13–15; hub tickets kvkk-s6-yayin-oncesi 11, 12 and 23; README, "Tanıtım
+// 13–15; README, "Tanıtım
 // postası ve hesapsız liste alıcısı"). Two kinds of duyuru mail go only to
 // people core holds a consent for:
 //

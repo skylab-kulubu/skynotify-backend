@@ -234,8 +234,7 @@ func TestAnUnparsableRecipientsRowAndLogCarryNoAddress(t *testing.T) {
 
 // A relay that took the mail and then refuses what go-mail says after it
 // (RSET) is logged as a failed row records it: the stage and the codes, never
-// the relay's text, which may echo the address (hub sector audit 2026-11-24,
-// 06 fix 14).
+// the relay's text, which may echo the address.
 func TestAFailureAfterTheMailIsLoggedWithoutTheAddress(t *testing.T) {
 	logs := captureMailerLogs(t)
 	err := sendThrough(t, "RSET", "550 5.1.1 <alici@example.com>: Recipient address rejected", "alici@example.com")

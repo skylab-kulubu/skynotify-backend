@@ -35,7 +35,7 @@ func PixelHTML(pixelURL string) string {
 // counted. Nothing else changes: every other byte of body is copied as it is,
 // so markup the tokenizer cannot read, conditional comments, styles and
 // text that looks like a link come out as they went in. No sentence, footer
-// or link is added (T8). A mail without <body> gets the pixel where its body
+// or link is added. A mail without <body> gets the pixel where its body
 // begins: after </head>, else after <html>, else after the doctype, else
 // first; never before the doctype, which would put clients in quirks mode.
 func Decorate(body, pixelURL string, clicks map[LinkKey]string) string {

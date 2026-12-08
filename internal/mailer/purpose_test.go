@@ -16,7 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// A mail's stream is its send's purpose (ADR 0072 decision 2), not its queue
+// A mail's stream is its send's purpose (ADR 0072), not its queue
 // priority: islem goes out of bilgi@ from the bulk lane too, duyuru out of
 // duyuru@ from the system lane too. Account mail is hesap whatever its
 // purpose; a send without one is read by the rule of before.

@@ -10,7 +10,7 @@ import (
 
 // The two probe recipients differ in each field's length, first and last
 // character, and an e-mail in its local part and domain: what a template
-// derives from a field differs between them too (hub review T8). Every
+// derives from a field differs between them too. Every
 // unsubscribe address starts "https://", a real one too: past it they differ.
 func TestProbeRecipientsDifferInEveryDerivedShape(t *testing.T) {
 	a, b := probeRecipients[0], probeRecipients[1]

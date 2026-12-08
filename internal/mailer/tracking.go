@@ -13,8 +13,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking in the mailer (hub ticket iletisim-servisi 14;
-// design note 07 §4.1, §4.4). When a send that asked for it is queued, each
+// Open and click tracking in the mailer (design note 07 §4.1, §4.4). When a send that asked for it is queued, each
 // row gets a token or why it has none, and the links every recipient has are
 // registered; when a tracked row goes out, its mail gets the pixel and its
 // click addresses on the way to the relay. The mail kept (body_html) is never
@@ -95,7 +94,7 @@ func (c Tracking) trackingOf(requested, system bool) trackingKind {
 
 // systemTrackingBudget is all the time a service's mail gives Keycloak and
 // core together to say whom it may track: someone is waiting for a login
-// code. Past it the mail is tracked all the same (B9) and goes out.
+// code. Past it the mail is tracked all the same and goes out.
 const systemTrackingBudget = 2 * time.Second
 
 // TrackingApplies reports whether a send of templateID to mailListID that
@@ -135,12 +134,12 @@ func (m *mailerImpl) templateTrackable(ctx context.Context, templateID uuid.UUID
 }
 
 // preferencesBudget is all the time a send gives core to say whom it may
-// track; past it everyone in the send is tracked (B9) and the send goes on.
+// track; past it everyone in the send is tracked and the send goes on.
 const preferencesBudget = 5 * time.Second
 
 // accountsBudget is all the time a send gives Keycloak to find the accounts
 // of the people it names by address, accountLookups of them at once; an
-// address not answered within it is tracked without an account (B9) and the
+// address not answered within it is tracked without an account and the
 // send goes on.
 const (
 	accountsBudget = 5 * time.Second
@@ -149,7 +148,7 @@ const (
 
 // TrackingPreferences is what Keycloak and core said, before a send's
 // transaction began, about whom the send may track. Nil is no one asked:
-// everyone is tracked (B9). The accounts Keycloak found also give their
+// everyone is tracked. The accounts Keycloak found also give their
 // rows a subject.
 type TrackingPreferences struct {
 	decisions map[uuid.UUID]tracking.Decision
@@ -176,7 +175,7 @@ func (p *TrackingPreferences) accountOf(address string) (*uuid.UUID, bool) {
 // ResolveTracking asks core, within preferencesBudget and outside any
 // transaction, whom of recipients — a list's or a group's — a send of
 // templateID to mailListID may track. A recipient known only by address is
-// not looked up and is tracked (B9). No one is asked when tracking is off or
+// not looked up and is tracked. No one is asked when tracking is off or
 // the template is never tracked (System or sensitive, unless
 // SKYNOTIFY_TRACKING_OPERATOR tracks every template; the send's transaction
 // decides that again, and its answer stands). Core failing is an answer
@@ -191,7 +190,7 @@ func (m *mailerImpl) ResolveTracking(ctx context.Context, templateID uuid.UUID, 
 // verified primary e-mail), within accountsBudget, accountLookups at once;
 // then core is asked
 // about everyone with an account. Keycloak failing is an answer too: whom it
-// leaves unknown is tracked without an account (B9), and the send goes out.
+// leaves unknown is tracked without an account, and the send goes out.
 func (m *mailerImpl) ResolvePeopleTracking(ctx context.Context, templateID uuid.UUID, recipients []RecipientInfo) *TrackingPreferences {
 	return m.resolveTracking(ctx, templateID, nil, recipients, true)
 }
@@ -379,10 +378,10 @@ const (
 //     So a tracked mail in the system lane is always one the system sends
 //     (a service's, or SkyNotify's own approval notice), which the person
 //     report reads with the role only (GetTrackingRecipients);
-//   - every recipient is tracked (B9, ADR-0074 addendum of 2026-11-24) but
+//   - every recipient is tracked (ADR-0074) but
 //     one core said no for before the transaction (preferences): an
 //     inactive account, or everyone while core's brake is on; core's no
-//     stands whatever its reason, so a core from before B9 is still obeyed.
+//     stands whatever its reason, so a core from before 2026-11-24 is still obeyed.
 //     A recipient SkyNotify knows only by address (an internal list's, or a
 //     person Keycloak found no account for), one Keycloak or core did not
 //     answer for, and everyone when core was not asked or failed (the
@@ -467,7 +466,7 @@ func (q *queue) planTracking(ctx context.Context, taskID uuid.UUID, items []data
 // e-mail in its local part and domain too, so that what a template makes of
 // a field ({{len .Email}}, {{slice .Email 0 1}}, {{printf "%.3s" .FullName}})
 // differs between them as well, and a link made from it is never common
-// (hub review T8). FullName B is not ASCII: its byte and rune counts differ.
+// FullName B is not ASCII: its byte and rune counts differ.
 var probeRecipients = [2]RecipientInfo{
 	{FullName: "Sonda", Email: "a@sonda.invalid", UnsubscribeURL: "https://a.invalid/u"},
 	{FullName: "Örnek Yoklama Alıcısı B Ç", Email: "zz.yoklama-bbbbbbbbbbbb@skynotify-probe-b.example", UnsubscribeURL: "https://skynotify-probe-b.example/abonelik/bbbbbbbbbbbb?x=1"},

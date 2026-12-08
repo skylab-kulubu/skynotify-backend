@@ -222,8 +222,7 @@ func anchorsByKey(anchors []Anchor) map[LinkKey]Anchor {
 	return m
 }
 
-// nameLink is what a link is called (hub ticket skynotify-frontend-rewrite
-// 22): the anchor's text, or the alt text of its image, the same in every
+// nameLink is what a link is called: the anchor's text, or the alt text of its image, the same in every
 // mail of the send. A text that differs between mails (a variable put the
 // recipient in it) is personal and not kept. A send of one mail has no other
 // to tell by, so the link is named as the template writes it, its variables'

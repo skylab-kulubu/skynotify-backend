@@ -1,7 +1,7 @@
 // Package tracking is the part of open and click tracking that needs no
 // database: the flag, the tokens, which links a click is counted on, putting
 // the pixel and the click addresses into a mail as it goes out, and asking
-// core who may be tracked (hub ticket iletisim-servisi 14; design note
+// core who may be tracked (design note
 // notes/iletisim-servisi-arastirma/07 §4).
 package tracking
 
@@ -42,7 +42,7 @@ type Config struct {
 	// (the send form's box). It counts only with Mode on (OperatorOn).
 	Operator Mode
 	// BaseURL is where SkyNotify's /t/ addresses are served to the public, with
-	// no trailing slash (T6: https://api.yildizskylab.com/api/skynotify). Every
+	// no trailing slash (e.g. https://api.yildizskylab.com/api/skynotify). Every
 	// tracked mail carries it.
 	BaseURL string
 	// CoreURL is core over the Docker network, with no trailing slash: who

@@ -9,7 +9,7 @@ import (
 
 const (
 	// FrameAttribute marks the theme's frame (skynotify-frontend
-	// emails/theme.tsx, hub ticket skynotify-frontend-rewrite 20): a mail
+	// emails/theme.tsx): a mail
 	// that carries it has every link of the theme marked
 	// data-skynotify-notrack, so every link it has left to count is the
 	// mail's own.

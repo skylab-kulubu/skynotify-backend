@@ -186,8 +186,7 @@ func storedVersions(t *testing.T, db *database.Store, templateID uuid.UUID) ([]s
 // source it sends, drafts, each operator's draft in progress, and the two
 // Required variable sets, which the editor's panel shows, and seed_refusal, a
 // Template seed refused because an operator changed the template, and
-// channel, the channel variant the template is (email; hub ticket
-// iletisim-servisi 03).
+// channel, the channel variant the template is (email).
 var templateFields = []string{
 	"archived_at", "archived_by", "channel", "content_sensitive", "content_sensitive_locked", "contract_required_variables", "created_at", "drafts", "html_content", "id", "key",
 	"main_mode", "name", "operator_required_variables", "plain_text_content", "published_version_id",
@@ -572,7 +571,7 @@ func TestSendAfterVersionedWritesQueuesThePublishedCopyNotADraft(t *testing.T) {
 		t.Fatalf("edit = %d %s", response.StatusCode, body)
 	}
 
-	// A draft as ticket 07 will write one: newer, unpublished, not on the row.
+	// A draft as the editor writes one: newer, unpublished, not on the row.
 	if _, err := db.Conn.Exec(ctx, `
 		INSERT INTO template_versions (template_id, seq, name, subject, html_source, main_mode, html_content,
 		                               plain_text_content, author_kind, author_sub, author_name, base_version_id)
@@ -867,7 +866,7 @@ func TestTemplateVersionResponsesAreServedAsDocumented(t *testing.T) {
 
 // A write that leaves the template as its published version already is —
 // subject, every source, Main source, render — is not a change and records no
-// version: a routine seed must not make every open draft stale (ticket 07), nor
+// version: a routine seed must not make every open draft stale, nor
 // fill the history with copies. The name is part of a version, so a rename is
 // a change (TestAnOperatorsRenameHoldsASeedBackAndStaysRestorable).
 func TestUnchangedWritesRecordNoVersion(t *testing.T) {

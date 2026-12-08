@@ -6,8 +6,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// Who reads a send's people (Yusuf, 2026-11-24; ADR-0074 addendum 2026-11-24
-// items 3 and 4): skynotify:mails:read always, mail the system sends included;
+// Who reads a send's people (Yusuf, 2026-11-24; ADR-0074): skynotify:mails:read always, mail the system sends included;
 // the send's own sender without it, but never a service, nor the person mail
 // the system sends names as its sender. The old tracking role opens nothing by
 // itself.

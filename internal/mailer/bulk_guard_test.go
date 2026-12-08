@@ -12,7 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// The bulk lane's guards (duyuru-haber 05, G3 and G4): a throttling reply of
+// The bulk lane's guards (throttling and send-level controls): a throttling reply of
 // the relay holds every process's bulk lane and costs a bulk row no attempt;
 // a send whose recipients fail past the threshold pauses itself; a paused
 // send waits and a cancelled one's pending rows are skipped.

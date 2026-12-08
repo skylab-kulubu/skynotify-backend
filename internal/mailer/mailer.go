@@ -150,7 +150,7 @@ type EnqueueWithRecipientsParams struct {
 	// in a caller's transaction (Queue) never asks, and tracks no one core was
 	// not asked about.
 	Preferences *TrackingPreferences
-	// Purpose is the send's purpose and category (ADR 0072 decision 2),
+	// Purpose is the send's purpose and category (ADR 0072),
 	// written on the send; the zero value is none, the rule of before.
 	Purpose SendPurpose
 	// SelfTest says the send goes to its own sender's verified address alone
@@ -220,7 +220,7 @@ type Mailer interface {
 	// ResolveSystemTracking said about the recipient (one answer for many
 	// notices: Keycloak and core asked once); nil, and it asks itself. It
 	// says whether the recipient is tracked (has a token: everyone but whom
-	// core said no for, B9); off, it is EnqueueSingle.
+	// core said no for); off, it is EnqueueSingle.
 	EnqueueSystemSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, bool, error)
 	// EnqueueTrackedSingle queues a mail a person sends one person and asks
 	// tracking for (POST /mail_tasks/single with tracking, or any with
