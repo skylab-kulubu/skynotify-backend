@@ -185,7 +185,7 @@ func TestWithdrawTrackingStopsThePersonsTrackingAndKeepsTheLinks(t *testing.T) {
 		t.Errorf("withdrawal = %+v, want %+v", got, want)
 	}
 	// The tokens are gone, not only closed: nothing ties Deniz's old
-	// addresses to Deniz (KVKK notice s6).
+	// addresses to Deniz.
 	if n := queryCount(t, s, `SELECT count(*) FROM mail_queue WHERE id = ANY($1) AND tracking_token IS NULL AND tracking_disabled_at IS NOT NULL`,
 		[]uuid.UUID{announcement.rows[0], later.rows[0]}); n != 2 {
 		t.Errorf("%d of Deniz's 2 tokens dropped", n)
@@ -309,7 +309,7 @@ func retentionCounts(r *TrackingRetentionReport) TrackingRetentionCounts {
 
 // The retention run (SKYNOTIFY_TRACKING_RETENTION). 90 days (EventRetention)
 // after a recipient's mail went out, their send's counts without people are
-// kept — every send's (KVKK notice s6), one of fewer than 10 tracked
+// kept — every send's, one of fewer than 10 tracked
 // recipients only within a year of its creation — then their token closes
 // and their events go; a send all of whose mail is past it closes. The counts
 // of a send of fewer than 10 go a year after it was created. A link goes a
@@ -413,7 +413,7 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 	if n := queryCount(t, s, `SELECT count(*) FROM mail_tracking_events`); n != 2+1+2+3 {
 		t.Errorf("%d events left, want 8", n)
 	}
-	// The recipient bond is gone past the 90 days (KVKK notice s6): the
+	// The recipient bond is gone past the 90 days: the
 	// tokens of mail past them are dropped, not only closed, and no row
 	// answers to an old token; the edge's recipient within them keeps hers.
 	for _, gone := range [][]byte{big.tokens[0], big.tokens[9], small.tokens[0], edge.tokens[1], late.tokens[0]} {

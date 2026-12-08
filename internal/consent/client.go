@@ -1,5 +1,5 @@
 // Package consent reads what core says about contact consents (core
-// docs/contact-consents.md; KVKK aydınlatma s6 §5.8, §5.10, §5.14) and which
+// docs/contact-consents.md) and which
 // of a send's addresses belong to an account (core docs/news-audience.md,
 // "Recipients"). SkyNotify applies both as it takes rows to send (mailer,
 // consent_gate.go).
@@ -24,10 +24,10 @@ import (
 // The purposes SkyNotify reads the audience of.
 const (
 	// PurposePromotional: mails whose main purpose is promoting a product or
-	// a service (s6 §5.10, row 13 b).
+	// a service.
 	PurposePromotional = "promotional"
 	// PurposeEventInvitations: the club's other events and announcements to
-	// a person without an account (s6 §5.14, row 14), on davet-v2.
+	// a person without an account, on davet-v2.
 	PurposeEventInvitations = "event_invitations"
 	// TextInvitationsOnly is the event_invitations text that named future
 	// event invitations alone: a grant given on it does not cover

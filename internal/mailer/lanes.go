@@ -121,7 +121,7 @@ type SendPurpose struct {
 	CommercialContentAbsent *bool
 	// OwnEventStatement: on a duyuru send to a list or a Keycloak group,
 	// the sender's statement that the mail is about the list's own event or
-	// work (s6 row 15); kept only while SKYNOTIFY_LIST_CONSENT is on.
+	// work; kept only while SKYNOTIFY_LIST_CONSENT is on.
 	OwnEventStatement *bool
 }
 

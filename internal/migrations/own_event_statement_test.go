@@ -7,8 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration that keeps a list send's own event statement (KVKK s6 row
-// 15).
+// The migration that keeps a list send's own event statement.
 const ownEventStatement = uint(20261024200000)
 
 // Up: a NULL column on mail_tasks and mail_approvals, the old image's rows

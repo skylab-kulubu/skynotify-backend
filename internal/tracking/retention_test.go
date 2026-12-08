@@ -8,7 +8,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// KVKK notice s6, 2026-10-23: a person's openings and clicks are kept 90
+// Since 2026-10-23 a person's openings and clicks are kept 90
 // days from their mail going out, no longer the year of 2026-10-19.
 func TestEventRetentionIsNinetyDays(t *testing.T) {
 	if tracking.EventRetentionDays != 90 || tracking.EventRetention != 90*24*time.Hour {

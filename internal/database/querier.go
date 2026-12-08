@@ -231,7 +231,7 @@ type Querier interface {
 	// unsubscribe are (Yusuf, 2026-10-27): the content sweep's step.
 	DeleteOldSuppressionRemovals(ctx context.Context, batchSize int) (int64, error)
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
-	// three years after they were written (KVKK notice s6): the content sweep's step.
+	// three years after they were written: the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.

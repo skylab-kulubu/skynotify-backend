@@ -2994,7 +2994,7 @@ WHERE id IN (SELECT b.id
              LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
 
 -- Deletes up to batch_size of the oldest records of a reversed unsubscribe
--- three years after they were written (KVKK notice s6): the content sweep's step.
+-- three years after they were written: the content sweep's step.
 -- name: DeleteOldUnsubscribeReactivations :execrows
 DELETE
 FROM mail_unsubscribe_reactivations

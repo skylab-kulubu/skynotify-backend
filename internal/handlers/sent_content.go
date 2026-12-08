@@ -19,8 +19,7 @@ const MailsReadRole = "skynotify:mails:read"
 
 // DefaultContentRetentionDays is how long a send's content is kept when
 // MAIL_CONTENT_RETENTION_DAYS does not say: a year, what production is set
-// to (KVKK notice s6; hub ticket kvkk-s6-yayin-oncesi 15; it replaces Yusuf's
-// 2026-10-12 "the longest allowed"). Sensitive content is kept as long.
+// to (it replaces Yusuf's 2026-10-12 "the longest allowed"). Sensitive content is kept as long.
 const DefaultContentRetentionDays = 365
 
 // ContentAccess is whether a send's content is shown, and if not, why. Whoever

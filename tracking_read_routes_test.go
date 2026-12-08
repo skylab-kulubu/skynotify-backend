@@ -60,7 +60,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 			t.Errorf("%s status %d", query, status)
 		}
 	}
-	// 90 days (tracking.EventRetention; KVKK notice s6, 2026-10-23), no
+	// 90 days (tracking.EventRetention; since 2026-10-23), no
 	// longer a year.
 	for _, age := range []string{"1 day", "89 days", "90 days", "91 days", "364 days"} {
 		if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_queue SET sent_at=now()-$2::interval WHERE task_id=$1`, created.ID, age); err != nil {
@@ -95,7 +95,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	if status, _ := w.call("fatih", "GET", base+"/recipients", nil, nil); status != 403 {
 		t.Error("expired existence revealed before recipient authorization")
 	}
-	// Every send keeps its counts now (KVKK notice s6); those of fewer than
+	// Every send keeps its counts now; those of fewer than
 	// 10 tracked people go to anyone with mails:read too (Yusuf, 2026-11-24,
 	// K6).
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_tracking_totals SET tracked_recipients=3 WHERE task_id=$1`, created.ID); err != nil {
@@ -219,8 +219,8 @@ func TestPublicTrackingRoutesUseDatabaseWithoutGeneralErrorLogging(t *testing.T)
 	}
 }
 
-// Past the 90 days, after the retention run: the recipient's token is gone
-// (KVKK notice s6), the click on their old mail's link still redirects by
+// Past the 90 days, after the retention run: the recipient's token is gone,
+// the click on their old mail's link still redirects by
 // the link's own token for its year, and neither it nor the pixel writes an
 // event.
 func TestAClickPastTheNinetyDaysRedirectsAndRecordsNothing(t *testing.T) {
