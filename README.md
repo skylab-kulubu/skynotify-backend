@@ -83,6 +83,7 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|
 | `DATABASE_MIGRATIONS_MODE` | `off` | `apply`: bekleyen göçleri açılışta uygular. Boş veritabanında `apply` gerekir ([`docs/database-migrations.md`](docs/database-migrations.md)) |
+| `DATABASE_MIGRATIONS_URL` | `DATABASE_URL` | yalnız göç işi (`skynotify-backend migrate`) okur: şemanın sahibi rolün adresi; uygulamanın ortamına girmez ([Göç işi](docs/database-migrations.md#göç-işi-skynotify-backend-migrate)) |
 | `APP_PORT` | `3000` | dinlenen port |
 | `MAIL_SENDER` | `on` | `paused`: kuyruğa yazar, göndermez |
 | `KEYCLOAK_CLIENT_ID` | `skynotify` | rolleri Notify'ın izinleri olan istemci |
@@ -415,7 +416,7 @@ belgeleriyle:
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
 | Erişim kapısı | `ACCOUNT_ACCESS_GATE_MODE`, `ACCOUNT_ACCESS_GATE_SOURCE`, `ACCOUNT_ACCESS_REDIS_*` | [account-access-gate](docs/account-access-gate.md) |
 | Olaylar | `EVENTS_ENABLED`, `RABBITMQ_*` | [Olaylar](#olaylar) |
-| Göçler | `DATABASE_MIGRATIONS_MODE`, `DATABASE_MIGRATIONS_BASELINE_VERSION` | [database-migrations](docs/database-migrations.md) |
+| Göçler | `DATABASE_MIGRATIONS_MODE`, `DATABASE_MIGRATIONS_URL`, `DATABASE_MIGRATIONS_BASELINE_VERSION` | [database-migrations](docs/database-migrations.md) |
 
 Geçersiz değer açılışı durdurur; hata değeri değil değişkenin adını yazar.
 

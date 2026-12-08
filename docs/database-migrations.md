@@ -40,9 +40,35 @@ yarıda kesilmez. 5 dakikayı aşan bir migration'da bekleyen görev başarısı
 olur ve yeniden başlar; böyle bir yayında Swarm health check'inin
 `StartPeriod`'u da büyütülmelidir (`docs/health-and-shutdown.md`).
 
-Alternatif (gerekirse): migration'ı deploy'dan önce tek seferlik bir işte
-koşmak (`DATABASE_MIGRATIONS_MODE=apply` ile tek bir konteyner, servis
-`DATABASE_MIGRATIONS_MODE=off`). Kilit bunu bugün gereksiz kılıyor.
+Deploy'dan önce tek seferlik iş: aşağıdaki "Göç işi" bölümü.
+
+## Göç işi (`skynotify-backend migrate`)
+
+Aynı imajın `skynotify-backend migrate` komutu yalnız göçleri uygular ve
+çıkar: port açmaz, işçi ya da tüketici başlatmaz, ayar olarak yalnız
+veritabanı adreslerini ve `DATABASE_MIGRATIONS_BASELINE_VERSION`'ı okur.
+Yayın hattı onu deploy'dan önce tek seferlik bir kapta koşar (e-skylab
+ADR-0050 eki, ADR 0105 karar 6).
+
+- **Adres:** `DATABASE_MIGRATIONS_URL` (şemanın sahibi rol; yalnız göç işinin
+  ortamında), yoksa `DATABASE_URL`.
+- **Kilit ve kurallar** sunucununkiyle aynı: aynı advisory lock ve 5 dakikalık
+  bekleme, her dosyanın kendi `lock_timeout`'u, kirli sürüm durdurur, daha
+  yeni şemada eski imaj hiçbir şey uygulamaz (`"ahead":true`).
+- **Çıkış:** 0 uygulandı ya da yapacak iş yok; 1 göç başarısız; 2 kullanım ya
+  da ayar hatası.
+- **Rapor:** stdout'un son satırı bir JSON nesnesidir:
+  `{"event":"migrations","ok":true,"from":…,"to":…,"latest":…,"applied":[…],"ahead":false,…}`
+  (günlük satırının `time`, `level`, `msg`, `service` alanlarıyla); hatada
+  `"ok":false` ve `"error"`. `from` kilitten önce okunur. Sürümsüz bir
+  veritabanı taban sürümle devralınırken `from` `0`'dır ve `applied` taban
+  sürüme kadar yalnız kaydedilen (koşmayan) sürümleri de sayar.
+- **Başarısızlık:** 0 dışındaki her çıkış (sinyalle ölüm dahil) ya da
+  `"ok":true` taşıyan rapor satırının olmaması.
+
+Bu düzende servis `DATABASE_MIGRATIONS_MODE=off` ile ve yalnız okur/yazar
+rolüyle açılır; `off` iken açılışta veritabanına göç için hiç bağlanmaz.
+Servis bu düzene geçene dek `apply` sürer.
 
 ## Expand, sonra contract
 

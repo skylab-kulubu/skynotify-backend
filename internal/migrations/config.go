@@ -33,14 +33,25 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("DATABASE_MIGRATIONS_MODE must be off or apply")
 	}
 
+	baseline, err := BaselineFromEnv(getenv)
+	if err != nil {
+		return Config{}, err
+	}
+	config.BaselineVersion = baseline
+	return config, nil
+}
+
+// BaselineFromEnv reads DATABASE_MIGRATIONS_BASELINE_VERSION: 0 when unset,
+// else a positive migration version. The server reads it with apply, the
+// migrate command always.
+func BaselineFromEnv(getenv func(string) string) (uint, error) {
 	rawBaseline := strings.TrimSpace(getenv("DATABASE_MIGRATIONS_BASELINE_VERSION"))
 	if rawBaseline == "" {
-		return config, nil
+		return 0, nil
 	}
 	baseline, err := strconv.ParseUint(rawBaseline, 10, 0)
 	if err != nil || baseline == 0 {
-		return Config{}, fmt.Errorf("DATABASE_MIGRATIONS_BASELINE_VERSION must be a positive migration version")
+		return 0, fmt.Errorf("DATABASE_MIGRATIONS_BASELINE_VERSION must be a positive migration version")
 	}
-	config.BaselineVersion = uint(baseline)
-	return config, nil
+	return uint(baseline), nil
 }
