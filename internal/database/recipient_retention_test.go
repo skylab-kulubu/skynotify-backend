@@ -15,8 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The retention of recipients without an account (ADR-0062; hub sector audit
-// 2026-11-24, 06 fix 3).
+// The retention of recipients without an account (ADR-0062).
 
 // fakeAccounts answers HasAccount from a map; an address not in it fails.
 type fakeAccounts struct {

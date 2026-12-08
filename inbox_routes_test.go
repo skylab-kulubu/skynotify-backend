@@ -18,7 +18,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
-// The in-app inbox (hub ticket iletisim-servisi 05) through the chain
+// The in-app inbox through the chain
 // production registers: POST /v1/notifications writes the items, a person
 // reads and marks their own through /v1/me/inbox with their own token.
 
@@ -114,7 +114,7 @@ func (w *notificationWorld) mark(person uuid.UUID, item uuid.UUID, mark string) 
 	return status, got
 }
 
-// The inbox does not look at preferences (S4): a person whose preferences
+// The inbox does not look at preferences: a person whose preferences
 // close e-mail still gets the item; e-mail goes only where allowed.
 func TestTheInboxIgnoresPreferencesAndEmailDoesNot(t *testing.T) {
 	w := newInboxWorld(t)

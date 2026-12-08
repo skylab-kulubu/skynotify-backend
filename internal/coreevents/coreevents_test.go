@@ -293,7 +293,7 @@ func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 						t.Fatal(err)
 					}
 					// The routing key is the type without com.yildizskylab.
-					// (ADR-0071's catalogue addendum).
+					// (ADR-0071).
 					if !boundTo(strings.TrimPrefix(head.Type, "com.yildizskylab.")) {
 						continue
 					}

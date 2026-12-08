@@ -24,8 +24,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// Team mail's own chain (ADR-0067 addendum of 2026-11-08; hub tickets
-// ekip-postasi 03 and 04) through the route table production registers
+// Team mail's own chain (ADR-0067) through the route table production registers
 // (registerPersonAndAPIRoutes), with Keycloak's realm (testRealm) and core stood in
 // for. The handlers are the real ones on no database: a request that reaches
 // one fails there (500) or on its own checks, never with the chain's 401 or

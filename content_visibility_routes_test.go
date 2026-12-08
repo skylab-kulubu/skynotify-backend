@@ -11,7 +11,7 @@ import (
 )
 
 // Whoever holds skynotify:mails:read sees every mail whole (Yusuf,
-// 2026-11-24; ADR-0074 addendum 2026-11-24 item 3): with that role alone,
+// 2026-11-24; ADR-0074): with that role alone,
 // Başka reads a sensitive single mail someone else sent — its recipients, its
 // content with the code and the one-time link as sent, and who opened or
 // clicked it. Her opening of the content is recorded.
@@ -84,8 +84,7 @@ func TestMailsReadAloneSeesASensitiveSingleMailWhole(t *testing.T) {
 
 // The sender of a send to Forms respondents reads its recipients and who
 // opened it, without skynotify:mails:read: the rule that a sender sees its
-// totals only is gone (Yusuf, 2026-11-24; ADR-0087 decision 3, ADR-0074
-// addendum 2026-11-24 item 4). Another sender without the role does not;
+// totals only is gone (Yusuf, 2026-11-24; ADR-0087, ADR-0074). Another sender without the role does not;
 // mails:read does.
 func TestAFormSourcesSenderReadsItsRespondents(t *testing.T) {
 	w, _ := operatorFormSourceWorld(t)

@@ -43,7 +43,7 @@ func report(t *testing.T, store *database.Store, row, kind, status string, smtp 
 	}
 }
 
-// GET /v1/suppressions/soft-bounces (hub ticket skynotify-bounce-isleme 13):
+// GET /v1/suppressions/soft-bounces:
 // the addresses with 3 or more softly refused mails in the last 30 days, not
 // suppressed, newest first, with the last one's codes and no text.
 func TestTheAddressesWithRepeatedSoftBouncesAreListed(t *testing.T) {

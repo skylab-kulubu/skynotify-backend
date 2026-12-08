@@ -33,7 +33,7 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// An IP address is personal data (hub rule): the 404 a missing row answers
+// An IP address is personal data: the 404 a missing row answers
 // is logged with the client's class — public, private or loopback — never
 // its address or its User-Agent, whoever the trusted proxy says it is.
 func TestANotFoundIsLoggedWithTheClientsClassOnly(t *testing.T) {

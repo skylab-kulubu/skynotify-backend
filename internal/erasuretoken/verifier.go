@@ -31,8 +31,7 @@ const (
 	EraseRole      = "skynotify:account:erase"
 )
 
-// The tracking withdrawal's caller and grant (hub ticket iletisim-servisi
-// 14c/17; design note 07 §4.6): core's own client, which already calls
+// The tracking withdrawal's caller and grant: core's own client, which already calls
 // SkyNotify, holding SkyNotify's withdraw role. core-erasure's erase role is
 // not it: a token without this role is refused.
 const (

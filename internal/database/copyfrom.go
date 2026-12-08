@@ -56,7 +56,7 @@ func (r iteratorForCreateMailQueueItems) Err() error {
 // tracking_token is the recipient's token when the row is tracked, and
 // tracking_skip_reason why not when the send asked for tracking.
 // list_unsubscribe_url is the recipient's one-click unsubscribe link when
-// core gave one (List-Unsubscribe, bounce ticket 11).
+// core gave one (List-Unsubscribe).
 func (q *Queries) CreateMailQueueItems(ctx context.Context, arg []CreateMailQueueItemsParams) (int64, error) {
 	return q.db.CopyFrom(ctx, []string{"mail_queue"}, []string{"task_id", "recipient_full_name", "recipient_email", "subject", "body", "body_html", "priority", "recipient_sub", "tracking_token", "tracking_skip_reason", "suppressed_but_sent", "list_unsubscribe_url", "source_ref", "preference_checked_at"}, &iteratorForCreateMailQueueItems{rows: arg})
 }

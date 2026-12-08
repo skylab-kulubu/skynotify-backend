@@ -28,7 +28,7 @@ import (
 // by address; before the send's transaction it asks Keycloak for the one
 // enabled account whose verified primary e-mail is the address, and then
 // core, as for a group's members. No such account, or Keycloak not
-// answering: tracked all the same (B9), and the send goes on. A service's
+// answering: tracked all the same, and the send goes on. A service's
 // single mail — account and transaction mail — is never tracked as asked
 // (only by SKYNOTIFY_TRACKING_SYSTEM, tracking_system_routes_test.go), nor a
 // System or sensitive template.
@@ -121,8 +121,8 @@ func (w *approvalWorld) sendSingle(send map[string]any) createdSend {
 // A person's single send takes tracking. On, it says tracking true and goes
 // in the bulk lane; the recipient's account is the one Keycloak finds for
 // the address, whatever its case, and core decides as for anyone: Elif is
-// tracked, core says no for Başka, Ayşe has no account and is tracked too
-// (B9). Keycloak and core are
+// tracked, core says no for Başka, Ayşe has no account and is tracked too.
+// Keycloak and core are
 // asked with no transaction open. Off, the field is ignored and no one is
 // asked. Without the field the mail goes in the system lane, untracked.
 func TestAPersonsSingleSendTakesTracking(t *testing.T) {
@@ -182,7 +182,7 @@ func TestAPersonsSingleSendTakesTracking(t *testing.T) {
 }
 
 // Only an enabled account with the address verified is the recipient's; an
-// address without one is tracked without an account (B9).
+// address without one is tracked without an account.
 func TestASingleSendsAccountMustBeEnabledAndVerified(t *testing.T) {
 	w, prefs := accountsWorld(t, true)
 	for _, c := range []struct {
@@ -200,7 +200,7 @@ func TestASingleSendsAccountMustBeEnabledAndVerified(t *testing.T) {
 	}
 }
 
-// Keycloak not answering: the recipient is tracked without an account (B9),
+// Keycloak not answering: the recipient is tracked without an account,
 // core is not asked, the mail goes out all the same.
 func TestASingleSendGoesOnWhenKeycloakDoesNotAnswer(t *testing.T) {
 	w, prefs := accountsWorld(t, true)
@@ -248,7 +248,7 @@ func TestASingleSendThatCannotBeTrackedSaysSo(t *testing.T) {
 // A request for approval to people takes tracking as one to a list does.
 // Approved, each person's send asks for it; Keycloak (each address once)
 // and core are asked before the request is locked. Elif is tracked, Ayşe has
-// no account and is tracked too (B9). A template that says nothing of its content is sensitive for
+// no account and is tracked too. A template that says nothing of its content is sensitive for
 // people: the request says tracking false.
 func TestARequestToPeopleTakesTracking(t *testing.T) {
 	for _, on := range []bool{true, false} {
@@ -309,7 +309,7 @@ func TestARequestToPeopleTakesTracking(t *testing.T) {
 }
 
 // Keycloak not answering at approval: the people are tracked without an
-// account (B9), the request is sent all the same.
+// account, the request is sent all the same.
 func TestARequestToPeopleGoesOnWhenKeycloakDoesNotAnswer(t *testing.T) {
 	w, prefs := accountsWorld(t, true)
 	w.directory.accountsErr = errors.New("keycloak down")

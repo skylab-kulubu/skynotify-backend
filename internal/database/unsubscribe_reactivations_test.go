@@ -6,8 +6,7 @@ import (
 )
 
 // The record of a reversed unsubscribe is kept three years from when it was
-// written, then the content sweep's step deletes it (KVKK notice s6; hub
-// ticket kvkk-s6-yayin-oncesi 14).
+// written, then the content sweep's step deletes it (KVKK notice s6).
 func TestUnsubscribeReactivationsAreKeptThreeYears(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()

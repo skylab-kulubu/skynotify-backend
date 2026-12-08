@@ -8,8 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Open and click tracking under Account erasure (hub ticket iletisim-servisi
-// 14). Deniz and Ayşe got a tracked announcement; Deniz alone got a tracked
+// Open and click tracking under Account erasure. Deniz and Ayşe got a tracked announcement; Deniz alone got a tracked
 // send too. Deniz's openings and clicks go and the tokens of mail to Deniz
 // close; Ayşe's opening stays and her token stays open. The links whose
 // address names Deniz — as written, with the @ encoded, or the full name with

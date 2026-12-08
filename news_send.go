@@ -95,11 +95,10 @@ func logNewsSend(cfg newsSendConfig) {
 		Msg("News sends (SKYNOTIFY_NEWS_SEND, SKYNOTIFY_NEWS_READ_MORE, SKYNOTIFY_NEWS_CMS_URL, SKYNOTIFY_NEWS_IMAGE_HOSTS)")
 }
 
-// registerNewsSendRoutes serves POST /v1/news_sends (hub ticket duyuru-haber
-// 06): a direct sender (handlers.DirectSender: a person with
+// registerNewsSendRoutes serves POST /v1/news_sends: a direct sender (handlers.DirectSender: a person with
 // skynotify:mails:write and skynotify:mails:send, ADMIN and YK) mails a
 // published News record directly; the handler checks mails:send and that the
-// caller is a person. Its preview, test mail and live count (bilet 07, 08)
+// caller is a person. Its preview, test mail and live count
 // are for who prepares a send (skynotify:mails:write).
 func registerNewsSendRoutes(api fiber.Router, auth middlewares.AuthMiddleware, sends handlers.NewsSendHandler) {
 	prepares := auth.RequireAnyPermission("skynotify:mails:write")

@@ -1,8 +1,7 @@
 // Package msauth gets Microsoft Entra ID access tokens for SkyNotify's own
 // application (skynotify-posta) with the OAuth 2.0 client credentials grant and
 // a certificate (RFC 7523 client assertion): no client secret exists. The
-// mail senders (Graph sendMail, SMTP XOAUTH2; hub ticket skynotify-bounce-isleme
-// 10) and the NDR reader (ticket 04) share it.
+// mail senders (Graph sendMail, SMTP XOAUTH2) and the NDR reader share it.
 //
 // The assertion is signed PS256 with the certificate's SHA-256 thumbprint in
 // x5t#S256, as Microsoft recommends; if the token endpoint refuses that, RS256

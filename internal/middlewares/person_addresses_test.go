@@ -9,7 +9,7 @@ import (
 )
 
 // A person's own routes know the person's own addresses (GET
-// /v1/me/email-delivery; hub ticket rabbitmq-olaylar 10): the token's email,
+// /v1/me/email-delivery): the token's email,
 // only when the token says Keycloak has verified it, and its school address
 // (school_email). Trimmed and lower-cased, each once; nothing else.
 func TestAuthenticatePersonKeepsThePersonsOwnAddresses(t *testing.T) {

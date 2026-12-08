@@ -16,8 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// One recipient's mail and its events (Posta takibi; hub ticket
-// skynotify-frontend-rewrite 21): GET /v1/mail_tasks/{id}/queue/{itemId} and
+// One recipient's mail and its events (Posta takibi): GET /v1/mail_tasks/{id}/queue/{itemId} and
 // GET /v1/mail_queue/{itemId}, as production registers them.
 
 const (

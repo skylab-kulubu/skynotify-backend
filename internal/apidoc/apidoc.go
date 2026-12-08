@@ -114,7 +114,7 @@ func liftOperationExtensions(item any) {
 // problemContent moves an error body that is the Problem schema to
 // application/problem+json, as apperrors.WriteProblem sends it (swag writes
 // every body under @Produce's application/json). core's document does the
-// same (ADR-0102 decision 7.9).
+// same (ADR-0102).
 func problemContent(item any) {
 	m, ok := item.(map[string]any)
 	if !ok {

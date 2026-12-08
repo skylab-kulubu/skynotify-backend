@@ -1,5 +1,5 @@
-// Package coreevents is what SkyNotify does with core's events (ADR-0071's
-// 2026-12-04 addenda; core docs/core-events.md; README "Olaylar"):
+// Package coreevents is what SkyNotify does with core's events (ADR-0071;
+// core docs/core-events.md; README "Olaylar"):
 // the consumer of skynotify.core, which ops binds to core.events'
 // core.account.* (skykit-go's events package: CloudEvents in both AMQP
 // modes, the event recorded in consumed_events in the handler's
@@ -40,7 +40,7 @@ const (
 	// to it alone.
 	RetryExchange = "skynotify.retry"
 	// Source is the CloudEvents source of core's events (core's fixed,
-	// absolute URI; ADR-0071's catalogue addendum of 2026-12-04).
+	// absolute URI; ADR-0071).
 	Source = "https://api.yildizskylab.com"
 	// SchemaVersion is the data's schema version SkyNotify reads.
 	SchemaVersion = 1
@@ -119,7 +119,7 @@ func (h *Handler) Subscription() events.Subscription {
 
 // Handle acts on e in tx, the transaction that records the event as
 // consumed: the block and the record commit together, or neither
-// (ADR-0071 karar 6).
+// (ADR-0071).
 //
 //   - Not core's (another source), an unknown schema version, data without a
 //     person: to the DLQ.

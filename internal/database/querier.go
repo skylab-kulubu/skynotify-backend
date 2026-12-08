@@ -168,7 +168,7 @@ type Querier interface {
 	// tracking_token is the recipient's token when the row is tracked, and
 	// tracking_skip_reason why not when the send asked for tracking.
 	// list_unsubscribe_url is the recipient's one-click unsubscribe link when
-	// core gave one (List-Unsubscribe, bounce ticket 11).
+	// core gave one (List-Unsubscribe).
 	CreateMailQueueItems(ctx context.Context, arg []CreateMailQueueItemsParams) (int64, error)
 	// content_sensitive_at_send is whether the send is sensitive as it is
 	// queued: 'true' when its template's key is locked sensitive
@@ -202,7 +202,7 @@ type Querier interface {
 	DeferClaimedRows(ctx context.Context, arg DeferClaimedRowsParams) (int64, error)
 	// Puts a row the relay throttled back to pending, delay_seconds from now,
 	// with its reply as the error and no attempt counted: the reply is about the
-	// account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
+	// account's pace, not the recipient. throttles counts
 	// such replies: past maxRowThrottles the row's attempts count (bulk_guard.go).
 	// The relay refused the mail, so its send did not begin: send_started_at goes.
 	DeferThrottledMailQueueItem(ctx context.Context, arg DeferThrottledMailQueueItemParams) (int64, error)
@@ -231,8 +231,7 @@ type Querier interface {
 	// unsubscribe are (Yusuf, 2026-10-27): the content sweep's step.
 	DeleteOldSuppressionRemovals(ctx context.Context, batchSize int) (int64, error)
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
-	// three years after they were written (KVKK notice s6; hub ticket
-	// kvkk-s6-yayin-oncesi 14): the content sweep's step.
+	// three years after they were written (KVKK notice s6): the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.
@@ -421,7 +420,7 @@ type Querier interface {
 	// people into the HTTP process. Link URLs are omitted: one-recipient sends
 	// can have personal URLs and the summary only requires mails:read.
 	// A click is counted (unique_clickers, the series' clicks) only on a link of
-	// the mail's own (role content; hub ticket skynotify-frontend-rewrite 22):
+	// the mail's own (role content):
 	// a link the theme adds is no button. A send with links none of which has a
 	// role (one from before links were named, or whose theme's links could not
 	// be told apart) has those counts null. clicks_by_link lists every link,
@@ -429,8 +428,7 @@ type Querier interface {
 	GetTrackingReport(ctx context.Context, arg GetTrackingReportParams) ([]byte, error)
 	// The address's unsubscribe from a stream, if it has one.
 	GetUnsubscribe(ctx context.Context, arg GetUnsubscribeParams) (GetUnsubscribeRow, error)
-	// The unsubscribe record of the duyuru stream (ADR 0072; hub ticket
-	// abonelik-cikisi 02; README, "Tek tık çıkış ucu").
+	// The unsubscribe record of the duyuru stream (ADR 0072; README, "Tek tık çıkış ucu").
 	// The unsubscribed among a send's recipients (lower-cased addresses) in a
 	// stream: what queueing writes failed when the send is in that stream.
 	GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]string, error)
@@ -439,7 +437,7 @@ type Querier interface {
 	// template (mailer.LaneOf: account mail is never in the duyuru stream).
 	GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error)
 	// Holds the bulk lane until held_until, or keeps the later hold already
-	// written: every process's bulk lane reads it (duyuru-haber 05 G3).
+	// written: every process's bulk lane reads it.
 	HoldBulkLane(ctx context.Context, arg HoldBulkLaneParams) (time.Time, error)
 	// One notification's inbox item for each person, its text rendered once:
 	// gone in 90 days, or at expires_at when that is sooner. A person already
@@ -461,7 +459,7 @@ type Querier interface {
 	// mail_task_content_sensitive() reads it first (20261020120000).
 	InsertMailTask(ctx context.Context, arg InsertMailTaskParams) (InsertMailTaskRow, error)
 	// A single mail accepted under a service's Idempotency-Key, written in the
-	// transaction that queues it (hub ticket forms-posta-core 11); nothing when
+	// transaction that queues it; nothing when
 	// the key is taken: the caller answers the earlier request's answer.
 	InsertMailTaskIdempotencyKey(ctx context.Context, arg InsertMailTaskIdempotencyKeyParams) (uuid.UUID, error)
 	// A notification accepted under its caller's Idempotency-Key; nothing when
@@ -567,8 +565,7 @@ type Querier interface {
 	// first, drafts included and discarded drafts left out: operator work a seed
 	// written after them would pass over.
 	ListOperatorVersionsAfter(ctx context.Context, arg ListOperatorVersionsAfterParams) ([]TemplateVersionSummary, error)
-	// A person's own suppressions (GET /v1/me/email-delivery; hub ticket
-	// rabbitmq-olaylar 10): the rows suppressed with their sub, and the rows of
+	// A person's own suppressions (GET /v1/me/email-delivery): the rows suppressed with their sub, and the rows of
 	// the addresses their token says are theirs (lower-cased). Each address once
 	// (it is the key), oldest first.
 	ListPersonSuppressions(ctx context.Context, arg ListPersonSuppressionsParams) ([]ListPersonSuppressionsRow, error)
@@ -595,13 +592,13 @@ type Querier interface {
 	// (idx_sent_content_views_task).
 	ListSentContentViews(ctx context.Context, arg ListSentContentViewsParams) ([]ListSentContentViewsRow, error)
 	// The addresses that had threshold or more soft bounces in the last days
-	// (hub ticket skynotify-bounce-isleme 13; ADR 0073 decision 5): a soft bounce
+	// (ADR 0073): a soft bounce
 	// never suppresses, so these are not on the list; the panel marks them. A
 	// mail counts once however many reports it had; only reports that named the
 	// row's own address count, of rows that still hold one (Account erasure
 	// clears it). An address already suppressed is left out: it is on the
 	// suppression list already, where account mail, still sent to it, is flagged
-	// (ADR 0073 decision 6).
+	// (ADR 0073).
 	// Of the last bounce its codes only, never text.
 	ListSoftBounceAddresses(ctx context.Context, arg ListSoftBounceAddressesParams) ([]ListSoftBounceAddressesRow, error)
 	// The suppression list and the unsubscribe record as one list, most recent
@@ -635,7 +632,7 @@ type Querier interface {
 	ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error)
 	// The reactivations, newest first.
 	ListUnsubscribeReactivations(ctx context.Context, arg ListUnsubscribeReactivationsParams) ([]MailUnsubscribeReactivation, error)
-	// Bounces and the suppression list (hub spec skynotify-bounce-isleme; README,
+	// Bounces and the suppression list (README,
 	// "Geri dönen posta ve bastırma listesi").
 	// The queue row a delivery status notification names, locked FOR SHARE until
 	// the report is recorded: Account erasure locks the person's rows FOR UPDATE
@@ -883,7 +880,7 @@ type Querier interface {
 	// (ResetDeadJobs) keeps the claim that began its send, and that claim's late
 	// sent still lands: the row is sent, not uncertain any more.
 	SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error)
-	// A News send's source (POST /v1/news_sends; hub ticket duyuru-haber 06):
+	// A News send's source (POST /v1/news_sends):
 	// written in the transaction that queues the send, after its rows.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
@@ -954,7 +951,7 @@ type Querier interface {
 	// Puts back due the parked rows of sends that are neither paused nor
 	// cancelled: rows a take parked while an operator resumed the send
 	// (ParkClaimedRows), or a failure rate pause parked after the resume. The
-	// reaper runs it each turn (duyuru-haber 05 G4).
+	// reaper runs it each turn.
 	UnparkResumedRows(ctx context.Context) (int64, error)
 	UnsubscribeExists(ctx context.Context, id uuid.UUID) (bool, error)
 	UpdateMailingList(ctx context.Context, arg UpdateMailingListParams) (MailingList, error)
@@ -964,8 +961,7 @@ type Querier interface {
 	// (PUT /v1/notification_types/{key}): written over, its archive left as it
 	// is.
 	UpsertNotificationType(ctx context.Context, arg UpsertNotificationTypeParams) (NotificationType, error)
-	// A notification type's text on a channel other than e-mail (hub ticket
-	// iletisim-servisi 05: inbox), as the Template seed states it with the type.
+	// A notification type's text on a channel other than e-mail (the inbox), as the Template seed states it with the type.
 	UpsertNotificationVariant(ctx context.Context, arg UpsertNotificationVariantParams) (NotificationVariant, error)
 	// The seed writes everything it sends, the subject included. It is the
 	// caller that keeps an operator's change — the subject too — from being

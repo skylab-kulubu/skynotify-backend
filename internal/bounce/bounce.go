@@ -1,8 +1,8 @@
 // Package bounce records what a delivery status notification (an NDR) says
 // about a mail SkyNotify sent, and suppresses an address one permanent failure
-// was reported for (hub spec skynotify-bounce-isleme §3–§4; README, "Geri dönen
+// was reported for (README, "Geri dönen
 // posta ve bastırma listesi"). The reader that fetches the reports from the
-// sender mailbox (ticket 04) hands each one to Process; nothing here reads a
+// sender mailbox hands each one to Process; nothing here reads a
 // mailbox.
 //
 // A report is matched to a queue row only when all of these hold, so a forged
@@ -70,7 +70,7 @@ const (
 	OutcomeNoFailure Outcome = "diger"
 )
 
-// RetentionDays is how long a bounce is kept: a year (hub spec §5). The
+// RetentionDays is how long a bounce is kept: a year. The
 // content sweep deletes older ones.
 const RetentionDays = 365
 

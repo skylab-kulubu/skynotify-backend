@@ -1,5 +1,5 @@
 // Package teams asks core which Teams a person leads, for Team mail
-// (ADR-0067 addendum of 2026-11-08; hub tickets ekip-postasi 03 and 04).
+// (ADR-0067).
 //
 // Core says it (GET /v1/users/{sub}/teams, core
 // docs/team-delegation.md "A person's Teams"), read from Keycloak's current

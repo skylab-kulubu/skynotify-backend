@@ -17,8 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (hub ticket
-// iletisim-servisi 14c; design note 07 §4.7).
+// Open and click tracking's withdrawal and retention (design note 07 §4.7).
 
 const (
 	retentionTemplate          = "10000000-0000-4000-8000-0000000000aa"
@@ -427,8 +426,7 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 			t.Errorf("row %s keeps its token past the 90 days", row)
 		}
 	}
-	// The label goes with the address; the role stays (hub ticket
-	// skynotify-frontend-rewrite 22).
+	// The label goes with the address; the role stays.
 	for id, wantState := range map[int64]string{
 		big.links[0]: "|expired||content", big.links[1]: "|expired||content", edge.links[0]: "https://skylab.example/0||Düğme 0|content",
 		masked.links[0]: "|erased||content", sensitive.links[0]: "|erased||content", recent.links[0]: "https://skylab.example/0||Düğme 0|content",
@@ -711,7 +709,7 @@ func TestTrackingRetentionWaitsForAnInFlightClick(t *testing.T) {
 	}
 }
 
-// T4 counts people a count could tell about: the ≥10 threshold and
+// The rule that keeps counts of 10 or more people for good counts the people a count could tell about: the ≥10 threshold and
 // tracked_recipients count only the tracked mail that went out and whose
 // token is still open (not withdrawn, erased or closed). A send of ten
 // tokens one of which failed keeps counts of nine, which go a year after

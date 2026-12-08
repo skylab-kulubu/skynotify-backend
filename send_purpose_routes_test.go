@@ -19,8 +19,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// A send's purpose and category (ADR 0072 decision 2; hub ticket
-// abonelik-cikisi 03), through the routes production registers, on the real
+// A send's purpose and category (ADR 0072), through the routes production registers, on the real
 // stores and queue: SKYNOTIFY_MAIL_PURPOSE on unless a test says otherwise.
 
 // purposesOn is the mailer with SKYNOTIFY_MAIL_PURPOSE on and every lane off.
@@ -123,7 +122,7 @@ func TestThePurposeRulesRefuseASend(t *testing.T) {
 }
 
 // A person's send whose body names no purpose (an older client) is duyuru,
-// club:duyuru (ADR 0072 decision 2), in the bulk lane: a list, a group, a
+// club:duyuru (ADR 0072), in the bulk lane: a list, a group, a
 // Forms source, and an untracked single mail too.
 func TestAnOlderClientsSendGetsThePurposeItAlwaysHad(t *testing.T) {
 	w := newFormSourceWorld(t, purposesOn())

@@ -3,8 +3,7 @@
 // could not be delivered (an NDR) or is delayed. It reads only the machine
 // part, message/delivery-status, and the headers of the returned message;
 // the human-readable part, the subject and any HTML are never read, since
-// Exchange Online words and localises them as it likes (hub spec
-// skynotify-bounce-isleme §3).
+// Exchange Online words and localises them as it likes.
 //
 // Nothing here keeps the report's text: a recipient's Diagnostic-Code is
 // reduced to its reply code, its enhanced code and Exchange Online's AS(…)
@@ -34,7 +33,7 @@ import (
 // top-level type is not multipart/report with report-type=delivery-status,
 // or it has no message/delivery-status part. An auto-reply, an out-of-office
 // or a person's mail lands here, and so does a remote system's plain-text
-// bounce, which is not read (the hub spec names the deviation: no heuristic
+// bounce, which is not read (a deliberate deviation: no heuristic
 // parsing).
 var ErrNotDSN = errors.New("not a delivery status notification")
 
@@ -314,8 +313,7 @@ func firstWord(s string) string {
 }
 
 // QueueIDHeader is the header SkyNotify's sender lanes write the queue row in,
-// as <id@SMTP_FQDN> like the Message-ID (mailer, hub ticket
-// skynotify-bounce-isleme 10). Microsoft Graph sets a mail's Message-ID itself
+// as <id@SMTP_FQDN> like the Message-ID (mailer). Microsoft Graph sets a mail's Message-ID itself
 // (internetMessageId can be set on a draft only, and a draft is saved to Sent
 // Items when sent), but keeps a custom X- header, which comes back with the
 // returned headers.
@@ -397,7 +395,7 @@ type Kind string
 
 const (
 	// KindHard is a permanent failure of the address itself: the address is
-	// suppressed (hub spec §4).
+	// suppressed.
 	KindHard Kind = "hard"
 	// KindSoft is any other failure: recorded, never suppressed.
 	KindSoft Kind = "soft"

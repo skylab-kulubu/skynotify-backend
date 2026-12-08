@@ -14,7 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// A send's controls (duyuru-haber 05 G4): POST /v1/mail_tasks/{id}/pause,
+// A send's controls: POST /v1/mail_tasks/{id}/pause,
 // /resume and /cancel, as production registers them.
 
 const (

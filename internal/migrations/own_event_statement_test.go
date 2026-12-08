@@ -8,7 +8,7 @@ import (
 )
 
 // The migration that keeps a list send's own event statement (KVKK s6 row
-// 15; hub ticket kvkk-s6-yayin-oncesi 12, T3).
+// 15).
 const ownEventStatement = uint(20261024200000)
 
 // Up: a NULL column on mail_tasks and mail_approvals, the old image's rows

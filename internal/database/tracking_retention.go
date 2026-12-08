@@ -12,8 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (hub ticket
-// iletisim-servisi 14c; design note 07 §4.7; docs/data-lifecycle.md, open
+// Open and click tracking's withdrawal and retention (design note 07 §4.7; docs/data-lifecycle.md, open
 // and click tracking).
 //
 // Lock order. A writer of an opening or a click locks the recipient's queue
@@ -31,7 +30,7 @@ type TrackingWithdrawal struct {
 }
 
 // WithdrawTracking stops tracking a person (core's withdrawal: they turned
-// it off on my.). Not called since B9 (every mail is tracked: the route
+// it off on my.). Not called since 2026-11-24 (every mail is tracked: the route
 // answers and changes nothing); it goes with the route. Their openings and clicks are deleted and every token of
 // mail to their subject is dropped (tracking_token NULL, tracking_disabled_at
 // set) — mail already sent, whose links still redirect by their own link
@@ -374,14 +373,14 @@ var trackingRetentionRules = []struct {
 		      ORDER BY q.id FOR UPDATE`,
 	},
 	{
-		// 1. The counts without people (T4), as the live report has them,
+		// 1. The counts without people, as the live report has them,
 		// from every event the send still has, before any goes. Every send
 		// keeps them (KVKK notice s6); one with fewer than
 		// TotalsMinRecipients tracked recipients only until a year after
 		// its creation (rule 6), so a run late past it keeps none.
 		//
 		// A person counts as tracked only when their tracked mail went out
-		// and their token is open (T4, orchestrator 2026-10-19): a token of
+		// and their token is open (2026-10-19): a token of
 		// mail that never went out (not_delivered) or closed by a
 		// withdrawal, an erasure or the flag (tracking_closed) could leave
 		// fewer than ten behind the counts, and the reports show the counts
@@ -432,7 +431,7 @@ var trackingRetentionRules = []struct {
 		count: func(c *TrackingRetentionCounts, n int64) { c.TokensClosed += n },
 	},
 	{
-		// 3. Links a year old (T3; /t/c already answers 410 for them).
+		// 3. Links a year old (/t/c already answers 410 for them).
 		// The label goes with the address; the role stays.
 		sql: `UPDATE mail_task_links SET url = NULL, label = NULL, url_cleared_reason = 'expired'
 		      WHERE task_id = @task AND url IS NOT NULL AND created_at <= @now::timestamptz - interval '1 year'`,

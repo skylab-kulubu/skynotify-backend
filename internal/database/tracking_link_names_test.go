@@ -9,8 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Clicks are counted on the mail's own links only (role content; hub ticket
-// skynotify-frontend-rewrite 22): a click on a link the theme adds is no
+// Clicks are counted on the mail's own links only (role content): a click on a link the theme adds is no
 // button's. A send with links none of which has a role (from before links
 // were named, or whose theme's links could not be told apart) has its click
 // counts null. Every link is listed, each with its label and role.
