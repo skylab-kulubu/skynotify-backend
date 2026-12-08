@@ -228,7 +228,7 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      # The RabbitMQ event catalogue (ADR-0071, 2026-12-04 addenda): what
+      # The RabbitMQ event catalogue (ADR 0071): what
       # SkyNotify reads (skynotify.core) and the copies its delayed retries
       # send; the document, every example against its schemas and the
       # CloudEvents rule. internal/coreevents' tests read every example

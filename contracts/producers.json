@@ -1,6 +1,6 @@
 {
   "_aciklama": [
-    "Yayıncıların AsyncAPI belgelerinin kopyaları (ADR-0071 eki 2026-12-04, consumer-driven sözleşme; core-backend'in ve skymail-backend'in contracts/producers.json kalıbı): internal/coreevents'in TestProducerExamplesAreReadBySkyNotify testi yayıncının core.events örneklerinden skynotify.core'un bağlarına (core.account.*) düşenleri SkyNotify'ın çözücüsünden ve işleyicisinden geçirir.",
+    "Yayıncıların AsyncAPI belgelerinin kopyaları (ADR 0071, consumer-driven sözleşme; core-backend'in ve skymail-backend'in contracts/producers.json kalıbı): internal/coreevents'in TestProducerExamplesAreReadBySkyNotify testi yayıncının core.events örneklerinden skynotify.core'un bağlarına (core.account.*) düşenleri SkyNotify'ın çözücüsünden ve işleyicisinden geçirir.",
     "sha256: kopyanın özeti. PR'da scripts/asyncapi/upstream.cjs kopyayı bu özetle çevrimdışı karşılaştırır; e-skylab'ın gece işi yayıncının main'indeki dosyanın özetiyle karşılaştırır, farklıysa kırmızıdır: kopya ve özet birlikte güncellenir.",
     "queue: örneklerin SkyNotify'da düştüğü kuyruk."
   ],

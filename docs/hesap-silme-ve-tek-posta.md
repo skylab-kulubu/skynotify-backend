@@ -4,7 +4,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 ## Hesap silme (Account erasure)
 
-`PUT /v1/account-erasures/{request_id}` core'un silme komutudur (ADR-0051).
+`PUT /v1/account-erasures/{request_id}` core'un silme komutudur ([ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md)).
 **Uygulama izni** (Microsoft Graph kalıbı): yalnız `core-erasure`'ın servis
 hesabı token'ı çağırabilir; kişi token'ı rolü taşısa da `403
 erasure_forbidden` alır. `/v1`'in `skynotify:access` zincirinden önce kayıtlıdır
@@ -82,8 +82,7 @@ değildir:
 
 ### Posta eki (`attachments`, Mail attachment)
 
-Servis tek kişiye giden postasına dosya ekleyebilir (ADR 0082 karar 6; hub
-bileti bilet-qr-ve-pdf 08). İlk kullanıcı core'un PDF biletidir.
+Servis tek kişiye giden postasına dosya ekleyebilir ([ADR 0082](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0082-the-ticket-qr-is-signed-and-static-the-ticket-page-is-a-link-and-core-renders-the-pdf.md)). İlk kullanıcı core'un PDF biletidir.
 
 ```json
 "attachments": [{"filename": "bilet-gecekodu-2026.pdf", "content_type": "application/pdf", "content_base64": "JVBERi0x…"}]

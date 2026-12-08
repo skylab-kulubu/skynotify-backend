@@ -4,7 +4,7 @@
   "info": {
     "title": "skynotify-backend olayları",
     "version": "1.0.0",
-    "description": "SkyNotify'ın RabbitMQ'da okuduğu olaylar, tüketici gözüyle (ADR-0071 ekleri 2026-12-04; README \"Olaylar\"). Şemalar SkyNotify'ın okuduğu alanlardır; bilmediği alanı yok sayar (tolerant reader). Tüketici CloudEvents AMQP bağlamasının iki kipini de okur (yapılı ve ikili; skykit-go `events`); core yapılı kipte yayımlar. Üretici sözleşmesi üreticinin deposunda: core `core-backend/asyncapi.json` (`sendMemberEvents`). Gecikmeli yeniden denemenin kopyaları SkyNotify'ın tek yazdığı exchange'e (`skynotify.retry`) gider."
+    "description": "SkyNotify'ın RabbitMQ'da okuduğu olaylar, tüketici gözüyle (ADR 0071; README \"Olaylar\"). Şemalar SkyNotify'ın okuduğu alanlardır; bilmediği alanı yok sayar (tolerant reader). Tüketici CloudEvents AMQP bağlamasının iki kipini de okur (yapılı ve ikili; skykit-go `events`); core yapılı kipte yayımlar. Üretici sözleşmesi üreticinin deposunda: core `core-backend/asyncapi.json` (`sendMemberEvents`). Gecikmeli yeniden denemenin kopyaları SkyNotify'ın tek yazdığı exchange'e (`skynotify.retry`) gider."
   },
   "defaultContentType": "application/cloudevents+json",
   "servers": {
@@ -14,7 +14,7 @@
       "protocolVersion": "0.9.1",
       "pathname": "/skylab",
       "title": "Production RabbitMQ",
-      "description": "Ortamın events iç ağındaki RabbitMQ 4.x, vhost `skylab`; SkyNotify'ın kullanıcısı yalnız `skynotify.core`'u okur, yalnız `skynotify.retry`'a yazar, hiçbir şey kurmaz (ADR-0071 karar 7). Topolojiyi ops kurar.",
+      "description": "Ortamın events iç ağındaki RabbitMQ 4.x, vhost `skylab`; SkyNotify'ın kullanıcısı yalnız `skynotify.core`'u okur, yalnız `skynotify.retry`'a yazar, hiçbir şey kurmaz (ADR 0071). Topolojiyi ops kurar.",
       "variables": {
         "host": {
           "description": "`RABBITMQ_HOST`."

@@ -54,8 +54,8 @@ history, superseded, and so does a draft nobody publishes. Discarding a draft
 (`POST /v1/templates/{id}/versions/{versionId}/discard`) sets its
 `discarded_at`: it stays in the history, readable and restorable, but it is
 nobody's draft in progress and is never published. Drafts are not the
-ephemeral "expired drafts" ADR-0042 has hard-deleted:
-a Mail template draft is part of the template's history (ADR-0046), and no
+ephemeral "expired drafts" [ADR 0042](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0042-durable-domain-records-are-archived-not-deleted.md) has hard-deleted:
+a Mail template draft is part of the template's history ([ADR 0046](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0046-mail-templates-have-three-authoring-modes-one-main-source-and-versions.md)), and no
 version is deleted. Like any other update, saving, restoring or publishing a
 version of an archived template answers `404` until the template is
 un-archived with `POST /v1/templates/{id}/restore`.
@@ -71,7 +71,7 @@ write, which records the row as it then is.
 The Template seed writes the Mail templates kept in skynotify-frontend's
 `emails/` by key, through `PUT /v1/templates/by-key/{key}`. It and SkyNotify's
 editor both write templates, and neither silently overwrites the other
-(ADR-0047). The seed writes everything it sends — the subject too — as a
+([ADR 0047](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0047-repo-and-skymail-both-write-mail-templates-no-silent-overwrite.md)). The seed writes everything it sends — the subject too — as a
 Template seed version, published at once; `react_email_content` holding a JSX
 source makes that source the version's JSX Main source (the seed's older
 pointer comment is no source, and its body is then the HTML Main source).
@@ -159,11 +159,11 @@ neither row nor version behind. The rules live in one place,
 
 ## Mail approvals
 
-A Mail onayı request (ADR-0031) is kept in `mail_approvals`, and everything
+A Mail onayı request ([ADR 0031](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0031-mail-approval-lives-in-skymail.md)) is kept in `mail_approvals`, and everything
 that happened to it in `mail_approval_events`. Neither is ever deleted or
 rewritten: a request stays when it is sent, rejected, declined or expired, and
 a resubmission is the same request with the events before it kept. The one
-exception is Account erasure (ADR-0042, ADR-0051): it rewrites the erased
+exception is Account erasure ([ADR 0042](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0042-durable-domain-records-are-archived-not-deleted.md), [ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md)): it rewrites the erased
 person's part of both, as [Account erasure](#account-erasure) says. The
 `create_mail_approvals` migration's comment that events are never rewritten
 predates it and is left as applied. The sends
@@ -181,7 +181,7 @@ actor and mails the submitter. Reading or listing a request writes nothing.
 
 A resubmission that changes who a request goes to physically deletes the
 `mail_approval_recipients` rows of the people it no longer goes to. That is
-ADR-0042's exception for relationship rows whose removal is itself the fact:
+[ADR 0042](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0042-durable-domain-records-are-archived-not-deleted.md)'s exception for relationship rows whose removal is itself the fact:
 a row says only that the request goes to that person, and the change is
 recorded, before and after, by the `resubmitted` event's `changes`, which is
 never rewritten but by Account erasure.
@@ -218,7 +218,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   with its send. The key is the caller's and is kept as sent: callers name
   the record (a ticket, a response, an erasure request), never an address, a
   name or a person's subject (README "Tek postada tekrar anahtarı").
-- `mail_attachments` — a Mail attachment (ADR 0082; README "Posta eki"): a
+- `mail_attachments` — a Mail attachment ([ADR 0082](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0082-the-ticket-qr-is-signed-and-static-the-ticket-page-is-a-link-and-core-renders-the-pdf.md); README "Posta eki"): a
   file a service sent with its mail to one person, today core's ticket PDF,
   which names the person. The file (`content`) is kept only while its queue
   row is still to go out: a trigger (migration `20261122150000`) empties it
@@ -286,7 +286,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - Open and click tracking (see [Open and click tracking](#open-and-click-tracking)):
   `mail_queue.tracking_token` (a random token that stands for the row's
   recipient in their mail's pixel and links), `tracking_skip_reason` (why
-  they are not tracked: since B9 only core's no or `flag_off`; rows written
+  they are not tracked: since 2026-11-24 only core's no or `flag_off`; rows written
   before may say `preference_off`, they turned it off),
   `tracking_disabled_at`, `sent_at`; `mail_tracking_events` (when the
   recipient's mail was opened and which link they clicked, the client's
@@ -308,7 +308,7 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 
 ## Recipients without an account
 
-ADR-0062: a recipient's row lives with the member's account, and a guest's
+[ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): a recipient's row lives with the member's account, and a guest's
 for the guest's time; a manual list's people a year after it was archived
 (README, "Hesapsız alıcıların
 saklaması"). A guest's time is the send's content time here,
@@ -327,7 +327,7 @@ run does:
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |
-| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` (ADR-0062: system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
+| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
 | `recipient_retention_runs` | without end: one row per run, counts and times only | — |
 
 Without an account means all three: the row names no subject
@@ -371,7 +371,7 @@ or a report's text.
 ## Unsubscribe record
 
 An address that left the duyuru stream through SkyNotify's own one-click link
-(README, "Tek tık çıkış ucu"; ADR 0072 decisions 4–9). Purpose: not to mail it again from that stream.
+(README, "Tek tık çıkış ucu"; [ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)). Purpose: not to mail it again from that stream.
 
 | What | Kept | Then |
 |---|---|---|
@@ -414,9 +414,9 @@ Off unless `SKYNOTIFY_TRACKING=on` (README, "Açılma ve tıklama takibi"). What
 | `tracking_retention_runs` | without end: one row per run, counts and times only | — |
 
 **Withdrawal** (`PUT /v1/tracking-withdrawals/{sub}`, until 2026-12
-`/internal/v1/tracking-withdrawals/{sub}`): since B9
-(ADR-0074 addendum of 2026-11-24, every mail is tracked) the route answers
-`204` for one release and changes nothing. Before B9, core called it when
+`/internal/v1/tracking-withdrawals/{sub}`): since every mail
+became tracked on 2026-11-24 ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)) the route answers
+`204` for one release and changes nothing. Before that, core called it when
 the person turned tracking off on my.: every token of mail to the subject
 was dropped (NULL, `tracking_disabled_at` set), sent or still queued, and
 their events were deleted. Rows closed that way stay as they are.
@@ -446,7 +446,8 @@ variable put in a link (a reset, verification or login link).
 
 ## In-app inbox
 
-ADR 0070. Contract: [`inbox.md`](inbox.md).
+SkyNotify is the club's one communication service; the in-app inbox is one of
+its channels ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Contract: [`inbox.md`](inbox.md).
 
 - **What is kept.** One row per person per notification whose type goes to
   the inbox: the type's inbox text rendered once for the notification (a
@@ -475,8 +476,8 @@ ADR 0070. Contract: [`inbox.md`](inbox.md).
 Every queue row holds its recipient's mail: `subject`, `body` (plain text)
 and `body_html`. A send's page shows it, recipient by recipient, through
 `GET /v1/mail_tasks/{id}/queue/{itemId}/content` (`Cache-Control: no-store`).
-Shown, the sensitive ones too; since masking stopped (ADR-0074 addendum
-2026-11-24 item 3): **nothing is
+Shown, the sensitive ones too; since masking stopped on
+2026-11-24 ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)): **nothing is
 masked**. Whoever holds
 `skynotify:mails:read` sees every send's content as sent, a login code, a
 one-time link and an IP address included.
@@ -521,7 +522,7 @@ the actor with Silinmiş kullanıcı.
 
 **Sensitive, now.** A sensitive send is kept and shown as sent, like any
 other. Being sensitive still means two things: its links are never counted
-(the pixel only, ADR-0074 decision 5), and every opening of its content is
+(the pixel only, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)), and every opening of its content is
 recorded (below). Every send says so (`content_sensitive`, as
 `mail_task_content_sensitive()` decides), so a screen shows who opened it.
 The send list and a send's page do not list its
@@ -667,13 +668,13 @@ it names; it holds no content.
 ## Account erasure
 
 `PUT /v1/account-erasures/{request_id}` is core's Erasure command for
-SkyNotify (ADR-0051). Core's `docs/account-erasure-command.md` holds the
+SkyNotify ([ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md)). Core's `docs/account-erasure-command.md` holds the
 contract; this section is SkyNotify's part of it.
 
 - **Reach.** A public route with an application permission (Microsoft
   Graph's model): `api.yildizskylab.com/api/skynotify/v1/account-erasures/…`,
   in the API document under "Service". Core still calls it over the Docker
-  network (ADR-0016). Until 2026-12 it was
+  network ([ADR 0016](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0016-ingress-vs-internal-dns.md)). Until 2026-12 it was
   `/internal/v1/account-erasures/{request_id}`, reachable on the Docker
   network only; that path is gone (`404`). The route is registered before
   `/v1`'s `skynotify:access` chain and does not go through its token check.
@@ -760,10 +761,10 @@ the person's addresses had a send there, that row goes with its
 `mail_approval_tasks` link and the send itself stays in `mail_tasks`.
 
 Template and version content, list names and the club's mail history as a
-count stay (ADR-0051: editorial record). Pending Mail onayı requests are not
+count stay ([ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md): editorial record). Pending Mail onayı requests are not
 cancelled; they expire in seven days. The person's addresses leave the
 suppression list: mail to them is sent again if they are added to a list
-again. Their addresses' unsubscribes go too (ADR 0072, deviation 9): an
+again. Their addresses' unsubscribes go too ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)): an
 address put on a list again by hand is mailed from the duyuru stream until it
 leaves again. A report about their old mail that arrives later finds its row cleared
 and suppresses nothing (it locks the row first: README, "Geri dönen posta ve
@@ -810,7 +811,7 @@ on restore. That includes the mail queue: mail still `pending` or `processing`
 in the dump would go out to the person, and another person's queued mail
 could still name them. So SkyNotify restores with its sender paused, closes the
 queue the dump brought back without sending it, and only then lets core
-replay its erasures (ADR-0053) and turns the sender back on.
+replay its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0053-erasure-is-replayed-after-a-restore-from-matching-backups.md)) and turns the sender back on.
 
 `MAIL_SENDER` is `on` (the default, also when unset) or `paused`. Any other
 value stops startup. It is a plain environment value, not a secret. It is not a
@@ -879,7 +880,7 @@ one run.
    ```
 
    See below for what it prints.
-5. **Replay.** Core replays its erasures (ADR-0053) with its own
+5. **Replay.** Core replays its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0053-erasure-is-replayed-after-a-restore-from-matching-backups.md)) with its own
    tool, `core-backend replay-from-backup` (core #138): every request
    completed after the dump was taken. Core keeps no address of an erased
    person, so the tool reads each person's addresses from the matching core
