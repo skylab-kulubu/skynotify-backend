@@ -20,6 +20,8 @@ DATABASE_MIGRATIONS_MODE=apply
 Boş bir veritabanında uygulama tüm migration'ları sırayla uygular. Daha önce bu
 çalıştırıcı tarafından sürümlendirilmiş bir veritabanında yalnızca bekleyen
 migration'lar uygulanır. Migration başarısız veya kirli kalırsa servis başlamaz.
+Veritabanı imajdan yeniyse (eski imaja geri dönüş) hiçbir şey uygulanmaz:
+aşağıdaki "Eski imaja geri dönüş" bölümü.
 
 ## Aynı anda açılan görevler
 
@@ -88,12 +90,17 @@ Migration'lar expand-only yazılır: eski imaj yeni sütunları yok sayar, bu
 yüzden geri dönüşte şemayı geri almak gerekmez. Tek istisna SkyNotify ad
 taşımasıdır (yukarıda): onun geri dönüşü `db/tasima/` dosyalarıyladır.
 
-1. **Eski imajı `DATABASE_MIGRATIONS_MODE=off` ile deploy edin.** Veritabanı
-   eski imajın tanımadığı bir sürümdeyse (ör. `20261009120000`) eski imaj
-   `apply` modunda açılamaz: golang-migrate gömülü kaynakta o sürümü bulamaz
-   (`no migration found for version …`) ve servis `log.Fatal` ile durur.
-   Start-first'te çalışan eski görev ayakta kalır, ama sonraki her deploy ve
-   yeniden başlama (gece sır rotasyonu dahil) açılamaz.
+1. **Eski imaj `DATABASE_MIGRATIONS_MODE=apply` ile açılır** (skykit-go
+   `pgmigrate`'e geçmiş imajlarda; bu değişiklikten önceki bir imaja dönüşte
+   önce `off` yazın). Veritabanı sürümü imajın gömülü en yeni migration'ından
+   büyük ve kirli değilse imaj hiçbir migration uygulamadan, sürüme
+   dokunmadan açılır ve bir uyarı satırı yazar: `"level":"warn"`,
+   `"version"` (veritabanının sürümü), `"embedded_version"` (imajın en yeni
+   migration'ı). Kirli sürüm ya da imajda olmayan daha küçük bir sürüm
+   (`no migration found for version …`) eskisi gibi servisi durdurur. Eski
+   davranış: imaj gömülü kaynakta sürümü bulamaz, `log.Fatal` ile durur;
+   start-first'te çalışan eski görev ayakta kalır ama sonraki her deploy ve
+   yeniden başlama (gece sır rotasyonu dahil) açılamazdı.
 2. **Down migration'ı koşmayın.** Yeni imaj çalışırken sütunları düşürmek
    onun sorgularını `column does not exist` ile düşürür; eski imaja dönüldükten
    sonra da gerekmez, sütunlar yerinde kalabilir.
