@@ -60,7 +60,11 @@ ADR-0050 eki, ADR 0105 karar 6).
 - **Rapor:** stdout'un son satırı bir JSON nesnesidir:
   `{"event":"migrations","ok":true,"from":…,"to":…,"latest":…,"applied":[…],"ahead":false,…}`
   (günlük satırının `time`, `level`, `msg`, `service` alanlarıyla); hatada
-  `"ok":false` ve `"error"`. `from` kilitten önce okunur.
+  `"ok":false` ve `"error"`. `from` kilitten önce okunur. Sürümsüz bir
+  veritabanı taban sürümle devralınırken `from` `0`'dır ve `applied` taban
+  sürüme kadar yalnız kaydedilen (koşmayan) sürümleri de sayar.
+- **Başarısızlık:** 0 dışındaki her çıkış (sinyalle ölüm dahil) ya da
+  `"ok":true` taşıyan rapor satırının olmaması.
 
 Bu düzende servis `DATABASE_MIGRATIONS_MODE=off` ile ve yalnız okur/yazar
 rolüyle açılır; `off` iken açılışta veritabanına göç için hiç bağlanmaz.
