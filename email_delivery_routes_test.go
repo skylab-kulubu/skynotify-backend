@@ -27,7 +27,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// GET /v1/me/email-delivery (hub ticket rabbitmq-olaylar 10) through the
+// GET /v1/me/email-delivery through the
 // chain production registers: a person reads which of their own addresses
 // mail does not reach, with their own token, from the suppression list.
 

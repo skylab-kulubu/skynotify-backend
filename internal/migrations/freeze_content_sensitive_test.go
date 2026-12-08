@@ -14,7 +14,7 @@ const (
 
 // Up writes 'true' into the copy of every kept send that is sensitive today,
 // the locked key and the template's value now included, and leaves the others
-// as they were (hub ticket iletisim-servisi 21).
+// as they were.
 func TestFreezeContentSensitiveMigrationFillsTheSendsSensitiveToday(t *testing.T) {
 	database := testpostgres.StartDatabase(t)
 	ctx := context.Background()

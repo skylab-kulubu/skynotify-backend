@@ -48,7 +48,7 @@ const (
 	// The suppression list: the person's suppressed addresses deleted.
 	AccountErasureSuppressionsDeleted = "suppressions_deleted"
 	// The unsubscribe record: the person's addresses' unsubscribes deleted
-	// (ADR 0072 decision 9).
+	// (ADR 0072).
 	AccountErasureUnsubscribesDeleted = "unsubscribes_deleted"
 	// The in-app inbox: the person's own items, and anyone else's whose
 	// text names them.
@@ -818,7 +818,7 @@ var dropAddressSteps = []erasureStep{
 	{
 		// The person's addresses' unsubscribes: an address that becomes
 		// another person's, or is put on a list by hand, is mailed again
-		// (ADR 0072, deviation 9). Their reversals keep no address.
+		// (ADR 0072). Their reversals keep no address.
 		name:  "unsubscribes",
 		count: AccountErasureUnsubscribesDeleted,
 		sql:   `DELETE FROM mail_unsubscribes WHERE address = ANY (@emails::text[])`,

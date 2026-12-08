@@ -96,8 +96,7 @@ func (a *authMiddlewareImpl) Authenticate(c fiber.Ctx) error {
 // AccessRole is what /v1 asks of every caller: using SkyNotify.
 const AccessRole = "skynotify:access"
 
-// AuthenticateTeamSender authenticates Team mail's routes (ADR-0067 addendum
-// of 2026-11-08), which a Leader reaches with or without SkyNotify's roles. A
+// AuthenticateTeamSender authenticates Team mail's routes (ADR-0067), which a Leader reaches with or without SkyNotify's roles. A
 // token that carries skynotify:access is checked exactly as Authenticate
 // checks it. One that does not must be a person's own token issued for
 // SkyNotify, as AuthenticatePerson holds it: its aud names SkyNotify whatever
@@ -193,8 +192,7 @@ var errPersonRequired = apperrors.New(
 	fiber.StatusForbidden,
 )
 
-// AuthenticatePerson authenticates a person's own routes (/v1/me: the inbox,
-// hub ticket iletisim-servisi 05; ADR 0070). The bearer must be a verified
+// AuthenticatePerson authenticates a person's own routes (/v1/me: the inbox,; ADR 0070). The bearer must be a verified
 // token of the realm, as on /v1. Then, whatever V1_TOKEN_AUDIENCE_MODE says,
 // the token's aud must name SkyNotify's client — these routes ask for no
 // role, so the audience is what keeps a token issued for another service out
@@ -230,8 +228,7 @@ func (a *authMiddlewareImpl) AuthenticatePerson(c fiber.Ctx) error {
 const personAddressesKey = "person_addresses"
 
 // PersonAddresses is what AuthenticatePerson found the caller's own
-// addresses to be (GET /v1/me/email-delivery; hub ticket rabbitmq-olaylar
-// 10): the token's email, only when the token says Keycloak has verified it
+// addresses to be (GET /v1/me/email-delivery): the token's email, only when the token says Keycloak has verified it
 // (email_verified true; unsaid is not verified, as on /v1), and the school
 // address, school_email. Trimmed, lower-cased as the suppression list keys
 // an address, each once. Nil when there is none, or on a route

@@ -1962,7 +1962,7 @@ type DeferThrottledMailQueueItemParams struct {
 
 // Puts a row the relay throttled back to pending, delay_seconds from now,
 // with its reply as the error and no attempt counted: the reply is about the
-// account's pace, not the recipient (duyuru-haber 05 G3). throttles counts
+// account's pace, not the recipient. throttles counts
 // such replies: past maxRowThrottles the row's attempts count (bulk_guard.go).
 // The relay refused the mail, so its send did not begin: send_started_at goes.
 func (q *Queries) DeferThrottledMailQueueItem(ctx context.Context, arg DeferThrottledMailQueueItemParams) (int64, error) {
@@ -2192,8 +2192,7 @@ WHERE id IN (SELECT r.id
 `
 
 // Deletes up to batch_size of the oldest records of a reversed unsubscribe
-// three years after they were written (KVKK notice s6; hub ticket
-// kvkk-s6-yayin-oncesi 14): the content sweep's step.
+// three years after they were written (KVKK notice s6): the content sweep's step.
 func (q *Queries) DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldUnsubscribeReactivations, batchSize)
 	if err != nil {
@@ -4538,7 +4537,7 @@ type GetTrackingReportParams struct {
 // people into the HTTP process. Link URLs are omitted: one-recipient sends
 // can have personal URLs and the summary only requires mails:read.
 // A click is counted (unique_clickers, the series' clicks) only on a link of
-// the mail's own (role content; hub ticket skynotify-frontend-rewrite 22):
+// the mail's own (role content):
 // a link the theme adds is no button. A send with links none of which has a
 // role (one from before links were named, or whose theme's links could not
 // be told apart) has those counts null. clicks_by_link lists every link,
@@ -4597,8 +4596,7 @@ type GetUnsubscribedAddressesParams struct {
 	Addresses []string `json:"addresses"`
 }
 
-// The unsubscribe record of the duyuru stream (ADR 0072; hub ticket
-// abonelik-cikisi 02; README, "Tek tık çıkış ucu").
+// The unsubscribe record of the duyuru stream (ADR 0072; README, "Tek tık çıkış ucu").
 // The unsubscribed among a send's recipients (lower-cased addresses) in a
 // stream: what queueing writes failed when the send is in that stream.
 func (q *Queries) GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]string, error) {
@@ -4691,7 +4689,7 @@ type HoldBulkLaneParams struct {
 }
 
 // Holds the bulk lane until held_until, or keeps the later hold already
-// written: every process's bulk lane reads it (duyuru-haber 05 G3).
+// written: every process's bulk lane reads it.
 func (q *Queries) HoldBulkLane(ctx context.Context, arg HoldBulkLaneParams) (time.Time, error) {
 	row := q.db.QueryRow(ctx, holdBulkLane, arg.HeldUntil, arg.Reason)
 	var held_until time.Time
@@ -4909,7 +4907,7 @@ type InsertMailTaskIdempotencyKeyParams struct {
 }
 
 // A single mail accepted under a service's Idempotency-Key, written in the
-// transaction that queues it (hub ticket forms-posta-core 11); nothing when
+// transaction that queues it; nothing when
 // the key is taken: the caller answers the earlier request's answer.
 func (q *Queries) InsertMailTaskIdempotencyKey(ctx context.Context, arg InsertMailTaskIdempotencyKeyParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, insertMailTaskIdempotencyKey,
@@ -6638,8 +6636,7 @@ type ListPersonSuppressionsRow struct {
 	FirstSeen time.Time `json:"first_seen"`
 }
 
-// A person's own suppressions (GET /v1/me/email-delivery; hub ticket
-// rabbitmq-olaylar 10): the rows suppressed with their sub, and the rows of
+// A person's own suppressions (GET /v1/me/email-delivery): the rows suppressed with their sub, and the rows of
 // the addresses their token says are theirs (lower-cased). Each address once
 // (it is the key), oldest first.
 func (q *Queries) ListPersonSuppressions(ctx context.Context, arg ListPersonSuppressionsParams) ([]ListPersonSuppressionsRow, error) {
@@ -7014,13 +7011,13 @@ type ListSoftBounceAddressesRow struct {
 }
 
 // The addresses that had threshold or more soft bounces in the last days
-// (hub ticket skynotify-bounce-isleme 13; ADR 0073 decision 5): a soft bounce
+// (ADR 0073): a soft bounce
 // never suppresses, so these are not on the list; the panel marks them. A
 // mail counts once however many reports it had; only reports that named the
 // row's own address count, of rows that still hold one (Account erasure
 // clears it). An address already suppressed is left out: it is on the
 // suppression list already, where account mail, still sent to it, is flagged
-// (ADR 0073 decision 6).
+// (ADR 0073).
 // Of the last bounce its codes only, never text.
 func (q *Queries) ListSoftBounceAddresses(ctx context.Context, arg ListSoftBounceAddressesParams) ([]ListSoftBounceAddressesRow, error) {
 	rows, err := q.db.Query(ctx, listSoftBounceAddresses,
@@ -7467,7 +7464,7 @@ type LockBounceQueueRowRow struct {
 	SentAt         *time.Time          `json:"sent_at"`
 }
 
-// Bounces and the suppression list (hub spec skynotify-bounce-isleme; README,
+// Bounces and the suppression list (README,
 // "Geri dönen posta ve bastırma listesi").
 // The queue row a delivery status notification names, locked FOR SHARE until
 // the report is recorded: Account erasure locks the person's rows FOR UPDATE
@@ -9546,7 +9543,7 @@ type SetMailTaskNewsSourceParams struct {
 	ID             uuid.UUID `json:"id"`
 }
 
-// A News send's source (POST /v1/news_sends; hub ticket duyuru-haber 06):
+// A News send's source (POST /v1/news_sends):
 // written in the transaction that queues the send, after its rows.
 func (q *Queries) SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error {
 	_, err := q.db.Exec(ctx, setMailTaskNewsSource,
@@ -10052,7 +10049,7 @@ WHERE mt.id = q.task_id
 // Puts back due the parked rows of sends that are neither paused nor
 // cancelled: rows a take parked while an operator resumed the send
 // (ParkClaimedRows), or a failure rate pause parked after the resume. The
-// reaper runs it each turn (duyuru-haber 05 G4).
+// reaper runs it each turn.
 func (q *Queries) UnparkResumedRows(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, unparkResumedRows)
 	if err != nil {
@@ -10259,8 +10256,7 @@ type UpsertNotificationVariantParams struct {
 	Link    string `json:"link"`
 }
 
-// A notification type's text on a channel other than e-mail (hub ticket
-// iletisim-servisi 05: inbox), as the Template seed states it with the type.
+// A notification type's text on a channel other than e-mail (the inbox), as the Template seed states it with the type.
 func (q *Queries) UpsertNotificationVariant(ctx context.Context, arg UpsertNotificationVariantParams) (NotificationVariant, error) {
 	row := q.db.QueryRow(ctx, upsertNotificationVariant,
 		arg.Type,

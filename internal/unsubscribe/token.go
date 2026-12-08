@@ -1,14 +1,13 @@
 // Package unsubscribe is the part of SkyNotify's own one-click unsubscribe
-// that needs no database: the key ring, the token and the link (ADR 0072
-// decision 4; hub ticket abonelik-cikisi 02; README, "Tek tık çıkış ucu").
+// that needs no database: the key ring, the token and the link (ADR 0072; README, "Tek tık çıkış ucu").
 //
 // A token names a stream and an address and nothing else: it is not tied to
 // a send or a queue row, so retention never breaks a link, and it does not
 // expire. It is sealed, not only signed, so the address is not readable in
 // the URL. Each token carries the version of the key that sealed it: a new
 // token is sealed with the current key, an older version is kept only to
-// open the tokens already mailed. Rotation (orchestrator decision,
-// 2026-10-21, as core ticket 13):
+// open the tokens already mailed. Rotation (decided 2026-10-21, the same
+// as core's):
 //
 //   - planned: the old version stays in the ring for opening, without end,
 //     so every link mailed with it keeps working;

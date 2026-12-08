@@ -11,8 +11,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 )
 
-// Every error SkyNotify answers is an RFC 9457 problem (ADR-0010; hub sector
-// audit 2026-11-24, 02): application/problem+json with type about:blank, the
+// Every error SkyNotify answers is an RFC 9457 problem (ADR-0010):
+// application/problem+json with type about:blank, the
 // status's reason phrase as title, status, detail and the path as instance;
 // and, as extension members, the body it answered before — code, message,
 // params — unchanged, which skynotify-frontend and the other clients read.

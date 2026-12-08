@@ -16,7 +16,7 @@ import (
 
 // skynotify:mails:read (baska) reads every send's counts and people; the
 // send's own sender (yusuf) reads its people without it (Yusuf, 2026-11-24;
-// ADR-0074 addendum 2026-11-24 items 3 and 4); the old tracking role alone
+// ADR-0074); the old tracking role alone
 // opens nothing.
 func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	w, _ := trackedWorld(t, true)

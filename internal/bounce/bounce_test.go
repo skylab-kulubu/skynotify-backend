@@ -121,8 +121,8 @@ func count(t *testing.T, db *database.Store, sql string, args ...any) int {
 	return n
 }
 
-// One permanent failure of the row's own address suppresses it at once
-// (hub spec §0 K4): its address as the row has it, lower-cased, the
+// One permanent failure of the row's own address suppresses it at once:
+// its address as the row has it, lower-cased, the
 // subject the row knew, the code. The bounce keeps codes only.
 func TestAPermanentFailureSuppressesTheAddress(t *testing.T) {
 	db := store(t)

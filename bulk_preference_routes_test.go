@@ -17,8 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
-// The bulk preference check (ADR 0072 decision 3; hub ticket
-// abonelik-cikisi 09), through the routes production registers, on the real
+// The bulk preference check (ADR 0072), through the routes production registers, on the real
 // stores and queue.
 
 // routeVerdicts is core's recipients:resolve: each address's reason ("" is

@@ -19,8 +19,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The retention of recipients without an account (ADR-0062; hub sector audit
-// 2026-11-24, 06 fix 3; docs/data-lifecycle.md, "Recipients without an
+// The retention of recipients without an account (ADR-0062;
+// docs/data-lifecycle.md, "Recipients without an
 // account"; README, "Hesapsız alıcıların saklaması"):
 //
 //   - the people without an account of a manual list (mailing_list_recipients,

@@ -8,7 +8,7 @@ import (
 )
 
 // The migration that lets every send keep its counts without people (KVKK
-// notice s6; hub ticket kvkk-s6-yayin-oncesi 13).
+// notice s6).
 const trackingTotalsEverySend = uint(20261023180000)
 
 // Up: counts of fewer than 10 tracked recipients are kept. Down deletes

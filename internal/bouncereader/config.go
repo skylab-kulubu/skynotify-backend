@@ -1,6 +1,6 @@
 // Package bouncereader reads the delivery status notifications (NDRs) that
 // come back to SkyNotify's sender mailboxes and hands each one to
-// internal/bounce (hub ticket skynotify-bounce-isleme 04; e-skylab ADR 0073;
+// internal/bounce (ADR 0073;
 // README, "Geri dönen posta ve bastırma listesi").
 //
 // Every PollInterval it reads each mailbox's Inbox through Microsoft Graph's

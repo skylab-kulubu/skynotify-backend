@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Mail onayı to several people (Yusuf, 2026-09-24; ticket 21): a request
+// Mail onayı to several people (Yusuf, 2026-09-24): a request
 // goes to a list or to 1..100 people; the approver decides it once, and each
 // person gets a send of their own, as POST /mail_tasks/single sends to one.
 
@@ -303,7 +303,7 @@ func TestPeopleAreCheckedBeforeARequestIsKept(t *testing.T) {
 	}
 }
 
-// The one-person fields that saw the screens through ticket 22 are gone. A
+// The one-person fields the old screens used are gone. A
 // send to one person names them in recipients, and its answer reads as a
 // single send's audience with its one send in task_ids; a body that names its
 // person only the old way names no one.
@@ -464,8 +464,7 @@ func TestSubmittingTakesReadAccessToWhatIsSubmitted(t *testing.T) {
 }
 
 // Both approval mails say what a request goes to and how many it reaches, so
-// their templates can say "Tüm üyeler listesine" or "3 kişiye" (ticket 22's
-// proposal): AudienceKind as the request's audience.kind, RecipientCount in
+// their templates can say "Tüm üyeler listesine" or "3 kişiye": AudienceKind as the request's audience.kind, RecipientCount in
 // digits. The approvers hear how many it would reach; the submitter, once it
 // is approved, how many it was sent to, and before that how many it would.
 func TestTheApprovalMailsSayWhatARequestGoesToAndHowMany(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 )
 
 // An approved request tells its submitter how its sends went, in totals only,
-// without skynotify:mails:read (hub ticket ekip-postasi 09): sent, skipped,
+// without skynotify:mails:read: sent, skipped,
 // failed and pending over every send, one total for a request to people, and
 // no person in it. Opens and clicks are never withheld (Yusuf, 2026-11-24):
 // shown whatever the number of tracked recipients, to the submitter, an
@@ -137,8 +137,7 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 	}
 }
 
-// Reading the result never fails the read of the request (hub review of
-// ticket ekip-postasi 09): while the opens and clicks cannot be read in time
+// Reading the result never fails the read of the request: while the opens and clicks cannot be read in time
 // the request comes with its totals and tracking null, not withheld; while
 // the totals cannot, it comes without result.
 func TestAResultThatCannotBeReadLeavesTheRequestReadable(t *testing.T) {

@@ -7,8 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration that names tracked links (hub ticket
-// skynotify-frontend-rewrite 22).
+// The migration that names tracked links.
 const nameMailTaskLinks = uint(20261206200000)
 
 // Up leaves a row from before with no label, source or role; takes two rows

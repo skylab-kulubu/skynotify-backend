@@ -7,8 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration of the bulk preference check (hub ticket abonelik-cikisi
-// 09).
+// The migration of the bulk preference check.
 const preferenceCheckedAt = uint(20261025200000)
 
 // Up: a NULL column on mail_queue, and a send whose only failed recipients

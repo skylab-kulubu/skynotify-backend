@@ -14,8 +14,7 @@ import (
 )
 
 // PUT /v1/tracking-withdrawals/{sub}: core telling SkyNotify a person
-// turned open and click tracking off on my. (hub ticket iletisim-servisi
-// 14c; design note 07 §4.6). Since B9 (every mail is tracked) it checks the
+// turned open and click tracking off on my. (design note 07 §4.6). Since every mail is tracked (2026-11-24) it checks the
 // caller and the subject as before, answers 204 and changes nothing (the
 // handler holds no store to change anything with). Until 2026-12 it was
 // /internal/v1/tracking-withdrawals, reachable only on the Docker network.
@@ -79,8 +78,7 @@ func TestWithdrawalRouteAnswersCoreAndChangesNothing(t *testing.T) {
 }
 
 // Anyone but core's service account with the withdraw role is refused before
-// anything is read or changed: core-erasure's erase token is not it (ticket
-// 17), nor a person's token. A subject that is not a lower-case UUID is 400.
+// anything is read or changed: core-erasure's erase token is not it, nor a person's token. A subject that is not a lower-case UUID is 400.
 func TestWithdrawalRouteRefusesWhoeverIsNotCore(t *testing.T) {
 	logs := captureLogs(t)
 	route := newWithdrawalRoute(t, &erasureGate{decisions: map[string]accessgate.Decision{}})

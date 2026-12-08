@@ -115,8 +115,8 @@ func TestEveryPersonsSingleSendIsTrackedWithOperatorTracking(t *testing.T) {
 }
 
 // A send to a Keycloak group and to an internal list that does not ask is
-// tracked: the group's members as core says, the list's addresses too
-// (B9). The send list says tracking true.
+// tracked: the group's members as core says, the list's addresses too.
+// The send list says tracking true.
 func TestEveryPersonsSendToManyIsTrackedWithOperatorTracking(t *testing.T) {
 	w, _ := operatorTrackedWorld(t)
 	for _, audience := range []uuid.UUID{w.group, w.list.ID} {
@@ -151,7 +151,7 @@ func TestEveryPersonsSendToManyIsTrackedWithOperatorTracking(t *testing.T) {
 
 // A request for approval that does not ask is tracked: the request says
 // tracking true, and the send it becomes once approved is tracked (Elif by
-// her account, Ayşe without one, B9), in the bulk lane.
+// her account, Ayşe without one), in the bulk lane.
 func TestARequestThatDoesNotAskIsTrackedWithOperatorTracking(t *testing.T) {
 	w, _ := operatorTrackedWorld(t)
 	var submitted map[string]any
@@ -191,7 +191,7 @@ func TestARequestThatDoesNotAskIsTrackedWithOperatorTracking(t *testing.T) {
 }
 
 // A service's single mail says whether its recipient is tracked, not
-// whether the send is: Elif is (true), and Ayşe without an account too (B9);
+// whether the send is: Elif is (true), and Ayşe without an account too;
 // core says no for Başka (false), though the send is tracked.
 func TestAServicesSingleMailSaysWhetherItsRecipientIsTracked(t *testing.T) {
 	w, _ := systemTrackedWorld(t)
@@ -224,7 +224,7 @@ func TestAServicesSingleMailSaysWhetherItsRecipientIsTracked(t *testing.T) {
 }
 
 // Who opened a mail the system sends is read with skynotify:mails:read only,
-// even when sent_by names a person (ADR-0074 addendum 2026-11-24 item 4: mail
+// even when sent_by names a person (ADR-0074: mail
 // the system sends has no person sending it): the requester whose request
 // sent the approvers their notice, and the approver whose decision sent the
 // requester theirs, are refused its people without the role; a holder of the
@@ -313,7 +313,7 @@ func operatorFormSourceWorld(t *testing.T) (*approvalWorld, *routePreferences) {
 }
 
 // checkFormSourceRows says a Forms source's send is tracked: the respondent
-// with an account has it and a token, the others a token without one (B9).
+// with an account has it and a token, the others a token without one.
 func checkFormSourceRows(t *testing.T, w *approvalWorld, task uuid.UUID, n int) {
 	t.Helper()
 	requested, rows := w.trackingOf(task)
@@ -334,7 +334,7 @@ func checkFormSourceRows(t *testing.T, w *approvalWorld, task uuid.UUID, n int) 
 // A send to a Forms source's respondents is tracked with operator tracking
 // on, directly and through Mail onayı: each address looked up in Keycloak
 // once, all before the transaction, core asked once; an address with no
-// account is tracked too (B9). The answers say tracking true.
+// account is tracked too. The answers say tracking true.
 func TestAFormSourceSendIsTrackedWithOperatorTracking(t *testing.T) {
 	w, prefs := operatorFormSourceWorld(t)
 	source := prepareSource(t, w, "source-sender", 12)

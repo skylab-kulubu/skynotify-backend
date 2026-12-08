@@ -21,8 +21,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// Team mail through Mail onayı (ADR-0067 addendum of 2026-11-08; hub tickets
-// ekip-postasi 03 and 04) on the real stores and queue, with core's
+// Team mail through Mail onayı (ADR-0067) on the real stores and queue, with core's
 // leadership, core's preferences and Keycloak stood in for.
 
 // The Teams: WEBLAB and its Sub-team FRONTEND, ALGOLAB, a Team nobody here

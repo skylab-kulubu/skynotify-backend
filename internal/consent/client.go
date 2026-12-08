@@ -164,7 +164,7 @@ type Recipient struct {
 	Sub   string `json:"sub,omitempty"`
 }
 
-// Result is core's answer about one recipient (ADR 0072 decision 3).
+// Result is core's answer about one recipient (ADR 0072).
 type Result struct {
 	// Matched: the recipient is an account's (by sub, or a verified address).
 	// Not matched, SkyNotify's own record and link apply.
