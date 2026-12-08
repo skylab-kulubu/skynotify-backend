@@ -2192,7 +2192,7 @@ WHERE id IN (SELECT r.id
 `
 
 // Deletes up to batch_size of the oldest records of a reversed unsubscribe
-// three years after they were written (KVKK notice s6): the content sweep's step.
+// three years after they were written: the content sweep's step.
 func (q *Queries) DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldUnsubscribeReactivations, batchSize)
 	if err != nil {

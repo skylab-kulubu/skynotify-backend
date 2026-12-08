@@ -25,8 +25,7 @@ import (
 //   - a duyuru send may say it is promotional (commercial_content_absent
 //     false: its main purpose is promoting a product or a service) only
 //     while SKYNOTIFY_PROMOTIONAL is on; it then goes only to those who
-//     consented to promotional mail (KVKK aydınlatma s6 §5.10; mailer,
-//     consent_gate.go). No islem send is promotional;
+//     consented to promotional mail (mailer, consent_gate.go). No islem send is promotional;
 //   - a duyuru send names core's category;
 //   - a service's single mail is always islem, whatever it says;
 //   - a person's send whose body names no purpose (an older client) is

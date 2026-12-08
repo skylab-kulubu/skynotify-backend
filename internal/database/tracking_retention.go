@@ -177,7 +177,7 @@ const trackingRetentionDueSQL = `
 	                     AND started_at > now() - interval '23 hours')`
 
 // RunTrackingRetention runs the retention rules once (design note 07 §4.7;
-// KVKK notice s6, 2026-10-23: 90 days), holding the advisory lock, and
+// 90 days since 2026-10-23), holding the advisory lock, and
 // writes its receipt.
 //
 // For each send with something due, in one transaction of its own, after
@@ -375,7 +375,7 @@ var trackingRetentionRules = []struct {
 	{
 		// 1. The counts without people, as the live report has them,
 		// from every event the send still has, before any goes. Every send
-		// keeps them (KVKK notice s6); one with fewer than
+		// keeps them; one with fewer than
 		// TotalsMinRecipients tracked recipients only until a year after
 		// its creation (rule 6), so a run late past it keeps none.
 		//
@@ -470,7 +470,7 @@ var trackingRetentionRules = []struct {
 	{
 		// 6. The counts of a send with fewer than TotalsMinRecipients
 		// tracked recipients go a year after the send was created, as its
-		// content does (KVKK notice s6).
+		// content does.
 		sql: `DELETE FROM mail_task_tracking_totals tt USING mail_tasks t
 		      WHERE tt.task_id = @task AND t.id = tt.task_id AND tt.tracked_recipients < @min::int
 		        AND t.created_at <= @now::timestamptz - interval '1 year'`,

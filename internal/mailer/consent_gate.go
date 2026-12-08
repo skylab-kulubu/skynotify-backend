@@ -14,8 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// The contact consents applied (KVKK aydınlatma s6 §5.8, §5.10, §5.14, rows
-// 13–15; README, "Tanıtım
+// The contact consents applied (README, "Tanıtım
 // postası ve hesapsız liste alıcısı"). Two kinds of duyuru mail go only to
 // people core holds a consent for:
 //
@@ -27,8 +26,7 @@ import (
 //     click ends the promotional consent. Always applied, whatever the
 //     switches say now, so that a promotional mail queued while they were
 //     on never goes to everyone;
-//   - with SKYNOTIFY_LIST_CONSENT on, a duyuru mail (s6 §5.14: "other
-//     announcements only with consent"), whatever its send (an internal
+//   - with SKYNOTIFY_LIST_CONSENT on, a duyuru mail, whatever its send (an internal
 //     list, a Forms source's respondents, a person's mail to one address,
 //     an approved send; a list's queued before purposes too), to an address
 //     that is no account's (core's recipients:resolve), goes only to an
@@ -40,8 +38,7 @@ import (
 //     Nor is an islem mail (a service's, such as Forms' confirmations, or a
 //     person's stated transactional), a test mail to its own sender
 //     (self_test), or a list or group mail its sender stated is about the
-//     list's own event or work (own_event_statement; s6 row 15: 5/2-c, no
-//     consent): that still goes in the duyuru stream, with its way out.
+//     list's own event or work (own_event_statement): that still goes in the duyuru stream, with its way out.
 //
 // The check is made where the dispatcher takes the bulk rows, in the same
 // transaction and before the send budget counts them, every turn: a consent
@@ -142,7 +139,7 @@ func ConsentGateFromEnv(getenv func(string) string) (ConsentGate, error) {
 }
 
 // CheckWith says whether the gate can run with lanes: a promotional mail
-// must carry its withdraw link both ways s6 §5.8 and RFC 8058 ask for, so
+// must carry its withdraw link both ways (footer and RFC 8058 header), so
 // SKYNOTIFY_PROMOTIONAL=on needs SKYNOTIFY_MAIL_PURPOSE=on (a send names its
 // purpose, and the visible footer line is added), SKYNOTIFY_LIST_UNSUBSCRIBE=on
 // and a duyuru lane that is not off (List-Unsubscribe is written only
@@ -355,8 +352,8 @@ func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
 	// A duyuru mail, or a list's queued before purposes, to an address
 	// the row knows no account for. A list's or a group's mail stated
 	// to be about the list's own event or work goes without the consent
-	// (s6 row 15, 5/2-c; the query counts the statement on no other
-	// send), in the duyuru stream still; a test mail goes to its own
+	// (the query counts the statement on no other send), in the duyuru
+	// stream still; a test mail goes to its own
 	// sender alone. A send without a purpose to no list (queued before
 	// purposes) is not read at all.
 	case m.consents.ListConsent && (f.toList || isDuyuruPurpose(f.purpose)) && !f.hasAccount &&

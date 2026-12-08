@@ -125,7 +125,7 @@ Servis tek kişiye giden postasına dosya ekleyebilir ([ADR 0082](https://github
   bugünkü gibi gönderilmez. Graph MIME yolu (List-Unsubscribe'lı posta,
   ör. tek alıcılı isteğe bağlı bir bildirim) SMTP'nin yazdığı aynı
   `multipart/mixed` postayı gönderir, ek onda da vardır.
-- **Saklama (KVKK):** dosya `mail_attachments` tablosunda kuyruk satırının
+- **Saklama:** dosya `mail_attachments` tablosunda kuyruk satırının
   yanında **yalnız gönderilene kadar** durur. Satırın sonucu yazıldığı anda
   (gönderildi, kalıcı hata, kuyruğa girerken düşen satır, iptal, geri yükleme
   sonrası kapatma) bir tetikleyici aynı işlemde dosyayı siler (migration

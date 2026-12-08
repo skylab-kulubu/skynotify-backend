@@ -158,7 +158,7 @@ func waitingRow(t *testing.T, db *database.Store, task uuid.UUID, email string, 
 	}
 }
 
-// A promotional mail (s6 §5.10) goes only to an address in core's
+// A promotional mail goes only to an address in core's
 // promotional audience, with that grant's withdraw link as its
 // List-Unsubscribe; the others are written failed with nothing tried and
 // never counted in the send budget. A duyuru with a sponsor's thanks (not
@@ -486,7 +486,7 @@ func queueToOne(t *testing.T, m mailer.Transactional, template uuid.UUID, purpos
 }
 
 // With SKYNOTIFY_LIST_CONSENT on the rule a list's duyuru follows holds for
-// every duyuru (KVKK s6 §5.14): a send
+// every duyuru: a send
 // to a Forms source's respondents and a person's mail to one address go to
 // an address without an account only with its announcement consent;
 // "suppressed: no_announcement_consent" otherwise. An account's address
@@ -593,8 +593,8 @@ func TestASendWithoutAPurposeIsNotHeld(t *testing.T) {
 	}
 }
 
-// The own event statement counts on a list's or a group's send alone (s6
-// row 15 is about the list's own event): a duyuru to people that carries
+// The own event statement counts on a list's or a group's send alone (it
+// is about the list's own event): a duyuru to people that carries
 // one still needs the guest's consent.
 func TestTheOwnEventStatementCountsOnAListAlone(t *testing.T) {
 	captureMailerLogs(t)
@@ -720,7 +720,7 @@ func TestThePromotionalFooterLine(t *testing.T) {
 }
 
 // A list's mail its sender stated is about the list's own event or work
-// (own_event_statement; s6 row 15, 5/2-c) goes to every address, with or
+// (own_event_statement) goes to every address, with or
 // without an account or a consent, and core is not asked.
 func TestAListsOwnEventMailNeedsNoConsent(t *testing.T) {
 	captureMailerLogs(t)

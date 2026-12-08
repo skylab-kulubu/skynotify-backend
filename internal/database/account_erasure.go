@@ -407,7 +407,7 @@ var closeTrackingTokensStep = erasureStep{
 	// lock shared with public writers, so an in-flight event commits
 	// before the following DELETE takes its fresh snapshot.
 	name: "tracking tokens of mail to the person",
-	// The token is dropped too (KVKK notice s6): their old mail's links
+	// The token is dropped too: their old mail's links
 	// redirect by the link's own token, and nothing ties them to the
 	// person.
 	sql: `UPDATE mail_queue q
