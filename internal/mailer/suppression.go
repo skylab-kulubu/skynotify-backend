@@ -32,7 +32,7 @@ func suppressedError(s database.GetSuppressedAddressesRow) string {
 // AccountMail says a send of the template with this key is account mail: a
 // login or sign-up code, an address verification, a password reset — what a
 // person needs to reach their account (keycloak.*, account.*). It goes to a
-// suppressed address anyway, flagged (Yusuf, 2026-10-20).
+// suppressed address anyway, flagged.
 // Everything else — Forms, Mail onayı, lists — is suppressed.
 // The key alone is not enough: the template must also be a system template
 // (the Template seed's; the keys are not reserved, so anyone with

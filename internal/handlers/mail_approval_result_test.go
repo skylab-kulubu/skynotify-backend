@@ -8,7 +8,7 @@ import (
 )
 
 // An approved request's opens and clicks are summed over its tracked sends
-// and never withheld (Yusuf, 2026-11-24): a send
+// and never withheld: a send
 // in the system lane is summed as any other, whatever the number of tracked
 // recipients.
 func TestApprovalTrackingSumsTheSends(t *testing.T) {

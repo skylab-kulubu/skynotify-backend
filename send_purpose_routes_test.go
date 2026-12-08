@@ -247,7 +247,7 @@ func TestASendersPurposeIsWrittenAndReadBack(t *testing.T) {
 	}
 }
 
-// With every person's send tracked (SKYNOTIFY_TRACKING_OPERATOR; Yusuf: every
+// With every person's send tracked (SKYNOTIFY_TRACKING_OPERATOR: every
 // mail is tracked), an islem send is tracked as any operator's send: a Forms
 // source's respondents looked up and given tokens as for duyuru, an islem
 // request approved tracked, an islem single mail tracked in the bulk lane,

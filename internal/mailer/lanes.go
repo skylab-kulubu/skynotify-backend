@@ -10,7 +10,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/msauth"
 )
 
-// Sender lanes (Yusuf, 2026-10-20): a
+// Sender lanes: a
 // mail goes out from one of three shared mailboxes by what it is, each with
 // its own display name, all with Reply-To the club's human address:
 //

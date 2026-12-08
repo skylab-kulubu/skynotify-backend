@@ -15,7 +15,7 @@ import (
 func strp(s string) *string { return &s }
 func boolp(b bool) *bool    { return &b }
 
-// The rules of a send's purpose (ADR 0072; Yusuf, 2026-10-21):
+// The rules of a send's purpose (ADR 0072):
 // islem only to people or a Forms source, with the statement, without a
 // category; duyuru with one of core's categories; commercial content
 // declared only on a duyuru send while SKYNOTIFY_PROMOTIONAL is on; a body that names none gets its default

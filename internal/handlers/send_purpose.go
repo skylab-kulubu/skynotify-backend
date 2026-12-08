@@ -12,7 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// A send's purpose and category (ADR 0072; Yusuf, 2026-10-21; README, "Gönderim amacı ve kategori"). While
+// A send's purpose and category (ADR 0072; README, "Gönderim amacı ve kategori"). While
 // SKYNOTIFY_MAIL_PURPOSE is on, every send a person queues or submits is
 // written with a purpose, which picks its stream (mailer.LaneOf):
 //
@@ -21,7 +21,7 @@ import (
 //     people) and a Forms source's respondents may be islem, with the
 //     sender's statement that the mail is about the recipient's own
 //     application or transaction; it is tracked as any person's send is
-//     (Yusuf: every mail is tracked; SKYNOTIFY_TRACKING_OPERATOR);
+//     (every mail is tracked; SKYNOTIFY_TRACKING_OPERATOR);
 //   - a duyuru send may say it is promotional (commercial_content_absent
 //     false: its main purpose is promoting a product or a service) only
 //     while SKYNOTIFY_PROMOTIONAL is on; it then goes only to those who

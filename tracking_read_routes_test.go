@@ -15,8 +15,8 @@ import (
 )
 
 // skynotify:mails:read (baska) reads every send's counts and people; the
-// send's own sender (yusuf) reads its people without it (Yusuf, 2026-11-24;
-// ADR-0074); the old tracking role alone
+// send's own sender (yusuf) reads its people without it
+// (ADR-0074); the old tracking role alone
 // opens nothing.
 func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 	w, _ := trackedWorld(t, true)
@@ -96,8 +96,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		t.Error("expired existence revealed before recipient authorization")
 	}
 	// Every send keeps its counts now; those of fewer than
-	// 10 tracked people go to anyone with mails:read too (Yusuf, 2026-11-24,
-	// K6).
+	// 10 tracked people go to anyone with mails:read too (K6).
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_tracking_totals SET tracked_recipients=3 WHERE task_id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -269,9 +268,9 @@ func TestAClickPastTheNinetyDaysRedirectsAndRecordsNothing(t *testing.T) {
 	}
 }
 
-// The tracking reports show where each clicked link goes (Yusuf, 2026-11-24:
-// "her şeyi görelim"): the full target as sent, a one-time link or one with a
-// code included, nothing masked and no url_masked flag (Yusuf, 2026-11-24);
+// The tracking reports show where each clicked link goes
+// (nothing is hidden): the full target as sent, a one-time link or one with a
+// code included, nothing masked and no url_masked flag;
 // an emptied link has no target and says why.
 func TestTrackingReportsShowWhereTheLinksGo(t *testing.T) {
 	w, _ := trackedWorld(t, true)

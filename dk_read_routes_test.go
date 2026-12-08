@@ -18,8 +18,8 @@ import (
 // none of templates:read, lists:read or a suppression role.
 var dkRoles = []string{"skynotify:access", "skynotify:mails:read", "skynotify:system-mails:read", "skynotify:audit:read"}
 
-// DK reads everything and writes nothing (e-skylab ADR-0077; Yusuf
-// 2026-12-05): with skynotify:mails:read it reads the templates, their
+// DK reads everything and writes nothing (e-skylab
+// ADR-0077): with skynotify:mails:read it reads the templates, their
 // versions and the content switch's history, and every template write
 // refuses it.
 func TestDKReadsTemplatesAndWritesNone(t *testing.T) {
