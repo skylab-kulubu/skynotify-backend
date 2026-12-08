@@ -108,14 +108,19 @@ var swaggerDocument = sync.OnceValue(func() string {
 
 // @BasePath	/api/skynotify/v1
 func main() {
-	// A maintenance command or the container's health check instead of the
-	// server: they need none of the server's startup, migrations included.
+	// A maintenance command, the migration job or the container's health
+	// check instead of the server: they need none of the server's startup.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case queueCloseRestoredCommandName:
 			os.Exit(runQueueCloseRestoredFromEnv(os.Args[2:], os.Stdout))
 		case healthcheckCommandName:
 			os.Exit(runHealthcheck(os.Args[2:], healthcheckEnv(), os.Stderr))
+		case migrateCommandName:
+			// The migration job (docs/database-migrations.md, "Göç işi"):
+			// the migrations, then exit; no port, no worker.
+			setupLogging(os.Stdout)
+			os.Exit(runMigrate(os.Args[2:], healthcheckEnv(), os.Stdout))
 		}
 	}
 
@@ -279,19 +284,19 @@ func main() {
 	if err := checkTeamSend(teamSend, trackingConfig.CoreURL, sendLanes, preferenceGate); err != nil {
 		log.Fatal().Err(err).Msg("invalid Team mail configuration")
 	}
-	if migrationConfig.Mode == migrations.ModeApply {
-		// A stop signal ends a wait for another process's migrations, never
-		// a migration under way.
-		version, migrationErr := migrations.Run(stop, cfg.DatabaseURL, migrationConfig.BaselineVersion)
-		if migrationErr != nil && stop.Err() != nil {
-			log.Info().Err(migrationErr).Msg("stop signal while waiting for another process's migrations: exiting")
-			return
-		}
-		if migrationErr != nil {
-			log.Fatal().Err(migrationErr).Msg("database migration failed")
-		}
+	// A stop signal ends a wait for another process's migrations, never a
+	// migration under way. Off, the migration job (`skynotify-backend
+	// migrate`) owns the schema and the server touches none of it.
+	version, ran, migrationErr := migrations.OnStartup(stop, migrationConfig, cfg.DatabaseURL)
+	switch {
+	case migrationErr != nil && stop.Err() != nil:
+		log.Info().Err(migrationErr).Msg("stop signal while waiting for another process's migrations: exiting")
+		return
+	case migrationErr != nil:
+		log.Fatal().Err(migrationErr).Msg("database migration failed")
+	case ran:
 		log.Info().Uint("version", version).Msg("database migrations applied")
-	} else {
+	default:
 		log.Warn().Msg("database migrations disabled: DATABASE_MIGRATIONS_MODE is not apply")
 	}
 
