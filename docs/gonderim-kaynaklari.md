@@ -4,8 +4,8 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 ## Haberden gönderim (`POST /v1/news_sends`, `SKYNOTIFY_NEWS_SEND`)
 
-Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar (ADR
-0067). Varsayılan kapalı; kapalıyken uç
+Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
+([ADR 0067](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0067-news-and-announcements-are-mailed-through-skymail-and-core-picks-the-audience.md)). Varsayılan kapalı; kapalıyken uç
 `503 news_send.not_enabled` döner.
 
 | Değişken | Anlamı |
