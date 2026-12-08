@@ -144,7 +144,7 @@ func countViews(t *testing.T, db *database.Store, task uuid.UUID) int {
 
 // A sensitive mail — a Keycloak password reset, its link and its code — is
 // kept as sent and shown so to whoever holds skynotify:mails:read, with no
-// other role, whoever sent it (Yusuf, 2026-11-24: nothing is masked). Every
+// other role, whoever sent it (nothing is masked). Every
 // opening is recorded, as sent: masked_by none.
 func TestSensitiveContentIsShownAsSentAndEachOpeningRecorded(t *testing.T) {
 	db := lifecycleHandlerStore(t)

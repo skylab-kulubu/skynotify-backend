@@ -12,7 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Operator tracking (SKYNOTIFY_TRACKING_OPERATOR, Yusuf 2026-10-21): every send
+// Operator tracking (SKYNOTIFY_TRACKING_OPERATOR): every send
 // a person queues is tracked, with no box and no opting out, whatever its
 // template. A sensitive mail gets the pixel only. Any other gets a click
 // address on the links the send gives every recipient alike — written in the

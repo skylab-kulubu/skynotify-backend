@@ -61,13 +61,13 @@ const (
 	// box), with SKYNOTIFY_TRACKING on: the bulk lane, a template that is
 	// neither System nor sensitive, the links every recipient has.
 	trackRequested
-	// trackSystem: a service's mail, with SKYNOTIFY_TRACKING_SYSTEM on
-	// (Yusuf, 2026-10-21): whatever its lane and template; the pixel always,
+	// trackSystem: a service's mail, with SKYNOTIFY_TRACKING_SYSTEM on:
+	// whatever its lane and template; the pixel always,
 	// a click only on the links its template writes out as they are
 	// (tracking.CommonLiteralLinks), none at all in a sensitive mail.
 	trackSystem
 	// trackOperator: a person's send, with SKYNOTIFY_TRACKING_OPERATOR on
-	// (Yusuf, 2026-10-21: the panel's mail is always tracked; the callers
+	// (the panel's mail is always tracked; the callers
 	// then ask for every one): whatever its template, in the bulk lane only;
 	// the pixel always, a click on the links the send gives every recipient
 	// alike (linksSendLevel), none at all in a sensitive mail.
@@ -185,7 +185,7 @@ func (m *mailerImpl) ResolveTracking(ctx context.Context, templateID uuid.UUID, 
 }
 
 // ResolvePeopleTracking is ResolveTracking for a send to people named one
-// by one (Yusuf, 2026-10-20): a recipient known only by address is looked up
+// by one: a recipient known only by address is looked up
 // in Keycloak first (tracking.Accounts: one enabled account with that
 // verified primary e-mail), within accountsBudget, accountLookups at once;
 // then core is asked
@@ -196,7 +196,7 @@ func (m *mailerImpl) ResolvePeopleTracking(ctx context.Context, templateID uuid.
 }
 
 // ResolveSystemTracking is ResolveTracking for a service's mail
-// (SKYNOTIFY_TRACKING_SYSTEM, Yusuf 2026-10-21): no template is left out, a
+// (SKYNOTIFY_TRACKING_SYSTEM): no template is left out, a
 // recipient known only by address is looked up in Keycloak as for people
 // named one by one, and Keycloak and core together get systemTrackingBudget.
 // Nil when system tracking is off. Call it before the send's transaction.
@@ -336,8 +336,8 @@ const (
 	// linksLiteral: of those, only the ones the template writes out as they
 	// are (tracking.CommonLiteralLinks); a service's mail. A link a variable
 	// fills — a password reset, an e-mail verification or a login link, an
-	// address with a sensitive variable — is never rewritten (Yusuf,
-	// 2026-10-21; SendGrid's clicktracking=off and Postmark's
+	// address with a sensitive variable — is never rewritten
+	// (SendGrid's clicktracking=off and Postmark's
 	// data-pm-no-track for the same links).
 	linksLiteral
 	// linksSendLevel: of those, the ones the send gives every recipient

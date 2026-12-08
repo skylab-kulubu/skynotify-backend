@@ -7,7 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
-// Who opened a sensitive mail (Yusuf, 2026-11-22): GET /v1/mail_tasks/{id}/content-views takes the audit
+// Who opened a sensitive mail: GET /v1/mail_tasks/{id}/content-views takes the audit
 // role alone. The role that opens the content, mails:read, and any other do
 // not give it (Purview's Audit Reader, NIST SP 800-53 AU-9(4)); DK holds both
 // roles and reads it with the audit role.

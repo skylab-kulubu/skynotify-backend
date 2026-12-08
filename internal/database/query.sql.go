@@ -2172,7 +2172,7 @@ WHERE id IN (SELECT r.id
 
 // Deletes up to batch_size of the oldest records of a removed suppression
 // three years after they were written, as the records of a reversed
-// unsubscribe are (Yusuf, 2026-10-27): the content sweep's step.
+// unsubscribe are: the content sweep's step.
 func (q *Queries) DeleteOldSuppressionRemovals(ctx context.Context, batchSize int) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldSuppressionRemovals, batchSize)
 	if err != nil {

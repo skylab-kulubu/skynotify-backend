@@ -20,8 +20,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// System tracking through the routes (SKYNOTIFY_TRACKING_SYSTEM, Yusuf
-// 2026-10-21): with it on, the mail services send — a service's single mail
+// System tracking through the routes (SKYNOTIFY_TRACKING_SYSTEM):
+// with it on, the mail services send — a service's single mail
 // (Keycloak, core, Forms), core's notifications, SkyNotify's own approval
 // notices — is tracked in its own lane; a person's send is as before. Off,
 // nothing changes (TestAServicesSingleSendIsNeverTracked).

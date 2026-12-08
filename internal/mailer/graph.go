@@ -22,8 +22,8 @@ import (
 
 // The Microsoft Graph sendMail path (a lane with TransportGraph): POST
 // /users/{mailbox}/sendMail with the mail as JSON and saveToSentItems false,
-// so no copy of a login code or of any mail is kept in the mailbox (Yusuf,
-// 2026-10-20). Graph answers 202 with no body: it gives back neither the
+// so no copy of a login code or of any mail is kept in the mailbox.
+// Graph answers 202 with no body: it gives back neither the
 // message nor its Message-ID, and a mail's internetMessageId can be set on a
 // draft only, which Sent Items would keep. So the mail carries its queue row
 // in X-SkyNotify-Queue-Id, <id@SMTP_FQDN> like SkyNotify's Message-ID, and a

@@ -11,7 +11,7 @@ import (
 
 // EventRetentionDays is how long a person's openings and clicks are kept,
 // from their mail going out (mail_queue.sent_at): 90 days (KVKK notice s6,
-// 2026-10-23; it replaces Yusuf's 2026-10-19 year). Past it no event is
+// 2026-10-23; it replaces the earlier one year). Past it no event is
 // written or shown, and the retention run keeps the send's counts without
 // people, deletes the events and closes the token: what is left names no
 // one and cannot be traced back. Every window on events — the writers', the
@@ -25,7 +25,7 @@ const EventRetention = EventRetentionDays * 24 * time.Hour
 // people are kept for good (ADR-0074). A send with fewer
 // keeps its counts too, and the retention run deletes them a year after the
 // send was created (mail_tasks.created_at), as its content (KVKK notice s6).
-// It no longer limits who sees a send's counts (Yusuf, 2026-11-24, K6).
+// It no longer limits who sees a send's counts (K6).
 const TotalsMinRecipients = 10
 
 // RetentionMode is what the retention run does: SKYNOTIFY_TRACKING_RETENTION.

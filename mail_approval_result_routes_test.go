@@ -16,7 +16,7 @@ import (
 // An approved request tells its submitter how its sends went, in totals only,
 // without skynotify:mails:read: sent, skipped,
 // failed and pending over every send, one total for a request to people, and
-// no person in it. Opens and clicks are never withheld (Yusuf, 2026-11-24):
+// no person in it. Opens and clicks are never withheld:
 // shown whatever the number of tracked recipients, to the submitter, an
 // approver and a holder of skynotify:mails:read alike. A request that went nowhere has no result; who may read a request is
 // unchanged.

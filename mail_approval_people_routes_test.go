@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Mail onayı to several people (Yusuf, 2026-09-24): a request
+// Mail onayı to several people: a request
 // goes to a list or to 1..100 people; the approver decides it once, and each
 // person gets a send of their own, as POST /mail_tasks/single sends to one.
 
@@ -412,7 +412,7 @@ func TestResubmittingChangesWhoARequestGoesTo(t *testing.T) {
 	}
 }
 
-// Submitting takes reading what is submitted (Yusuf, 2026-09-24): the
+// Submitting takes reading what is submitted: the
 // template always, and the list when it goes to one. Without it the answer
 // is 403 and names the roles missing; nothing is kept and no one is told.
 func TestSubmittingTakesReadAccessToWhatIsSubmitted(t *testing.T) {
