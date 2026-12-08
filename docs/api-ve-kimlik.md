@@ -4,7 +4,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 ## Hata gövdesi (RFC 9457)
 
-Her hata `application/problem+json` döner (ADR-0010; RFC 9457, RFC 7807'nin
+Her hata `application/problem+json` döner ([ADR 0010](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0010-rfc7807-not-dataresult.md); RFC 9457, RFC 7807'nin
 yerine; core-backend'in biçimi): `type` (`about:blank`), `title` (durumun
 HTTP adı: `Conflict`, `Not Found`), `status`, `detail` (insan için ileti),
 `instance` (isteğin yolu, sorgu dizesi olmadan). SkyNotify'ın önceki gövdesi
@@ -26,7 +26,7 @@ denetimi) için hata ve başarı gövdesini aynı tipe açan istemci kırılır.
 Hesap silme (`/v1/account-erasures`) ve takip geri alma uçları
 zaten problem+json dönüyordu; biçimleri değişmedi.
 
-## API belgesi (`/docs/openapi.json`, ADR-0102)
+## API belgesi (`/docs/openapi.json`, [ADR 0102](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0102-the-api-reference-lives-at-the-api-root-and-each-service-serves-its-own-openapi-document.md))
 
 `GET /docs/openapi.json` (dışarıdan `/api/skynotify/docs/openapi.json`) bütün
 uçları anlatan OpenAPI 3.1 belgesidir; `api.yildizskylab.com` kökündeki API
@@ -122,7 +122,7 @@ yazar. Amaç, Keycloak'ın public adında `/admin`'i kenarda kapatabilmek
 
 Mail onayı bildirimlerindeki linkler `SKYNOTIFY_UI_URL` altına kurulur
 (varsayılan `https://notify.yildizskylab.com`, iletişim konsolunun adresi;
-ADR-0090). Eski `iletisim.` ve `mail.` adları yönlendirme olarak tutulmaz;
+[ADR 0090](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0090-product-hostnames-are-english-proper-names-stay-old-names-are-deleted.md)). Eski `iletisim.` ve `mail.` adları yönlendirme olarak tutulmaz;
 geçişle birlikte silinir, daha önce gönderilmiş postalardaki konsol
 linkleri çalışmaz.
 

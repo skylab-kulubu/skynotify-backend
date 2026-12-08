@@ -126,7 +126,7 @@ Panel arayüzü ayrı depodadır: [`skynotify-frontend`](https://github.com/skyl
 
 ## Amaç
 
-Notify, SKY LAB'in iletişim servisidir (ADR 0070): kulübün gönderdiği her
+Notify, SKY LAB'in iletişim servisidir ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)): kulübün gönderdiği her
 postanın ve uygulama içi bildirimin tek çıkış yeridir. Operatör panelden Mail
 template'lerini yönetir, listelere, Keycloak gruplarına, Forms yanıtlayanlarına
 ya da tek tek kişilere gönderir; gönderim yetkisi olmayanlar Mail onayına sunar.
@@ -157,7 +157,7 @@ flowchart LR
   N -.->|"erişim kapısı (isteğe bağlı)"| R[("Redis")]
 ```
 
-- core, Notify'ı Docker ağının içinden çağırır (ADR 0016); herkese açık adres
+- core, Notify'ı Docker ağının içinden çağırır ([ADR 0016](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0016-ingress-vs-internal-dns.md)); herkese açık adres
   `https://api.yildizskylab.com/api/skynotify/…`.
 - Platformdaki bütün depolar ve sahipleri: [e-skylab `docs/repositories.md`](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/repositories.md),
   mimari: [`docs/architecture.md`](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/architecture.md).
@@ -235,14 +235,14 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | Terim | Notify'da |
 |---|---|
 | Mail template, System template, Template key | konu + HTML + düz metin; servisler sistem şablonunu anahtarıyla gönderir (`core.welcome`, `keycloak.*`) |
-| Mail template version, Template seed | her yazım bir sürüm; seed operatörün değişikliğini sessizce ezmez (ADR 0047) |
+| Mail template version, Template seed | her yazım bir sürüm; seed operatörün değişikliğini sessizce ezmez ([ADR 0047](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0047-repo-and-skymail-both-write-mail-templates-no-silent-overwrite.md)) |
 | Mailing list | iç liste ya da Keycloak grubu |
 | Gönderim (`mail_tasks`), Teslim (`mail_queue` satırı) | bir gönderim, alıcı ve kanal başına bir kuyruk satırı |
 | Mail onayı | yetkisi olmayanın gönderimi; `skynotify:mails:approve` onaylar, 7 gün sonra düşer |
 | Notification, Notification type, Channel, Inbox item | core'un "ne oldu, kime" isteği; Notify kanalı (`email`, `inbox`) seçer |
-| Message stream (`islem`, `duyuru`) | gönderen kutusunu ve kuralları seçer (ADR 0072) |
-| Suppression | geri dönen posta ya da çıkış kaydı; hesap postası muaf (ADR 0073) |
-| Tracked send, Open event | kişi bazında açılma ve tıklama (ADR 0074) |
+| Message stream (`islem`, `duyuru`) | gönderen kutusunu ve kuralları seçer ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)) |
+| Suppression | geri dönen posta ya da çıkış kaydı; hesap postası muaf ([ADR 0073](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0073-skymail-reads-bounces-from-its-own-sender-mailboxes-and-one-permanent-failure-suppresses.md)) |
+| Tracked send, Open event | kişi bazında açılma ve tıklama ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)) |
 | Team mail, Leader | Leader'ın kendi ekibine Mail onayıyla postası |
 | News send | yayımlanmış haberin bir kitleye postası |
 | Account erasure, Silinmiş kullanıcı | core'un silme komutu; Notify kişiyi her kayıttan temizler |
@@ -257,16 +257,16 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
   işlenir ([`docs/openapi.json`](docs/openapi.json)): swag'in `/v1` çıktısı
   ([`docs/swagger.json`](docs/swagger.json)) ile `/v1` dışı uçların elle yazılmış
   belgeleri (`docs/*-public.openapi.yaml`: durum, takip `/t/`, abonelikten çıkış
-  `/u/`) birleşir; her işlemde `operationId` ve güvenlik şeması vardır (ADR 0102).
+  `/u/`) birleşir; her işlemde `operationId` ve güvenlik şeması vardır ([ADR 0102](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0102-the-api-reference-lives-at-the-api-root-and-each-service-serves-its-own-openapi-document.md)).
   `api.yildizskylab.com` kökündeki ortak API belge sayfası (Scalar) bu belgeyi
   çalışma anında okur. Ayrıntı: [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md#api-belgesi-docsopenapijson-adr-0102).
-- **Hata gövdesi:** her hata `application/problem+json` (RFC 9457, ADR 0010);
+- **Hata gövdesi:** her hata `application/problem+json` (RFC 9457, [ADR 0010](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0010-rfc7807-not-dataresult.md));
   makinenin okuduğu `code` ve `params` uzantı üyesi olarak durur.
 - **Kimlik:** kişi uçlarının token'ı yerelde doğrulanır (`internal/oidc`: realm'in
   JWKS'iyle imza, `iss`, `exp`, `typ`; istek başına Keycloak'a gidilmez); erişim kapısı ve
   `skynotify:access`'ten sonra uç kendi rolünü ister. Eksik rolde `403`,
   `params.missing_roles`.
-- **Servis uçları (uygulama izni, ADR 0101):** yalnız servis hesabı token'ı
+- **Servis uçları (uygulama izni, [ADR 0101](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0101-service-to-service-endpoints-are-public-v1-routes-guarded-by-application-permissions.md)):** yalnız servis hesabı token'ı
   (`client_id` = `azp`) kabul edilir, rolü taşısa da kişi token'ı `403` alır.
   Hepsi `/v1`'dedir (eski `/internal/v1` yolları #167 ile kalktı) ve API
   belgesinde rolleriyle yazılıdır.
@@ -276,7 +276,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | `skynotify:access` | `/v1`'in giriş kapısı |
 | `skynotify:templates:read`, `:write`, `:system` | şablonlar; `:system` yalnız Template seed'in servis hesabında |
 | `skynotify:lists:read`, `:write` | listeler |
-| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı; `:read` şablonları, bildirim türlerini, listeleri, bastırma listesini ve herkesin Mail onayı isteklerini de yalnız okur (karar onaycının, kabul/ret/yeniden sunma isteyenin) (DK her şeyi okur, hiçbir şey yazmaz: e-skylab ADR-0077); bir kişide `:write` ve `:send` birlikte (ADMIN, YK) doğrudan gönderendir: haber gönderir, her gönderimi duraklatır/iptal eder (eski `skynotify:announcements:send` hiçbir şey açmaz) |
+| `skynotify:mails:read`, `:write`, `:send`, `:approve` | gönderimleri okuma, toplu gönderim, tek posta, Mail onayı; `:read` şablonları, bildirim türlerini, listeleri, bastırma listesini ve herkesin Mail onayı isteklerini de yalnız okur (karar onaycının, kabul/ret/yeniden sunma isteyenin) (DK her şeyi okur, hiçbir şey yazmaz: [ADR 0077](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0077-dk-reads-everything-and-writes-nothing.md)); bir kişide `:write` ve `:send` birlikte (ADMIN, YK) doğrudan gönderendir: haber gönderir, her gönderimi duraklatır/iptal eder (eski `skynotify:announcements:send` hiçbir şey açmaz) |
 | `skynotify:suppressions:manage`, `skynotify:unsubscribes:reactivate` | bastırma listesi, çıkışı geri alma |
 | `skynotify:audit:read` | hassas içerik açılış kaydı |
 | `skynotify:notifications:send` | `POST /v1/notifications` (servis hesabı) |
@@ -303,8 +303,8 @@ proxy ve IP, Keycloak rolleri, `/v1` token audience'ı).
 
 Notify olay yayımlamaz; servisler onu HTTP ile çağırır (`POST /v1/notifications`,
 `POST /v1/mail_tasks/single`) ve kendi iş kuyruğu PostgreSQL'dedir
-(`mail_queue`). Okuduğu tek olay akışı core'unkidir (ADR-0071'in 2026-12-04
-ekleri, core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
+(`mail_queue`). Okuduğu tek olay akışı core'unkidir ([ADR 0071](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0071-cross-service-events-go-through-rabbitmq-and-core-orchestrates.md),
+core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
 (`receive`).
 
 - **Kuyruk:** `skynotify.core`, `core.events`'e yalnız `core.account.*` ile
@@ -456,7 +456,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 - **Dal modeli:** iş `main`'e PR ile girer; yayın `main` → `production` tek squash
   commit'tir.
 - **İmaj:** [`ghcr.yml`](.github/workflows/ghcr.yml) e-skylab'ın ortak iş akışını
-  (ADR 0103) çağırır: main push'unda imajı iki platform için bir kez derler
+  ([ADR 0103](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0103-products-are-versioned-with-semver-and-a-release-tags-the-image-built-once-on-main.md)) çağırır: main push'unda imajı iki platform için bir kez derler
   (`sandbox`, `sha-<7>`; SBOM ve provenance) ve sandbox'ı Dokploy'a dağıtır.
   `production` push'unda aynı ağacı yeşil test etmiş main imajını yeniden
   derlemeden `production` ve `sha-<7>` olarak etiketler; böyle bir imaj yoksa
@@ -470,7 +470,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 - **Çalışma:** Dokploy (Docker Swarm) start-first günceller: yeni görev açılır,
   sağlıklı olunca eski durur. Kuyruk kirası çift gönderimi önler; göçler
   expand/contract kuralına uyar ([`docs/database-migrations.md`](docs/database-migrations.md)).
-  Sırlar OpenBao'da durur, Dokploy'da yalnız referansları vardır (ADR 0049).
+  Sırlar OpenBao'da durur, Dokploy'da yalnız referansları vardır ([ADR 0049](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0049-secrets-live-in-openbao-and-services-hold-references.md)).
 - Yedekten geri yükleme `MAIL_SENDER=paused` ile başlar
   ([`docs/data-lifecycle.md`](docs/data-lifecycle.md#backup-and-restore)).
 

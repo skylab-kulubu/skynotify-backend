@@ -47,8 +47,8 @@ Deploy'dan önce tek seferlik iş: aşağıdaki "Göç işi" bölümü.
 Aynı imajın `skynotify-backend migrate` komutu yalnız göçleri uygular ve
 çıkar: port açmaz, işçi ya da tüketici başlatmaz, ayar olarak yalnız
 veritabanı adreslerini ve `DATABASE_MIGRATIONS_BASELINE_VERSION`'ı okur.
-Yayın hattı onu deploy'dan önce tek seferlik bir kapta koşar (e-skylab
-ADR-0050 eki, ADR 0105 karar 6).
+Yayın hattı onu deploy'dan önce tek seferlik bir kapta koşar ([ADR 0050](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0050-secrets-rotate-nightly-and-database-logins-alternate.md),
+[ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
 
 - **Adres:** `DATABASE_MIGRATIONS_URL` (şemanın sahibi rol; yalnız göç işinin
   ortamında), yoksa `DATABASE_URL`.
@@ -147,7 +147,7 @@ taşımasıdır (yukarıda): onun geri dönüşü `db/tasima/` dosyalarıyladır
    UPDATE mail_queue SET claimed_at = NULL, claimed_by = NULL WHERE status IN ('pending', 'processing');
    ```
 
-## SkyNotify ad taşıması (ADR 0091)
+## SkyNotify ad taşıması ([ADR 0091](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0091-skymail-is-renamed-skynotify-and-the-name-skymail-goes-to-the-club-mailbox.md))
 
 Servis tek pencerede yeni adına taşınır; eski ad için istisna yok. Bu, yukarıdaki
 expand/contract kuralına uyamayan tek sürümdür ve stop-first, kesinti duyurularak

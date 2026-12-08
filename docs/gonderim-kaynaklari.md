@@ -4,8 +4,8 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 ## Haberden gönderim (`POST /v1/news_sends`, `SKYNOTIFY_NEWS_SEND`)
 
-Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar (hub
-bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
+Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
+([ADR 0067](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0067-news-and-announcements-are-mailed-through-skymail-and-core-picks-the-audience.md)). Varsayılan kapalı; kapalıyken uç
 `503 news_send.not_enabled` döner.
 
 | Değişken | Anlamı |
@@ -17,9 +17,9 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
 
 - **Yetki.** Yalnız doğrudan gönderen gönderir: `skynotify:mails:write` ve
   `skynotify:mails:send` birlikte olan kişi (Keycloak ikisini yalnız ADMIN ve
-  YK'ya eşler; ADR-0067). Servis hesabı `mails:send` taşısa da gönderemez.
-  Eski `skynotify:announcements:send` Keycloak tohumundan çıktı (YETKI-MATRISI
-  §3 D-1) ve hiçbir şey açmaz. Öteki kişilerin Mail onayına sunması sonraki dilimde.
+  YK'ya eşler; [ADR 0067](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0067-news-and-announcements-are-mailed-through-skymail-and-core-picks-the-audience.md)). Servis hesabı `mails:send` taşısa da gönderemez.
+  Eski `skynotify:announcements:send` Keycloak tohumundan çıktı ve
+  hiçbir şey açmaz. Öteki kişilerin Mail onayına sunması sonraki dilimde.
 - **Kayıt.** inscribed'dan anonim okunur (`GET /cms/collections/news/{slug}`).
   Bilinmeyen ya da arşivli kayıt `404 news_send.not_found`. Faz 1'de yalnız
   herkese açık kayıt postalanır; başka görünürlük `409 news_send.private_record`.
@@ -78,7 +78,7 @@ bileti duyuru-haber 06; ADR 0067). Varsayılan kapalı; kapalıyken uç
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta
-gönderir (ADR-0067 eki 2026-11-08).
+gönderir ([ADR 0067](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0067-news-and-announcements-are-mailed-through-skymail-and-core-picks-the-audience.md)).
 `TEAM_DELEGATION`'a bağlı değildir; SkyNotify'ın kendi anahtarıyla açılır.
 
 | Değişken | Değer |

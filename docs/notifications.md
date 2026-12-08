@@ -1,7 +1,7 @@
 # Bildirimler (`POST /v1/notifications`) ve Bildirim türleri
 
-ADR 0070 (core ne oldu ve kime, SkyNotify
-hangi kanaldan ve hangi metinle). Kanallar e-posta ve uygulama içi kutu
+core ne olduğunu ve kime gideceğini söyler, SkyNotify hangi kanaldan ve hangi
+metinle gideceğini seçer ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Kanallar e-posta ve uygulama içi kutu
 ([`inbox.md`](inbox.md)); push ve SMS sonra gelir.
 
 ## Kısaca
@@ -33,7 +33,7 @@ kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
 - Okuma: `GET /v1/notification_types`, `GET /v1/notification_types/{key}`
   (`skynotify:templates:read`).
 - Operatörün türü değiştireceği bir uç yok (konsol). O uç geldiğinde
-  ADR-0047'nin kuralı (seed operatörün değişikliğini sessizce ezmez) buraya da
+  [ADR 0047](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0047-repo-and-skymail-both-write-mail-templates-no-silent-overwrite.md)'nin kuralı (seed operatörün değişikliğini sessizce ezmez) buraya da
   uygulanır.
 - `templates.channel` her şablonun hangi kanal varyantı olduğunu söyler; bugün
   hepsi `email`. Tekillik ikinci kanal gelene kadar `key` üzerinde kalır (eski
@@ -91,7 +91,7 @@ Content-Type: application/json
   bildirimle saklanır.
 - `expires_at` (isteğe bağlı, gelecekte): konusu bitince kutu öğeleri o an
   gider (en çok 90 gün). Geçmiş tarih `400 notification.expires_at_past`.
-- `attachments` (isteğe bağlı, ADR 0082 Mail attachment): yalnız **tek
+- `attachments` (isteğe bağlı posta eki, [ADR 0082](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0082-the-ticket-qr-is-signed-and-static-the-ticket-page-is-a-link-and-core-renders-the-pdf.md)): yalnız **tek
   alıcılı** istekte (`recipients` uzunluğu 1; değilse
   `400 attachment.single_recipient_only`). En çok 2 dosya, `application/pdf`
   ya da `image/png`, çözülmüş toplam 2 MB, standart base64:
