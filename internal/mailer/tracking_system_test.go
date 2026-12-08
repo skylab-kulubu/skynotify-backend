@@ -14,7 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// System tracking (SKYNOTIFY_TRACKING_SYSTEM, Yusuf 2026-10-21): the mail
+// System tracking (SKYNOTIFY_TRACKING_SYSTEM): the mail
 // services send without asking — Keycloak's and core's account and
 // transaction mail, Forms' confirmations, core's notifications — is tracked
 // too, in its own lane, whatever its template. A link that carries a secret

@@ -27,14 +27,14 @@ const (
 // Config is open and click tracking as the environment sets it.
 type Config struct {
 	Mode Mode
-	// System is SKYNOTIFY_TRACKING_SYSTEM (Yusuf, 2026-10-21: every mail is
+	// System is SKYNOTIFY_TRACKING_SYSTEM (every mail is
 	// tracked): whether the mail services send without asking — Keycloak's
 	// and core's account and transaction mail, Forms' confirmations, core's
 	// notifications, SkyNotify's own approval notices — is tracked too. It
 	// counts only with Mode on (SystemOn), so turning SKYNOTIFY_TRACKING off
 	// turns it off as well.
 	System Mode
-	// Operator is SKYNOTIFY_TRACKING_OPERATOR (Yusuf, 2026-10-21: the panel's
+	// Operator is SKYNOTIFY_TRACKING_OPERATOR (the panel's
 	// mail is always tracked): whether every send a person queues — an
 	// operator's mail to a list, a group, people or through Mail onayı — is
 	// tracked whether it asked or not, whatever its template, under the

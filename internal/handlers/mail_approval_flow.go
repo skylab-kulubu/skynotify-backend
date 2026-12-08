@@ -34,7 +34,7 @@ type approvalCaller struct {
 	emailUnverified bool
 	approver        bool
 	// Reads every request, deciding none (skynotify:mails:read: DK, ADMIN,
-	// /ROLLER/SKYNOTIFY-MAILS-READ; Yusuf, 2026-12-06): who reads the sends
+	// /ROLLER/SKYNOTIFY-MAILS-READ): who reads the sends
 	// reads the requests for them. Never a Team mail Leader's seat.
 	reader bool
 	roles  []string
@@ -78,8 +78,8 @@ func (c approvalCaller) seesEveryRequest() bool {
 	return c.approver || c.reader
 }
 
-// mayRead lets the caller submit send only if they can read what it submits
-// (Yusuf, 2026-09-24): its template, and its list when it goes to one — the
+// mayRead lets the caller submit send only if they can read what it submits:
+// its template, and its list when it goes to one — the
 // rule the screens show, held here too. The roles missing are named. Team
 // mail needs no list read role (the Teams are core's answer, checked by
 // teamSend); a Leader without skynotify:access reaches nothing else, and their
@@ -752,8 +752,8 @@ func (h *mailApprovalHandlerImpl) approvalPreferences(ctx context.Context, view 
 	return h.mailer.ResolvePreferences(ctx, purpose, prepared.groupMembers)
 }
 
-// authorizeApproval lets an approver decide any request — their own too
-// (Yusuf, 2026-09-23): the history names who submitted and who decided, so a
+// authorizeApproval lets an approver decide any request — their own too:
+// the history names who submitted and who decided, so a
 // self-approval shows as one — and a submitter act on their own. The route
 // has already required the approver's role. A request the caller may see but
 // not act on (an approver's, a reader's of another's) is forbidden; one the

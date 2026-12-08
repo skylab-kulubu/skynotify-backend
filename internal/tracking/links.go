@@ -100,8 +100,8 @@ func LiteralLinks(templateHTML, baseURL string) []string {
 }
 
 // CommonLiteralLinks are CommonLinks kept to the addresses of the template's
-// LiteralLinks: the links of a service's mail a click is counted on (Yusuf,
-// 2026-10-21). A single mail has no other mail to tell a personal link by,
+// LiteralLinks: the links of a service's mail a click is counted on.
+// A single mail has no other mail to tell a personal link by,
 // so only what the template writes itself is counted; a link a variable
 // made, secret or not, goes to its address as it is.
 func CommonLiteralLinks(bodies []string, templateHTML, baseURL string) []SendLink {

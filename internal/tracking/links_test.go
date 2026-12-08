@@ -86,7 +86,7 @@ func TestCommonLinksStopAtTheLimit(t *testing.T) {
 }
 
 // A service's mail counts clicks only on the links its template writes out
-// as they are (Yusuf, 2026-10-21): an href a template action is part of — a
+// as they are: an href a template action is part of — a
 // password reset, an e-mail verification or a login link, any address with
 // a variable — is never a literal link, wherever the action sits in it, and
 // neither is one marked data-skynotify-notrack or one Trackable refuses. A

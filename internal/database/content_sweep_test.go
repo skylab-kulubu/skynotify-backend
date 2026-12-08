@@ -195,7 +195,7 @@ func TestApprovedSendToAPersonIsBulk(t *testing.T) {
 }
 
 // The record of who opened a sensitive mail is kept retentionDays and then
-// deleted, a batch at a time (Yusuf, 2026-10-14: two years by default).
+// deleted, a batch at a time (two years by default).
 func TestSentContentViewsAreDeletedPastTheirRetention(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()

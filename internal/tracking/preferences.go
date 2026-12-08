@@ -63,7 +63,7 @@ type Preferences interface {
 }
 
 // Accounts finds the Keycloak account of a recipient SkyNotify knows only by
-// address (a person a send names one by one; Yusuf, 2026-10-20): the one
+// address (a person a send names one by one): the one
 // enabled account whose primary e-mail is the address, compared whole and
 // case-insensitively, and verified. No such account, or more than one, is
 // nil: an address is never guessed. Secondary attributes (a school address)

@@ -328,8 +328,8 @@ func TestRecipientRetentionEmptiesOnlyRowsOfPeopleWithoutAnAccount(t *testing.T)
 		// A request over for 10 days, and a pending one: as they were.
 		"approval " + rrNewApproval + " 1 Konuk Bir <konuk1@guest.example> false",
 		"approval " + rrOpenApproval + " 1 Konuk Bir <konuk1@guest.example> false",
-		// The list archived a year ago keeps only the member (Yusuf,
-		// 2026-11-24: a list's archive does not touch accounts); the person
+		// The list archived a year ago keeps only the member
+		// (a list's archive does not touch accounts); the person
 		// the active list holds stays there. The list archived 100 days ago
 		// keeps its.
 		"member " + rrOldList + " 75000000-0000-4000-8000-000000000004",

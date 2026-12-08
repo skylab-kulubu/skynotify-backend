@@ -7,7 +7,7 @@ import (
 
 // The record of a removed suppression is kept three years from when it was
 // written, then the content sweep's step deletes it, as the record of a
-// reversed unsubscribe is (Yusuf, 2026-10-27).
+// reversed unsubscribe is.
 func TestSuppressionRemovalsAreKeptThreeYears(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()

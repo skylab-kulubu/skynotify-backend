@@ -18,8 +18,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// Operator tracking through the routes (SKYNOTIFY_TRACKING_OPERATOR, Yusuf
-// 2026-10-21): with it on, every send a person makes in the panel — to one
+// Operator tracking through the routes (SKYNOTIFY_TRACKING_OPERATOR):
+// with it on, every send a person makes in the panel — to one
 // person, a group, a list, through Mail onayı — is tracked whether it asked
 // or not, whatever its template; the summary says so, and the send form
 // shows no box. A service's mail is not a person's send: SKYNOTIFY_TRACKING_SYSTEM

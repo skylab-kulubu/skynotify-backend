@@ -22,7 +22,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// Tracking in a mail sent to people one by one (Yusuf, 2026-10-20): the
+// Tracking in a mail sent to people one by one: the
 // compose form's people (POST /mail_tasks/single) and a request for approval
 // to people may ask for it, as a list send does. SkyNotify knows these people
 // by address; before the send's transaction it asks Keycloak for the one
