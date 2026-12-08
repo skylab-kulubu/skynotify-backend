@@ -29,7 +29,7 @@ func undecorate(t *testing.T, decorated string, clicks map[tracking.LinkKey]stri
 // Everything else — the doctype, the head, the styles, the attributes, other
 // links, a link the template marks data-skynotify-notrack, text that looks like
 // a link — is as it was, byte for byte. No sentence, no footer and no /t/x
-// link is added (T8).
+// link is added.
 func TestDecorateAddsThePixelAndRewritesOnlyRegisteredLinks(t *testing.T) {
 	body := `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"><html lang="tr"><head><meta charset="UTF-8"><style>a[href^="https"]{color:#003694}</style><!--[if mso]><v:roundrect href="https://skylab.example/etkinlik"></v:roundrect><![endif]--></head><BODY style="margin:0" class='x'>
 <table role="presentation"><tr><td><a class="btn" style="color:red" href="https://skylab.example/etkinlik?a=1&amp;b=2" target="_blank">Katıl</a></td></tr></table>

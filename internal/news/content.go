@@ -18,8 +18,8 @@ const (
 
 // The places "Devamını oku" opens (SKYNOTIFY_NEWS_READ_MORE).
 const (
-	// ReadMoreHome: the site's home page, until the site has its News pages
-	// (bilet 11); never sky-app.
+	// ReadMoreHome: the site's home page, until the site has its News pages;
+	// never sky-app.
 	ReadMoreHome = "home"
 	// ReadMorePages: the record's own page on the site,
 	// /haberler/<slug> or /duyurular/<slug>.
@@ -40,7 +40,7 @@ var (
 
 // BodyHTML is a record's body as HTML: as it is when it holds markup (the
 // schema's second version, SPEC §5.3), else the plain text of a record from
-// before it turned into paragraphs, as bilet 01's conversion writes them: a
+// before it turned into paragraphs, as the conversion to paragraphs writes them: a
 // blank line parts paragraphs, a line break is <br>, &, < and > escaped. The
 // mailer narrows it to its allowlist when it renders (safeHTML).
 func BodyHTML(body string) string {

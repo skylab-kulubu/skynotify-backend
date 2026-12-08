@@ -15,7 +15,7 @@ func TestEventRetentionIsNinetyDays(t *testing.T) {
 		t.Fatalf("event retention = %d days (%s), want 90", tracking.EventRetentionDays, tracking.EventRetention)
 	}
 	if tracking.TotalsMinRecipients != 10 {
-		t.Fatalf("totals threshold = %d, want 10 (T4)", tracking.TotalsMinRecipients)
+		t.Fatalf("totals threshold = %d, want 10", tracking.TotalsMinRecipients)
 	}
 }
 

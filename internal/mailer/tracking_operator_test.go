@@ -225,7 +225,7 @@ func TestEveryPersonsSendIsTrackedWithOperatorTracking(t *testing.T) {
 	}
 
 	// An internal list's addresses are not looked up: the send is tracked,
-	// and so is each recipient (B9).
+	// and so is each recipient.
 	task, err = m.Enqueue(ctx, database.CreateMailTaskParams{
 		SentBy: "operator-sub", TemplateID: &announcementTemplate, MailListID: &announcementList, BodyVariables: []byte(`{}`), TrackingRequested: true,
 	})

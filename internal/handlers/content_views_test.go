@@ -51,7 +51,7 @@ func contentViewsAs(t *testing.T, app *fiber.App, task uuid.UUID, query string) 
 	return answer
 }
 
-// Who opened a sensitive mail (hub ticket skynotify-frontend-rewrite 32):
+// Who opened a sensitive mail:
 // every opening, newest first, with the queue row and how it was masked (none:
 // as sent); never the recipient. Paged with X-Total-Count; an erased account
 // reads as Silinmiş kullanıcı.

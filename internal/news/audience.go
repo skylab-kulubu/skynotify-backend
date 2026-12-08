@@ -17,7 +17,7 @@ import (
 )
 
 // ResolvePath is core's News audience (core docs/news-audience.md; role
-// audience:read on SkyNotify's service account, bilet 04).
+// audience:read on SkyNotify's service account).
 const ResolvePath = "/v1/audiences/resolve"
 
 const (

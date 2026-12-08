@@ -9,8 +9,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// A News send (POST /v1/news_sends, duyuru-haber 06) is a duyuru like every
-// other under the announcement consent rule (kvkk-s6 23): an address without
+// A News send (POST /v1/news_sends) is a duyuru like every
+// other under the announcement consent rule: an address without
 // an account gets it only with its announcement consent. Its recipients come
 // from core's audience as accounts (recipient_sub set), so none of them waits
 // on core; a row of it to an address without an account would be held as any

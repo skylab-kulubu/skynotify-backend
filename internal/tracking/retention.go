@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Retention of open and click tracking (hub ticket iletisim-servisi 14c;
-// design note 07 §4.7; docs/data-lifecycle.md, open and click tracking).
+// Retention of open and click tracking (design note 07 §4.7; docs/data-lifecycle.md, open and click tracking).
 
 // EventRetentionDays is how long a person's openings and clicks are kept,
 // from their mail going out (mail_queue.sent_at): 90 days (KVKK notice s6,
@@ -23,7 +22,7 @@ const EventRetentionDays = 90
 const EventRetention = EventRetentionDays * 24 * time.Hour
 
 // TotalsMinRecipients is the fewest tracked recipients whose counts without
-// people are kept for good (T4; ADR-0074 decision 10). A send with fewer
+// people are kept for good (ADR-0074). A send with fewer
 // keeps its counts too, and the retention run deletes them a year after the
 // send was created (mail_tasks.created_at), as its content (KVKK notice s6).
 // It no longer limits who sees a send's counts (Yusuf, 2026-11-24, K6).

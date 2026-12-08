@@ -10,8 +10,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
-// The unsubscribe record applied (ADR 0072 decision 5; hub ticket
-// abonelik-cikisi 02; README, "Tek tık çıkış ucu"). An address that left the
+// The unsubscribe record applied (ADR 0072; README, "Tek tık çıkış ucu"). An address that left the
 // duyuru stream through SkyNotify's link is in mail_unsubscribes. Only mail of
 // that stream stops: a send whose sender lane is duyuru (LaneOf: its purpose
 // while SKYNOTIFY_MAIL_PURPOSE is on, else its queue priority). Account mail and the bilgi lane's (Forms

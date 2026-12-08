@@ -9,7 +9,7 @@ import (
 	"github.com/wneessen/go-mail"
 )
 
-// One-click unsubscribe (RFC 8058; hub ticket skynotify-bounce-isleme 11). A
+// One-click unsubscribe (RFC 8058). A
 // bulk mail whose recipient core gave an unsubscribe link for (the row's
 // list_unsubscribe_url) carries
 //

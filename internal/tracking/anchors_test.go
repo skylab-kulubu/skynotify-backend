@@ -123,8 +123,7 @@ func TestASingleMailIsNamedByItsTemplate(t *testing.T) {
 	}
 }
 
-// The role of a send's links is read from its mail (hub ticket
-// skynotify-frontend-rewrite 20 and 22): the theme's frame mark makes every
+// The role of a send's links is read from its mail: the theme's frame mark makes every
 // counted link content, one marked data-skynotify-link="system" system; no
 // theme at all is content; the theme without its frame mark (a mail rendered
 // before the theme marked its links: skynotify-frontend emails:render at
@@ -151,7 +150,7 @@ func TestTheRoleOfASendsLinks(t *testing.T) {
 		}
 
 		// The same mail with the theme's frame mark and its links marked
-		// not to be counted, as ticket 20 renders it: only the mail's own
+		// not to be counted, as the theme renders it: only the mail's own
 		// links are left, each content.
 		marked := strings.Replace(old, "<body", `<body data-skynotify-frame="2"`, 1)
 		for _, theme := range []string{"https://yildizskylab.com\"", "https://yildizskylab.com/kvkk-metni.pdf\"", "https://notify.yildizskylab.com\"", "https://enesgenc.dev\""} {

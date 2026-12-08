@@ -357,7 +357,7 @@ func newLaneMailer(t *testing.T, env map[string]string, keys map[uuid.UUID]struc
 
 func html(s string) *string { return &s }
 
-// The decided lanes (hub ticket 10): a login code goes out of hesap@ and a
+// The decided lanes: a login code goes out of hesap@ and a
 // Forms confirmation out of bilgi@ through Graph sendMail, with no copy in
 // Sent Items; a send to a list goes out of duyuru@ over SMTP with AUTH
 // XOAUTH2. Every mail has Reply-To info@ and X-SkyNotify-Queue-Id; Graph's token

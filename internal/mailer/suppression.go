@@ -10,8 +10,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// The suppression list applied (hub spec skynotify-bounce-isleme §4, ticket
-// 05; README, "Geri dönen posta ve bastırma listesi"). An address a relay
+// The suppression list applied (hub spec skynotify-bounce-isleme §4; README, "Geri dönen posta ve bastırma listesi"). An address a relay
 // refused for good (smtpReply.permanent) or a delivery status notification
 // reported as not existing (internal/bounce) is in mail_suppressions. When a
 // send is queued, a recipient at such an address is written failed with
@@ -33,7 +32,7 @@ func suppressedError(s database.GetSuppressedAddressesRow) string {
 // AccountMail says a send of the template with this key is account mail: a
 // login or sign-up code, an address verification, a password reset — what a
 // person needs to reach their account (keycloak.*, account.*). It goes to a
-// suppressed address anyway, flagged (Yusuf, 2026-10-20: hub spec §0 K3).
+// suppressed address anyway, flagged (Yusuf, 2026-10-20).
 // Everything else — Forms, Mail onayı, lists — is suppressed.
 // The key alone is not enough: the template must also be a system template
 // (the Template seed's; the keys are not reserved, so anyone with

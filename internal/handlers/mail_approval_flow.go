@@ -250,8 +250,7 @@ func teamIDsOf(ids []uuid.UUID) ([]uuid.UUID, error) {
 	return out, nil
 }
 
-// approvalPurpose is the purpose a request to send is written with (ADR 0072
-// decision 2): islem only to people or a Forms source; duyuru, club:duyuru,
+// approvalPurpose is the purpose a request to send is written with (ADR 0072): islem only to people or a Forms source; duyuru, club:duyuru,
 // when the body names none. The zero SendPurpose while purposes are off.
 func (h *mailApprovalHandlerImpl) approvalPurpose(ctx context.Context, send approvalSend) (mailer.SendPurpose, error) {
 	on := h.mailer.PurposeAvailable()
