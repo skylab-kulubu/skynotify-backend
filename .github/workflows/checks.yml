@@ -42,7 +42,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       go: ${{ steps.scope.outputs.go }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request checks out GitHub's merge commit: HEAD^1 is the base it merges into,
           # HEAD^2 the pull request's head.
@@ -192,7 +192,7 @@ jobs:
       # main's pushes save the caches every job restores.
       SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # go.mod's toolchain line (go1.27.4), the Go the Dockerfile's golang
       # image builds with; go.mod's `go 1.27.0` is only the minimum.
@@ -235,7 +235,7 @@ jobs:
       # through SkyNotify's decoder and handler, and core's too (contracts/,
       # the producer's copy pinned by SHA-256). scripts/asyncapi is e-skylab's
       # tools/asyncapi, byte for byte.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.1
 
@@ -248,7 +248,7 @@ jobs:
       # internal/database is generated from query.sql and db/migrations by the
       # sqlc the generated files name; a change to one without the other fails
       # here.
-      - uses: sqlc-dev/setup-sqlc@c0209b9199cd1cce6a14fc27cabcec491b651761 # v4.0.0
+      - uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
         with:
           sqlc-version: "1.31.1"
 
@@ -317,7 +317,7 @@ jobs:
             nohup docker pull --quiet "$image" >/dev/null 2>&1 &
           done
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
