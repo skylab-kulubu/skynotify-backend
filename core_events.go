@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skylab-kulubu/skykit-go/events"
+	"github.com/skylab-kulubu/skykit-go/events/outbox"
+	"github.com/skylab-kulubu/skykit-go/outboxmetrics"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coreevents"
 )
 
@@ -20,6 +22,8 @@ const eventsEnabledEnv = "EVENTS_ENABLED"
 // skykit-go's events.BrokerFromEnv: host, port, vhost, user, password, TLS).
 type eventsConfig struct {
 	Enabled bool
+	Erasure bool
+	Publish bool
 	Broker  events.Broker
 }
 
@@ -34,29 +38,53 @@ func (c eventsConfig) String() string {
 // eventsConfigFromEnv reads EVENTS_ENABLED (true or false, false when unset)
 // and, when on, the broker. An error names the variable, never its value.
 func eventsConfigFromEnv(getenv func(string) string) (eventsConfig, error) {
-	switch raw := strings.TrimSpace(getenv(eventsEnabledEnv)); raw {
-	case "", "false":
-		return eventsConfig{}, nil
-	case "true":
-	default:
-		return eventsConfig{}, fmt.Errorf("%s must be true or false", eventsEnabledEnv)
+	var config eventsConfig
+	for _, flag := range []struct {
+		name   string
+		target *bool
+	}{
+		{eventsEnabledEnv, &config.Enabled},
+		{"EVENTS_ERASURE_ENABLED", &config.Erasure},
+		{"EVENTS_PUBLISH_ENABLED", &config.Publish},
+	} {
+		switch strings.TrimSpace(getenv(flag.name)) {
+		case "", "false":
+		case "true":
+			*flag.target = true
+		default:
+			return eventsConfig{}, fmt.Errorf("%s must be true or false", flag.name)
+		}
+	}
+	if config.Publish && !config.Erasure {
+		return eventsConfig{}, fmt.Errorf("EVENTS_PUBLISH_ENABLED requires EVENTS_ERASURE_ENABLED")
+	}
+	if config.Erasure && !config.Enabled {
+		return eventsConfig{}, fmt.Errorf("EVENTS_ERASURE_ENABLED requires EVENTS_ENABLED")
+	}
+	if !config.Enabled {
+		return config, nil
 	}
 	broker, err := events.BrokerFromEnv(getenv)
 	if err != nil {
 		return eventsConfig{}, fmt.Errorf("%s=true: %w", eventsEnabledEnv, err)
 	}
 	broker.ConnectionName = "skynotify-backend"
-	return eventsConfig{Enabled: true, Broker: broker}, nil
+	config.Broker = broker
+	return config, nil
 }
 
 // coreEventsRun is core's events on this task: the consumer of
 // skynotify.core (nil when off), its handler, the hourly cleanup of
 // consumed_events, and what /v1/metrics shows of them.
 type coreEventsRun struct {
-	consumer *events.Consumer
-	handler  *coreevents.Handler
-	cleanup  *events.Retention
-	stopped  []stopping
+	consumer   *events.Consumer
+	handler    *coreevents.Handler
+	cleanup    *events.Retention
+	publishing *events.PublishConnection
+	publisher  *events.Publisher
+	relay      *outbox.Relay
+	gauges     *outboxmetrics.Gauges
+	stopped    []stopping
 }
 
 // startCoreEvents starts the cleanup of consumed_events always and, with
@@ -65,7 +93,7 @@ type coreEventsRun struct {
 // /v1/metrics say so. Both stop when ctx ends. The consumer's, the cleanup's
 // and the handler's lines go to logger (the event's name in msg; the
 // consumer's and the handler's with the event's trace_id and span_id).
-func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool, logger *slog.Logger) (*coreEventsRun, error) {
+func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool, logger *slog.Logger, subjects coreevents.ErasureSubjects, claim coreevents.Claim) (*coreEventsRun, error) {
 	records := events.NewPostgres(db)
 	run := &coreEventsRun{cleanup: events.NewRetention(records, nil)}
 	run.cleanup.SetLogger(logger)
@@ -74,12 +102,50 @@ func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool,
 		return run, nil
 	}
 	run.handler = coreevents.NewHandler(time.Now, logger)
-	consumer, err := events.NewConsumer(config.Broker, records, events.Options{RetryExchange: coreevents.RetryExchange, Logger: logger})
+	options := events.Options{RetryExchange: coreevents.RetryExchange, Logger: logger}
+	if config.Erasure {
+		if subjects == nil || claim == nil {
+			return nil, fmt.Errorf("EVENTS_ERASURE_ENABLED needs the account check and CORE_URL")
+		}
+		// One event at a time. Its block needs another connection to
+		// become visible before erasure, even while the receipt is pending.
+		if db.Config().MaxConns < 2 {
+			return nil, fmt.Errorf("EVENTS_ERASURE_ENABLED needs at least two database connections")
+		}
+		options.Prefetch, options.Concurrency = 2, 1
+		box, err := outbox.New(coreevents.ReplyTable)
+		if err != nil {
+			return nil, err
+		}
+		query, err := outboxmetrics.Query([]outboxmetrics.Source{box.Source()})
+		if err != nil {
+			return nil, err
+		}
+		metric := box.Metric()
+		metric.NoAge = !config.Publish
+		run.gauges = outboxmetrics.NewGauges(outboxmetrics.PostgresReader(db, query), outboxmetrics.GaugeOptions{Outboxes: []outboxmetrics.Outbox{metric}})
+		if config.Publish {
+			// Delayed retries share this publishing connection. The
+			// consumer's own connection is free to keep acknowledging.
+			run.publishing = events.NewPublishConnection(config.Broker)
+			options.Publishing = run.publishing
+			run.publisher = events.NewPublisher(run.publishing, coreevents.ReplyExchange, "skynotify")
+			run.relay = outbox.NewRelay(db, box, run.publisher, outbox.RelayOptions{Logger: logger})
+		}
+		run.handler.WithErasure(subjects, claim, run.relay)
+	}
+	consumer, err := events.NewConsumer(config.Broker, coreevents.Records{Store: records}, options)
 	if err != nil {
 		return nil, err
 	}
 	if err := consumer.Subscribe(run.handler.Subscription()); err != nil {
 		return nil, err
+	}
+	if run.gauges != nil {
+		run.stopped = append(run.stopped, stopping{name: "the erasure reply metrics", done: run.gauges.Maintain(ctx, 0, nil)})
+	}
+	if run.relay != nil {
+		run.stopped = append(run.stopped, stopping{name: "the erasure reply publisher", done: run.relay.Run(ctx)})
 	}
 	run.consumer = consumer
 	run.stopped = append(run.stopped, stopping{name: "the events consumer", done: consumer.Run(ctx)})
@@ -92,5 +158,11 @@ func (r *coreEventsRun) Prometheus() string {
 	if r == nil {
 		return ""
 	}
-	return r.consumer.Prometheus() + r.cleanup.Prometheus() + r.handler.Prometheus()
+	return r.consumer.Prometheus() + r.cleanup.Prometheus() + r.handler.Prometheus() + r.gauges.Prometheus() + r.relay.Prometheus()
+}
+
+// closePublishing runs after both the consumer and relay have stopped.
+func (r *coreEventsRun) closePublishing() {
+	r.publisher.Close()
+	r.publishing.Close()
 }

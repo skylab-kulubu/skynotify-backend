@@ -751,6 +751,17 @@ type SentContentView struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type SkynotifyEventOutbox struct {
+	ID            uuid.UUID `json:"id"`
+	RoutingKey    string    `json:"routing_key"`
+	Type          string    `json:"type"`
+	Body          []byte    `json:"body"`
+	CreatedAt     time.Time `json:"created_at"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+	AttemptCount  int       `json:"attempt_count"`
+	LastError     *string   `json:"last_error"`
+}
+
 type Template struct {
 	ID                 uuid.UUID  `json:"id"`
 	Name               string     `json:"name"`

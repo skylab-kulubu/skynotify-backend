@@ -8,8 +8,9 @@
 //
 // core.account.erasure_started blocks its person on SkyNotify's /v1
 // (accessgate.BlockErasure, in the transaction that records the event as
-// consumed). Any other type under core.account (core.account.disabled and
-// core.account.enabled once core publishes them) is acked and counted as
+// consumed). core.account.erasure_requested erases the person under a
+// separate switch and queues a reply. Other types (core.account.disabled and
+// core.account.enabled once core publishes them) are acked and counted as
 // unknown_type until SkyNotify acts on it; the binding does not change.
 package coreevents
 
@@ -27,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skykit-go/events"
+	"github.com/skylab-kulubu/skykit-go/events/outbox"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 )
 
@@ -36,8 +38,7 @@ const (
 	Queue = "skynotify.core"
 	// RetryExchange is SkyNotify's retry exchange (direct): a delivery's
 	// copy goes to its wait queue (skynotify.core.retry.10s …) through it,
-	// and comes back to Queue through it. SkyNotify's RabbitMQ user writes
-	// to it alone.
+	// and comes back to Queue through it. Replies have a separate exchange.
 	RetryExchange = "skynotify.retry"
 	// Source is the CloudEvents source of core's events (core's fixed,
 	// absolute URI; ADR-0071).
@@ -55,11 +56,12 @@ const TypeErasureStarted = "com.yildizskylab.core.account.erasure_started"
 
 // Types are the CloudEvents types SkyNotify acts on.
 var Types = map[string]bool{
-	TypeErasureStarted: true,
+	TypeErasureStarted:   true,
+	TypeErasureRequested: true,
 }
 
-// results are what an event of a known type can come to.
-var results = []string{"blocked"}
+// erasureResults are the outcomes of core.account.erasure_requested.
+var erasureResults = []string{"erased", "not_live", "retry"}
 
 // data is the events' data, schema version 1: the person and the version of
 // the change (not read: an erasure is not undone, order does not matter).
@@ -78,9 +80,12 @@ func blockInTx(ctx context.Context, tx pgx.Tx, sub string, now time.Time) error 
 // Handler acts on core's events and counts them for /v1/metrics. Counts
 // only, never a person.
 type Handler struct {
-	block Blocker
-	now   func() time.Time
-	log   *slog.Logger
+	subjects ErasureSubjects
+	claim    Claim
+	relay    *outbox.Relay
+	block    Blocker
+	now      func() time.Time
+	log      *slog.Logger
 
 	mu     sync.Mutex
 	events map[string]int64
@@ -98,10 +103,9 @@ func NewHandler(now func() time.Time, logger *slog.Logger) *Handler {
 	}
 	h := &Handler{block: blockInTx, now: now, log: logger, events: map[string]int64{}}
 	// Every known type's series is there from the start, at 0.
-	for t := range Types {
-		for _, result := range results {
-			h.events[t+"\x00"+result] = 0
-		}
+	h.events[TypeErasureStarted+"\x00blocked"] = 0
+	for _, result := range erasureResults {
+		h.events[TypeErasureRequested+"\x00"+result] = 0
 	}
 	return h
 }
@@ -114,21 +118,21 @@ func (h *Handler) WithBlocker(block Blocker) *Handler {
 
 // Subscription is skynotify.core with h.
 func (h *Handler) Subscription() events.Subscription {
-	return events.Subscription{Queue: Queue, Handle: h.Handle}
+	return events.Subscription{Queue: Queue, Decode: h.decode, Handle: h.Handle}
 }
 
-// Handle acts on e in tx, the transaction that records the event as
-// consumed: the block and the record commit together, or neither
-// (ADR-0071).
-//
-//   - Not core's (another source), an unknown schema version, data without a
-//     person: to the DLQ.
-//   - A type SkyNotify does not act on: unrelated (acked, not recorded).
-//   - core.account.erasure_started: the person is blocked on /v1, whoever
-//     they are and whatever the gate's mode.
-//   - The database not answering: transient (tried again, then the delayed
-//     retries, then the DLQ); nothing changed.
+// Handle records the erasure_started block in the consuming transaction.
+// erasure_requested first verifies and persists the access block, then
+// commits the receipt and reply with consumption. Unrelated types are
+// acknowledged without a consumption record.
 func (h *Handler) Handle(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	if e.Type == TypeErasureRequested {
+		err := h.erase(ctx, tx, e)
+		if err != nil && !events.IsPermanent(err) {
+			h.count(e.Type, "retry")
+		}
+		return err
+	}
 	if e.Source != Source {
 		return events.Permanent(fmt.Errorf("source %q is not core's", e.Source))
 	}
@@ -152,13 +156,15 @@ func (h *Handler) Handle(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	if err := h.block(ctx, tx, d.Sub, h.now()); err != nil {
 		return fmt.Errorf("blocking the event's person: %w", err)
 	}
-	// Counted and told once the transaction commits: an attempt that rolls
-	// back is tried again and counts then.
-	events.AfterCommit(ctx, func() {
-		h.count(e.Type, "blocked")
-		h.log.InfoContext(ctx, "core_account_event", "type", e.Type, "id", e.ID, "result", "blocked")
-	})
+	h.record(ctx, e, "blocked")
 	return nil
+}
+
+func (h *Handler) record(ctx context.Context, e events.Event, result string) {
+	events.AfterCommit(ctx, func() {
+		h.count(e.Type, result)
+		h.log.InfoContext(ctx, "core_account_event", "type", e.Type, "id", e.ID, "result", result)
+	})
 }
 
 // count counts an event of eventType, its CloudEvents type as core sent it
@@ -170,7 +176,7 @@ func (h *Handler) count(eventType, result string) {
 }
 
 // Prometheus is the events SkyNotify acted on, by CloudEvents type and
-// result (blocked, unknown_type). Every known type's series starts at 0.
+// result. Every known type's series starts at 0.
 func (h *Handler) Prometheus() string {
 	if h == nil {
 		return ""
@@ -187,6 +193,10 @@ func (h *Handler) Prometheus() string {
 	for _, k := range keys {
 		t, result, _ := strings.Cut(k, "\x00")
 		fmt.Fprintf(&b, "skynotify_core_events_total{type=%q,result=%q} %d\n", t, result, h.events[k])
+	}
+	b.WriteString("# HELP skylab_events_erasure_total Account erasure requests by result.\n# TYPE skylab_events_erasure_total counter\n")
+	for _, result := range erasureResults {
+		fmt.Fprintf(&b, "skylab_events_erasure_total{result=%q} %d\n", result, h.events[TypeErasureRequested+"\x00"+result])
 	}
 	return b.String()
 }

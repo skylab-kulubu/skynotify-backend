@@ -89,3 +89,39 @@ func TestMetricsRoute(t *testing.T) {
 		t.Fatalf("through the ingress: %v %v", response.StatusCode, err)
 	}
 }
+
+func TestErasureSwitches(t *testing.T) {
+	for name, tc := range map[string]struct {
+		events, erase, publish string
+		rejected               bool
+	}{
+		"all off":          {},
+		"plain events":     {events: "true"},
+		"consume only":     {"true", "true", "false", false},
+		"publish":          {"true", "true", "true", false},
+		"without consumer": {"false", "true", "false", true},
+		"without erasure":  {"true", "false", "true", true},
+		"bad consumption":  {"true", "bad-value", "false", true},
+		"bad publishing":   {"true", "true", "bad-value", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{
+				"EVENTS_ENABLED": tc.events, "EVENTS_ERASURE_ENABLED": tc.erase, "EVENTS_PUBLISH_ENABLED": tc.publish,
+				"RABBITMQ_HOST": "rabbit.invalid", "RABBITMQ_USERNAME": "fixture", "RABBITMQ_PASSWORD": "synthetic",
+			}
+			cfg, err := eventsConfigFromEnv(func(k string) string { return env[k] })
+			if (err != nil) != tc.rejected {
+				t.Fatal("unexpected switch validation")
+			}
+			if err != nil {
+				if strings.Contains(err.Error(), "bad-value") {
+					t.Fatal("switch value in error")
+				}
+				return
+			}
+			if cfg.Enabled != (tc.events == "true") || cfg.Erasure != (tc.erase == "true") || cfg.Publish != (tc.publish == "true") {
+				t.Fatal("wrong switches")
+			}
+		})
+	}
+}

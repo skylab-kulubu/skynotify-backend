@@ -178,6 +178,15 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
   değiştirmeden reddeder (test bunu da dener). Bundan sonra geri dönüş
   sonraki göçlerin down'larıyla olur.
 
+## Hesap silme yanıtlarının giden kutusu
+
+`20261212220000`, `skynotify_event_outbox` tablosunu ve zamanı gelen
+yanıtların dizinini ekler. Mevcut tabloları değiştirmez.
+`DATABASE_MIGRATIONS_MODE=apply` seçiliyse, olay ve yayın ayarları kapalı
+olsa bile açılışta çalışır. Ayrı göç işi kullanılıyorsa silme olaylarını
+açmadan önce bu işi tamamlayın. Eski imaja dönerken tabloyu koruyun.
+Geri göç, tabloda bekleyen bir yanıt bulursa durur.
+
 ## lock_timeout
 
 `20261203120000`'den sonraki her `.up.sql` ve `.down.sql` kilit almadan önce

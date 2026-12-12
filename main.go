@@ -30,6 +30,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coremembers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/erasure"
 	"github.com/skylab-kulubu/skynotify-backend/internal/erasuretoken"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/health"
@@ -112,6 +113,8 @@ func main() {
 	// check instead of the server: they need none of the server's startup.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "erasure-replay":
+			os.Exit(runErasureReplay(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case queueCloseRestoredCommandName:
 			os.Exit(runQueueCloseRestoredFromEnv(os.Args[2:], os.Stdout))
 		case healthcheckCommandName:
@@ -452,11 +455,16 @@ func main() {
 	// core's events (README "Olaylar"): the consumer of
 	// skynotify.core with EVENTS_ENABLED=true, the cleanup of consumed_events
 	// always. They stop with the background work.
-	coreEvents, err := startCoreEvents(workers, eventsConf, conn, logger)
+	var claim func(context.Context, database.AccountErasure) ([]string, error)
+	if client := erasure.NewClient(trackingConfig.CoreURL, kcClient, nil); client != nil {
+		claim = client.Emails
+	}
+	coreEvents, err := startCoreEvents(workers, eventsConf, conn, logger, erasureCheck, claim)
 	if err != nil {
 		log.Fatal().Err(err).Msg("core's events")
 	}
-	log.Info().Str("events", eventsConf.String()).Str("queue", "skynotify.core").Msg("core's events (EVENTS_ENABLED)")
+	closers = append(closers, closing{name: "the events publisher", close: coreEvents.closePublishing})
+	log.Info().Str("events", eventsConf.String()).Bool("erasure", eventsConf.Erasure).Bool("publish", eventsConf.Publish).Str("queue", "skynotify.core").Msg("core's events (EVENTS_ENABLED)")
 
 	httpObs := obs.NewHTTP(obs.HTTPOptions{Logger: logger})
 	app := newApp(vld, trustedProxies, httpObs)

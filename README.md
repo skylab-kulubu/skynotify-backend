@@ -92,6 +92,8 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | `ACCOUNT_ACCESS_GATE_MODE` | `off` | hesap erişim kapısı: `off`, `log`, `enforce` ([`docs/account-access-gate.md`](docs/account-access-gate.md)) |
 | `ACCOUNT_ACCESS_GATE_SOURCE` | `redis` | kapının okuduğu kaynak: core'un Redis'i, `compare` (Redis karar verir, kendi kayıt karşılaştırılır), `postgres` (kendi kayıt) |
 | `EVENTS_ENABLED` | `false` | `true`: core'un olaylarının tüketicisi (`skynotify.core`, [Olaylar](#olaylar)); `RABBITMQ_*` ister |
+| `EVENTS_ERASURE_ENABLED` | `false` | Core'un silme isteğini işler. `EVENTS_ENABLED=true`, `CORE_URL`, servis hesabına `account-erasures:read` izni ve havuzda en az iki bağlantı gerekir. |
+| `EVENTS_PUBLISH_ENABLED` | `false` | Makbuz yanıtlarını yayımlar. `EVENTS_ERASURE_ENABLED=true` gerekir. Kapalıyken yanıtlar PostgreSQL'de bekler. |
 
 Bütün değişkenler [`.env.example`](.env.example)'da açıklamalarıyla durur;
 özelliklerin bayrakları (`SKYNOTIFY_*`) varsayılan olarak kapalıdır ve
@@ -301,21 +303,21 @@ proxy ve IP, Keycloak rolleri, `/v1` token audience'ı).
 
 ## Olaylar
 
-Notify olay yayımlamaz; servisler onu HTTP ile çağırır (`POST /v1/notifications`,
-`POST /v1/mail_tasks/single`) ve kendi iş kuyruğu PostgreSQL'dedir
-(`mail_queue`). Okuduğu tek olay akışı core'unkidir ([ADR 0071](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0071-cross-service-events-go-through-rabbitmq-and-core-orchestrates.md),
-core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
-(`receive`).
+Notify, core'un hesap olaylarını okur ve biten silme işlemlerinin
+sonucunu [olay sözleşmesine](asyncapi.json) göre core’a bildirir.
+Posta ve bildirim istekleri HTTP ile gelir. Gönderim kuyruğu PostgreSQL'de
+kalır (`mail_queue`).
 
 - **Kuyruk:** `skynotify.core`, `core.events`'e yalnız `core.account.*` ile
   bağlı; quorum, teslim sınırı 5, DLQ `skynotify.core.dlq`, bekleme kuyrukları
   `skynotify.core.retry.10s|1m|10m|1h`, yeniden deneme exchange'i
   `skynotify.retry`. Topolojiyi ops kurar; Notify'ın RabbitMQ kullanıcısı
   (`skynotify_a`/`skynotify_b`, gece döner) yalnız `skynotify.core`'u okur,
-  yalnız `skynotify.retry`'a yazar, hiçbir şey kurmaz.
+  yeniden denemeler için `skynotify.retry` ve makbuzlar için
+  `skynotify.events` üzerine yazar. Topolojiyi değiştirmez.
 - **Tüketici:** [skykit-go](https://github.com/skylab-kulubu/skykit-go)
   `events` (core ve SkyMail'inkiyle aynı): CloudEvents 1.0'ı iki AMQP kipinde de
-  okur (yapılı ve ikili), olayı `consumed_events`'e işleyicinin işlemiyle
+  okur. Silme isteği için yapılı JSON gerekir. Olayı `consumed_events`'e işleyicinin işlemiyle
   aynı veritabanı işleminde yazar (aynı `source` + `id` ikinci kez etki
   yapmaz; kayıt 30 gün), geçici hatayı süreç içinde 1 ve 5 sn sonra, sonra
   bekleme kuyruklarıyla dener, kalıcı hatayı hemen DLQ'ya yollar. Elle ack.
@@ -332,12 +334,48 @@ core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
   Broker düşükken servis çalışır, tüketici arkada yeniden bağlanır.
 - **Ölçüler:** `GET /v1/metrics` (yalnız Docker ağı): tüketicinin
   `skylab_events_*` aileleri, `skynotify_core_events_total{type,result}`,
-  erişim kapısının sayaçları.
+  erişim kapısının sayaçları. `skylab_events_erasure_total` silme sonuçlarını
+  (`erased`, `not_live`, `retry`) sayar. Tüketim açıkken `skylab_outbox_pending`
+  bekleyen yanıtları gösterir. Yayın açıldığında en eski satırın yaşı ve
+  gönderim başarılarıyla hataları da ölçülür.
 - **Sözleşme testi:** `contracts/core.asyncapi.json` core'un belgesinin
   kopyasıdır, özeti `contracts/producers.json`'da sabittir;
   `TestProducerExamplesAreReadBySkyNotify` core'un `core.account.*`
   örneklerini Notify'ın çözücüsünden ve işleyicisinden geçirir. CI belgeyi
   `scripts/asyncapi` (e-skylab `tools/asyncapi` kopyası) ile denetler.
+
+### Hesap silme ve makbuzlar
+
+`core.account.erasure_requested` yalnızca istek ve kişi kimliklerini taşır.
+Kaynak, yönlendirme anahtarı, şema ve veri doğrulanır. Tüketici, HTTP
+ucunun kullandığı denetimle core'un silme kararını doğrular. Kişi
+`account_blocks` tablosunda engellendikten sonra işlem başlar. Gönderimde
+posta varsa o ana kadar yapılan iş kaydedilir. Tüketici aynı isteği tekrar
+dener. Tamamlanana kadar makbuz ve yanıt yazılmaz.
+
+HTTP ve olay aynı istek kilidini alır. Önceki makbuz varsa yanıt ondan
+üretilir. Yoksa Notify kendi servis hesabıyla core'dan
+`GET /v1/account-erasures/{request_id}` üzerinden adresleri okur ve istek
+ile kişiyi doğrular. Adresler yalnız bellekte kullanılır. `410` yanıtı
+işlemi yanıtsız bitirir. `404` isteği DLQ'ya yönlendirir. Geçici hatalarda
+bekleme kuyrukları devreye girer.
+
+Tüketim kaydı, silme, makbuz ve `skynotify_event_outbox` satırı aynı işlemde
+kaydedilir. Yayıncı `skynotify.account.erasure_completed` yanıtını ayrı
+bağlantıdan yollar ve satırı broker onaylayınca kaldırır. Yanıtın UUIDv5
+kimliği, istek ve tetikleyen olayın kimliklerinden hesaplanır.
+Aynı teslimin tekrarı aynı kimliği, core'un yeniden yayımı yeni bir
+kimliği kullanır.
+
+Önce şema ve izinler hazırlanır. İki hizmetin silme tüketicileri ve
+yayıncıları doğrulandıktan sonra core'un çift yolu açılır.
+`EVENTS_ERASURE_ENABLED` kapalıyken gelen silme isteği doğrudan
+`skynotify.core.dlq` kuyruğuna gider. Erişim engeli olayı çalışmaya devam
+eder. Geri dönüşte önce core'un olay üretimi durdurulur. Bekleyen işler
+ve yanıtlar kontrol edilip tamamlandıktan sonra tüketim kapatılır.
+`PUT /v1/account-erasures/{request_id}` geçiş boyunca kullanılabilir.
+[Yedekten dönüşte tekrar](docs/data-lifecycle.md) hizmetin kendi komutuyla
+da yapılabilir.
 
 ## Gözlemlenebilirlik
 

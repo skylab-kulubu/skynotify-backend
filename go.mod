@@ -16,7 +16,7 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/rs/zerolog v1.35.1
-	github.com/skylab-kulubu/skykit-go v0.5.0
+	github.com/skylab-kulubu/skykit-go v0.6.0
 	github.com/skylab-kulubu/skykit-go/obs/zerologobs v0.5.0
 	github.com/skylab-kulubu/skykit-go/pgmigrate v0.7.0
 	github.com/spf13/viper v1.21.0
