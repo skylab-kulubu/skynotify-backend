@@ -17,6 +17,8 @@ import (
 	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coreevents"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/erasure"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
@@ -199,11 +201,11 @@ func unrelated(t *testing.T, name, contentType string, payload json.RawMessage) 
 	t.Helper()
 	e, err := events.DecodeCloudEvent(events.Message{Body: payload, ContentType: contentType})
 	if err != nil || e.Legacy {
-		t.Fatalf("%s: %+v %v", name, e, err)
+		t.Fatalf("%s: invalid event", name)
 	}
 	b := &fakeBlocker{}
 	if err := coreevents.NewHandler(nil, nil).WithBlocker(b.block).Handle(context.Background(), nil, e); !errors.Is(err, events.ErrUnrelated) || len(b.blocked) != 0 {
-		t.Fatalf("%s: %v, blocked %v", name, err, b.blocked)
+		t.Fatalf("%s: unexpected block or result", name)
 	}
 }
 
@@ -213,11 +215,34 @@ func handled(t *testing.T, name, contentType string, payload json.RawMessage) {
 	t.Helper()
 	e, err := events.DecodeCloudEvent(events.Message{Body: payload, ContentType: contentType})
 	if err != nil || e.Legacy {
-		t.Fatalf("%s: %+v %v", name, e, err)
+		t.Fatalf("%s: invalid event", name)
+	}
+	if e.Type == coreevents.TypeErasureRequested {
+		ctx := t.Context()
+		db := testpostgres.StartDatabase(t)
+		if _, err := migrations.Run(ctx, db.URL, 0); err != nil {
+			t.Fatal(err)
+		}
+		var request struct{ Sub string }
+		if json.Unmarshal(e.Data, &request) != nil {
+			t.Fatal("bad request")
+		}
+		if err := accessgate.BlockErasure(ctx, db.Pool, request.Sub, accessgate.SourceCoreEvent, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		h := coreevents.NewHandler(nil, nil).WithErasure(accessgate.NewErasureCheck(nil, db.Pool, nil), func(context.Context, database.AccountErasure) ([]string, error) { return nil, erasure.ErrNotLive }, nil)
+		e, err = h.Subscription().Decode(events.Message{ContentType: contentType, Body: payload, RoutingKey: "core.account.erasure_requested"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := events.NewPostgres(db.Pool).Consume(ctx, coreevents.Queue, e.Source, e.ID, func(tx pgx.Tx) error { return h.Handle(ctx, tx, e) }); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	b := &fakeBlocker{}
 	if err := coreevents.NewHandler(nil, nil).WithBlocker(b.block).Handle(context.Background(), nil, e); err != nil || len(b.blocked) != 1 {
-		t.Fatalf("%s: %v, blocked %v", name, err, b.blocked)
+		t.Fatalf("%s: unexpected block or result", name)
 	}
 }
 
@@ -266,7 +291,7 @@ func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	read := 0
+	read := map[string]bool{}
 	for _, p := range manifest.Producers {
 		if p.Queue != coreevents.Queue {
 			t.Fatalf("%s: a queue this test does not know: %s", p.File, p.Queue)
@@ -302,13 +327,16 @@ func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 						continue
 					}
 					handled(t, p.File+" "+ex.Name, contentType, ex.Payload)
-					read++
+					read[head.Type] = true
 				}
 			}
 		}
 	}
-	if read != len(coreevents.Types) {
-		t.Fatalf("read %d of core's examples for %d types", read, len(coreevents.Types))
+	// core's pinned main still publishes only erasure_started.
+	// The local contract above exercises both, and this loop also reads
+	// erasure_requested as soon as core's copy includes it.
+	if !read[coreevents.TypeErasureStarted] {
+		t.Fatal("missing producer example for erasure_started")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -62,6 +63,32 @@ const (
 	// /recipients/history): the reads of the person's addresses deleted.
 	AccountErasureHistoryViewsDeleted = "history_views_deleted"
 )
+
+// Form sources contribute two more keys only when a row changed.
+var accountErasureCounts = []string{
+	AccountErasureRecipientsDeleted, AccountErasureListMembershipsDeleted, AccountErasureQueueRowsDeleted,
+	AccountErasureQueueRowsCleared, AccountErasureBodiesCleared, AccountErasureVariablesCleared,
+	AccountErasureActorColumnsReplaced, AccountErasureNotesCleared, AccountErasureChangesCleared,
+	AccountErasureApprovalRecipientsRemoved, AccountErasureApprovalPlaceholders, AccountErasureApprovalSendLinksDeleted,
+	AccountErasureTrackingEventsDeleted, AccountErasureTrackingLinksCleared, AccountErasureSuppressionsDeleted,
+	AccountErasureInboxItemsDeleted, AccountErasureInboxItemsNamingDeleted, AccountErasureUnsubscribesDeleted,
+	AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted,
+}
+
+// PublicCounts restricts replies and restore output to the counters this
+// service writes, including receipts issued before a counter was added.
+func (r *AccountErasureReceipt) PublicCounts() (map[string]int64, error) {
+	counts, err := r.StepCounts()
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range counts {
+		if v < 0 || (!slices.Contains(accountErasureCounts, k) && k != "form_sources_invalidated" && k != "form_source_recipients_removed") {
+			return nil, errors.New("unexpected account erasure count")
+		}
+	}
+	return counts, nil
+}
 
 // ErrAccountErasureInProgress says a send to the person, or another person's
 // mail naming them, is still queued or going out. What could be done was
@@ -151,66 +178,12 @@ func (s *Store) EraseAccount(ctx context.Context, erasure AccountErasure) (*Acco
 	var receipt *AccountErasureReceipt
 	inProgress := false
 	err := pgx.BeginFunc(ctx, s.Conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('skynotify:account-erasure:' || $1::text, 0))`,
-			erasure.RequestID); err != nil {
-			return fmt.Errorf("lock: %w", err)
-		}
-		existing, err := findAccountErasureReceipt(ctx, tx, erasure.RequestID)
-		if err != nil {
-			return fmt.Errorf("read receipt: %w", err)
-		}
-		if existing != nil {
-			receipt = existing
-			return nil
-		}
-
-		e, err := newEraser(ctx, tx, erasure)
-		if err != nil {
-			return err
-		}
-		// Source sends and decisions lock source -> approval -> queue. Erasure
-		// uses that same order, before its existing queue/link steps.
-		if err := e.lockAndInvalidateFormSources(ctx); err != nil {
-			return err
-		}
-		// Event writers lock queue -> link (the click's FK). Take every queue
-		// row erasure will touch before any link, including another person's
-		// mail whose rendered body names this person.
-		if err := e.lockQueueRows(ctx); err != nil {
-			return err
-		}
-		if err := e.run(ctx, []erasureStep{closeTrackingTokensStep}); err != nil {
-			return err
-		}
-		// Before the person's queued rows go: a send to them alone is told by
-		// its rows.
-		if err := e.clearTrackedLinks(ctx); err != nil {
-			return err
-		}
-		if err := e.run(ctx, keepNamesSteps); err != nil {
-			return err
-		}
-		busy, err := e.mailInFlight(ctx)
-		if err != nil {
-			return err
-		}
-		if busy {
+		var err error
+		receipt, err = EraseAccountTx(ctx, tx, erasure, nil)
+		if errors.Is(err, ErrAccountErasureInProgress) {
 			inProgress = true
 			return nil
 		}
-		if err := e.scrubFormSources(ctx); err != nil {
-			return err
-		}
-		if err := e.run(ctx, dropNamesSteps); err != nil {
-			return err
-		}
-		if err := e.replaceApprovalRecipients(ctx); err != nil {
-			return err
-		}
-		if err := e.run(ctx, dropAddressSteps); err != nil {
-			return err
-		}
-		receipt, err = e.writeReceipt(ctx, erasure.RequestID)
 		return err
 	})
 	if err != nil {
@@ -220,6 +193,79 @@ func (s *Store) EraseAccount(ctx context.Context, erasure AccountErasure) (*Acco
 		return nil, ErrAccountErasureInProgress
 	}
 	return receipt, nil
+}
+
+// EraseAccountTx shares the request lock and the work with the event
+// consumer. Resolve runs only on a receipt miss under that lock, so a
+// concurrent HTTP completion cannot turn a needed reply into a 410.
+// ErrAccountErasureInProgress asks the caller to commit the partial work
+// without a receipt and to try again. Any other failure rolls it back.
+func EraseAccountTx(ctx context.Context, tx pgx.Tx, erasure AccountErasure, resolve func(context.Context, AccountErasure) ([]string, error)) (*AccountErasureReceipt, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('skynotify:account-erasure:' || $1::text, 0))`,
+		erasure.RequestID); err != nil {
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	existing, err := findAccountErasureReceipt(ctx, tx, erasure.RequestID)
+	if err != nil {
+		return nil, fmt.Errorf("read receipt: %w", err)
+	}
+	if existing != nil {
+		return existing, nil
+	}
+
+	if resolve != nil {
+		erasure.Emails, err = resolve(ctx, erasure)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	e, err := newEraser(ctx, tx, erasure)
+	if err != nil {
+		return nil, err
+	}
+	// Source sends and decisions lock source -> approval -> queue. Erasure
+	// uses that same order, before its existing queue/link steps.
+	if err := e.lockAndInvalidateFormSources(ctx); err != nil {
+		return nil, err
+	}
+	// Event writers lock queue -> link (the click's FK). Take every queue
+	// row erasure will touch before any link, including another person's
+	// mail whose rendered body names this person.
+	if err := e.lockQueueRows(ctx); err != nil {
+		return nil, err
+	}
+	if err := e.run(ctx, []erasureStep{closeTrackingTokensStep}); err != nil {
+		return nil, err
+	}
+	// Before the person's queued rows go: a send to them alone is told by
+	// its rows.
+	if err := e.clearTrackedLinks(ctx); err != nil {
+		return nil, err
+	}
+	if err := e.run(ctx, keepNamesSteps); err != nil {
+		return nil, err
+	}
+	busy, err := e.mailInFlight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if busy {
+		return nil, ErrAccountErasureInProgress
+	}
+	if err := e.scrubFormSources(ctx); err != nil {
+		return nil, err
+	}
+	if err := e.run(ctx, dropNamesSteps); err != nil {
+		return nil, err
+	}
+	if err := e.replaceApprovalRecipients(ctx); err != nil {
+		return nil, err
+	}
+	if err := e.run(ctx, dropAddressSteps); err != nil {
+		return nil, err
+	}
+	return e.writeReceipt(ctx, erasure.RequestID)
 }
 
 // eraser is one erasure's transaction and what it looks for: @emails, E
@@ -291,15 +337,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 	args["needles"] = append(append([]string{}, lowered...), names...)
 
 	counts := map[string]int64{}
-	for _, key := range []string{
-		AccountErasureRecipientsDeleted, AccountErasureListMembershipsDeleted, AccountErasureQueueRowsDeleted,
-		AccountErasureQueueRowsCleared, AccountErasureBodiesCleared, AccountErasureVariablesCleared,
-		AccountErasureActorColumnsReplaced, AccountErasureNotesCleared, AccountErasureChangesCleared,
-		AccountErasureApprovalRecipientsRemoved, AccountErasureApprovalPlaceholders, AccountErasureApprovalSendLinksDeleted,
-		AccountErasureTrackingEventsDeleted, AccountErasureTrackingLinksCleared, AccountErasureSuppressionsDeleted,
-		AccountErasureInboxItemsDeleted, AccountErasureInboxItemsNamingDeleted, AccountErasureUnsubscribesDeleted,
-		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted,
-	} {
+	for _, key := range accountErasureCounts {
 		counts[key] = 0
 	}
 	return &eraser{tx: tx, args: args, counts: counts}, nil
