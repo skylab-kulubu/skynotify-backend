@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
@@ -403,6 +404,39 @@ func TestTheEndpointLimitsEachClient(t *testing.T) {
 	}
 	if !limiter.allow("a", true, now.Add(time.Minute)) {
 		t.Error("the next minute refused")
+	}
+}
+
+// Fiber's c.IP() is a view of the request's bytes, which the next request
+// reuses. The limiter keeps its own copy of the address: a count reached
+// through bytes later overwritten still belongs to the first client.
+func TestClientLimiterKeepsItsOwnAddress(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 30, 0, time.UTC)
+	limiter := newClientLimiter()
+	buf := []byte("203.0.113.7")
+	view := unsafe.String(&buf[0], len(buf))
+	for i := 0; i < unsubscribePostsPerMinute; i++ {
+		if !limiter.allow(view, true, now) {
+			t.Fatalf("POST %d refused", i+1)
+		}
+	}
+	copy(buf, "198.51.10.7")
+	if limiter.allow("203.0.113.7", true, now) {
+		t.Error("the first client went past its limit once its request's bytes were reused")
+	}
+	if !limiter.allow("198.51.10.7", true, now) {
+		t.Error("the client whose address the reused bytes now spell was refused")
+	}
+	for key := range limiter.counts {
+		if key != "203.0.113.7" && key != "198.51.10.7" {
+			t.Errorf("limiter key %q", key)
+		}
+	}
+	if !limiter.allow("2001:DB8::1", false, now) || limiterKey("2001:DB8::1") != "2001:db8::1" {
+		t.Error("an IPv6 address is not counted in its canonical form")
+	}
+	if got := limiterKey("not-an-address"); got != "not-an-address" {
+		t.Errorf("an unparsed address = %q", got)
 	}
 }
 
