@@ -1397,6 +1397,12 @@ func newFiberConfig(vld fiber.StructValidator, trustedProxies []string) fiber.Co
 		TrustProxyConfig:   fiber.TrustProxyConfig{Proxies: trustedProxies},
 		ProxyHeader:        fiber.HeaderXForwardedFor,
 		EnableIPValidation: true,
+		// Fiber c.IP(), c.Params(), c.Query(), c.Get() ve c.Body() değerlerini
+		// isteğin kendi baytlarından verir; aynı bağlantıdaki sonraki istek bu
+		// baytların üzerine yazar. İşleyici bittikten sonra saklanan bir değer
+		// (bir haritadaki anahtar gibi) böylece başka bir isteğin verisine
+		// dönüşür. Immutable açıkken Fiber bu değerleri kopyalayarak verir.
+		Immutable: true,
 	}
 }
 

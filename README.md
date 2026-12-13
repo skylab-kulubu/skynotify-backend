@@ -168,7 +168,7 @@ flowchart LR
 
 | Katman | Teknoloji |
 |---|---|
-| Dil | Go 1.27 (imaj `golang:1.27.4-alpine` ile derlenir, `alpine` üzerinde koşar) |
+| Dil | Go 1.27 (imaj `golang:1.27.5-alpine3.24` ile derlenir, `alpine` üzerinde koşar) |
 | HTTP | Fiber v3 |
 | Veritabanı | PostgreSQL (testlerde 17), pgx v5, sorgular sqlc 1.31 ile üretilir (`query.sql` → `internal/database`) |
 | Göçler | golang-migrate v4, binary'ye gömülü (`db/migrations`) |
