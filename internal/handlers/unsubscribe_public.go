@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	htmlt "html/template"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -390,9 +391,22 @@ func newClientLimiter() *clientLimiter {
 	return &clientLimiter{counts: make(map[string]*[2]int)}
 }
 
+// limiterKey turns a client address into a map key of its own. Fiber's
+// c.IP() points into the request's bytes, which the next request on the
+// connection overwrites; a key kept in the map past the handler would turn
+// into another client's address. A parsed address is written out anew in its
+// canonical form; anything else is copied as it is.
+func limiterKey(client string) string {
+	if addr, err := netip.ParseAddr(client); err == nil {
+		return addr.String()
+	}
+	return strings.Clone(client)
+}
+
 // allow counts one request of client (a GET, or a POST) at now and says
 // whether it is within the minute's limit.
 func (l *clientLimiter) allow(client string, post bool, now time.Time) bool {
+	client = limiterKey(client)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if minute := now.Truncate(time.Minute); !minute.Equal(l.minute) {

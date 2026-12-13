@@ -194,7 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # go.mod's toolchain line (go1.27.4), the Go the Dockerfile's golang
+      # go.mod's toolchain line (go1.27.5), the Go the Dockerfile's golang
       # image builds with; go.mod's `go 1.27.0` is only the minimum.
       - uses: actions/setup-go@v7
         with:
