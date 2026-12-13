@@ -2,7 +2,7 @@ module github.com/skylab-kulubu/skynotify-backend
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Nerzal/gocloak/v13 v13.9.0
@@ -25,8 +25,8 @@ require (
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yokeTH/gofiber-scalar/scalar/v3 v3.1.14
 	go.opentelemetry.io/otel v1.48.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	sigs.k8s.io/yaml v1.6.0
 )
 
