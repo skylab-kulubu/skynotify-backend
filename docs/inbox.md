@@ -1,6 +1,7 @@
 # Uygulama içi kutu ("Bildirimlerim"): `inbox` kanalı ve `/v1/me/inbox`
 
-ADR 0070 (iletişim tek servistir). Hesap
+Kulübün iletişimi tek servisten, SkyNotify'dan geçer; uygulama içi kutu onun
+bir kanalıdır ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Hesap
 Merkezi'nin "Bildirimlerim"i ve sky-app (Mobile Lab) bu
 sözleşmeyi okur.
 
@@ -23,7 +24,7 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
 
 - Bir Bildirim türünün `default_channels`'ında `inbox` varsa
   `POST /v1/notifications` her alıcı için bir kutu öğesi yazar.
-- **Kutu tercihten bağımsızdır** (S4): isteğe bağlı türde de kişinin
+- **Kutu tercihten bağımsızdır**: isteğe bağlı türde de kişinin
   `allowed_channels`'ına bakılmaz, `[]` olan kişi de öğesini alır. E-posta
   tercihe bakmaya devam eder. Türün kanallarında `inbox` yoksa (ör.
   Keycloak'ın hesap postaları, `/single`) kutuya hiçbir şey düşmez.

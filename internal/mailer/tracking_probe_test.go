@@ -10,7 +10,7 @@ import (
 
 // The two probe recipients differ in each field's length, first and last
 // character, and an e-mail in its local part and domain: what a template
-// derives from a field differs between them too (hub review T8). Every
+// derives from a field differs between them too. Every
 // unsubscribe address starts "https://", a real one too: past it they differ.
 func TestProbeRecipientsDifferInEveryDerivedShape(t *testing.T) {
 	a, b := probeRecipients[0], probeRecipients[1]
@@ -60,8 +60,8 @@ func TestALinkDerivedFromTheRecipientIsNotCommonToTheProbes(t *testing.T) {
 	if len(probes) != len(probeRecipients) {
 		t.Fatalf("probes = %d, want %d", len(probes), len(probeRecipients))
 	}
-	got := tracking.CommonLinks(probes, base)
-	if len(got) != 1 || got[0] != "https://skylab.example/sabit" {
+	got := tracking.CommonLinks(probes, html, base)
+	if len(got) != 1 || got[0].Key.Href != "https://skylab.example/sabit" {
 		t.Fatalf("common links = %v, want only the link written out", got)
 	}
 }

@@ -205,12 +205,15 @@ func trackingRequested(t *testing.T, db *database.Store, task uuid.UUID) bool {
 type registeredLink struct {
 	url   string
 	token []byte
+	// label, label_source and role, "" for null.
+	label, source, role string
 }
 
 func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink {
 	t.Helper()
 	rows, err := db.Conn.Query(context.Background(), `
-		SELECT url, link_token FROM mail_task_links WHERE task_id = $1 ORDER BY position`, task)
+		SELECT url, link_token, COALESCE(label, ''), COALESCE(label_source, ''), COALESCE(role, '')
+		FROM mail_task_links WHERE task_id = $1 ORDER BY position`, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +221,7 @@ func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink 
 	var links []registeredLink
 	for rows.Next() {
 		var l registeredLink
-		if err := rows.Scan(&l.url, &l.token); err != nil {
+		if err := rows.Scan(&l.url, &l.token, &l.label, &l.source, &l.role); err != nil {
 			t.Fatal(err)
 		}
 		links = append(links, l)
@@ -227,7 +230,7 @@ func linksOf(t *testing.T, db *database.Store, task uuid.UUID) []registeredLink 
 }
 
 // A tracked send to a Keycloak group: each person core lets be tracked, and
-// the member SkyNotify knows by address only (B9), gets a token of their own;
+// the member SkyNotify knows by address only, gets a token of their own;
 // whom core says no for gets why not; core is asked once about the people
 // with an id, and only them. The links every recipient has are
 // registered with a token each; a personal one, a mail address, an
@@ -275,9 +278,22 @@ func TestATrackedGroupSendGivesATokenToWhomCoreAllows(t *testing.T) {
 		t.Errorf("core was asked about %v, want the three with an id", asked[0])
 	}
 
+	// The two anchors to the shared address are two links, each named as
+	// the mail writes it; the
+	// template has no theme, so both are the mail's own.
 	links := linksOf(t, db, task)
-	if len(links) != 1 || links[0].url != "https://skylab.example/etkinlik?gun=1&saat=2" || len(links[0].token) != tracking.LinkTokenBytes {
-		t.Fatalf("registered links = %+v, want the one every recipient has", links)
+	if len(links) != 2 {
+		t.Fatalf("registered links = %+v, want the two anchors every recipient has", links)
+	}
+	for i, label := range []string{"Etkinlik", "Yine etkinlik"} {
+		l := links[i]
+		if l.url != "https://skylab.example/etkinlik?gun=1&saat=2" || len(l.token) != tracking.LinkTokenBytes ||
+			l.label != label || l.source != tracking.LabelText || l.role != tracking.RoleContent {
+			t.Errorf("link %d = %+v, want %q, content", i, l, label)
+		}
+	}
+	if string(links[0].token) == string(links[1].token) {
+		t.Error("the two anchors share a token")
 	}
 }
 
@@ -308,7 +324,7 @@ func TestCoreIsAskedBeforeTheSendsTransaction(t *testing.T) {
 // A send queued in a caller's transaction (a Mail onayı approval) never asks
 // core in it: it takes what the caller asked core before the transaction
 // (ResolveTracking). Whoever is not in that answer — a member who joined the
-// group since, or no answer at all — is tracked (B9), and the send goes out.
+// group since, or no answer at all — is tracked, and the send goes out.
 func TestASendInATransactionTracksWhomCoreWasNotAskedAbout(t *testing.T) {
 	captureMailerLogs(t)
 	db := trackingQueue(t)
@@ -423,7 +439,7 @@ func TestNoTokenWhereTrackingNeverGoes(t *testing.T) {
 	}
 }
 
-// A core that cannot say is everyone tracked in that send (B9), and the
+// A core that cannot say is everyone tracked in that send, and the
 // send goes on: every row is queued with a token, the common link
 // registered.
 func TestASendCoreCannotAnswerForTracksEveryoneAndGoesOut(t *testing.T) {
@@ -448,8 +464,8 @@ func TestASendCoreCannotAnswerForTracksEveryoneAndGoesOut(t *testing.T) {
 			t.Errorf("%s: %s, token %x, reason %q; want pending, a token", email, row.status, row.token, row.reason)
 		}
 	}
-	if links := linksOf(t, db, task); len(links) != 1 {
-		t.Errorf("registered links %+v, want the one every recipient has", links)
+	if links := linksOf(t, db, task); len(links) != 2 {
+		t.Errorf("registered links %+v, want the two anchors every recipient has", links)
 	}
 	found := false
 	for _, line := range logs.lines(t) {
@@ -486,7 +502,7 @@ func (c *slowCore) Resolve(ctx context.Context, _ []uuid.UUID) (map[uuid.UUID]tr
 }
 
 // A send gives core 5 seconds and no more: past them everyone in the send is
-// tracked (B9) and it goes out.
+// tracked and it goes out.
 func TestASendGivesCoreFiveSeconds(t *testing.T) {
 	captureMailerLogs(t)
 	db := trackingQueue(t)
@@ -558,7 +574,7 @@ func TestTrackingOffIgnoresTheRequest(t *testing.T) {
 	}
 }
 
-// A mailing list's people are known by address only: since B9 each is
+// A mailing list's people are known by address only: since 2026-11-24 each is
 // tracked, and core is not asked.
 func TestAListSendTracksEveryoneWithoutAskingCore(t *testing.T) {
 	captureMailerLogs(t)
@@ -677,7 +693,7 @@ func sendAll(t *testing.T, db *database.Store, m mailer.Transactional, relay *an
 // A tracked mail goes out with the pixel right after <body> and the links
 // every recipient has pointing at /t/c with the recipient's token; personal
 // links, mail addresses, unsubscribe and data-skynotify-notrack links are as
-// they were, and nothing else is added: no sentence, no /t/x link (T8). The
+// they were, and nothing else is added: no sentence, no /t/x link. The
 // plain text is as kept. The mail kept (body_html) is byte for byte what was
 // rendered, before the send and after it; an untracked recipient's mail is
 // exactly it. The relay's acceptance is recorded in sent_at.
@@ -697,7 +713,7 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	}
 	before := trackedRows(t, db, task)
 	links := linksOf(t, db, task)
-	if len(links) != 1 {
+	if len(links) != 2 {
 		t.Fatalf("links %+v", links)
 	}
 
@@ -707,11 +723,13 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	ayseRow, ayseMail := after["ayse@example.com"], mails["ayse@example.com"]
 	pixel := tracking.PixelHTML(tracking.PixelURL(trackingBase, ayseRow.token))
 	click := tracking.ClickURL(trackingBase, ayseRow.token, links[0].token)
+	again := tracking.ClickURL(trackingBase, ayseRow.token, links[1].token)
 	if !strings.Contains(ayseMail.html, `<body style="margin:0">`+pixel) {
 		t.Errorf("Ayşe's mail has no pixel right after <body>:\n%s", ayseMail.html)
 	}
-	if n := strings.Count(ayseMail.html, `href="`+click+`"`); n != 2 {
-		t.Errorf("Ayşe's mail points %d links at %s, want both of the shared link's", n, click)
+	// Each anchor of the shared address has its own click address.
+	if !strings.Contains(ayseMail.html, `<a href="`+click+`">Etkinlik</a>`) || !strings.Contains(ayseMail.html, `<a href="`+again+`">Yine etkinlik</a>`) {
+		t.Errorf("Ayşe's mail does not point each anchor at its own link:\n%s", ayseMail.html)
 	}
 	for _, kept := range []string{
 		`<a href="https://skylab.example/form?e=ayse%40example.com">Sana özel</a>`,
@@ -725,7 +743,9 @@ func TestATrackedMailGoesOutWithThePixelAndItsLinks(t *testing.T) {
 	}
 	// Taken back out, the pixel and the click addresses leave the mail kept.
 	restored := strings.Replace(ayseMail.html, pixel, "", 1)
-	restored = strings.ReplaceAll(restored, `<a href="`+click+`">`, `<a href="https://skylab.example/etkinlik?gun=1&amp;saat=2">`)
+	for _, c := range []string{click, again} {
+		restored = strings.ReplaceAll(restored, `<a href="`+c+`">`, `<a href="https://skylab.example/etkinlik?gun=1&amp;saat=2">`)
+	}
 	if restored != ayseRow.bodyHTML {
 		t.Errorf("Ayşe's mail is more than the kept mail, the pixel and the links:\n got %q\nwant %q", restored, ayseRow.bodyHTML)
 	}

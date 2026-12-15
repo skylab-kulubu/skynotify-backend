@@ -13,7 +13,7 @@ const (
 )
 
 // Up makes every template the e-mail variant and lets no other channel in
-// yet, on a template or a type (hub ticket iletisim-servisi 03).
+// yet, on a template or a type.
 func TestNotificationTypesMigrationKeepsEmailTheOnlyChannel(t *testing.T) {
 	database := testpostgres.StartDatabase(t)
 	ctx := context.Background()

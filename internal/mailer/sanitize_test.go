@@ -11,7 +11,7 @@ const notrackBase = "https://mail.example.test"
 
 // A sender marks a personal or one-off link in the free body "do not count":
 // the mark survives the allowlist, and the link is then neither counted nor
-// sent through /t/ (hub review T7; SendGrid clicktracking=off, Postmark
+// sent through /t/ (SendGrid clicktracking=off, Postmark
 // data-pm-no-track). Only on a link, only empty or "true".
 func TestSanitizeKeepsNoTrackOnALink(t *testing.T) {
 	for _, body := range []string{
@@ -26,7 +26,8 @@ func TestSanitizeKeepsNoTrackOnALink(t *testing.T) {
 		if links := tracking.Links(got, notrackBase); len(links) != 0 {
 			t.Fatalf("Links(%q) = %v, want the marked link left out", got, links)
 		}
-		clicks := map[string]string{"https://zoom.example/j/1?pwd=kisisel": notrackBase + "/t/c/x"}
+		clicks := map[tracking.LinkKey]string{{Href: "https://zoom.example/j/1?pwd=kisisel"}: notrackBase + "/t/c/x",
+			{Href: "https://zoom.example/j/1?pwd=kisisel", N: -1}: notrackBase + "/t/c/x"}
 		if decorated := tracking.Decorate(got, "", clicks); strings.Contains(decorated, "/t/c/") {
 			t.Fatalf("Decorate(%q) = %q, want the marked link not rewritten", got, decorated)
 		}
@@ -80,7 +81,7 @@ func TestSanitizePassesNoOtherAttribute(t *testing.T) {
 	}
 }
 
-// A News record's body (hub ticket duyuru-haber 06, SPEC §5.7 G7) may also
+// A News record's body (SPEC §5.7 G7) may also
 // strike text through, show code and a preformatted block, and draw a rule;
 // a script, a javascript: link, an image and a table still never reach a
 // mailbox.

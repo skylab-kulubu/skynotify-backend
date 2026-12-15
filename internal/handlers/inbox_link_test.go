@@ -4,7 +4,7 @@ import "testing"
 
 // An inbox link stays on the club's ground: an in-app path, or an https
 // address on yildizskylab.com or a subdomain whose host the type's text
-// writes out (Yusuf, 2026-10-20: Account center on the web). Nothing else, so
+// writes out (Account center on the web). Nothing else, so
 // an item is never an open redirect.
 func TestAnInboxLinkIsAnInAppPathOrAnAddressOnTheClubsDomain(t *testing.T) {
 	for link, want := range map[string]bool{

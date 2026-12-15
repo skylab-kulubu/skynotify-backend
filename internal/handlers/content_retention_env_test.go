@@ -21,7 +21,7 @@ func TestContentRetentionDaysFromEnv(t *testing.T) {
 	}
 }
 
-// Who opened a masked mail is kept two years by default (Yusuf, 2026-10-14).
+// Who opened a masked mail is kept two years by default.
 func TestViewRetentionDaysFromEnv(t *testing.T) {
 	for raw, want := range map[string]int{"": 730, "  ": 730, "365": 365, " 30 ": 30, "1": 1, "3650": 3650} {
 		got, err := ViewRetentionDaysFromEnv(func(name string) string {

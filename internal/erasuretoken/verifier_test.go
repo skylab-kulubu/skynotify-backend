@@ -306,7 +306,7 @@ func TestErasureTokenKeysAreRefreshedWhenOld(t *testing.T) {
 
 // The tracking withdrawal's verifier takes core's own token with SkyNotify's
 // withdraw role, and only that: core-erasure's erase grant is not it, and
-// the withdraw role on another caller is not it either (ticket 17).
+// the withdraw role on another caller is not it either.
 func TestWithdrawalTokenNeedsCoreAndTheWithdrawRole(t *testing.T) {
 	w := newTokenWorld(t)
 	withdrawal := NewVerifier(Config{

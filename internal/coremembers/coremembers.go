@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 )
 
@@ -49,13 +50,14 @@ type Client struct {
 }
 
 // NewClient asks core at coreURL; nil when coreURL is empty (no core to
-// ask). A nil client is a plain http.Client with a 10 second timeout.
+// ask). A nil client is an http.Client with obs.Transport (the request's
+// X-Request-Id and traceparent go on to core) and a 10 second timeout.
 func NewClient(coreURL string, tokens TokenSource, client *http.Client) *Client {
 	if strings.TrimSpace(coreURL) == "" || tokens == nil {
 		return nil
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &Client{base: strings.TrimRight(coreURL, "/"), tokens: tokens, http: client}
 }

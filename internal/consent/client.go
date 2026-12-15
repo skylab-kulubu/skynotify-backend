@@ -1,5 +1,5 @@
 // Package consent reads what core says about contact consents (core
-// docs/contact-consents.md; KVKK aydınlatma s6 §5.8, §5.10, §5.14) and which
+// docs/contact-consents.md) and which
 // of a send's addresses belong to an account (core docs/news-audience.md,
 // "Recipients"). SkyNotify applies both as it takes rows to send (mailer,
 // consent_gate.go).
@@ -17,15 +17,17 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // The purposes SkyNotify reads the audience of.
 const (
 	// PurposePromotional: mails whose main purpose is promoting a product or
-	// a service (s6 §5.10, row 13 b).
+	// a service.
 	PurposePromotional = "promotional"
 	// PurposeEventInvitations: the club's other events and announcements to
-	// a person without an account (s6 §5.14, row 14), on davet-v2.
+	// a person without an account, on davet-v2.
 	PurposeEventInvitations = "event_invitations"
 	// TextInvitationsOnly is the event_invitations text that named future
 	// event invitations alone: a grant given on it does not cover
@@ -82,12 +84,12 @@ type Client struct {
 	http   *http.Client
 }
 
-// NewClient asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 10 second timeout; the caller's context bounds a call
-// as well.
+// NewClient asks core at coreURL (CORE_URL). A nil client is an http.Client
+// with obs.Transport (the request's X-Request-Id and traceparent go on to
+// core) and a 10 second timeout; the caller's context bounds a call as well.
 func NewClient(coreURL string, tokens TokenSource, client *http.Client) *Client {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &Client{base: strings.TrimRight(coreURL, "/"), tokens: tokens, http: client}
 }
@@ -162,7 +164,7 @@ type Recipient struct {
 	Sub   string `json:"sub,omitempty"`
 }
 
-// Result is core's answer about one recipient (ADR 0072 decision 3).
+// Result is core's answer about one recipient (ADR 0072).
 type Result struct {
 	// Matched: the recipient is an account's (by sub, or a verified address).
 	// Not matched, SkyNotify's own record and link apply.

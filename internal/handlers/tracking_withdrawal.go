@@ -112,14 +112,14 @@ func (h TrackingWithdrawalHandler) Withdraw(c fiber.Ctx) error {
 		return withdrawalProblem(c, fiber.StatusBadRequest, withdrawalInvalidSubject, "Invalid withdrawal subject")
 	}
 
-	log.Info().Str("event", trackingWithdrawalLogEvent).
+	log.Info().Ctx(c.Context()).Str("event", trackingWithdrawalLogEvent).
 		Msg("tracking withdrawal ignored: every mail is tracked, nothing changed")
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func withdrawalProblem(c fiber.Ctx, status int, code, title string) error {
 	if status != fiber.StatusServiceUnavailable {
-		log.Warn().Str("event", trackingWithdrawalRefuseEvent).Str("code", code).Msg("tracking withdrawal not done")
+		log.Warn().Ctx(c.Context()).Str("event", trackingWithdrawalRefuseEvent).Str("code", code).Msg("tracking withdrawal not done")
 	}
 	raw, err := json.Marshal(struct {
 		Type   string `json:"type"`
@@ -136,6 +136,6 @@ func withdrawalProblem(c fiber.Ctx, status int, code, title string) error {
 
 func withdrawalUnavailable(c fiber.Ctx, code string) error {
 	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(withdrawalRetryAfter))
-	log.Warn().Str("event", trackingWithdrawalRefuseEvent).Str("code", code).Msg("tracking withdrawal not done")
+	log.Warn().Ctx(c.Context()).Str("event", trackingWithdrawalRefuseEvent).Str("code", code).Msg("tracking withdrawal not done")
 	return withdrawalProblem(c, fiber.StatusServiceUnavailable, code, "Withdrawal temporarily unavailable")
 }

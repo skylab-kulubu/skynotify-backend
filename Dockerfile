@@ -17,11 +17,16 @@ COPY . .
 # package main is in the binary (queue_close_restored.go among them).
 RUN CGO_ENABLED=0 GOOS=linux go build -o skynotify-backend .
 
-# Final stage
-FROM alpine:latest
+# Final stage: pinned by tag and digest (Dependabot's docker updates move
+# both). It runs as a non-root user (10001) that owns nothing in the image:
+# SkyNotify writes nothing to disk. Files mounted into the container (the
+# access gate's Redis client certificate and key, the RabbitMQ CA) must be
+# readable by uid 10001.
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-# Install runtime dependencies
-RUN apk add --no-cache ca-certificates tzdata
+# Install runtime dependencies and the user
+RUN apk add --no-cache ca-certificates tzdata \
+ && adduser -D -H -u 10001 -s /sbin/nologin skynotify
 
 WORKDIR /app
 
@@ -30,11 +35,15 @@ COPY --from=builder /app/skynotify-backend .
 # Copy migrations
 COPY --from=builder /app/db/migrations ./db/migrations
 
+USER 10001:10001
+
 # Expose the application port
 EXPOSE 3000
 
-# Set environment variables
-ENV PORT=3000
+# Set environment variables. OTEL_SERVICE_NAME is the service member of
+# every log line and the traces' service.name; the deployment may override it.
+ENV PORT=3000 \
+    OTEL_SERVICE_NAME=skynotify-backend
 
 # The container's health check: this task is not shutting down and its
 # database answers (GET /ready?gate=skip on APP_PORT, 3000 unset). No curl or

@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Mail attachments (ADR 0082 decision 6; hub ticket bilet-qr-ve-pdf 08)
+// Mail attachments (ADR 0082)
 // through the chain production registers: a service's single mail and a
 // notification to one person take a PDF or a PNG; every other send refuses
 // one. The file is kept with the queue row only until its outcome is

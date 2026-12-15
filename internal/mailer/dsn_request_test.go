@@ -125,7 +125,7 @@ func sendThroughDSNRelay(t *testing.T, relay *dsnRelay, opts ...mailer.Option) [
 
 // With the NDR reader on, a mail asks a relay that offers DSN for a report of
 // a failure only, with the headers only: RET=HDRS NOTIFY=FAILURE, never
-// NOTIFY=SUCCESS (ADR 0073 decision 9). A relay that does not offer DSN is
+// NOTIFY=SUCCESS (ADR 0073). A relay that does not offer DSN is
 // asked nothing, and without the reader nothing changes.
 func TestTheReaderAsksForAFailureReportWithTheHeadersOnly(t *testing.T) {
 	got := sendThroughDSNRelay(t, startDSNRelay(t, true), mailer.WithDSNRequest(true))

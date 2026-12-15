@@ -1,5 +1,4 @@
-// Package news makes a SkyNotify send of a published News record (hub ticket
-// duyuru-haber 06; SPEC §5.7, §5.8; README, "Haberden gönderim"): it reads
+// Package news makes a SkyNotify send of a published News record (SPEC §5.7, §5.8; README, "Haberden gönderim"): it reads
 // the record from inscribed (CMS), asks core who it goes to, and turns the
 // record into the club.news template's variables. The send itself is
 // handlers.NewsSendHandler's.
@@ -15,13 +14,15 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // ErrNotFound: inscribed has no published record of the slug. An archived
 // record answers the same, as inscribed hides it from an anonymous read.
 var ErrNotFound = errors.New("news: no published record of this slug")
 
-// The record's audience values (ADR 0067 karar 3). In Faz 1 inscribed holds
+// The record's audience values (ADR 0067). For now inscribed holds
 // only public records; an absent audience is public.
 const (
 	AudiencePublic  = "herkes"
@@ -56,7 +57,7 @@ type Record struct {
 	Title     string    `json:"title"`
 	Summary   string    `json:"summary,omitempty"`
 	// Body is the record's body as inscribed holds it: HTML, or plain text
-	// in a record from before the schema's second version (bilet 01).
+	// in a record from before the schema's second version.
 	Body      string   `json:"body"`
 	HeroImage string   `json:"heroImage,omitempty"`
 	HeroAlt   string   `json:"heroAlt,omitempty"`
@@ -67,8 +68,8 @@ type Record struct {
 }
 
 // CMS reads News records from inscribed anonymously, as the site and
-// sky-app do: Faz 1's records are all public (ADR 0067 karar 3). A private
-// record is Faz 1b's, read with a service account (bilet 04 madde 5).
+// sky-app do: today's records are all public (ADR 0067). Private
+// records, when they come, will be read with a service account.
 type CMS struct {
 	base string
 	http *http.Client
@@ -76,10 +77,11 @@ type CMS struct {
 
 // NewCMS reads from inscribed at base (SKYNOTIFY_NEWS_CMS_URL: its address
 // without the /cms path, e.g. http://inscribed:8080 on the Docker network).
-// A nil client is a plain http.Client with a 10 second timeout.
+// A nil client is an http.Client with obs.Transport (the request's
+// X-Request-Id and traceparent go on to inscribed) and a 10 second timeout.
 func NewCMS(base string, client *http.Client) *CMS {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &CMS{base: strings.TrimRight(base, "/"), http: client}
 }

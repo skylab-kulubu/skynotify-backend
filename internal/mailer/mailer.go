@@ -150,7 +150,7 @@ type EnqueueWithRecipientsParams struct {
 	// in a caller's transaction (Queue) never asks, and tracks no one core was
 	// not asked about.
 	Preferences *TrackingPreferences
-	// Purpose is the send's purpose and category (ADR 0072 decision 2),
+	// Purpose is the send's purpose and category (ADR 0072),
 	// written on the send; the zero value is none, the rule of before.
 	Purpose SendPurpose
 	// SelfTest says the send goes to its own sender's verified address alone
@@ -220,7 +220,7 @@ type Mailer interface {
 	// ResolveSystemTracking said about the recipient (one answer for many
 	// notices: Keycloak and core asked once); nil, and it asks itself. It
 	// says whether the recipient is tracked (has a token: everyone but whom
-	// core said no for, B9); off, it is EnqueueSingle.
+	// core said no for); off, it is EnqueueSingle.
 	EnqueueSystemSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, bool, error)
 	// EnqueueTrackedSingle queues a mail a person sends one person and asks
 	// tracking for (POST /mail_tasks/single with tracking, or any with
@@ -414,7 +414,7 @@ type SMTPConfig struct {
 // NewMailer makes the mailer. sender is MAIL_SENDER (SenderFromEnv); anything
 // but SenderPaused sends.
 func NewMailer(db *database.Store, smtpConfig SMTPConfig, sender Sender, opts ...Option) Transactional {
-	logger := log.With().Str("service", "mailer").Logger()
+	logger := log.With().Str("component", "mailer").Logger()
 	if sender != SenderPaused {
 		sender = SenderOn
 	}
@@ -1377,8 +1377,19 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 	return queueResult{queued: len(queueItems) > 0, tracked: tracked}, nil
 }
 
+// dispatcherLogger is the dispatcher's: the mailer's (component mailer)
+// with part dispatcher, never a second component member.
+func (m *mailerImpl) dispatcherLogger() zerolog.Logger {
+	return m.logger.With().Str("part", "dispatcher").Logger()
+}
+
+// workerLogger is worker id's: the mailer's with part worker and worker_id.
+func (m *mailerImpl) workerLogger(id int) zerolog.Logger {
+	return m.logger.With().Str("part", "worker").Int("worker_id", id).Logger()
+}
+
 func (m *mailerImpl) startDispatcher(ctx context.Context) {
-	logger := m.logger.With().Str("component", "dispatcher").Logger()
+	logger := m.dispatcherLogger()
 
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -1514,7 +1525,7 @@ func (m *mailerImpl) wake() {
 }
 
 func (m *mailerImpl) startWorker(ctx context.Context, id int) {
-	logger := m.logger.With().Str("component", "worker").Int("worker_id", id).Logger()
+	logger := m.workerLogger(id)
 
 	senders, err := m.newSenders()
 	if err != nil {

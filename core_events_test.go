@@ -1,16 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skykit-go/events"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 )
@@ -57,30 +53,6 @@ func TestEventsConfigFromEnv(t *testing.T) {
 				t.Fatalf("broker %s, connection %q", config.String(), config.Broker.ConnectionName)
 			}
 		})
-	}
-}
-
-// The events packages' lines keep their level: a warning stays a warning,
-// an error an error, the rest is info.
-func TestEventsLogfKeepsTheLevel(t *testing.T) {
-	var out bytes.Buffer
-	previous := log.Logger
-	log.Logger = zerolog.New(&out)
-	t.Cleanup(func() { log.Logger = previous })
-	for line, want := range map[string]string{
-		`{"event":"events_retry","level":"warn","queue":%q}`: "warn",
-		`{"event":"x","level":"error","queue":%q}`:           "error",
-		`{"event":"events_handled","queue":%q}`:              "info",
-		`not json %s`:                                        "info",
-	} {
-		out.Reset()
-		eventsLogf(line, "skynotify.core")
-		var got struct {
-			Level string `json:"level"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Level != want {
-			t.Errorf("%s: level %q, want %q (%v)", line, got.Level, want, err)
-		}
 	}
 }
 

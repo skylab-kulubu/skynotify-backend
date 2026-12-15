@@ -113,7 +113,7 @@ type CompareGate struct {
 // NewCompareGate decides on primary (Redis) and compares shadow (the own
 // record) with it.
 func NewCompareGate(primary, shadow Reader, metrics *Metrics, logger zerolog.Logger) *CompareGate {
-	return &CompareGate{primary: primary, shadow: shadow, metrics: metrics, logger: logger.With().Str("service", "account_access_gate").Logger()}
+	return &CompareGate{primary: primary, shadow: shadow, metrics: metrics, logger: logger.With().Str("component", "account_access_gate").Logger()}
 }
 
 func (g *CompareGate) Check(ctx context.Context, subject string) Decision {
@@ -155,7 +155,7 @@ type Gate struct {
 
 // NewGate is reader in mode (log or enforce; off has no gate).
 func NewGate(mode Mode, reader Reader, metrics *Metrics, logger zerolog.Logger) *Gate {
-	return &Gate{mode: mode, reader: reader, metrics: metrics, logger: logger.With().Str("service", "account_access_gate").Logger()}
+	return &Gate{mode: mode, reader: reader, metrics: metrics, logger: logger.With().Str("component", "account_access_gate").Logger()}
 }
 
 func (g *Gate) Check(ctx context.Context, subject string) Decision {

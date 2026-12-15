@@ -13,7 +13,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 )
 
-// The account of a person a send names by address (Yusuf, 2026-10-20): only
+// The account of a person a send names by address: only
 // Keycloak's exact search on the primary e-mail, one enabled user whose
 // address is verified and equals the one asked about case-insensitively.
 // Anything else is no account; an address is never guessed.

@@ -51,7 +51,7 @@ reddidir (aşağıda).
   aldığı ve `hard_rate = hard / sent`; `reader` her kutunun son okuması,
   hatası (Graph'ın durumu ve kodu) ve sayılarıdır, delta bağlantısı olmadan.
 - **Tekrarlayan yumuşak ret** (`GET /v1/suppressions/soft-bounces`,
-  `skynotify:suppressions:manage`; ADR 0073 karar 5): son 30 günde 3 ya da daha çok postası yumuşak retle dönen
+  `skynotify:suppressions:manage`; [ADR 0073](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0073-skymail-reads-bounces-from-its-own-sender-mailboxes-and-one-permanent-failure-suppresses.md)): son 30 günde 3 ya da daha çok postası yumuşak retle dönen
   adresler, son ret önce, sayfalı (`_start`, `_end`, en çok 100; `q` adres
   parçası; `X-Total-Count`). Satır: adres, posta sayısı (aynı postaya gelen
   iki rapor bir sayılır), son ret zamanı ve son retin kodları

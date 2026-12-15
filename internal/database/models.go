@@ -605,6 +605,12 @@ type MailTaskLink struct {
 	Position         int16     `json:"position"`
 	UrlClearedReason *string   `json:"url_cleared_reason"`
 	CreatedAt        time.Time `json:"created_at"`
+	// The link's text, or its image's alt text, as every recipient's mail has it; null when personal or none, and once url is emptied.
+	Label *string `json:"label"`
+	// Where label comes from: text, alt, none (an image without alt text) or personal (differs between recipients, not kept); null on a row from before.
+	LabelSource *string `json:"label_source"`
+	// content (the mail's own link) or system (marked by the theme); null on a row from before or when the theme's links could not be told apart. Kept when url and label are emptied.
+	Role *string `json:"role"`
 }
 
 // A send's tracking counts without people, kept after its events go: for good with at least 10 tracked recipients, a year from the send with fewer.

@@ -244,7 +244,7 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	case errors.Is(err, news.ErrVisibilityNotEnabled):
 		return errNewsPrivate
 	case err != nil:
-		log.Error().Err(err).Msg("news send: core did not answer the audience")
+		log.Error().Ctx(c.Context()).Err(err).Msg("news send: core did not answer the audience")
 		return errNewsAudienceUnavailable
 	}
 	counts := countsOf(audience)
@@ -321,7 +321,7 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if result.Queued > 0 {
 		h.mailer.Wake()
 	}
-	logNewsSend(result, params.Audience.Type)
+	logNewsSend(c.Context(), result, params.Audience.Type)
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
@@ -342,7 +342,7 @@ func (h *newsSendHandlerImpl) load(ctx context.Context, slug string) (news.Recor
 		return news.Record{}, database.Template{}, errNewsNotFound
 	}
 	if err != nil {
-		log.Error().Err(err).Msg("news send: the CMS did not answer the record")
+		log.Error().Ctx(ctx).Err(err).Msg("news send: the CMS did not answer the record")
 		return news.Record{}, database.Template{}, errNewsCMSUnavailable
 	}
 	if len(record.Slug) > maxNewsSlug {
@@ -438,8 +438,8 @@ func withoutReceived(recipients []mailer.RecipientInfo, received []string, count
 
 // logNewsSend writes the send's numbers: no person, address, link or text
 // of the record.
-func logNewsSend(result NewsSendResult, audienceType string) {
-	log.Info().
+func logNewsSend(ctx context.Context, result NewsSendResult, audienceType string) {
+	log.Info().Ctx(ctx).
 		Str("event", "news_send_queued").
 		Str("task_id", result.ID.String()).
 		Str("source", result.Source.Ref).

@@ -17,8 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
-// The bulk preference check (ADR 0072 decisions 3 and 6; hub ticket
-// abonelik-cikisi 09; README, "Toplu postada tercih"). While
+// The bulk preference check (ADR 0072; README, "Toplu postada tercih"). While
 // SKYNOTIFY_BULK_PREFERENCE is on, every send of the duyuru stream obeys the
 // person's preference in core at the moment it is sent, and every mail of it
 // carries a one-click way out:

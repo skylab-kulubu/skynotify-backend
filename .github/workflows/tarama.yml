@@ -15,6 +15,6 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: skylab-kulubu/e-skylab/.github/workflows/imaj-tarama.yml@8b160969f3af950294cdb2d2c4e09e29487ac2ec
+    uses: skylab-kulubu/e-skylab/.github/workflows/imaj-tarama.yml@a5148a22efa387cf4c87eb3af0e59c521ee856c2 # v3.0.0
     with:
       imaj: ghcr.io/skylab-kulubu/skynotify-backend

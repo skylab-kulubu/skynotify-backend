@@ -7,8 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migrations of a send made from a News record (hub ticket duyuru-haber
-// 06): its source on mail_tasks and mail_queue, then the two unique indexes,
+// The migrations of a send made from a News record: its source on mail_tasks and mail_queue, then the two unique indexes,
 // each alone in its file (CONCURRENTLY).
 const (
 	newsSendSource      = uint(20261025190000)

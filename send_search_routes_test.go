@@ -275,8 +275,8 @@ func TestSendListSearchFiltersAndSorts(t *testing.T) {
 		t.Errorf("kinds %v; want %v", kinds, want)
 	}
 
-	// The open rate order is open to skynotify:mails:read, as the counts are
-	// (Yusuf, 2026-11-24). Sends with no rate come last.
+	// The open rate order is open to skynotify:mails:read, as the counts are.
+	// Sends with no rate come last.
 	for query, want := range map[string]string{
 		"?_sort=open_rate":                      "BEACFDNG", // 1.0, 0.5 (rolled up), 0.25, then newest first
 		"?_sort=open_rate&_order=asc":           "AEBGNDFC",

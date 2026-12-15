@@ -9,8 +9,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration that keeps a send's purpose and category (ADR 0072 decision
-// 2; hub ticket abonelik-cikisi 03).
+// The migration that keeps a send's purpose and category (ADR 0072).
 const sendPurpose = uint(20261023100000)
 
 // The old image's writes, as its sqlc spelled them: it names its columns, so

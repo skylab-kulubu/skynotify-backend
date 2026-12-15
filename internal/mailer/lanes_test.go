@@ -59,7 +59,7 @@ func appEnv() map[string]string {
 	}
 }
 
-// decidedEnv is the decided configuration (hub ticket 10): hesap and bilgi
+// decidedEnv is the decided configuration: hesap and bilgi
 // through Graph, duyuru with XOAUTH2, Reply-To info@.
 func decidedEnv() map[string]string {
 	env := appEnv()

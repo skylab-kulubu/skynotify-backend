@@ -1,7 +1,7 @@
 // Package tracking is the part of open and click tracking that needs no
 // database: the flag, the tokens, which links a click is counted on, putting
 // the pixel and the click addresses into a mail as it goes out, and asking
-// core who may be tracked (hub ticket iletisim-servisi 14; design note
+// core who may be tracked (design note
 // notes/iletisim-servisi-arastirma/07 §4).
 package tracking
 
@@ -27,14 +27,14 @@ const (
 // Config is open and click tracking as the environment sets it.
 type Config struct {
 	Mode Mode
-	// System is SKYNOTIFY_TRACKING_SYSTEM (Yusuf, 2026-10-21: every mail is
+	// System is SKYNOTIFY_TRACKING_SYSTEM (every mail is
 	// tracked): whether the mail services send without asking — Keycloak's
 	// and core's account and transaction mail, Forms' confirmations, core's
 	// notifications, SkyNotify's own approval notices — is tracked too. It
 	// counts only with Mode on (SystemOn), so turning SKYNOTIFY_TRACKING off
 	// turns it off as well.
 	System Mode
-	// Operator is SKYNOTIFY_TRACKING_OPERATOR (Yusuf, 2026-10-21: the panel's
+	// Operator is SKYNOTIFY_TRACKING_OPERATOR (the panel's
 	// mail is always tracked): whether every send a person queues — an
 	// operator's mail to a list, a group, people or through Mail onayı — is
 	// tracked whether it asked or not, whatever its template, under the
@@ -42,7 +42,7 @@ type Config struct {
 	// (the send form's box). It counts only with Mode on (OperatorOn).
 	Operator Mode
 	// BaseURL is where SkyNotify's /t/ addresses are served to the public, with
-	// no trailing slash (T6: https://api.yildizskylab.com/api/skynotify). Every
+	// no trailing slash (e.g. https://api.yildizskylab.com/api/skynotify). Every
 	// tracked mail carries it.
 	BaseURL string
 	// CoreURL is core over the Docker network, with no trailing slash: who

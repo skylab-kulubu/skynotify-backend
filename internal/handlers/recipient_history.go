@@ -73,8 +73,10 @@ type RecipientHistoryTracking struct {
 	// The first opening or click not marked as likely automated.
 	FirstLikelyHumanOpenAt *time.Time `json:"first_likely_human_open_at"`
 	Opens                  int        `json:"opens"`
-	Clicks                 int        `json:"clicks"`
-	LastClickedAt          *time.Time `json:"last_clicked_at"`
+	// Clicks on the mail's own links (role content): a link the theme adds is no button. Null for a send with links none of which has a role (one from before links were named, or whose theme's links could not be told apart).
+	Clicks *int `json:"clicks"`
+	// The last click on one of the mail's own links.
+	LastClickedAt *time.Time `json:"last_clicked_at"`
 }
 
 // RecipientHistorySend is the send a mail of the history was part of.
@@ -167,7 +169,7 @@ func (h *mailHandlerImpl) GetRecipientHistory(c fiber.Ctx) error {
 				FirstOpenAt:            scannedTime(row.FirstOpenAt),
 				FirstLikelyHumanOpenAt: scannedTime(row.FirstLikelyHumanOpenAt),
 				Opens:                  row.OpenCount,
-				Clicks:                 row.ClickCount,
+				Clicks:                 clicksOf(row),
 				LastClickedAt:          scannedTime(row.LastClickedAt),
 			},
 			Send: RecipientHistorySend{
@@ -212,4 +214,13 @@ func scannedTime(v interface{}) *time.Time {
 		return &t
 	}
 	return nil
+}
+
+// clicksOf is a history row's clicks, nil when its send's links have no role.
+func clicksOf(row database.ListRecipientHistoryRow) *int {
+	if !row.ClicksKnown {
+		return nil
+	}
+	clicks := row.ClickCount
+	return &clicks
 }

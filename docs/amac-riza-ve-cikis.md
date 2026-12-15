@@ -5,7 +5,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 ## Gönderim amacı ve kategori (`SKYNOTIFY_MAIL_PURPOSE`)
 
 Her posta bir gönderim akışındadır ve akışı gönderimin **amacı** belirler,
-kuyruk önceliği belirlemez (ADR 0072 karar 2 ve 8). `islem` akışı `hesap@` ve `bilgi@`'dır: tercihe ve çıkış kaydına bakmaz,
+kuyruk önceliği belirlemez ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)). `islem` akışı `hesap@` ve `bilgi@`'dır: tercihe ve çıkış kaydına bakmaz,
 `List-Unsubscribe` taşımaz. Takip amaca bağlı değildir, takip kurallarına
 tabidir (`SKYNOTIFY_TRACKING`, `_OPERATOR`, `_SYSTEM`; bütün postalar
 takipli). `duyuru` akışı duyuru kutusudur:
@@ -29,7 +29,7 @@ Arayüz bayrağı `GET /v1/mail_tasks/tracking-mode` ve `/summary`'nin
 | `purpose` | `islem` ya da `duyuru` |
 | `category` | `duyuru`'da zorunlu, `islem`'de yasak: `club:duyuru`, `club:haber`, `team:<Keycloak grup id>:duyuru`, `team:<id>:haber`. Grup id'si UUID'dir, küçük harfle yazılır. Grubun gerçekten ekip olup olmadığını core söyler |
 | `transactional_statement` | `islem`'de zorunlu ve `true`: "bu posta alıcının kendi başvurusu ya da işlemi hakkındadır". `duyuru`'da yok sayılır |
-| `commercial_content_absent` | "Postanın asıl amacı tanıtım değildir" beyanı (ADR 0072 karar 9): kısa sponsor teşekkürü ve logo serbesttir; indirim kodu, şirket iş ilanı, satış ya da çekiliş postayı tanıtım yapar. `false` postayı tanıtım postası yapar: `SKYNOTIFY_PROMOTIONAL=on` iken `duyuru`'da kabul edilir ve posta yalnız tanıtım izni verene gider ("Tanıtım postası ve hesapsız liste alıcısı"); bayrak kapalıyken ve `islem`'de her zaman reddedilir. `duyuru`'da `true` saklanır; `SKYNOTIFY_BULK_PREFERENCE=on` iken amacını `duyuru` diye adlandıran gönderimde zorunludur (`400 mail_task.commercial_statement_required`; amaç adlandırmayan eski istemci varsayılanını alır). `islem`'de `true` yok sayılır |
+| `commercial_content_absent` | "Postanın asıl amacı tanıtım değildir" beyanı ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)): kısa sponsor teşekkürü ve logo serbesttir; indirim kodu, şirket iş ilanı, satış ya da çekiliş postayı tanıtım yapar. `false` postayı tanıtım postası yapar: `SKYNOTIFY_PROMOTIONAL=on` iken `duyuru`'da kabul edilir ve posta yalnız tanıtım izni verene gider ("Tanıtım postası ve hesapsız liste alıcısı"); bayrak kapalıyken ve `islem`'de her zaman reddedilir. `duyuru`'da `true` saklanır; `SKYNOTIFY_BULK_PREFERENCE=on` iken amacını `duyuru` diye adlandıran gönderimde zorunludur (`400 mail_task.commercial_statement_required`; amaç adlandırmayan eski istemci varsayılanını alır). `islem`'de `true` yok sayılır |
 | `own_event_statement` | Liste ya da Keycloak grubuna `duyuru`'da, `SKYNOTIFY_LIST_CONSENT=on` iken: "Bu posta listenin oluşturulduğu etkinlik ya da çalışmayla ilgilidir" beyanı. Gönderimle, göndereni ve zamanıyla saklanır (`mail_tasks`, `mail_approvals`). Beyanlı posta listenin hesapsız adresine duyuru rızası aranmadan, yine `duyuru` akışında çıkış bağlantısıyla gider. Bayrak kapalıyken, kişiye, Forms kaynağına ve `islem`'de yok sayılır |
 
 **Kurallar** (hepsi `400`, hiçbir şey kuyruğa girmez):
@@ -63,7 +63,7 @@ alıcıdan yapılan bağlantı kuralları aynı). Servisin `islem` postası
 `SKYNOTIFY_TRACKING_SYSTEM` kuralıyla kalır.
 
 **Varsayılanlar.** Alanları göndermeyen kişi gönderimi `duyuru` +
-`club:duyuru` yazılır (ADR 0072 karar 2: "Seçmezse posta duyurudur"): liste,
+`club:duyuru` yazılır ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md): "Seçmezse posta duyurudur"): liste,
 grup, Forms kaynağı, onay isteği ve kişinin `/single`'ı, takipli de takipsiz
 de. Bayrak açıkken eski arayüzün takipsiz `/single`'ı bu yüzden toplu şeride
 ve `duyuru@`'ya geçer.
@@ -197,8 +197,8 @@ yeniden dağıtım; kuyruktaki tanıtım postası yine yalnız izinliye gider.
 
 ## Toplu postada tercih (`SKYNOTIFY_BULK_PREFERENCE`)
 
-ADR 0072 karar 3 ve 6
-(`internal/mailer/preference_gate.go`). Bayrak açıkken panelin her `duyuru`
+Hesabı olan alıcıya gönderilip gönderilmeyeceğine gönderim anında core'daki
+tercih karar verir ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md); `internal/mailer/preference_gate.go`). Bayrak açıkken panelin her `duyuru`
 gönderimi (liste, Keycloak grubu, Forms yanıtlayanları, kişiye `duyuru`, onaylı
 gönderim) gönderim anında core'daki tercihe uyar ve her postası tek tık çıkış
 bağlantısı taşır. Tek kontrol noktası SkyNotify'dadır: kuyruğa alma ve dağıtıcı.
@@ -218,7 +218,7 @@ saniye. SkyNotify core'u işlem ya da kilit tutarken beklemez.
 
 - **core yanıt vermezse** (zaman aşımı, `5xx`, sözleşme dışı cevap) hiçbir şey
   yazılmaz: `503 mail_task.preference_unavailable`, `Retry-After: 30`. Onay
-  ucu da `503` döner, istek olduğu gibi bekler. Bu fail closed'dır (ADR 0072).
+  ucu da `503` döner, istek olduğu gibi bekler. Bu fail closed'dır ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)).
 - **Bilinmeyen ekip.** core'un `400 recipients_resolve_category_unknown`'ı
   `400 mail_task.category_unknown` olur.
 - **İç liste.** Listenin adresleri işlemden önce okunur ve sorulur; işlem listeyi
@@ -293,7 +293,7 @@ eder. İmajı geri almak da güvenlidir; sütun kalır.
 
 ## Tek tık çıkış ucu (`SKYNOTIFY_UNSUBSCRIBE_LINK`, `mail_unsubscribes`)
 
-Hesabı olmayan adresin duyuru akışından çıktığı yer (ADR 0072 karar 4–7). Postmark'ın broadcast stream suppression'ı gibi:
+Hesabı olmayan adresin duyuru akışından çıktığı yer ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)). Postmark'ın broadcast stream suppression'ı gibi:
 kayıt **akış başınadır** ve yalnız `duyuru` akışını durdurur; tercih değildir,
 kategori ya da ekip taşımaz. Kimliği olan kişinin tercihi core'dadır ve
 SkyNotify'a kopyalanmaz. Satırlara bağlantıyı koymak ve core'a sormak
@@ -371,7 +371,7 @@ Döndürme (core'unkiyle aynı):
 | `SKYNOTIFY_UNSUBSCRIBE_BASE_URL` | `/u/`'nun herkese açık kökü, `https` (ör. `https://api.yildizskylab.com/api/skynotify`); `on` bunu ister |
 | `SKYNOTIFY_UNSUBSCRIBE_ACCOUNT_URL` | sayfanın Hesap Merkezi bağlantısı (isteğe bağlı) |
 | `SKYNOTIFY_UNSUBSCRIBE_KEY_CURRENT` | yeni bağlantının sürümü (1–255) |
-| `SKYNOTIFY_UNSUBSCRIBE_KEY_V<n>` | `n` sürümünün anahtarı: 32 rastgele bayt, base64 ya da base64url; her biri ayrı OpenBao referansı (ADR-0049) |
+| `SKYNOTIFY_UNSUBSCRIBE_KEY_V<n>` | `n` sürümünün anahtarı: 32 rastgele bayt, base64 ya da base64url; her biri ayrı OpenBao referansı ([ADR 0049](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0049-secrets-live-in-openbao-and-services-hold-references.md)) |
 
 Anahtar varken `CURRENT` yoksa, `CURRENT` var olmayan bir sürümü gösteriyorsa
 (ör. sızıntıda kaldırılan sürüm), anahtar 32 bayt

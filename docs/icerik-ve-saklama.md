@@ -8,7 +8,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
 `GET /v1/mail_tasks/{id}/queue/{itemId}/content` bunu gösterir
 (`Cache-Control: no-store`).
 
-- **Kim görür (ADR-0074 2026-11-24 eki madde 3):**
+- **Kim görür ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)):**
   `skynotify:mails:read` sahibi her gönderimin içeriğini görür: gönderen kim
   olursa olsun, toplu ya da tekil, hassas ya da değil. **Hiçbir şey
   maskelenmez**: giriş kodu, tek kullanımlık bağlantı, IP adresi dahil posta
@@ -22,7 +22,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   (Account erasure boşalttı ya da hiç render edilmedi). Alanlar yalnız
   `available` ya da `masked` iken doludur.
 - **Hassas gönderim** artık içeriği gizlemez; iki şey söyler: bağlantıları
-  sayılmaz (yalnız piksel, ADR-0074 karar 5) ve her içerik açılışı
+  sayılmaz (yalnız piksel, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)) ve her içerik açılışı
   `sent_content_views`'a yazılır (`masked_by` `none`: gönderildiği gibi;
   yazılamazsa içerik dönmez). Gönderim listesi ve ayrıntısı hassas
   gönderimin `body_variables`'ını dönmez: değerleri (kod, bağlantı) alıcı
@@ -69,7 +69,7 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
 
 ## Hesapsız alıcıların saklaması (`SKYNOTIFY_RECIPIENT_RETENTION`)
 
-ADR-0062'nin üç satırı (hub sektör denetimi 2026-11-24, 06 düzeltme 3):
+Saklama süreleri kararının ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md)) üç satırı:
 "arşivlenmiş elle listenin alıcıları: arşivden 1 yıl sonra", "alıcı başına
 gövdesiz durum kaydı: üyede hesapla birlikte, konukta konuk süresince" ve
 "sistem postası değişkenleri (sıfırlama ve doğrulama bağlantıları): 30 gün"
@@ -119,7 +119,7 @@ Liste arşivi hesapları ve üyeleri etkilemez: 1 yıl sonra yalnız hesapsız k
      posta (konu, metin, HTML) `MAIL_CONTENT_RETENTION_DAYS` boyunca kalır.
      Sayılar `sensitive_sends`, `sensitive_variables_cleared` (frene girer).
      Hesap sorulmaz; Keycloak'a bağlı değildir.
-- **Hesabı olan kişiye dokunulmaz** (ADR-0062: "üyede hesapla birlikte";
+- **Hesabı olan kişiye dokunulmaz** ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): "üyede hesapla birlikte";
   hesap silme siler). Satır yalnız şu üçü birden doğruysa boşalır:
   `recipient_sub` boş; SkyNotify adresi hiçbir yerde bir `sub`'a bağlamamış
   (başka bir kuyruk satırı, bastırma kaydı); Keycloak'ta adresi birincil

@@ -17,8 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (hub ticket
-// iletisim-servisi 14c; design note 07 §4.7).
+// Open and click tracking's withdrawal and retention (design note 07 §4.7).
 
 const (
 	retentionTemplate          = "10000000-0000-4000-8000-0000000000aa"
@@ -77,9 +76,9 @@ func seedSend(t *testing.T, s *Store, template string, createdAgo int, linkAgo [
 		copy(token, send.task[:7])
 		token[7] = byte(i)
 		if err := s.Conn.QueryRow(ctx, `
-			INSERT INTO mail_task_links (task_id, link_token, url, position, created_at)
-			VALUES ($1, $2, $3, $4, now() - make_interval(days => $5::int)) RETURNING id`,
-			send.task, token, fmt.Sprintf("https://skylab.example/%d", i), i, ago).Scan(&id); err != nil {
+			INSERT INTO mail_task_links (task_id, link_token, url, position, created_at, label, label_source, role)
+			VALUES ($1, $2, $3, $4, now() - make_interval(days => $5::int), $6, 'text', 'content') RETURNING id`,
+			send.task, token, fmt.Sprintf("https://skylab.example/%d", i), i, ago, fmt.Sprintf("Düğme %d", i)).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		send.links = append(send.links, id)
@@ -186,7 +185,7 @@ func TestWithdrawTrackingStopsThePersonsTrackingAndKeepsTheLinks(t *testing.T) {
 		t.Errorf("withdrawal = %+v, want %+v", got, want)
 	}
 	// The tokens are gone, not only closed: nothing ties Deniz's old
-	// addresses to Deniz (KVKK notice s6).
+	// addresses to Deniz.
 	if n := queryCount(t, s, `SELECT count(*) FROM mail_queue WHERE id = ANY($1) AND tracking_token IS NULL AND tracking_disabled_at IS NOT NULL`,
 		[]uuid.UUID{announcement.rows[0], later.rows[0]}); n != 2 {
 		t.Errorf("%d of Deniz's 2 tokens dropped", n)
@@ -310,7 +309,7 @@ func retentionCounts(r *TrackingRetentionReport) TrackingRetentionCounts {
 
 // The retention run (SKYNOTIFY_TRACKING_RETENTION). 90 days (EventRetention)
 // after a recipient's mail went out, their send's counts without people are
-// kept — every send's (KVKK notice s6), one of fewer than 10 tracked
+// kept — every send's, one of fewer than 10 tracked
 // recipients only within a year of its creation — then their token closes
 // and their events go; a send all of whose mail is past it closes. The counts
 // of a send of fewer than 10 go a year after it was created. A link goes a
@@ -414,7 +413,7 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 	if n := queryCount(t, s, `SELECT count(*) FROM mail_tracking_events`); n != 2+1+2+3 {
 		t.Errorf("%d events left, want 8", n)
 	}
-	// The recipient bond is gone past the 90 days (KVKK notice s6): the
+	// The recipient bond is gone past the 90 days: the
 	// tokens of mail past them are dropped, not only closed, and no row
 	// answers to an old token; the edge's recipient within them keeps hers.
 	for _, gone := range [][]byte{big.tokens[0], big.tokens[9], small.tokens[0], edge.tokens[1], late.tokens[0]} {
@@ -427,11 +426,13 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 			t.Errorf("row %s keeps its token past the 90 days", row)
 		}
 	}
+	// The label goes with the address; the role stays.
 	for id, wantState := range map[int64]string{
-		big.links[0]: "|expired", big.links[1]: "|expired", edge.links[0]: "https://skylab.example/0|",
-		masked.links[0]: "|erased", sensitive.links[0]: "|erased", recent.links[0]: "https://skylab.example/0|",
+		big.links[0]: "|expired||content", big.links[1]: "|expired||content", edge.links[0]: "https://skylab.example/0||Düğme 0|content",
+		masked.links[0]: "|erased||content", sensitive.links[0]: "|erased||content", recent.links[0]: "https://skylab.example/0||Düğme 0|content",
 	} {
-		if got := queryString(t, s, `SELECT COALESCE(url, '') || '|' || COALESCE(url_cleared_reason, '') FROM mail_task_links WHERE id = $1`, id); got == nil || *got != wantState {
+		if got := queryString(t, s, `SELECT COALESCE(url, '') || '|' || COALESCE(url_cleared_reason, '') || '|' || COALESCE(label, '') || '|' || COALESCE(role, '')
+			FROM mail_task_links WHERE id = $1`, id); got == nil || *got != wantState {
 			t.Errorf("link %d = %v, want %q", id, got, wantState)
 		}
 	}
@@ -460,8 +461,10 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 		"unique_likely_human_opens": float64(9),
 		"unique_clickers":           float64(5),
 		"clicks_by_link": []any{
-			map[string]any{"id": float64(big.links[0]), "position": float64(0), "clicks": float64(5), "unique_clickers": float64(5)},
-			map[string]any{"id": float64(big.links[1]), "position": float64(1), "clicks": float64(0), "unique_clickers": float64(0)},
+			map[string]any{"id": float64(big.links[0]), "position": float64(0), "clicks": float64(5), "unique_clickers": float64(5),
+				"role": "content", "label_source": "text"},
+			map[string]any{"id": float64(big.links[1]), "position": float64(1), "clicks": float64(0), "unique_clickers": float64(0),
+				"role": "content", "label_source": "text"},
 		},
 	}
 	if !reflect.DeepEqual(totals, wantTotals) {
@@ -706,7 +709,7 @@ func TestTrackingRetentionWaitsForAnInFlightClick(t *testing.T) {
 	}
 }
 
-// T4 counts people a count could tell about: the ≥10 threshold and
+// The rule that keeps counts of 10 or more people for good counts the people a count could tell about: the ≥10 threshold and
 // tracked_recipients count only the tracked mail that went out and whose
 // token is still open (not withdrawn, erased or closed). A send of ten
 // tokens one of which failed keeps counts of nine, which go a year after

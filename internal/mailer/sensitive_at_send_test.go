@@ -11,8 +11,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// A send's sensitivity is decided when it is queued (hub ticket
-// iletisim-servisi 21): a template whose key is locked sensitive writes the
+// A send's sensitivity is decided when it is queued: a template whose key is locked sensitive writes the
 // copy 'true' whatever its row says, on each of the three ways a send is
 // queued.
 

@@ -8,7 +8,7 @@ import (
 // AudienceMode is what /v1 does with a token whose aud does not name SkyNotify's
 // client (RFC 9068 §4: a resource server takes only tokens issued for it).
 // The token's signature, issuer and expiry say it is the realm's and still
-// good, not whom it was issued to (core-internal-auth spec §4.4, deviation 2).
+// good, not whom it was issued to.
 type AudienceMode string
 
 const (

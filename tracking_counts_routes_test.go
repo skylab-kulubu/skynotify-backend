@@ -9,7 +9,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
-// The counts of every send go to anyone with mails:read (Yusuf, 2026-11-24):
+// The counts of every send go to anyone with mails:read:
 // a send to fewer than 10 tracked people, mail the system sends, retained
 // totals; withheld is kept for older clients and always false.
 func TestTrackingCountsOfEverySendAreShownToMailsRead(t *testing.T) {

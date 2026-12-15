@@ -222,7 +222,7 @@ func (h *suppressionHandlerImpl) Delete(c fiber.Ctx) error {
 	}); err != nil {
 		return err
 	}
-	log.Info().Str("suppression_id", id.String()).Str("source", removed.Source).Str("reason", removed.ReasonCode).
+	log.Info().Ctx(c.Context()).Str("suppression_id", id.String()).Str("source", removed.Source).Str("reason", removed.ReasonCode).
 		Msg("Suppression removed: the address is mailed again")
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -295,7 +295,7 @@ func (h *suppressionHandlerImpl) Reactivate(c fiber.Ctx) error {
 	}); err != nil {
 		return err
 	}
-	log.Info().Str("suppression_id", id.String()).Str("stream", reactivated.Stream).Str("source", reactivated.Source).
+	log.Info().Ctx(c.Context()).Str("suppression_id", id.String()).Str("stream", reactivated.Stream).Str("source", reactivated.Source).
 		Msg("Unsubscribe reversed by an operator: the address is mailed again")
 	return c.SendStatus(fiber.StatusNoContent)
 }

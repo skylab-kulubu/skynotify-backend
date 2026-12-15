@@ -327,7 +327,7 @@ func TestPublishingAStaleDraftIsRefusedUntilForced(t *testing.T) {
 }
 
 // Only a Template seed that changes the template makes a draft stale: an
-// unchanged seed records no version (ticket 04), so it leaves the base
+// unchanged seed records no version, so it leaves the base
 // published and the draft publishes without force. A changing seed meets the
 // operator's work here, so it goes through only forced (ADR-0047).
 func TestOnlyAChangingSeedMakesADraftStale(t *testing.T) {
@@ -660,7 +660,7 @@ func TestDraftSavesTheServerRefuses(t *testing.T) {
 		"no base, though one is published": {valid(map[string]any{"base_version_id": nil}), "template.invalid_base", ""},
 		"another template's base":          {valid(map[string]any{"base_version_id": other.PublishedVersionID}), "template.invalid_base", ""},
 		"a draft as the base":              {valid(map[string]any{"base_version_id": draft.ID}), "template.invalid_base", ""},
-		// A body the mailer cannot parse is refused as ticket 08 refuses one:
+		// A body the mailer cannot parse is refused as a template save refuses one:
 		// 422, naming the part.
 		"a subject that does not parse":  {valid(map[string]any{"subject": "{{if .FullName}}Merhaba"}), "template.unparseable", "subject"},
 		"plain text that does not parse": {valid(map[string]any{"plain_text_content": "{{upper .FullName}}"}), "template.unparseable", "plain_text"},

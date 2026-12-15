@@ -14,7 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// System tracking (SKYNOTIFY_TRACKING_SYSTEM, Yusuf 2026-10-21): the mail
+// System tracking (SKYNOTIFY_TRACKING_SYSTEM): the mail
 // services send without asking — Keycloak's and core's account and
 // transaction mail, Forms' confirmations, core's notifications — is tracked
 // too, in its own lane, whatever its template. A link that carries a secret
@@ -201,7 +201,7 @@ func TestSystemTrackingIsOffUnlessBothFlagsAreOn(t *testing.T) {
 // person's: the recipient's account is the one Keycloak finds for the
 // address, core decides, and both are asked before the send's transaction.
 // Ayşe is tracked, core says no for Mehmet, an address with no account is
-// tracked too (B9). A System template, and one whose key is locked sensitive, are
+// tracked too. A System template, and one whose key is locked sensitive, are
 // tracked as well. EnqueueSystemSingle says tracked only for the recipient
 // who got a token: the send is tracked (tracking_requested) for all three.
 func TestAServicesSingleMailIsTrackedWithSystemTrackingOn(t *testing.T) {
@@ -432,7 +432,7 @@ func TestASystemSendToManyTracksAsCoreSays(t *testing.T) {
 
 // Someone waits for a login code: Keycloak and core together get 2 seconds.
 // A Keycloak or a core that does not answer in time leaves the person
-// tracked (B9), and the mail goes out.
+// tracked, and the mail goes out.
 func TestAServicesMailGivesTrackingTwoSeconds(t *testing.T) {
 	captureMailerLogs(t)
 	db := systemQueue(t)

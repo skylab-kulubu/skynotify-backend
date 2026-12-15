@@ -149,7 +149,7 @@ func (h *mailApprovalHandlerImpl) teamSend(ctx context.Context, caller approvalC
 	}
 	led, err := h.teams.LedNow(ctx, caller.sub)
 	if err != nil {
-		log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the submitter leads")
+		log.Warn().Ctx(ctx).Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the submitter leads")
 		return send, teams.ErrLeadershipUnavailable
 	}
 	picked, err := pickTeams(led, send.teamIDs)
@@ -236,7 +236,7 @@ func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.G
 	}
 	led, err := h.teams.LedNow(ctx, a.SubmitterSub)
 	if err != nil {
-		log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Str("approval_id", a.ID.String()).
+		log.Warn().Ctx(ctx).Err(err).Str("event", "team_mail_leadership_unavailable").Str("approval_id", a.ID.String()).
 			Msg("Team mail: core did not say which Teams the submitter leads at the approval: the request stays as it is")
 		return nil, teams.ErrLeadershipUnavailable
 	}
@@ -475,7 +475,7 @@ func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []
 			continue
 		}
 		if err != nil {
-			log.Warn().Err(err).Str("group_id", id.String()).Msg("could not count a Team mail request's Team")
+			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not count a Team mail request's Team")
 			return nil
 		}
 		for _, r := range membersWithAddress(members) {
@@ -548,7 +548,7 @@ func (h *teamMailHandlerImpl) Audiences(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	led, err := h.teams.Led(c.Context(), sub)
 	if err != nil {
-		log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
+		log.Warn().Ctx(c.Context()).Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
 		return teams.ErrLeadershipUnavailable
 	}
 	answer := TeamAudiences{Teams: make([]TeamAudience, len(led))}
@@ -581,7 +581,7 @@ func (h *teamMailHandlerImpl) count(ctx context.Context, rows []TeamAudience) {
 			for i := range work {
 				members, err := h.kc.GetGroupMembers(ctx, rows[i].ID.String())
 				if err != nil {
-					log.Warn().Err(err).Str("group_id", rows[i].ID.String()).Msg("could not count a Team for Team mail")
+					log.Warn().Ctx(ctx).Err(err).Str("group_id", rows[i].ID.String()).Msg("could not count a Team for Team mail")
 					continue
 				}
 				people := map[string]bool{}
