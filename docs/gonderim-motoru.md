@@ -84,7 +84,7 @@ her satırın `channel`'ını döner.
 
 Her posta türüne göre üç paylaşılan kutudan birinden çıkar Kural `internal/mailer/lanes.go`
 `LaneOf`'tadır, gönderimin şablonuna, gönderimin **amacına**
-(`mail_tasks.purpose`, ADR 0072 karar 2; aşağıda "Gönderim amacı ve
+(`mail_tasks.purpose`, [ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md); aşağıda "Gönderim amacı ve
 kategori") ve satırın şeridine bakar. Amaç yalnız `SKYNOTIFY_MAIL_PURPOSE=on`
 iken okunur; kapalıyken ve amacı olmayan eski satırda kural bugünkü gibidir
 (toplu şerit `duyuru`, sistem şeridi `bilgi`):
@@ -315,7 +315,7 @@ Toplu şeridin iki koruması ve bir gönderimin üç düğmesi.
 
 Yanlış değer açılışı durdurur. Açılış logu üç değeri de yazar.
 
-**Kısma (G3).** Röle hesabın yavaşlamasını isterse (SMTP `421`, `432` ya da
+**Kısma.** Röle hesabın yavaşlamasını isterse (SMTP `421`, `432` ya da
 herhangi bir `4.7.x`; Graph `429` ya da `503`):
 
 - Bütün süreçlerin toplu şeridi `SKYNOTIFY_THROTTLE_PAUSE` kadar, yanıtın
@@ -336,7 +336,7 @@ herhangi bir `4.7.x`; Graph `429` ya da `503`):
 - Log: `event=bulk_lane_throttled`, `held_until`. `GET /v1/mail_tasks/summary`
   `bulk_held_until` ile gösterir (bekleme yoksa `null`).
 
-**Hata oranında kendiliğinden duraklama (G3, listmonk deseni).** Bir toplu
+**Hata oranında kendiliğinden duraklama (listmonk deseni).** Bir toplu
 gönderimin alıcısı rölede kalıcı olarak başarısız olunca (5 deneme bitti ya da
 alıcının adresi reddedildi) gönderimin sayacı (`mail_tasks.send_failures`) artar.
 Sayaç `SKYNOTIFY_FAILURE_PAUSE_COUNT`'a ulaşır ve reddedilenler gönderilenlerle
@@ -344,7 +344,7 @@ birlikte sayılanların en az `SKYNOTIFY_FAILURE_PAUSE_PERCENT`'i olursa gönder
 `paused_reason = failure_rate` ile duraklar. Log: `event=send_paused_failure_rate`.
 Atlananlar (tercih, bastırma, rıza, ayrılmış alan adı, iptal) sayılmaz.
 
-**Gönderim olayları (B3).** `GET /v1/mail_tasks/{id}/events`
+**Gönderim olayları.** `GET /v1/mail_tasks/{id}/events`
 (`skynotify:mails:read`; her okuyan her gönderimin olaylarını görür) gönderimin
 geçmişini eskiden yeniye verir:
 
@@ -375,7 +375,7 @@ geçmişini eskiden yeniye verir:
 - `erase_after_send` gönderiminde satırlar yanıt yazılınca silindiği için
   `queued`/`finished` yoktur.
 
-**Kişi geçmişi (B2).** `GET /v1/recipients/history?email=` (`skynotify:mails:read`;
+**Kişi geçmişi.** `GET /v1/recipients/history?email=` (`skynotify:mails:read`;
 okuyan her adresin geçmişini görür) o adrese kuyruğa alınmış her postayı en
 yeniden eskiye döner (sayfalı `_start`/`_end`, `X-Total-Count`,
 `Cache-Control: no-store`). Adres bütün olarak ve büyük-küçük harf farkı
@@ -436,7 +436,7 @@ gönderimini döner: `{id, task_id}`. İleti kimliğinden (`<uuid@alan>`) satır
 kimliğini ön yüz ayıklar; bulunmazsa 404, UUID değilse 400. Alıcı adı vermez,
 okuma kaydı sayfanın kendi okumasıdır.
 
-**Görev düzeyinde işlemler (G4).**
+**Görev düzeyinde işlemler.**
 
 | Uç | Ne yapar |
 |---|---|

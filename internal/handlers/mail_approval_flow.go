@@ -33,7 +33,11 @@ type approvalCaller struct {
 	// The token carried an address Keycloak had not verified; email is nil.
 	emailUnverified bool
 	approver        bool
-	roles           []string
+	// Reads every request, deciding none (skynotify:mails:read: DK, ADMIN,
+	// /ROLLER/SKYNOTIFY-MAILS-READ): who reads the sends
+	// reads the requests for them. Never a Team mail Leader's seat.
+	reader bool
+	roles  []string
 	// The caller reached a Team mail route without skynotify:access, as a
 	// Leader core named (middlewares.TeamSeat): Team mail only, the free
 	// announcement only.
@@ -56,6 +60,7 @@ func approvalCallerOf(c fiber.Ctx) (approvalCaller, error) {
 	caller.roles, _ = c.Locals("roles").([]string)
 	caller.approver = caller.has(MailApproverRole)
 	caller.teamSeat = middlewares.TeamSeat(c)
+	caller.reader = caller.has(MailsReadRole) && !caller.teamSeat
 	return caller, nil
 }
 
@@ -68,8 +73,13 @@ func (c approvalCaller) has(role string) bool {
 	return false
 }
 
-// mayRead lets the caller submit send only if they can read what it submits
-// (Yusuf, 2026-09-24): its template, and its list when it goes to one — the
+// seesEveryRequest: an approver, or a reader of every send.
+func (c approvalCaller) seesEveryRequest() bool {
+	return c.approver || c.reader
+}
+
+// mayRead lets the caller submit send only if they can read what it submits:
+// its template, and its list when it goes to one — the
 // rule the screens show, held here too. The roles missing are named. Team
 // mail needs no list read role (the Teams are core's answer, checked by
 // teamSend); a Leader without skynotify:access reaches nothing else, and their
@@ -240,8 +250,7 @@ func teamIDsOf(ids []uuid.UUID) ([]uuid.UUID, error) {
 	return out, nil
 }
 
-// approvalPurpose is the purpose a request to send is written with (ADR 0072
-// decision 2): islem only to people or a Forms source; duyuru, club:duyuru,
+// approvalPurpose is the purpose a request to send is written with (ADR 0072): islem only to people or a Forms source; duyuru, club:duyuru,
 // when the body names none. The zero SendPurpose while purposes are off.
 func (h *mailApprovalHandlerImpl) approvalPurpose(ctx context.Context, send approvalSend) (mailer.SendPurpose, error) {
 	on := h.mailer.PurposeAvailable()
@@ -743,15 +752,16 @@ func (h *mailApprovalHandlerImpl) approvalPreferences(ctx context.Context, view 
 	return h.mailer.ResolvePreferences(ctx, purpose, prepared.groupMembers)
 }
 
-// authorizeApproval lets an approver decide any request — their own too
-// (Yusuf, 2026-09-23): the history names who submitted and who decided, so a
+// authorizeApproval lets an approver decide any request — their own too:
+// the history names who submitted and who decided, so a
 // self-approval shows as one — and a submitter act on their own. The route
-// has already required the approver's role. A request the caller may not even
-// see is not found.
+// has already required the approver's role. A request the caller may see but
+// not act on (an approver's, a reader's of another's) is forbidden; one the
+// caller may not even see is not found.
 func authorizeApproval(caller approvalCaller, submitter string, by approvalActor) error {
 	own := submitter == caller.sub
 	switch {
-	case by == bySubmitter && !own && caller.approver:
+	case by == bySubmitter && !own && (caller.approver || caller.reader):
 		return errApprovalNotSubmitter
 	case by == bySubmitter && !own:
 		return apperrors.ErrStatusNotFound
@@ -1259,7 +1269,7 @@ func (h *mailApprovalHandlerImpl) approval(ctx context.Context, view database.Ge
 	}
 	history := make([]MailApprovalEvent, len(events))
 	for i, event := range events {
-		history[i] = approvalEventOf(event)
+		history[i] = approvalEventOf(ctx, event)
 	}
 	var last *MailApprovalEvent
 	if len(history) > 0 {
@@ -1375,7 +1385,7 @@ func approvalAudience(view database.GetMailApprovalRow, groupNames map[uuid.UUID
 	}
 }
 
-func approvalEventOf(e database.MailApprovalEvent) MailApprovalEvent {
+func approvalEventOf(ctx context.Context, e database.MailApprovalEvent) MailApprovalEvent {
 	event := MailApprovalEvent{
 		Seq:     e.Seq,
 		Kind:    string(e.Kind),
@@ -1389,7 +1399,7 @@ func approvalEventOf(e database.MailApprovalEvent) MailApprovalEvent {
 	}
 	if e.Changes != nil {
 		if err := json.Unmarshal(e.Changes, &event.Changes); err != nil {
-			log.Warn().Err(err).Str("approval_id", e.ApprovalID.String()).Int("seq", e.Seq).Msg("unreadable changes on a mail approval event")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", e.ApprovalID.String()).Int("seq", e.Seq).Msg("unreadable changes on a mail approval event")
 		}
 	}
 	return event
@@ -1417,7 +1427,7 @@ func (h *mailApprovalHandlerImpl) approvalGroupNames(ctx context.Context, views 
 		names[id] = nil
 		group, err := h.kc.GetGroup(ctx, id.String())
 		if err != nil {
-			log.Warn().Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of an approval request")
+			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of an approval request")
 			continue
 		}
 		if group != nil && group.Name != nil {
@@ -1439,7 +1449,7 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 	case view.InternalMailList:
 		n, err := h.db.CountRecipientsByMailingListId(ctx, *view.MailApproval.MailListID)
 		if err != nil {
-			log.Warn().Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's list")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's list")
 			return nil
 		}
 		count = n
@@ -1448,7 +1458,7 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 		defer cancel()
 		members, err := h.kc.GetGroupMembers(ctx, view.MailApproval.MailListID.String())
 		if err != nil {
-			log.Warn().Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's Keycloak group")
+			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's Keycloak group")
 			return nil
 		}
 		count = int64(len(membersWithAddress(members)))

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
@@ -56,9 +55,11 @@ func logAccessDecision(logger *zerolog.Logger, c fiber.Ctx, decision accessgate.
 	case accessgate.Unavailable:
 		event = logger.Error()
 	}
+	// The request's request_id and trace_id come from its context (obs's
+	// middleware; zerologobs' hook), never the subject.
 	event.
-		Str("service", "account_access_gate").
-		Str("correlation_id", requestid.FromContext(c)).
+		Ctx(c.Context()).
+		Str("component", "account_access_gate").
 		Str("decision", string(decision)).
 		Msg("account access decision")
 }

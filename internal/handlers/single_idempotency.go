@@ -15,8 +15,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// A service's Idempotency-Key on POST /v1/mail_tasks/single (hub tickets
-// forms-posta-core 11, horizontal-scale 28): the rule of POST
+// A service's Idempotency-Key on POST /v1/mail_tasks/single: the rule of POST
 // /v1/notifications, optional here. The same key from the same service
 // answers the first answer again (Idempotent-Replayed: true) and queues
 // nothing; another request with it is 422. Without the header a send is as

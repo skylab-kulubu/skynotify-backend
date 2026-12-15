@@ -147,7 +147,7 @@ func contentAs(t *testing.T, app *fiber.App, task, row uuid.UUID, sub string, ro
 	return answer
 }
 
-// Who sees what (Yusuf, 2026-11-24): whoever holds skynotify:mails:read reads
+// Who sees what: whoever holds skynotify:mails:read reads
 // every send's content as sent — a list send, a single mail, a sensitive one —
 // whoever sent it, with no other role. Each opening of a sensitive send's
 // mail is recorded; of any other, not.

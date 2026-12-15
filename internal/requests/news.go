@@ -20,7 +20,7 @@ type SendNews struct {
 	Subject string `json:"subject" validate:"max=200"`
 	// The preview text mail clients show beside the subject; empty: the record's summary.
 	Preheader string `json:"preheader" validate:"max=300"`
-	// Required and true: the sender's statement that the mail's main purpose is not promotion (KVKK notice s6 §5.10): a short thanks to a sponsor or its logo is allowed.
+	// Required and true: the sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed.
 	CommercialContentAbsent *bool `json:"commercial_content_absent"`
 	// Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).
 	Tracking bool `json:"tracking"`

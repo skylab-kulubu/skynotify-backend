@@ -15,7 +15,7 @@ import (
 
 // The fixtures are synthetic: shaped like Exchange Online's and Postfix's
 // reports, with addresses under example domains. A real report from the
-// sender mailbox's trial (hub ticket 02) is added, its addresses masked, when
+// sender mailbox's trial is added, its addresses masked, when
 // there is one.
 const fqdn = "mail.example.org"
 
@@ -79,7 +79,7 @@ func TestParseReadsTheMachinePartOfAReport(t *testing.T) {
 			kinds: []dsn.Kind{dsn.KindSoft},
 		},
 		{
-			// A mail sent through Microsoft Graph (hub ticket 10): its
+			// A mail sent through Microsoft Graph: its
 			// Message-ID, the report's In-Reply-To and References are
 			// Exchange's own; the returned headers' X-SkyNotify-Queue-Id names
 			// the row.
@@ -132,7 +132,7 @@ func TestParseReadsTheMachinePartOfAReport(t *testing.T) {
 
 // What is not a delivery status notification is not read: an auto-reply
 // that quotes report fields in its text, and a remote system's plain-text
-// bounce (the deviation the hub spec names: no heuristic parsing).
+// bounce (a deliberate deviation: no heuristic parsing).
 func TestParseRefusesWhatIsNotAReport(t *testing.T) {
 	for _, file := range []string{"auto-reply.eml", "plain-text-bounce.eml"} {
 		t.Run(file, func(t *testing.T) {

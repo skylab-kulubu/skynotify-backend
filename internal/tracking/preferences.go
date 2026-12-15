@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // Why a row of a send that asked for tracking is not tracked
-// (mail_queue.tracking_skip_reason). Since B9 (ADR-0074 addendum of
-// 2026-11-24, every mail is tracked) only flag_off and core's no are
+// (mail_queue.tracking_skip_reason). Since every mail is tracked (2026-11-24, ADR-0074) only flag_off and core's no are
 // written: no_account and preference_unavailable stay for the rows written
 // before, and core no longer says preference_off or not_member (its brake,
 // tracking_off, is not_allowed here).
@@ -28,7 +29,7 @@ const (
 	// recipient, a person named by address): no Keycloak account to ask
 	// about.
 	SkipNoAccount = "no_account"
-	// The reasons core gives (ticket 16).
+	// The reasons core gives.
 	SkipPreferenceOff = "preference_off"
 	SkipNotMember     = "not_member"
 	SkipInactive      = "inactive"
@@ -62,7 +63,7 @@ type Preferences interface {
 }
 
 // Accounts finds the Keycloak account of a recipient SkyNotify knows only by
-// address (a person a send names one by one; Yusuf, 2026-10-20): the one
+// address (a person a send names one by one): the one
 // enabled account whose primary e-mail is the address, compared whole and
 // case-insensitively, and verified. No such account, or more than one, is
 // nil: an address is never guessed. Secondary attributes (a school address)
@@ -77,7 +78,7 @@ type TokenSource interface {
 }
 
 const (
-	// ResolvePath is core's tracking eligibility route (ticket 16): a public
+	// ResolvePath is core's tracking eligibility route: a public
 	// /v1 route guarded by an application permission (core role
 	// communication-preferences:read, a service account's token only),
 	// /internal/v1/communication-preferences/tracking:resolve until 2026-12.
@@ -89,23 +90,24 @@ const (
 	maxResolveAnswer = 1 << 20
 )
 
-// CoreClient asks core's tracking:resolve whom it lets be tracked: since B9
+// CoreClient asks core's tracking:resolve whom it lets be tracked: since 2026-11-24
 // every active account unless core's brake is on (core's
 // COMMUNICATION_TRACKING_MODE=opt_in). It sends
 // SkyNotify's service account token; core checks its audience and its core
-// client role communication-preferences:read (ticket 17).
+// client role communication-preferences:read.
 type CoreClient struct {
 	endpoint string
 	tokens   TokenSource
 	http     *http.Client
 }
 
-// NewCoreClient asks core at coreURL (CORE_URL). A nil client is a plain
-// http.Client with a 10 second timeout; the caller's context bounds a call
+// NewCoreClient asks core at coreURL (CORE_URL). A nil client is an
+// http.Client with obs.Transport (the request's X-Request-Id and traceparent
+// go on to core) and a 10 second timeout; the caller's context bounds a call
 // as well.
 func NewCoreClient(coreURL string, tokens TokenSource, client *http.Client) *CoreClient {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: obs.Transport(nil)}
 	}
 	return &CoreClient{endpoint: strings.TrimRight(coreURL, "/") + ResolvePath, tokens: tokens, http: client}
 }

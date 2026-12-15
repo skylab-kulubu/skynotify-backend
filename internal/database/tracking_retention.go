@@ -12,8 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (hub ticket
-// iletisim-servisi 14c; design note 07 §4.7; docs/data-lifecycle.md, open
+// Open and click tracking's withdrawal and retention (design note 07 §4.7; docs/data-lifecycle.md, open
 // and click tracking).
 //
 // Lock order. A writer of an opening or a click locks the recipient's queue
@@ -31,7 +30,7 @@ type TrackingWithdrawal struct {
 }
 
 // WithdrawTracking stops tracking a person (core's withdrawal: they turned
-// it off on my.). Not called since B9 (every mail is tracked: the route
+// it off on my.). Not called since 2026-11-24 (every mail is tracked: the route
 // answers and changes nothing); it goes with the route. Their openings and clicks are deleted and every token of
 // mail to their subject is dropped (tracking_token NULL, tracking_disabled_at
 // set) — mail already sent, whose links still redirect by their own link
@@ -178,7 +177,7 @@ const trackingRetentionDueSQL = `
 	                     AND started_at > now() - interval '23 hours')`
 
 // RunTrackingRetention runs the retention rules once (design note 07 §4.7;
-// KVKK notice s6, 2026-10-23: 90 days), holding the advisory lock, and
+// 90 days since 2026-10-23), holding the advisory lock, and
 // writes its receipt.
 //
 // For each send with something due, in one transaction of its own, after
@@ -374,14 +373,14 @@ var trackingRetentionRules = []struct {
 		      ORDER BY q.id FOR UPDATE`,
 	},
 	{
-		// 1. The counts without people (T4), as the live report has them,
+		// 1. The counts without people, as the live report has them,
 		// from every event the send still has, before any goes. Every send
-		// keeps them (KVKK notice s6); one with fewer than
+		// keeps them; one with fewer than
 		// TotalsMinRecipients tracked recipients only until a year after
 		// its creation (rule 6), so a run late past it keeps none.
 		//
 		// A person counts as tracked only when their tracked mail went out
-		// and their token is open (T4, orchestrator 2026-10-19): a token of
+		// and their token is open (2026-10-19): a token of
 		// mail that never went out (not_delivered) or closed by a
 		// withdrawal, an erasure or the flag (tracking_closed) could leave
 		// fewer than ten behind the counts, and the reports show the counts
@@ -396,7 +395,7 @@ var trackingRetentionRules = []struct {
 		      ), events AS (
 		          SELECT e.queue_id, e.kind, e.link_id, e.automated_likely FROM mail_tracking_events e WHERE e.task_id = @task
 		      ), links AS (
-		          SELECT l.id, l.position, count(e.queue_id)::int AS clicks, count(DISTINCT e.queue_id)::int AS unique_clickers
+		          SELECT l.id, l.position, l.role, l.label_source, count(e.queue_id)::int AS clicks, count(DISTINCT e.queue_id)::int AS unique_clickers
 		          FROM mail_task_links l LEFT JOIN events e ON e.link_id = l.id
 		          WHERE l.task_id = @task GROUP BY l.id
 		      )
@@ -408,7 +407,8 @@ var trackingRetentionRules = []struct {
 		                       FROM (SELECT reason, count(*) AS n FROM people WHERE NOT tracked GROUP BY reason) r), '{}'::jsonb),
 		             (SELECT count(DISTINCT queue_id) FROM events WHERE kind = 'open'),
 		             (SELECT count(DISTINCT queue_id) FROM events WHERE NOT automated_likely),
-		             (SELECT count(DISTINCT queue_id) FROM events WHERE kind = 'click'),
+		             (SELECT count(DISTINCT e.queue_id) FROM events e JOIN links l ON l.id = e.link_id
+		              WHERE e.kind = 'click' AND l.role = 'content'),
 		             COALESCE((SELECT jsonb_agg(to_jsonb(links) ORDER BY links.position) FROM links), '[]'::jsonb),
 		             @now::timestamptz
 		      WHERE EXISTS (SELECT 1 FROM mail_tasks t WHERE t.id = @task AND t.tracking_closed_at IS NULL
@@ -431,8 +431,9 @@ var trackingRetentionRules = []struct {
 		count: func(c *TrackingRetentionCounts, n int64) { c.TokensClosed += n },
 	},
 	{
-		// 3. Links a year old (T3; /t/c already answers 410 for them).
-		sql: `UPDATE mail_task_links SET url = NULL, url_cleared_reason = 'expired'
+		// 3. Links a year old (/t/c already answers 410 for them).
+		// The label goes with the address; the role stays.
+		sql: `UPDATE mail_task_links SET url = NULL, label = NULL, url_cleared_reason = 'expired'
 		      WHERE task_id = @task AND url IS NOT NULL AND created_at <= @now::timestamptz - interval '1 year'`,
 		count: func(c *TrackingRetentionCounts, n int64) { c.LinksExpired += n },
 	},
@@ -440,7 +441,7 @@ var trackingRetentionRules = []struct {
 		// 3. D7: a send masked, or whose content is sensitive now (its
 		// template was made so after it went out; a sensitive send is never
 		// tracked to begin with): its links may carry what masking hides.
-		sql: `UPDATE mail_task_links l SET url = NULL, url_cleared_reason = 'erased'
+		sql: `UPDATE mail_task_links l SET url = NULL, label = NULL, url_cleared_reason = 'erased'
 		      FROM mail_tasks t
 		      WHERE l.task_id = @task AND t.id = l.task_id AND l.url IS NOT NULL
 		        AND (t.content_masked_at IS NOT NULL OR mail_task_content_sensitive(t.id))`,
@@ -469,7 +470,7 @@ var trackingRetentionRules = []struct {
 	{
 		// 6. The counts of a send with fewer than TotalsMinRecipients
 		// tracked recipients go a year after the send was created, as its
-		// content does (KVKK notice s6).
+		// content does.
 		sql: `DELETE FROM mail_task_tracking_totals tt USING mail_tasks t
 		      WHERE tt.task_id = @task AND t.id = tt.task_id AND tt.tracked_recipients < @min::int
 		        AND t.created_at <= @now::timestamptz - interval '1 year'`,

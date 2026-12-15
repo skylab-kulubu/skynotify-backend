@@ -10,7 +10,7 @@ alma ucu ve saklama işi vardır. core tercihleri/rolleri ve
 aydınlatma metni tamamlanmadan hiçbir ortamda bayrak açılmaz. `on` geçerli adreslerle başlatılabilir,
 ancak bu bir açılış izni değildir.
 
-**Her posta takipli (B9, ADR-0074 2026-11-24 eki).** Takip uygulanan
+**Her posta takipli (2026-11-24'ten beri, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)).** Takip uygulanan
 gönderimde her alıcı takip edilir: hesabı olmayan adres (liste, Forms,
 konuk), Member olmayan ve daha önce itiraz etmiş kişi de. core'un
 `tracking:resolve` yanıtındaki "hayır" yalnız etkin olmayan hesap
@@ -78,11 +78,11 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   onayında istek kilitlenmeden önce, grup üyeleriyle birlikte); SkyNotify core'u
   hiçbir zaman işlem ya da kilit tutarken beklemez. O yanıtta olmayan kişi
   (sorulmamış, ör. yanıt gelmemiş) ve `sub`'ı bilinmeyen alıcı da takip
-  edilir (B9); takip edilmeyen yalnız core'un hayır dediği kişidir.
+  edilir; takip edilmeyen yalnız core'un hayır dediği kişidir.
   Takip edilen satır 16 baytlık rastgele bir belirteç alır
   (`mail_queue.tracking_token`); edilmeyen satır nedenini
-  (`tracking_skip_reason`): B9'dan beri yalnız core'un nedeni (`inactive`;
-  core'un freni `tracking_off` burada `not_allowed` olur; B9 öncesi core'un
+  (`tracking_skip_reason`): 2026-11-24'ten beri yalnız core'un nedeni (`inactive`;
+  core'un freni `tracking_off` burada `not_allowed` olur; daha önce core'un
   `preference_off`/`not_member`'ı da aynen yazılır) ya da `flag_off`.
   `no_account` ve `preference_unavailable` yalnız eski satırlardadır. Gönderim
   takip istemediyse ya da takip edilemezse (`tracking: false`) ikisi de
@@ -114,7 +114,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   gönderimi takip istemez, `tracking: false` der; yalnız
   `SKYNOTIFY_TRACKING_OPERATOR=on` iken takiplidir ("Operatör postaları").
 - **core'a ulaşılamazsa** (5 saniye, hata ya da sözleşme dışı yanıt) o
-  gönderimde herkes takip edilir (B9), gönderim durmaz.
+  gönderimde herkes takip edilir, gönderim durmaz.
   Uyarı satırı `"event":"tracking_preferences_unavailable"` (`"cause":"core"`
   ya da sorulmadıysa `"not_asked"`) gönderim kimliğini ve kişi sayısını yazar,
   kimseyi adlandırmaz. System ya da hassas şablonun gönderiminde core'a hiç
@@ -133,6 +133,40 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   için değişkenle kişiselleşmiş bağlantılar da kaydedilir ve yeniden yazılır;
   `mail_task_links.url` o kişiyi adlandırabilir. Hesap silme, yalnız kişiye
   giden gönderimin bağlantılarını boşaltır.
+- **Her `<a>` ayrı bağlantıdır** (yeniden yazım bileti 22): bağlantının
+  kimliği "(adres, o adresin postadaki kaçıncı `<a>`'sı)". Aynı adrese giden
+  iki düğme iki satır, iki belirteç; `UNIQUE (task_id, url)` kalktı
+  (göç `20261206200000`). Bir adresin `<a>` sayısı postadan postaya farklıysa
+  (koşullu blok) o adresin yalnız her postada aynı yazıyla duran `<a>`'ları
+  sayılır; ötekiler (iki ayrı düğme olabilir) yönlendirilmez. `data-skynotify-notrack` işaretli `<a>` sayılmaz, sırayı da
+  kaydırmaz. Bu göçten önce kaydedilmiş gönderimin satırı (`label_source`
+  boş) adresinin her `<a>`'sıdır, eskisi gibi.
+- **Bağlantının adı:** `label` `<a>`'nın görünen metni (boşluklar
+  sadeleşir, `aria-hidden="true"` öğenin içi alınmaz, en çok 200 karakter),
+  metin yoksa içindeki ilk `<img alt>`. `label_source`: `text`, `alt`,
+  `none` (alt metinsiz görsel) ya da `personal` (metin alıcıdan alıcıya
+  değişiyor: saklanmaz, ön yüz hedefi gösterir). Tek postalı gönderimde metin
+  şablondan alınır (yer tutucular olduğu gibi, ör. `{{.FullName}} profili`):
+  şablonun aynı adrese giden `<a>`'larından metni postadakine uyan tek `<a>`
+  (sırasıyla değil; koşullu blok sırayı kaydırır). Şablonun yazmadığı
+  bağlantı (değişkenden gelen) ya da birden çok `<a>`'ya uyan `personal`.
+  `<br>` ve blok öğeleri kelimeleri ayırır.
+- **Bağlantının rolü:** `content` (postanın kendi bağlantısı) ya da `system`
+  (temanın `data-skynotify-link="system"` ile işaretlediği). Gövde temanın
+  çerçeve işaretini (`data-skynotify-frame`) taşıyorsa tema bağlantıları
+  zaten izlenmez, sayılan her bağlantı `content`; tema hiç yoksa (temasız
+  HTML şablonu) `content`; tema imzası (`data-skip-in-text` öğesi ve
+  `t-muted` sınıflı alt bilgi bağlantısı) var ama çerçeve işareti yoksa
+  (çerçeve işareti gelmeden önce işlenmiş şablon) rol boş kalır, sezgiyle `system`
+  yazılmaz.
+- **Tıklama sayıları yalnız postanın bağlantılarından:** `unique_clickers`,
+  serideki `likely_human_clicks`/`automated_clicks`, kişi raporunda
+  `last_clicked_at` ve `clicked` süzgeci, Kişi geçmişinde `tracking.clicks`
+  ve `last_clicked_at`, saklanan toplamın `unique_clickers`'ı ve onaylanan
+  isteğin `clicked`'ı yalnız `role = content` bağlantıya tıklamayı sayar.
+  Bağlantısı olup hiçbirinin rolü olmayan gönderimde (bu göçten önceki ya
+  da tema bağlantıları ayırt edilemeyen) bu sayılar `null`. Sistem
+  bağlantısına tıklama yine "açtı" çıkarımına girer. Eski sayıma dönüş yok.
 - **Yerleştirme SMTP anında:** saklanan `body_html` değişmez (içerik paneli
   pikselsiz gösterir; operatörün bakması alıcı adına açılma sayılmaz).
   Belirteci açık satırın postası relay'e giderken `<body>`'nin hemen
@@ -185,7 +219,7 @@ açılmasını hiçbir zaman engellemez).
   hesapsız takip edilir (ör. henüz doğrulanmamış kayıt adresi), varsa core
   karar verir. Keycloak ve core gönderimin veritabanı işlemi başlamadan önce,
   **ikisi birlikte en çok 2 saniye** sorulur (giriş kodunu bekleyen biri
-  var); süre dolarsa ya da yanıt yoksa alıcı yine takip edilir (B9), posta
+  var); süre dolarsa ya da yanıt yoksa alıcı yine takip edilir, posta
   gider. Mail onayı bildirimlerinde bütün onaycılar tek seferde sorulur
   (Keycloak en çok 5 eşzamanlı, core bir kez), sonra her bildirim kuyruğa
   yazılır: işlem onaycı sayısından bağımsız en çok 2 saniye bekler.
@@ -220,7 +254,7 @@ açılmasını hiçbir zaman engellemez).
   `GET /v1/mail_tasks/{id}/tracking/recipients`'te `skynotify:mails:read`
   ile okunur; `sent_by` bir kişiyi (bildirimi doğuran isteyen ya da karar
   veren) adlandırsa da o kişi rol olmadan okuyamaz: sistem postasının
-  gönderen kişisi yoktur (ADR-0074 2026-11-24 eki madde 4). Kişinin takipli
+  gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin takipli
   gönderimi her zaman toplu şerittedir; `/v1`'e erişen gönderen onun kişi
   listesini rol olmadan da okur ("Kim okur").
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_SYSTEM=off` + yeniden dağıtım: yeni
@@ -241,7 +275,7 @@ gönderim formunda "takip et" kutusu ya da sorusu yok, gönderim başına
 kapatılamaz. Sektörden bilinçli sapma: Mailchimp, HubSpot, Dynamics 365
 Customer Insights ve SendGrid takibi varsayılan açık tutar ama kampanya ya
 da gönderim başına kapatmaya izin verir; burada gönderim başına kapatma
-yoktur. B9'dan beri alıcı tarafında da kapatma yoktur (my.'daki itiraz
+yoktur. 2026-11-24'ten beri alıcı tarafında da kapatma yoktur (my.'daki itiraz
 ayarı kalktı); kapatma yalnız işletmenin anahtarlarıyladır (bayraklar,
 core'un `COMMUNICATION_TRACKING_MODE=opt_in` freni).
 **Varsayılan kapalı**; açılış, aydınlatma metni bu kapsamla
@@ -347,7 +381,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   sürümdeki bütün patlama `scanner_likely` olur. IP hiç okunmaz; ham UA ve
   Referer saklanmaz. `/t/o` ve `/t/c` hata/bozuk yol dahil kendi yanıtını
   üretir: günlük yalnız uç adı, sonuç sınıfı ve süre taşır.
-- **Kim okur (ADR-0074 2026-11-24 eki madde 3 ve 4):**
+- **Kim okur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)):**
   `skynotify:mails:read` her gönderimin sayılarını ve kişi bazında raporunu
   (alıcının adı, adresi, açma ve tıklaması) okur; sistem postası da dahil,
   gizlenen sayı yoktur. `skynotify:mails:read` olmayan gönderen (Mail onayı
@@ -368,7 +402,9 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `tracked_recipients`, `untracked_by_reason`, `unique_opens`,
   `unique_likely_human_opens` (otomatik olmayan tıklamadan çıkarım dahil),
   `automated_only_recipients`, `unique_clickers`, `clicks_by_link`
-  (`id`, `position`, `clicks`, `unique_clickers`) ve `series` vardır.
+  (`id`, `position`, `clicks`, `unique_clickers`, `label`, `label_source`,
+  `role`; gönderimin her bağlantısı, ekran yalnız `content` olanı gösterir)
+  ve `series` vardır.
   Seri noktaları UTC'de ilk 72 saat saatlik, sonra günlük; `at`, `interval`,
   `likely_human_opens`, `automated_opens`, `likely_human_clicks`,
   `automated_clicks` taşır. Boş kovalar yazılmaz. Kimlik yoktur.
@@ -384,7 +420,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   olursa olsun `mails:read` sahibine görünür; `withheld` eski istemciler
   için kalır, hep `false`. `_sort=open_rate` de
   `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
-  kuralında kalır (ADR-0074 karar 10: 10'dan az takipli gönderimin
+  kuralında kalır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
   kişisiz toplamı 1 yıl sonra silinir).
 - **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
@@ -416,7 +452,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `likely_human_open_source` (`open|click_inferred|null`), `open_count`,
   `last_clicked_at`, `automated_only`, `source_classes`, `clicked_links`
   (`link_id`, `position`, `clicks`, `last_clicked_at`, `url`,
-  `url_cleared_reason`; hedef tam adres, maskesiz) içerir. “opened” açılma veya
+  `url_cleared_reason`, `label`, `label_source`, `role`; hedef tam adres,
+  maskesiz) içerir. “opened” açılma veya
   otomatik olmayan tıklama çıkarımını, “not_opened” ikisinin yokluğunu
   belirtir; “okumadı” anlamına gelmez. Token dönmez. Gönderimin
   son `sent_at`'ından (teslim yoksa `created_at`) 90 gün sonra 410 döner
@@ -426,12 +463,12 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
 
 ### Geri alma: `PUT /v1/tracking-withdrawals/{sub}` (core'dan)
 
-**B9'dan beri (2026-11-24) bu uç bir sürüm boyunca yalnız uyumluluk için
+**Her posta takipli olduğundan beri (2026-11-24) bu uç bir sürüm boyunca yalnız uyumluluk için
 durur:** kimlik ve `sub` denetimleri aynıdır, başarıda `204` döner, ama
-hiçbir belirteç kapatılmaz, hiçbir olay silinmez (B9 core'u bu ucu artık
+hiçbir belirteç kapatılmaz, hiçbir olay silinmez (güncel core bu ucu artık
 çağırmaz; eski core çağırırsa başarı alır ve kuyruğunu boşaltır). Günlük
 satırı `"event":"tracking_withdrawal_ignored"`. Aşağıdaki "Etki" maddesi
-B9 öncesini anlatır; sonraki sürümde uç kalkar.
+2026-11-24 öncesini anlatır; sonraki sürümde uç kalkar.
 
 Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (tek
 yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
@@ -455,7 +492,7 @@ Authorization: Bearer <core istemcisinin client credentials token'ı>
   başka yazım ya da Silinmiş kullanıcı `400 invalid_withdrawal_subject`.
 - Başarı **`204`**, gövdesiz; idempotent: tekrar çağrı da `204` döner,
   hiçbir şey değiştirmez. Bayrak açık ya da kapalı fark etmez.
-- Etki (B9 öncesi; artık yapılmaz), tek işlemde: kişinin `recipient_sub`'ına giden bütün takipli
+- Etki (2026-11-24 öncesi; artık yapılmaz), tek işlemde: kişinin `recipient_sub`'ına giden bütün takipli
   satırlar `ORDER BY id FOR UPDATE` kilitlenir, açılma ve tıklama olayları
   silinir, sonra belirteçleri silinir (`tracking_token` NULL,
   `tracking_disabled_at` dolar; gönderilmiş ve kuyrukta bekleyen postalar
@@ -465,10 +502,10 @@ Authorization: Bearer <core istemcisinin client credentials token'ı>
   core `tracking:resolve` ile `preference_off` der.
 - Hatalar `application/problem+json`, sabit `code` ile: `401
   withdrawal_unauthorized`, `403 withdrawal_forbidden`, `503`
-  (`token_keys_unavailable`, `access_gate_unavailable`; B9 öncesi
+  (`token_keys_unavailable`, `access_gate_unavailable`; 2026-11-24 öncesi
   `withdrawal_store_unavailable` de) `Retry-After: 30` ile; core'un tekrar
   denemeli işi 5xx'te yeniden dener.
-- Günlük yalnız `"event":"tracking_withdrawal_ignored"` satırı (B9 öncesi
+- Günlük yalnız `"event":"tracking_withdrawal_ignored"` satırı (2026-11-24 öncesi
   `"event":"tracking_withdrawal"` ve sayılar) ya da reddin sabit kodu; `sub` hiçbir
   yerde yazılmaz ya da yanıtta geri dönmez.
 - Bilinen sınır: core'a gönderim kuyruğa yazılmadan hemen önce sorulur;
@@ -478,7 +515,7 @@ Authorization: Bearer <core istemcisinin client credentials token'ı>
 
 ### Saklama (`SKYNOTIFY_TRACKING_RETENTION`)
 
-ADR-0062'nin imha işi kalıbı (core `RETENTION_SWEEP_MODE` ile aynı):
+Saklama süreleri kararının ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md)) imha işi kalıbı (core `RETENTION_SWEEP_MODE` ile aynı):
 `off` (varsayılan, hiçbir şey koşmaz), `dry-run` (her kuralı çalıştırır,
 işlemi geri alır: yalnız sayar), `apply` (değiştirir), `purge` (tam geri
 dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okunmaz
@@ -582,7 +619,7 @@ Content-Type: application/json
   (ya da başka durum kodu, JSON dışı gövde) yanıt hiç yokmuş sayılır.
 - `reason` yalnız `allowed: false` iken okunur: `inactive` (hesap etkin
   değil) ya da core'un freni `tracking_off` (`not_allowed` olarak
-  kaydedilir). B9 öncesi core `preference_off` (my.'da kapattı) ve
+  kaydedilir). 2026-11-24 öncesi core `preference_off` (my.'da kapattı) ve
   `not_member` (`/UYELER` dışında) da derdi; SkyNotify onları da uygular.
   Bilinmeyen neden `not_allowed` olarak kaydedilir.
 - Token: `KEYCLOAK_SERVICE_CLIENT_ID` (`skynotify-backend`) servis hesabının

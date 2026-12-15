@@ -12,8 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// A send's purpose and category (ADR 0072 decision 2; Yusuf, 2026-10-21;
-// hub ticket abonelik-cikisi 03; README, "Gönderim amacı ve kategori"). While
+// A send's purpose and category (ADR 0072; README, "Gönderim amacı ve kategori"). While
 // SKYNOTIFY_MAIL_PURPOSE is on, every send a person queues or submits is
 // written with a purpose, which picks its stream (mailer.LaneOf):
 //
@@ -22,17 +21,16 @@ import (
 //     people) and a Forms source's respondents may be islem, with the
 //     sender's statement that the mail is about the recipient's own
 //     application or transaction; it is tracked as any person's send is
-//     (Yusuf: every mail is tracked; SKYNOTIFY_TRACKING_OPERATOR);
+//     (every mail is tracked; SKYNOTIFY_TRACKING_OPERATOR);
 //   - a duyuru send may say it is promotional (commercial_content_absent
 //     false: its main purpose is promoting a product or a service) only
 //     while SKYNOTIFY_PROMOTIONAL is on; it then goes only to those who
-//     consented to promotional mail (KVKK aydınlatma s6 §5.10; mailer,
-//     consent_gate.go). No islem send is promotional;
+//     consented to promotional mail (mailer, consent_gate.go). No islem send is promotional;
 //   - a duyuru send names core's category;
 //   - a service's single mail is always islem, whatever it says;
 //   - a person's send whose body names no purpose (an older client) is
 //     duyuru, club:duyuru: a list, a group, a Forms source, a Mail onayı
-//     request and a single mail, tracked or not (ADR 0072 decision 2: "Seçmezse
+//     request and a single mail, tracked or not (ADR 0072: "Seçmezse
 //     posta duyurudur").
 //
 // While it is off the fields are ignored and nothing is written: every send

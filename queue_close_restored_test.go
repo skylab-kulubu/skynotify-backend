@@ -20,7 +20,7 @@ import (
 
 // skynotify-backend queue-close-restored: the step of a restore from backup
 // that closes the queue the dump brought back without sending it
-// (docs/data-lifecycle.md, Backup and restore; account erasure ticket 16).
+// (docs/data-lifecycle.md, Backup and restore).
 
 // restoreCutoff is the restore instant the tests pass as --before.
 const restoreCutoff = "2026-09-20T12:00:00Z"

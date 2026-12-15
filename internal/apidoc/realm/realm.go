@@ -1,5 +1,5 @@
 // Package realm puts this deployment's realm in the OAuth addresses of the
-// OpenAPI document SkyNotify serves (ADR-0102 decision 7.8). It is apart from
+// OpenAPI document SkyNotify serves (ADR-0102). It is apart from
 // internal/apidoc, which builds the document at build time and reads YAML:
 // the service imports only this package, so no YAML library is in its binary.
 package realm

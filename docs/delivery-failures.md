@@ -87,7 +87,7 @@ for the minutes the two images overlap.
   `skynotify:mails:read`.
 - `GET /v1/mail_tasks/{id}/queue` adds `failure_class` to each row: the row's
   class when it is failed, `null` otherwise. Who may read the rows is unchanged
-  (`skynotify:mails:read`, ADR-0074 addendum).
+  (`skynotify:mails:read`, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)).
 
 The log line of a row given up on carries `failure_class`; the reaper logs the
 rows it made uncertain with `event=mail_rows_uncertain` and their count.

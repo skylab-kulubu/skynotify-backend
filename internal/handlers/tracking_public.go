@@ -81,7 +81,7 @@ func (h *TrackingPublicHandler) finish(c fiber.Ctx, endpoint string, start time.
 		}
 	}
 	// Only these fields: errors themselves can contain tokens or SQL values.
-	log.Info().Str("endpoint", endpoint).Str("result", *result).Dur("duration", time.Since(start)).Msg("mail tracking")
+	log.Info().Ctx(c.Context()).Str("endpoint", endpoint).Str("result", *result).Dur("duration", time.Since(start)).Msg("mail tracking")
 }
 
 func (h *TrackingPublicHandler) Open(c fiber.Ctx) (err error) {

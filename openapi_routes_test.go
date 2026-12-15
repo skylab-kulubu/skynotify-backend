@@ -20,7 +20,7 @@ import (
 const edgePrefix = "/api/skynotify"
 
 // undocumentedRoutes are the routes the API reference leaves out on purpose
-// (ADR-0102 decision 7.7), each by name: Prometheus' metrics, on the Docker
+// (ADR-0102), each by name: Prometheus' metrics, on the Docker
 // network alone, as core's. The document itself is in the reference, under
 // Durum, as core's is. Every other route is in docs/openapi.json.
 var undocumentedRoutes = map[string]bool{

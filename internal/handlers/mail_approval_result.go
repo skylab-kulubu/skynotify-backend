@@ -40,8 +40,8 @@ type MailApprovalTracking struct {
 	TrackedRecipients int `json:"tracked_recipients"`
 	// Recipients with an open or a click not marked automatic (unique_likely_human_opens).
 	Opened int `json:"opened"`
-	// Recipients who clicked a link (unique_clickers).
-	Clicked int `json:"clicked"`
+	// Recipients who clicked one of the mail's own links (unique_clickers); null when a send's links could not be told from the theme's (unique_clickers null).
+	Clicked *int `json:"clicked"`
 }
 
 // trackedSend is one of a request's tracked sends and its counts as GET
@@ -61,13 +61,13 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 	counts, err := h.db.CountMailTasksOutcomes(ctx, taskIDs)
 	cancel()
 	if err != nil {
-		log.Warn().Err(err).Str("approval_id", approvalID.String()).Msg("could not count an approved request's sends; read without result")
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not count an approved request's sends; read without result")
 		return nil
 	}
 	result := &MailApprovalResult{Sent: counts.Sent, Skipped: counts.Skipped, Failed: counts.Failed, Pending: counts.Pending}
 	sends, err := h.trackedSends(c.Context(), taskIDs)
 	if err != nil {
-		log.Warn().Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's opens and clicks; result without tracking")
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's opens and clicks; result without tracking")
 		return result
 	}
 	result.Tracking = approvalTracking(sends)
@@ -106,13 +106,22 @@ func approvalTracking(sends []trackedSend) *MailApprovalTracking {
 		return nil
 	}
 	var all TrackingAggregate
+	clicked, clicksKnown := 0, true
 	for _, send := range sends {
 		if send.report == nil {
 			return nil
 		}
 		all.TrackedRecipients += send.report.TrackedRecipients
 		all.UniqueLikelyHumanOpens += send.report.UniqueLikelyHumanOpens
-		all.UniqueClickers += send.report.UniqueClickers
+		if send.report.UniqueClickers == nil {
+			clicksKnown = false
+		} else {
+			clicked += *send.report.UniqueClickers
+		}
 	}
-	return &MailApprovalTracking{TrackedRecipients: all.TrackedRecipients, Opened: all.UniqueLikelyHumanOpens, Clicked: all.UniqueClickers}
+	tracking := &MailApprovalTracking{TrackedRecipients: all.TrackedRecipients, Opened: all.UniqueLikelyHumanOpens}
+	if clicksKnown {
+		tracking.Clicked = &clicked
+	}
+	return tracking
 }

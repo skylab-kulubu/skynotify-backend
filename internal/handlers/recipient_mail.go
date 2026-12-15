@@ -116,17 +116,13 @@ type RecipientMailEvent struct {
 }
 
 // RecipientMailLink is the link a click was on: its position among the
-// send's links and its target as GET /mail_tasks/{id}/tracking gives it.
+// send's links, its target and its name as GET /mail_tasks/{id}/tracking
+// gives them.
 type RecipientMailLink struct {
 	ID       int64 `json:"id"`
 	Position int   `json:"position"`
 	TrackingLinkTarget
-	// The link's text in the mail, its image's alt text, or null (hub ticket skynotify-frontend-rewrite 22). Emptied with url.
-	Label *string `json:"label"`
-	// Where label comes from: text, alt, personal (the text differed between recipients and is not kept), none (an image without alt text); null for a send from before links were named.
-	LabelSource *string `json:"label_source" enums:"text,alt,personal,none"`
-	// content (the mail's own link) or system; null for a send from before links were named, or one whose links could not be told apart.
-	Role *string `json:"role" enums:"content,system"`
+	TrackingLinkName
 }
 
 // eventOrder breaks a tie of two events at the same instant: the order they
@@ -320,7 +316,7 @@ func (h *mailHandlerImpl) recipientMailEvents(ctx context.Context, c fiber.Ctx, 
 					}
 				}
 				link := links[*e.LinkID]
-				event.Link = &RecipientMailLink{ID: *e.LinkID, Position: link.position, TrackingLinkTarget: link.target}
+				event.Link = &RecipientMailLink{ID: *e.LinkID, Position: link.position, TrackingLinkTarget: link.target, TrackingLinkName: link.name}
 			}
 			events = append(events, event)
 		}

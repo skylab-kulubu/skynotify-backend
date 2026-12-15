@@ -11,7 +11,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migrations of open and click tracking (hub ticket iletisim-servisi 14):
+// The migrations of open and click tracking:
 // the columns on sends, requests and queue rows, the links, the events and
 // the totals, then the queue's and the sends' indexes, one per file.
 const (

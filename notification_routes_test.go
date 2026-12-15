@@ -477,7 +477,7 @@ func TestTheSeedStatesANotificationType(t *testing.T) {
 	}
 }
 
-// A recipient's unsubscribe_url (bounce ticket 11) is core's signed link: an
+// A recipient's unsubscribe_url is core's signed link: an
 // optional type of the bulk lane keeps it on the person's row and renders it
 // as .UnsubscribeUrl; a person without one gets neither. A required or
 // system-lane type refuses it, and so does a link the header could not carry.

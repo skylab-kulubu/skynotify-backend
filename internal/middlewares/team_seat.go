@@ -18,8 +18,7 @@ type TeamLeaders interface {
 
 const teamSeatKey = "skynotify.team_seat"
 
-// RequireAccessOrTeamLeader is the seat of Team mail's routes (ADR-0067
-// addendum of 2026-11-08): a caller with skynotify:access goes on as on /v1;
+// RequireAccessOrTeamLeader is the seat of Team mail's routes (ADR-0067): a caller with skynotify:access goes on as on /v1;
 // one without it goes on only when core says they lead at least one Team,
 // and then TeamSeat is true for the handler, which keeps them to Team mail.
 // Core not answering refuses only these callers, 503
@@ -38,7 +37,7 @@ func RequireAccessOrTeamLeader(leaders TeamLeaders) fiber.Handler {
 		}
 		led, err := leaders.Led(c.Context(), sub)
 		if err != nil {
-			log.Warn().Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
+			log.Warn().Ctx(c.Context()).Err(err).Str("event", "team_mail_leadership_unavailable").Msg("Team mail: core did not say which Teams the caller leads")
 			c.Set(fiber.HeaderCacheControl, "no-store")
 			return teams.ErrLeadershipUnavailable
 		}

@@ -24,7 +24,7 @@ type staticToken struct {
 
 func (s staticToken) ServiceToken(context.Context) (string, error) { return s.token, s.err }
 
-// fakeCore is core's tracking:resolve as ticket 16 describes it: the
+// fakeCore is core's tracking:resolve as core's contract describes it: the
 // people it is asked about, each allowed or not with why.
 type fakeCore struct {
 	mu       sync.Mutex
@@ -89,7 +89,7 @@ func startCore(t *testing.T, answer func([]string) (int, any)) (*fakeCore, *http
 
 func reason(s string) *string { return &s }
 
-// The contract with core (ticket 16): POST
+// The contract with core: POST
 // /v1/communication-preferences/tracking/resolve with SkyNotify's
 // service token and {"subs": [...]}, each person once; the answer has each
 // of them once, allowed or not with why.

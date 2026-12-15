@@ -21,8 +21,7 @@ import (
 // through /t/ (tracking.Links, tracking.Decorate). No other data- attribute
 // passes. There is no switch for a whole send.
 //
-// A News record's body (POST /v1/news_sends; hub ticket duyuru-haber 06,
-// SPEC §5.7 G7) goes through the same list, which also keeps what its editor
+// A News record's body (POST /v1/news_sends) goes through the same list, which also keeps what its editor
 // writes beyond the free body's: struck-through text, code, a preformatted
 // block and a rule. Images and tables stay out.
 var emailPolicy = sync.OnceValue(func() *bluemonday.Policy {

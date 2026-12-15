@@ -1,6 +1,6 @@
 package requests
 
-// MailAttachment is one Mail attachment (ADR 0082 decision 6): a file a
+// MailAttachment is one Mail attachment (ADR 0082): a file a
 // service hands with one mail, today core's ticket PDF. Only a service's
 // mail to one person takes it (POST /mail_tasks/single, POST /notifications
 // to one recipient), only the e-mail goes with it, PDF or PNG, at most 2 and

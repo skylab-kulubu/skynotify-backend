@@ -16,8 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/msauth"
 )
 
-// PollInterval is how often the reader reads the mailboxes (hub spec §2:
-// a webhook would need a public endpoint; five minutes is soon enough).
+// PollInterval is how often the reader reads the mailboxes (a webhook would need a public endpoint; five minutes is soon enough).
 const PollInterval = 5 * time.Minute
 
 // maxPages bounds one poll of one mailbox: a first poll reads the whole

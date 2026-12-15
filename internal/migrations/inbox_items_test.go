@@ -14,8 +14,7 @@ const (
 
 // Up lets inbox into a type's channels and nothing else new, keeps an item at
 // most 90 days and one item per person per notification; down takes inbox
-// back out without deleting a type a notification names (hub ticket
-// iletisim-servisi 05).
+// back out without deleting a type a notification names.
 func TestInboxItemsMigrationAddsTheInboxChannelAndTakesItBackOut(t *testing.T) {
 	database := testpostgres.StartDatabase(t)
 	ctx := context.Background()

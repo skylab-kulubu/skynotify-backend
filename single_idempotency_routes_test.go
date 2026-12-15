@@ -23,8 +23,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// A service's Idempotency-Key on POST /v1/mail_tasks/single (hub tickets
-// forms-posta-core 11, horizontal-scale 28): the same key and the same mail
+// A service's Idempotency-Key on POST /v1/mail_tasks/single: the same key and the same mail
 // queue one send, and the retry gets the first answer again; the same key
 // with another mail is 422; without the header nothing changes.
 

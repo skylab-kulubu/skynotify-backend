@@ -30,7 +30,7 @@ func TestTrackingRecordingIsBoundedAndSerialized(t *testing.T) {
 	links := make([]int64, 60)
 	for i := range links {
 		lt, _ := tracking.NewLinkToken()
-		if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,$3,$4) RETURNING id`, task, lt, fmt.Sprintf("https://destination.invalid/%d", i), i).Scan(&links[i]); err != nil {
+		if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,$3,$4,'content') RETURNING id`, task, lt, fmt.Sprintf("https://destination.invalid/%d", i), i).Scan(&links[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +94,7 @@ func TestTrackingRecordingIsBoundedAndSerialized(t *testing.T) {
 	}
 	lt, _ := tracking.NewLinkToken()
 	var otherLink int64
-	if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,'https://other.invalid',0) RETURNING id`, anotherTask, lt).Scan(&otherLink); err != nil {
+	if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,'https://other.invalid',0,'content') RETURNING id`, anotherTask, lt).Scan(&otherLink); err != nil {
 		t.Fatal(err)
 	}
 	if written, err := record(otherLink); err != nil || written {
@@ -149,7 +149,7 @@ func TestTrackingReportAndRecipientFilters(t *testing.T) {
 	}
 	lt, _ := tracking.NewLinkToken()
 	var link int64
-	if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,'https://private.invalid/member0@example.invalid',0) RETURNING id`, task, lt).Scan(&link); err != nil {
+	if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,'https://private.invalid/member0@example.invalid',0,'content') RETURNING id`, task, lt).Scan(&link); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Conn.Exec(ctx, `INSERT INTO mail_tracking_events(queue_id,task_id,kind,link_id,occurred_at,source_class,automated_likely,classifier_version) VALUES
@@ -231,7 +231,7 @@ func TestTrackingErasureSerializesBeforeClearingLinksAndEvents(t *testing.T) {
 				t.Fatal(err)
 			}
 			var linkID int64
-			if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position) VALUES($1,$2,'https://destination.invalid/concurrent%40example.invalid',0) RETURNING id`, task, linkToken).Scan(&linkID); err != nil {
+			if err := s.Conn.QueryRow(ctx, `INSERT INTO mail_task_links(task_id,link_token,url,position,role) VALUES($1,$2,'https://destination.invalid/concurrent%40example.invalid',0,'content') RETURNING id`, task, linkToken).Scan(&linkID); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := s.Conn.Begin(ctx)

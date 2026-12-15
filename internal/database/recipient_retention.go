@@ -19,14 +19,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The retention of recipients without an account (ADR-0062; hub sector audit
-// 2026-11-24, 06 fix 3; docs/data-lifecycle.md, "Recipients without an
+// The retention of recipients without an account (ADR-0062;
+// docs/data-lifecycle.md, "Recipients without an
 // account"; README, "Hesapsız alıcıların saklaması"):
 //
 //   - the people without an account of a manual list (mailing_list_recipients,
 //     and a recipients row no other list holds) go a year after the list was
-//     archived; a person found to be someone's keeps their membership (Yusuf,
-//     2026-11-24: a list's archive does not touch accounts or members);
+//     archived; a person found to be someone's keeps their membership
+//     (a list's archive does not touch accounts or members);
 //   - the address and name a send keeps of a recipient without an account
 //     (mail_queue.recipient_email, recipient_full_name) are emptied once the
 //     send's content is gone (MAIL_CONTENT_RETENTION_DAYS, the content
@@ -807,7 +807,7 @@ var sensitiveVariablesRules = []recipientRetentionRule{
 
 // archivedListRules: the people without an account of a manual list
 // archived a year ago or more (@list). A person found to be someone's keeps
-// their membership (Yusuf, 2026-11-24: a list's archive does not touch
+// their membership (a list's archive does not touch
 // accounts or members), and so does one Keycloak did not answer for. A
 // recipients row goes too once no list holds it.
 var archivedListRules = []recipientRetentionRule{

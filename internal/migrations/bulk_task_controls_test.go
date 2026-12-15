@@ -7,8 +7,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration of the bulk lane's guards (hub ticket duyuru-haber 05, G3 and
-// G4).
+// The migration of the bulk lane's guards (throttling and send-level
+// controls).
 const bulkTaskControls = uint(20261027120000)
 
 // Up: mail_queue.throttles, 0 on a row from before. A paused send's rows are

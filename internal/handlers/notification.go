@@ -419,7 +419,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			}
 			var failure string
 			if inboxText, failure = inbox.render(params.Variables); failure != "" {
-				log.Error().Str("type", kind.Key).Str("part", failure).Msg("notification: the inbox text did not render; no item was written")
+				log.Error().Ctx(c.Context()).Str("type", kind.Key).Str("part", failure).Msg("notification: the inbox text did not render; no item was written")
 				outcome.Failed, inboxPeople = len(inboxPeople), nil
 			}
 			result.Channels[channel] = outcome
@@ -433,7 +433,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			// E-mail: the CHECK on default_channels lets only email and inbox in.
 			info, skip, err := h.emailOf(ctx, p)
 			if err != nil {
-				log.Error().Err(err).Str("type", kind.Key).Msg("notification: Keycloak did not answer a recipient's lookup")
+				log.Error().Ctx(c.Context()).Err(err).Str("type", kind.Key).Msg("notification: Keycloak did not answer a recipient's lookup")
 				return errDirectoryUnavailable
 			}
 			if skip != "" {
@@ -553,9 +553,9 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	if queued {
 		h.mailer.Wake()
 	}
-	logNotification(result, kind.Lane)
+	logNotification(c.Context(), result, kind.Lane)
 	if email, ok := result.Channels[ChannelEmail]; ok && email.TaskID != nil {
-		logAttachmentsQueued(*email.TaskID, attachments, email.Attachments)
+		logAttachmentsQueued(c.Context(), *email.TaskID, attachments, email.Attachments)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(result)
@@ -586,9 +586,9 @@ func (h *notificationHandlerImpl) replay(c fiber.Ctx, sentBy, key, hash string) 
 // logNotification writes the line the per-type and per-channel counts are
 // read from: the type, the lane and each channel's counts. No person, address
 // or variable is in it.
-func logNotification(result NotificationResult, lane string) {
+func logNotification(ctx context.Context, result NotificationResult, lane string) {
 	for channel, outcome := range result.Channels {
-		event := log.Info().
+		event := log.Info().Ctx(ctx).
 			Str("event", "notification_queued").
 			Str("notification_id", result.ID.String()).
 			Str("type", result.Type).

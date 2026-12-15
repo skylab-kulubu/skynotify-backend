@@ -11,7 +11,7 @@ const pixel = base + "/t/o/AAAAAAAAAAAAAAAAAAAAAA"
 
 // undecorate takes the pixel and the rewritten links back out of a decorated
 // mail: what is left must be the mail as it was, byte for byte.
-func undecorate(t *testing.T, decorated string, clicks map[string]string) string {
+func undecorate(t *testing.T, decorated string, clicks map[tracking.LinkKey]string) string {
 	t.Helper()
 	img := tracking.PixelHTML(pixel)
 	if strings.Count(decorated, img) != 1 {
@@ -19,7 +19,7 @@ func undecorate(t *testing.T, decorated string, clicks map[string]string) string
 	}
 	out := strings.Replace(decorated, img, "", 1)
 	for target, click := range clicks {
-		out = strings.ReplaceAll(out, `href="`+click+`"`, "href=\x00"+target+"\x00")
+		out = strings.ReplaceAll(out, `href="`+click+`"`, "href=\x00"+target.Href+"\x00")
 	}
 	return out
 }
@@ -29,7 +29,7 @@ func undecorate(t *testing.T, decorated string, clicks map[string]string) string
 // Everything else — the doctype, the head, the styles, the attributes, other
 // links, a link the template marks data-skynotify-notrack, text that looks like
 // a link — is as it was, byte for byte. No sentence, no footer and no /t/x
-// link is added (T8).
+// link is added.
 func TestDecorateAddsThePixelAndRewritesOnlyRegisteredLinks(t *testing.T) {
 	body := `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"><html lang="tr"><head><meta charset="UTF-8"><style>a[href^="https"]{color:#003694}</style><!--[if mso]><v:roundrect href="https://skylab.example/etkinlik"></v:roundrect><![endif]--></head><BODY style="margin:0" class='x'>
 <table role="presentation"><tr><td><a class="btn" style="color:red" href="https://skylab.example/etkinlik?a=1&amp;b=2" target="_blank">Katıl</a></td></tr></table>
@@ -40,9 +40,12 @@ func TestDecorateAddsThePixelAndRewritesOnlyRegisteredLinks(t *testing.T) {
 <a href="https://skylab.example/kayitsiz">Kayıtsız</a>
 <img src="https://cdn.example.com/logo.png" alt="SKY LAB"/>
 </BODY></html>`
-	clicks := map[string]string{
-		"https://skylab.example/etkinlik?a=1&b=2": base + "/t/c/AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBB",
-		"https://skylab.example/form":             base + "/t/c/AAAAAAAAAAAAAAAAAAAAAA/CCCCCCCCCCC",
+	etkinlik := tracking.LinkKey{Href: "https://skylab.example/etkinlik?a=1&b=2"}
+	// The marked anchor of /form is not counted: the unmarked one is its first.
+	form := tracking.LinkKey{Href: "https://skylab.example/form"}
+	clicks := map[tracking.LinkKey]string{
+		etkinlik: base + "/t/c/AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBB",
+		form:     base + "/t/c/AAAAAAAAAAAAAAAAAAAAAA/CCCCCCCCCCC",
 	}
 	got := tracking.Decorate(body, pixel, clicks)
 
@@ -51,8 +54,8 @@ func TestDecorateAddsThePixelAndRewritesOnlyRegisteredLinks(t *testing.T) {
 		t.Fatalf("the pixel is not right after <body>:\n%s", got)
 	}
 	for _, want := range []string{
-		`<a class="btn" style="color:red" href="` + clicks["https://skylab.example/etkinlik?a=1&b=2"] + `" target="_blank">Katıl</a>`,
-		`<a href="` + clicks["https://skylab.example/form"] + `">Form</a>`,
+		`<a class="btn" style="color:red" href="` + clicks[etkinlik] + `" target="_blank">Katıl</a>`,
+		`<a href="` + clicks[form] + `">Form</a>`,
 		`<a href="https://skylab.example/form" data-skynotify-notrack>Form (işaretli)</a>`,
 		`<a href="mailto:yk@example.com">Yaz</a>`,
 		`<a href="https://skylab.example/kayitsiz">Kayıtsız</a>`,
@@ -124,10 +127,45 @@ func TestDecorateKeepsBrokenMarkup(t *testing.T) {
 		`<body><style>p{color:red}`,
 		"<body>\x00<p>nul</p>",
 	} {
-		got := tracking.Decorate(body, pixel, map[string]string{"https://skylab.example/b": base + "/t/c/x/y"})
+		got := tracking.Decorate(body, pixel, map[tracking.LinkKey]string{{Href: "https://skylab.example/b"}: base + "/t/c/x/y"})
 		if left := undecorate(t, got, nil); left != body {
 			t.Errorf("Decorate(%q) = %q; taken back out %q", body, got, left)
 		}
+	}
+}
+
+// Two buttons to one address are two links: each anchor gets its own click
+// address, counted as Anchors counts them (a marked anchor is not counted).
+// An anchor whose key is not registered — a recipient's mail has more
+// anchors of the address than every mail has (a conditional block) — keeps
+// its address and is not counted on the wrong button. A key with N -1 (a
+// send from before links were told apart) points every anchor of its address
+// to its one click address.
+func TestDecorateGivesEachAnchorItsOwnClick(t *testing.T) {
+	const a = "https://skylab.example/haber"
+	body := `<body><a href="` + a + `">Haberi oku</a><a href="` + a + `" data-skynotify-notrack>İşaretli</a>` +
+		`<a href=" ` + a + ` "><img src="https://cdn.example/k.png" alt="Kapak"></a><a href="` + a + `">Üçüncü</a></body>`
+	clicks := map[tracking.LinkKey]string{{Href: a, N: 0}: base + "/t/c/r/one", {Href: a, N: 1}: base + "/t/c/r/two"}
+	got := tracking.Decorate(body, pixel, clicks)
+	for _, want := range []string{
+		`<a href="` + base + `/t/c/r/one">Haberi oku</a>`,
+		`<a href="` + a + `" data-skynotify-notrack>İşaretli</a>`,
+		`<a href="` + base + `/t/c/r/two"><img`,
+		`<a href="` + a + `">Üçüncü</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("decorated mail lacks %s:\n%s", want, got)
+		}
+	}
+	anchors := tracking.Anchors(body, base)
+	if len(anchors) != 3 || anchors[0].Key != (tracking.LinkKey{Href: a, N: 0}) || anchors[1].Key != (tracking.LinkKey{Href: a, N: 1}) ||
+		anchors[2].Key != (tracking.LinkKey{Href: a, N: 2}) {
+		t.Errorf("Anchors count the anchors otherwise: %+v", anchors)
+	}
+
+	legacy := tracking.Decorate(body, pixel, map[tracking.LinkKey]string{{Href: a, N: -1}: base + "/t/c/r/old"})
+	if n := strings.Count(legacy, base+"/t/c/r/old"); n != 3 {
+		t.Errorf("a send from before rewrote %d anchors, want the 3 unmarked:\n%s", n, legacy)
 	}
 }
 

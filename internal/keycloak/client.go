@@ -12,6 +12,7 @@ import (
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
 // ErrGroupNotFound is GetGroupMembers' answer for a group Keycloak does not
@@ -74,10 +75,14 @@ func NewClient(realmURL, adminURL, clientID, clientSecret string) Client {
 		baseURL = admin
 	}
 
+	// gocloak sends the token request and its own Admin REST calls to
+	// baseURL, through obs.Transport: the request's X-Request-Id and
+	// traceparent go on to Keycloak.
+	gc := gocloak.NewClient(baseURL)
+	resty := gc.RestyClient()
+	resty.SetTransport(obs.Transport(resty.GetClient().Transport))
 	return &clientImpl{
-		// gocloak sends the token request and its own Admin REST calls to
-		// baseURL.
-		gc:           gocloak.NewClient(baseURL),
+		gc:           gc,
 		adminBase:    baseURL,
 		clientID:     clientID,
 		clientSecret: clientSecret,

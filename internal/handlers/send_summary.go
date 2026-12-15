@@ -467,7 +467,7 @@ func (h *mailHandlerImpl) keycloakGroupNames(ctx context.Context, sends []databa
 		names[id] = nil
 		group, err := h.kc.GetGroup(ctx, id.String())
 		if err != nil {
-			log.Warn().Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of a recent send")
+			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not name the Keycloak group of a recent send")
 			continue
 		}
 		if group != nil && group.Name != nil {

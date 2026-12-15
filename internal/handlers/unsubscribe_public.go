@@ -18,8 +18,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
-// SkyNotify's own one-click unsubscribe (RFC 8058; ADR 0072 decision 4; hub
-// ticket abonelik-cikisi 02; README, "Tek tık çıkış ucu"): the link an
+// SkyNotify's own one-click unsubscribe (RFC 8058; ADR 0072; README, "Tek tık çıkış ucu"): the link an
 // address without an account leaves the duyuru stream by.
 //
 //   - GET (and HEAD) shows a page and changes nothing: mail scanners and
@@ -38,7 +37,7 @@ import (
 // address or the client's address: one line per request says the method and
 // the result.
 
-// The page's field: eylem, not islem, which names a stream (review T6).
+// The page's field: eylem, not islem, which names a stream.
 const (
 	unsubscribeActionField = "eylem"
 	unsubscribeActionLeave = "cikis"
@@ -105,7 +104,7 @@ func (h *UnsubscribePublicHandler) finish(c fiber.Ctx, start time.Time, result *
 		h.unavailablePage(c)
 	}
 	// Only these fields: an error can carry the token or the address.
-	log.Info().Str("endpoint", "unsubscribe").Str("method", c.Method()).Str("result", *result).
+	log.Info().Ctx(c.Context()).Str("endpoint", "unsubscribe").Str("method", c.Method()).Str("result", *result).
 		Dur("duration", time.Since(start)).Msg("mail unsubscribe")
 }
 

@@ -488,7 +488,7 @@ func TestFormSourceIntegrationLegacyManualConstraintAndExpiry(t *testing.T) {
 
 // A free announcement to a Forms audience greets each respondent by name,
 // the fallback standing in for a respondent without one, and the descriptor
-// says how many have none (hub ticket skynotify-serbest-duyuru-alici-adi 01).
+// says how many have none.
 // A name of only white space or control characters is none, as the mailer
 // reads it, when the source is prepared and when it is read.
 func TestFormSourceIntegrationGreetsEachRespondentByName(t *testing.T) {

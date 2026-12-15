@@ -15,7 +15,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// The bulk lane's guards (hub ticket duyuru-haber 05, G3; README, "Kısma ve
+// The bulk lane's guards (README, "Kısma ve
 // görev düzeyinde işlemler"):
 //
 //   - a throttling reply of the relay (SMTP 421, 432 or 4.7.x; Graph 429 or

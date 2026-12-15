@@ -20,6 +20,8 @@ DATABASE_MIGRATIONS_MODE=apply
 Boş bir veritabanında uygulama tüm migration'ları sırayla uygular. Daha önce bu
 çalıştırıcı tarafından sürümlendirilmiş bir veritabanında yalnızca bekleyen
 migration'lar uygulanır. Migration başarısız veya kirli kalırsa servis başlamaz.
+Veritabanı imajdan yeniyse (eski imaja geri dönüş) hiçbir şey uygulanmaz:
+aşağıdaki "Eski imaja geri dönüş" bölümü.
 
 ## Aynı anda açılan görevler
 
@@ -38,9 +40,35 @@ yarıda kesilmez. 5 dakikayı aşan bir migration'da bekleyen görev başarısı
 olur ve yeniden başlar; böyle bir yayında Swarm health check'inin
 `StartPeriod`'u da büyütülmelidir (`docs/health-and-shutdown.md`).
 
-Alternatif (gerekirse): migration'ı deploy'dan önce tek seferlik bir işte
-koşmak (`DATABASE_MIGRATIONS_MODE=apply` ile tek bir konteyner, servis
-`DATABASE_MIGRATIONS_MODE=off`). Kilit bunu bugün gereksiz kılıyor.
+Deploy'dan önce tek seferlik iş: aşağıdaki "Göç işi" bölümü.
+
+## Göç işi (`skynotify-backend migrate`)
+
+Aynı imajın `skynotify-backend migrate` komutu yalnız göçleri uygular ve
+çıkar: port açmaz, işçi ya da tüketici başlatmaz, ayar olarak yalnız
+veritabanı adreslerini ve `DATABASE_MIGRATIONS_BASELINE_VERSION`'ı okur.
+Yayın hattı onu deploy'dan önce tek seferlik bir kapta koşar ([ADR 0050](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0050-secrets-rotate-nightly-and-database-logins-alternate.md),
+[ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
+
+- **Adres:** `DATABASE_MIGRATIONS_URL` (şemanın sahibi rol; yalnız göç işinin
+  ortamında), yoksa `DATABASE_URL`.
+- **Kilit ve kurallar** sunucununkiyle aynı: aynı advisory lock ve 5 dakikalık
+  bekleme, her dosyanın kendi `lock_timeout`'u, kirli sürüm durdurur, daha
+  yeni şemada eski imaj hiçbir şey uygulamaz (`"ahead":true`).
+- **Çıkış:** 0 uygulandı ya da yapacak iş yok; 1 göç başarısız; 2 kullanım ya
+  da ayar hatası.
+- **Rapor:** stdout'un son satırı bir JSON nesnesidir:
+  `{"event":"migrations","ok":true,"from":…,"to":…,"latest":…,"applied":[…],"ahead":false,…}`
+  (günlük satırının `time`, `level`, `msg`, `service` alanlarıyla); hatada
+  `"ok":false` ve `"error"`. `from` kilitten önce okunur. Sürümsüz bir
+  veritabanı taban sürümle devralınırken `from` `0`'dır ve `applied` taban
+  sürüme kadar yalnız kaydedilen (koşmayan) sürümleri de sayar.
+- **Başarısızlık:** 0 dışındaki her çıkış (sinyalle ölüm dahil) ya da
+  `"ok":true` taşıyan rapor satırının olmaması.
+
+Bu düzende servis `DATABASE_MIGRATIONS_MODE=off` ile ve yalnız okur/yazar
+rolüyle açılır; `off` iken açılışta veritabanına göç için hiç bağlanmaz.
+Servis bu düzene geçene dek `apply` sürer.
 
 ## Expand, sonra contract
 
@@ -88,12 +116,17 @@ Migration'lar expand-only yazılır: eski imaj yeni sütunları yok sayar, bu
 yüzden geri dönüşte şemayı geri almak gerekmez. Tek istisna SkyNotify ad
 taşımasıdır (yukarıda): onun geri dönüşü `db/tasima/` dosyalarıyladır.
 
-1. **Eski imajı `DATABASE_MIGRATIONS_MODE=off` ile deploy edin.** Veritabanı
-   eski imajın tanımadığı bir sürümdeyse (ör. `20261009120000`) eski imaj
-   `apply` modunda açılamaz: golang-migrate gömülü kaynakta o sürümü bulamaz
-   (`no migration found for version …`) ve servis `log.Fatal` ile durur.
-   Start-first'te çalışan eski görev ayakta kalır, ama sonraki her deploy ve
-   yeniden başlama (gece sır rotasyonu dahil) açılamaz.
+1. **Eski imaj `DATABASE_MIGRATIONS_MODE=apply` ile açılır** (skykit-go
+   `pgmigrate`'e geçmiş imajlarda; bu değişiklikten önceki bir imaja dönüşte
+   önce `off` yazın). Veritabanı sürümü imajın gömülü en yeni migration'ından
+   büyük ve kirli değilse imaj hiçbir migration uygulamadan, sürüme
+   dokunmadan açılır ve bir uyarı satırı yazar: `"level":"warn"`,
+   `"version"` (veritabanının sürümü), `"embedded_version"` (imajın en yeni
+   migration'ı). Kirli sürüm ya da imajda olmayan daha küçük bir sürüm
+   (`no migration found for version …`) eskisi gibi servisi durdurur. Eski
+   davranış: imaj gömülü kaynakta sürümü bulamaz, `log.Fatal` ile durur;
+   start-first'te çalışan eski görev ayakta kalır ama sonraki her deploy ve
+   yeniden başlama (gece sır rotasyonu dahil) açılamazdı.
 2. **Down migration'ı koşmayın.** Yeni imaj çalışırken sütunları düşürmek
    onun sorgularını `column does not exist` ile düşürür; eski imaja dönüldükten
    sonra da gerekmez, sütunlar yerinde kalabilir.
@@ -114,7 +147,7 @@ taşımasıdır (yukarıda): onun geri dönüşü `db/tasima/` dosyalarıyladır
    UPDATE mail_queue SET claimed_at = NULL, claimed_by = NULL WHERE status IN ('pending', 'processing');
    ```
 
-## SkyNotify ad taşıması (ADR 0091)
+## SkyNotify ad taşıması ([ADR 0091](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0091-skymail-is-renamed-skynotify-and-the-name-skymail-goes-to-the-club-mailbox.md))
 
 Servis tek pencerede yeni adına taşınır; eski ad için istisna yok. Bu, yukarıdaki
 expand/contract kuralına uyamayan tek sürümdür ve stop-first, kesinti duyurularak

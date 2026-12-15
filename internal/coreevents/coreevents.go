@@ -1,5 +1,5 @@
-// Package coreevents is what SkyNotify does with core's events (ADR-0071's
-// 2026-12-04 addenda; core docs/core-events.md; README "Olaylar"):
+// Package coreevents is what SkyNotify does with core's events (ADR-0071;
+// core docs/core-events.md; README "Olaylar"):
 // the consumer of skynotify.core, which ops binds to core.events'
 // core.account.* (skykit-go's events package: CloudEvents in both AMQP
 // modes, the event recorded in consumed_events in the handler's
@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ const (
 	// to it alone.
 	RetryExchange = "skynotify.retry"
 	// Source is the CloudEvents source of core's events (core's fixed,
-	// absolute URI; ADR-0071's catalogue addendum of 2026-12-04).
+	// absolute URI; ADR-0071).
 	Source = "https://api.yildizskylab.com"
 	// SchemaVersion is the data's schema version SkyNotify reads.
 	SchemaVersion = 1
@@ -79,21 +80,23 @@ func blockInTx(ctx context.Context, tx pgx.Tx, sub string, now time.Time) error 
 type Handler struct {
 	block Blocker
 	now   func() time.Time
-	logf  func(string, ...any)
+	log   *slog.Logger
 
 	mu     sync.Mutex
 	events map[string]int64
 }
 
-// NewHandler blocks the people of core's erasure events.
-func NewHandler(now func() time.Time, logf func(string, ...any)) *Handler {
+// NewHandler blocks the people of core's erasure events. Its line goes to
+// logger in the event's context (the consumer's span: trace_id, span_id);
+// nil writes none.
+func NewHandler(now func() time.Time, logger *slog.Logger) *Handler {
 	if now == nil {
 		now = time.Now
 	}
-	if logf == nil {
-		logf = func(string, ...any) {}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
 	}
-	h := &Handler{block: blockInTx, now: now, logf: logf, events: map[string]int64{}}
+	h := &Handler{block: blockInTx, now: now, log: logger, events: map[string]int64{}}
 	// Every known type's series is there from the start, at 0.
 	for t := range Types {
 		for _, result := range results {
@@ -116,7 +119,7 @@ func (h *Handler) Subscription() events.Subscription {
 
 // Handle acts on e in tx, the transaction that records the event as
 // consumed: the block and the record commit together, or neither
-// (ADR-0071 karar 6).
+// (ADR-0071).
 //
 //   - Not core's (another source), an unknown schema version, data without a
 //     person: to the DLQ.
@@ -153,7 +156,7 @@ func (h *Handler) Handle(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	// back is tried again and counts then.
 	events.AfterCommit(ctx, func() {
 		h.count(e.Type, "blocked")
-		h.logf(`{"event":"core_account_event","type":%q,"id":%q,"result":"blocked"}`, e.Type, e.ID)
+		h.log.InfoContext(ctx, "core_account_event", "type", e.Type, "id", e.ID, "result", "blocked")
 	})
 	return nil
 }

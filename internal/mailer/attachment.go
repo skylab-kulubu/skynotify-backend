@@ -11,7 +11,7 @@ import (
 	"github.com/wneessen/go-mail"
 )
 
-// A Mail attachment (ADR 0082 decision 6, CONTEXT "Mail attachment"): a file
+// A Mail attachment (ADR 0082, CONTEXT "Mail attachment"): a file
 // a service hands with one mail, today core's ticket PDF. The handlers decide
 // who may send one and check it (handlers.parseAttachments); the mailer keeps
 // it with the queue row until the row's outcome is written (mail_attachments,

@@ -189,8 +189,7 @@ func TestSendListQuery(t *testing.T) {
 		t.Error("to before from taken")
 	}
 
-	// open_rate is open to skynotify:mails:read alone, as the counts are
-	// (Yusuf, 2026-11-24).
+	// open_rate is open to skynotify:mails:read alone, as the counts are.
 	if query, err := read("/?_sort=open_rate", MailsReadRole); err != nil || query.sort != sendSortOpenRate {
 		t.Errorf("open_rate with mails:read alone: %+v %v", query, err)
 	}

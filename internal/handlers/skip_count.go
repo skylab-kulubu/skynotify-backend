@@ -177,7 +177,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	logSkipCount(sentBy, source, len(send.Recipients), count)
+	logSkipCount(c.Context(), sentBy, source, len(send.Recipients), count)
 	unknown := count.Unknown
 	if unknown == nil {
 		unknown = []string{}
@@ -199,8 +199,8 @@ func missingOf(have []string, roles ...string) []string {
 // logSkipCount writes who counted, what and the numbers: no address, name or
 // list id. asked is the people or the group's members the count was given
 // (0 for an internal list, read by the mailer).
-func logSkipCount(sub, source string, asked int, count mailer.SkipCount) {
-	event := log.Info().
+func logSkipCount(ctx context.Context, sub, source string, asked int, count mailer.SkipCount) {
+	event := log.Info().Ctx(ctx).
 		Str("event", "skip_count").
 		Str("sub", sub).
 		Str("source", source).

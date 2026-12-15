@@ -194,7 +194,7 @@ func TestAccountMailIsASystemTemplateWithAnAccountKey(t *testing.T) {
 	}
 }
 
-// The ticket's acceptance (hub ticket skynotify-bounce-isleme 05): after one
+// The suppression list's acceptance test: after one
 // permanent refusal, a second send to the address does not reach the relay;
 // account mail still goes, flagged; once removed, the address is sent to
 // again. A refusal that is not of the address suppresses nothing.
