@@ -330,7 +330,7 @@ core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
   `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`
   (`RABBITMQ_TLS`, `RABBITMQ_CA_CERT_FILE`); dağıtımda OpenBao referansları.
   Broker düşükken servis çalışır, tüketici arkada yeniden bağlanır.
-- **Ölçüler:** `GET /v1/metrics` (yalnız Docker ağı): tüketicinin
+- **Ölçüler:** `GET /v1/metrics` (yalnız kabın içinden, 127.0.0.1): tüketicinin
   `skylab_events_*` aileleri, `skynotify_core_events_total{type,result}`,
   erişim kapısının sayaçları.
 - **Sözleşme testi:** `contracts/core.asyncapi.json` core'un belgesinin

@@ -1334,8 +1334,9 @@ func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandle
 	app.Put("/v1/tracking-withdrawals/:sub", withdrawal.Withdraw)
 }
 
-// registerMetricsRoute serves /v1/metrics, Prometheus' text, to the Docker
-// network alone (InternalRouteGuard; ADR-0016), as core's and SkyMail's: the
+// registerMetricsRoute serves /v1/metrics, Prometheus' text, to callers
+// inside the container alone (InternalRouteGuard; ADR-0016), as core's and
+// SkyMail's: the
 // account access gate's decisions and comparisons, core's events (the
 // consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's),
 // the HTTP requests by route template (http_server_request_duration_seconds,
