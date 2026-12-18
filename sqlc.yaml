@@ -40,6 +40,9 @@ sql:
           # off without signing in.
           - column: "mail_queue.list_unsubscribe_url"
             go_struct_tag: 'json:"-"'
+          # Nor is a phone's push address.
+          - column: "device_registrations.token"
+            go_struct_tag: 'json:"-"'
           # The recipient retention run's own bookkeeping: never served.
           - column: "mail_tasks.recipient_retention_at"
             go_struct_tag: 'json:"-"'

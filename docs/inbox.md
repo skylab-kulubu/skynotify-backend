@@ -150,8 +150,8 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 
 sky-app#45'teki istekler: liste → `GET /v1/me/inbox`, okunmamış sayısı →
 `GET /v1/me/inbox/counts` (`unread`; rozet varsayılanı `unseen`), okundu → `POST /v1/me/inbox/{id}/read`,
-hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı (`/v1/me/devices`)
-push ile gelir.
+hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı
+`/v1/me/devices`'tadır ([`devices.md`](devices.md)); push gönderimi sonra gelir.
 
 ## Saklama ve silme
 

@@ -40,6 +40,7 @@ func allRoutes(t *testing.T) *fiber.App {
 	registerServiceRoutes(app, handlers.AccountErasureHandler{}, handlers.TrackingWithdrawalHandler{})
 	registerPersonAndAPIRoutes(app, auth, nil, nil, apiHandlers{
 		inbox:         handlers.NewInboxHandler(nil),
+		device:        handlers.NewDeviceHandler(nil),
 		emailDelivery: handlers.NewEmailDeliveryHandler(nil),
 		team:          handlers.NewTeamMailHandler(nil, nil),
 		template:      handlers.NewTemplateHandler(nil),

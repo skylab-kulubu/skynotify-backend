@@ -113,6 +113,7 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 	app.Use(recover.New())
 	registerPersonAndAPIRoutes(app, auth, gate, leaders, apiHandlers{
 		inbox:         handlers.NewInboxHandler(nil),
+		device:        handlers.NewDeviceHandler(nil),
 		emailDelivery: handlers.NewEmailDeliveryHandler(nil),
 		team:          handlers.NewTeamMailHandler(leaders, directory),
 		template:      handlers.NewTemplateHandler(nil),

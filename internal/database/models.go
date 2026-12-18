@@ -257,6 +257,22 @@ type ConsumedEvent struct {
 	ProcessedAt time.Time `json:"processed_at"`
 }
 
+// A person's phones (/v1/me/devices). token is never served or logged; a row goes on sign-out, 270 days after last_seen_at or with account erasure.
+type DeviceRegistration struct {
+	ID uuid.UUID `json:"id"`
+	// The person's Keycloak subject. Only that person reads or deletes the row.
+	UserID       uuid.UUID `json:"user_id"`
+	App          string    `json:"app"`
+	Platform     string    `json:"platform"`
+	TokenKind    string    `json:"token_kind"`
+	Token        string    `json:"-"`
+	OsPermission string    `json:"os_permission"`
+	AppVersion   string    `json:"app_version"`
+	Locale       string    `json:"locale"`
+	CreatedAt    time.Time `json:"created_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+}
+
 // One item in one person's in-app inbox: the type's inbox variant rendered for one notification, the person's seen/read/archived marks; gone at expires_at (at most 90 days) or with the person's account erasure.
 type InboxItem struct {
 	ID uuid.UUID `json:"id"`
