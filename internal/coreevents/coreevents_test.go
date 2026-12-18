@@ -332,11 +332,10 @@ func TestProducerExamplesAreReadBySkyNotify(t *testing.T) {
 			}
 		}
 	}
-	// core's pinned main still publishes only erasure_started.
-	// The local contract above exercises both, and this loop also reads
-	// erasure_requested as soon as core's copy includes it.
-	if !read[coreevents.TypeErasureStarted] {
-		t.Fatal("missing producer example for erasure_started")
+	for _, want := range []string{coreevents.TypeErasureStarted, coreevents.TypeErasureRequested} {
+		if !read[want] {
+			t.Fatalf("missing producer example for %s", want)
+		}
 	}
 }
 
