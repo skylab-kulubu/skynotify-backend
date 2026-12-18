@@ -81,6 +81,11 @@ var (
 		"The type goes to the inbox but has no inbox text (PUT /notification_types/{key} with inbox).",
 		fiber.StatusConflict,
 	)
+	errChannelsUnknown = apperrors.New(
+		"notification.channels_unknown",
+		"This version of SkyNotify knows none of the type's channels. Nothing was queued; retry with the same Idempotency-Key.",
+		fiber.StatusConflict,
+	)
 	errDirectoryUnavailable = apperrors.New(
 		"notification.directory_unavailable",
 		"Keycloak could not be asked for a recipient's address. Nothing was queued; retry with the same Idempotency-Key.",
@@ -180,7 +185,7 @@ type NotificationResult struct {
 	Recipients int `json:"recipients"`
 	// Recipients named again (the same sub), left out.
 	Duplicates int `json:"duplicates"`
-	// By channel, each of the type's default channels.
+	// By channel, each of the type's default channels this version knows.
 	Channels map[string]ChannelResult `json:"channels"`
 }
 
@@ -240,6 +245,38 @@ func channelAllowed(required bool, allowed *[]string, channel string) bool {
 	return allowed != nil && slices.Contains(*allowed, channel)
 }
 
+// splitChannels parts a type's channels into those this image sends on and
+// those it does not know: a newer image with more channels may have written
+// the type before this one was rolled back to.
+func splitChannels(channels []string) (known, unknown []string) {
+	for _, channel := range channels {
+		switch channel {
+		case ChannelEmail, ChannelInbox:
+			known = append(known, channel)
+		default:
+			unknown = append(unknown, channel)
+		}
+	}
+	return known, unknown
+}
+
+// warnUnknownChannels writes a warning for each channel a notification was
+// not sent on because this image does not know it. No person is in it; id is
+// nil when the notification was refused.
+func warnUnknownChannels(ctx context.Context, unknown []string, id *uuid.UUID, kind string, recipients int) {
+	for _, channel := range unknown {
+		event := log.Warn().Ctx(ctx).
+			Str("event", "notification_channel_unknown").
+			Str("type", kind).
+			Str("channel", channel).
+			Int("recipients", recipients)
+		if id != nil {
+			event = event.Str("notification_id", id.String())
+		}
+		event.Msg("notification: the type has a channel this version does not know; nothing went on it")
+	}
+}
+
 func validIdempotencyKey(key string) bool {
 	if len(key) < 1 || len(key) > 255 {
 		return false
@@ -282,7 +319,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
 //	@Failure		400				{object}	apperrors.Problem	"validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
 //	@Failure		403				{object}	apperrors.Problem	"server.forbidden: no skynotify:notifications:send; auth.service_account_required: a person's token"
-//	@Failure		409				{object}	apperrors.Problem	"notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing"
+//	@Failure		409				{object}	apperrors.Problem	"notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing; notification.channels_unknown: this version knows none of the type's channels, nothing was queued"
 //	@Failure		422				{object}	apperrors.Problem	"notification.type_unknown; notification.idempotency_key_reused"
 //	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer; nothing was queued"
 //	@ID				sendNotification
@@ -362,8 +399,16 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			return errUnsubscribeURLInvalid.WithParams(map[string]interface{}{"recipient": i})
 		}
 	}
+	// A channel this image does not know is left out, never taken for e-mail.
+	// With no other channel the notification would be lost: it is refused
+	// instead, and the caller's retry delivers once the channel is known.
+	channels, unknownChannels := splitChannels(kind.DefaultChannels)
+	if len(channels) == 0 {
+		warnUnknownChannels(ctx, unknownChannels, nil, kind.Key, len(params.Recipients))
+		return errChannelsUnknown.WithParams(map[string]interface{}{"type": kind.Key})
+	}
 	var template database.Template
-	if slices.Contains(kind.DefaultChannels, ChannelEmail) {
+	if slices.Contains(channels, ChannelEmail) {
 		key := kind.Key
 		template, err = h.db.GetTemplateByKey(ctx, &key)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -374,7 +419,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 		}
 	}
 	var inbox inboxTemplates
-	if slices.Contains(kind.DefaultChannels, ChannelInbox) {
+	if slices.Contains(channels, ChannelInbox) {
 		variant, err := h.db.GetNotificationVariant(ctx, database.GetNotificationVariantParams{Type: kind.Key, Channel: ChannelInbox})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errInboxVariantMissing.WithParams(map[string]interface{}{"type": kind.Key})
@@ -404,7 +449,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	var emails []mailer.RecipientInfo
 	var inboxPeople []uuid.UUID
 	var inboxText renderedInbox
-	for _, channel := range kind.DefaultChannels {
+	for _, channel := range channels {
 		outcome := ChannelResult{Skipped: map[string]int{}}
 		if channel == ChannelInbox {
 			// The inbox needs no address: the sub is the person's inbox. The
@@ -430,7 +475,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 				outcome.Skipped[SkipNotAllowed]++
 				continue
 			}
-			// E-mail: the CHECK on default_channels lets only email and inbox in.
+			// E-mail: splitChannels lets only email and inbox in.
 			info, skip, err := h.emailOf(ctx, p)
 			if err != nil {
 				log.Error().Ctx(c.Context()).Err(err).Str("type", kind.Key).Msg("notification: Keycloak did not answer a recipient's lookup")
@@ -554,6 +599,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 		h.mailer.Wake()
 	}
 	logNotification(c.Context(), result, kind.Lane)
+	warnUnknownChannels(c.Context(), unknownChannels, &result.ID, kind.Key, result.Recipients)
 	if email, ok := result.Channels[ChannelEmail]; ok && email.TaskID != nil {
 		logAttachmentsQueued(c.Context(), *email.TaskID, attachments, email.Attachments)
 	}
