@@ -332,7 +332,7 @@ kalır (`mail_queue`).
   `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`
   (`RABBITMQ_TLS`, `RABBITMQ_CA_CERT_FILE`); dağıtımda OpenBao referansları.
   Broker düşükken servis çalışır, tüketici arkada yeniden bağlanır.
-- **Ölçüler:** `GET /v1/metrics` (yalnız Docker ağı): tüketicinin
+- **Ölçüler:** `GET /v1/metrics` (yalnız kabın içinden, 127.0.0.1): tüketicinin
   `skylab_events_*` aileleri, `skynotify_core_events_total{type,result}`,
   erişim kapısının sayaçları. `skylab_events_erasure_total` silme sonuçlarını
   (`erased`, `not_live`, `retry`) sayar. Tüketim açıkken `skylab_outbox_pending`
