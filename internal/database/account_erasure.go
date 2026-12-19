@@ -54,6 +54,8 @@ const (
 	// text names them.
 	AccountErasureInboxItemsDeleted       = "inbox_items_deleted"
 	AccountErasureInboxItemsNamingDeleted = "inbox_items_naming_deleted"
+	// The person's phones (docs/devices.md) deleted.
+	AccountErasureDevicesDeleted = "device_registrations_deleted"
 	// Mail attachments (ADR 0082): every file record of mail to the person,
 	// a file still to go out with its name and size, a sent one's name and
 	// size.
@@ -298,7 +300,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		AccountErasureApprovalRecipientsRemoved, AccountErasureApprovalPlaceholders, AccountErasureApprovalSendLinksDeleted,
 		AccountErasureTrackingEventsDeleted, AccountErasureTrackingLinksCleared, AccountErasureSuppressionsDeleted,
 		AccountErasureInboxItemsDeleted, AccountErasureInboxItemsNamingDeleted, AccountErasureUnsubscribesDeleted,
-		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted,
+		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted, AccountErasureDevicesDeleted,
 	} {
 		counts[key] = 0
 	}
@@ -460,6 +462,11 @@ var keepNamesSteps = []erasureStep{
 		name:  "the person's inbox items",
 		count: AccountErasureInboxItemsDeleted,
 		sql:   `DELETE FROM inbox_items WHERE user_id = @subject::uuid`,
+	},
+	{
+		name:  "the person's devices",
+		count: AccountErasureDevicesDeleted,
+		sql:   `DELETE FROM device_registrations WHERE user_id = @subject::uuid`,
 	},
 	{
 		// Anyone else's inbox item whose text names the person: an item is

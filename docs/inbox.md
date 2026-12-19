@@ -150,8 +150,8 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 
 sky-app#45'teki istekler: liste → `GET /v1/me/inbox`, okunmamış sayısı →
 `GET /v1/me/inbox/counts` (`unread`; rozet varsayılanı `unseen`), okundu → `POST /v1/me/inbox/{id}/read`,
-hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı (`/v1/me/devices`)
-push ile gelir.
+hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı
+`/v1/me/devices`'tadır ([`devices.md`](devices.md)); push gönderimi sonra gelir.
 
 ## Saklama ve silme
 
@@ -176,6 +176,8 @@ bu sürümden önceki bir imaja dönülürse o türün alıcıları kanal başı
 e-posta alır, yalnız `inbox`'lı türün isteği hata verir. Dönmeden önce `inbox`'ı bütün türlerden çıkarın (`PUT` ile ya da
 down migration, `docs/database-migrations.md`).
 
-`inbox`'tan sonra gelen kanallarda (ör. push) bu adım gerekmez: o kanalı
-tanımayan imaj onu e-posta saymaz, atlar ve uyarı yazar
-([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)).
+Bu korumayı içeren imajlar tanımadıkları kanalı (ör. `push`) e-posta saymaz,
+atlar ve uyarı yazar
+([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)); onlara
+dönerken bu adım gerekmez. Korumayı içermeyen daha eski bir imaja dönmeden önce
+`push` da `inbox` gibi bütün türlerden çıkarılır.

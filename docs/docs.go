@@ -451,6 +451,57 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.Device": {
+                "properties": {
+                    "app": {
+                        "example": "skyapp",
+                        "type": "string"
+                    },
+                    "app_version": {
+                        "example": "0.2.0",
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "last_seen_at": {
+                        "description": "The last time the app wrote the device.",
+                        "type": "string"
+                    },
+                    "os_permission": {
+                        "enum": [
+                            "granted",
+                            "provisional",
+                            "denied",
+                            "unknown"
+                        ],
+                        "type": "string"
+                    },
+                    "platform": {
+                        "enum": [
+                            "ios",
+                            "android"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.DeviceList": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.Device"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
             "handlers.EmailDelivery": {
                 "properties": {
                     "undeliverable": {
@@ -3935,6 +3986,71 @@ const docTemplate = `{
                         "description": "Publish a stale draft anyway, replacing the version named. Left out: a stale draft is refused."
                     }
                 },
+                "type": "object"
+            },
+            "requests.PutDevice": {
+                "properties": {
+                    "app": {
+                        "enum": [
+                            "skyapp"
+                        ],
+                        "example": "skyapp",
+                        "type": "string"
+                    },
+                    "app_version": {
+                        "description": "The app's version, at most 64 characters.",
+                        "example": "0.2.0",
+                        "maxLength": 64,
+                        "type": "string"
+                    },
+                    "locale": {
+                        "description": "The app's language, a BCP 47 tag of at most 35 characters.",
+                        "example": "tr",
+                        "maxLength": 35,
+                        "type": "string"
+                    },
+                    "os_permission": {
+                        "description": "What the person let the phone show.",
+                        "enum": [
+                            "granted",
+                            "provisional",
+                            "denied",
+                            "unknown"
+                        ],
+                        "example": "granted",
+                        "type": "string"
+                    },
+                    "platform": {
+                        "enum": [
+                            "ios",
+                            "android"
+                        ],
+                        "example": "ios",
+                        "type": "string"
+                    },
+                    "token": {
+                        "description": "The installation's push address, 1 to 4096 visible ASCII characters. Never served or logged.",
+                        "example": "c1x0a2b3c4d5e6f7g8h9i0",
+                        "maxLength": 4096,
+                        "type": "string"
+                    },
+                    "token_kind": {
+                        "description": "What token is: a Firebase Installation ID (fid) or an FCM registration token.",
+                        "enum": [
+                            "fid",
+                            "fcm_token"
+                        ],
+                        "example": "fid",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "app",
+                    "os_permission",
+                    "platform",
+                    "token",
+                    "token_kind"
+                ],
                 "type": "object"
             },
             "requests.PutNotificationType": {
@@ -8260,6 +8376,193 @@ const docTemplate = `{
                 ]
             }
         },
+        "/me/devices": {
+            "get": {
+                "description": "The caller's phones that registered for push, the last seen first, without their tokens. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.",
+                "operationId": "listDevices",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.DeviceList"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.unauthorized: no live token, or one not issued for SkyNotify"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "auth.person_required: a service's token"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "List my devices",
+                "tags": [
+                    "Cihazlar"
+                ]
+            }
+        },
+        "/me/devices/{id}": {
+            "delete": {
+                "description": "Before the app signs out, or for a phone the caller no longer has. 204 too when the device is not there or not the caller's, which then stays.",
+                "operationId": "deleteDevice",
+                "parameters": [
+                    {
+                        "description": "The device",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "device.invalid: id is not a UUID"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "auth.person_required"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Delete my device",
+                "tags": [
+                    "Cihazlar"
+                ]
+            },
+            "put": {
+                "description": "Writes the app's installation as it is now, each time the app opens; last_seen_at moves every time. id is a UUID the app makes once per installation. An id or a token that another account registered is the caller's from now on, and no longer the other's. A person has at most 10 devices: one more deletes the one unseen the longest. Nothing is sent to a device yet.",
+                "operationId": "putDevice",
+                "parameters": [
+                    {
+                        "description": "The installation's UUID, made by the app",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.PutDevice",
+                                "summary": "device",
+                                "description": "The device"
+                            }
+                        }
+                    },
+                    "description": "The device",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Device"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "device.invalid (params.field: the field, id, or body when it is not the JSON asked for)"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "auth.person_required"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Register or refresh my device",
+                "tags": [
+                    "Cihazlar"
+                ]
+            }
+        },
         "/me/email-delivery": {
             "get": {
                 "description": "The caller's own addresses on the suppression list: the rows suppressed with their sub, and the rows of the addresses their token says are theirs — Keycloak's email (only when email_verified is true) and school_email — compared lower-cased and trimmed, each once, oldest first. since is when the address was first suppressed. No source, code or id; no parameter: someone else's address cannot be asked about. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed. Served with Cache-Control: no-store.",
@@ -12089,6 +12392,10 @@ const docTemplate = `{
         {
             "description": "Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.",
             "name": "Gelen kutusu"
+        },
+        {
+            "description": "Kişinin anlık bildirim için kaydolan telefonları: kayıt, liste, silme.",
+            "name": "Cihazlar"
         },
         {
             "description": "Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.",
