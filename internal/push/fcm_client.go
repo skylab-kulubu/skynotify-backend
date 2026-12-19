@@ -3,10 +3,12 @@ package push
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -40,9 +42,12 @@ func newFCMClient(projectID string, transport http.RoundTripper, timeout time.Du
 // send makes one attempt. The caller owns retries and the lease. Only local
 // errors and caller cancellation escape: a transport error can contain the
 // request, and a server error can echo its contents.
-func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput, leaseUntil time.Time) (fcmOutcome, time.Duration, error) {
+func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput, leaseUntil time.Time, confirm func(context.Context) error) (fcmOutcome, time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return fcmUnknown, 0, err
+	}
+	if confirm == nil {
+		return fcmUnknown, 0, errFCMClient
 	}
 	// Start the attempt budget before preparing the payload. In particular,
 	// fitting a preview must not extend the delivery's lifetime.
@@ -55,25 +60,42 @@ func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput, leaseUntil
 	if err != nil {
 		return fcmUnknown, 0, err
 	}
-	req, err := http.NewRequestWithContext(attempt, http.MethodPost, c.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return fcmUnknown, 0, errFCMClient
-	}
-	req.Header.Set("Content-Type", "application/json")
-	ready := c.now()
-	if err := ctx.Err(); err != nil {
+	// Re-read only after the payload is ready. No database lock
+	// is held over the network, so this narrows but cannot eliminate races.
+	if err := confirm(attempt); err != nil {
 		return fcmUnknown, 0, err
 	}
-	// The lease may have ended while fitting the request, even if its
-	// context timer has not fired yet. It never changes the device TTL.
-	if !ready.Before(leaseUntil) {
-		return fcmUnknown, 0, context.DeadlineExceeded
-	}
-	if !ready.Before(in.ExpiresAt) {
-		return fcmUnknown, 0, errFCMExpired
-	}
-	if attempt.Err() != nil || ready.Sub(now) >= c.timeout {
-		return fcmRetry, 0, nil
+	ttl := min(72*time.Hour, in.ExpiresAt.Sub(now)).Truncate(time.Second)
+	var req *http.Request
+	for {
+		req, err = http.NewRequestWithContext(attempt, http.MethodPost, c.endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return fcmUnknown, 0, errFCMClient
+		}
+		req.Header.Set("Content-Type", "application/json")
+		ready := c.now()
+		if err := ctx.Err(); err != nil {
+			return fcmUnknown, 0, err
+		}
+		if !ready.Before(leaseUntil) {
+			return fcmUnknown, 0, context.DeadlineExceeded
+		}
+		if !ready.Before(in.ExpiresAt) {
+			return fcmUnknown, 0, errFCMExpired
+		}
+		if attempt.Err() != nil || ready.Sub(now) >= c.timeout {
+			return fcmRetry, 0, nil
+		}
+		// Android counts from dispatch. APNs already has an absolute expiry.
+		left := in.ExpiresAt.Sub(ready).Truncate(time.Second)
+		if in.Platform != "android" || left >= ttl {
+			break
+		}
+		ttl = left
+		payload, err = refreshAndroidTTL(payload, ttl)
+		if err != nil {
+			return fcmUnknown, 0, err
+		}
 	}
 	// RoundTrip has no default transport and does not follow redirects.
 	resp, err := c.transport.RoundTrip(req)
@@ -104,4 +126,27 @@ func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput, leaseUntil
 		return fcmUnknown, 0, ctx.Err()
 	}
 	return outcome, wait, nil
+}
+
+// Change only the relative lifetime of the already fitted request. Rebuilding
+// the preview here could change the text after the delivery was confirmed.
+func refreshAndroidTTL(payload []byte, ttl time.Duration) ([]byte, error) {
+	var request map[string]any
+	if json.Unmarshal(payload, &request) != nil {
+		return nil, errFCMInput
+	}
+	message, _ := request["message"].(map[string]any)
+	android, ok := message["android"].(map[string]any)
+	if !ok {
+		return nil, errFCMInput
+	}
+	android["ttl"] = strconv.FormatInt(int64(ttl/time.Second), 10) + "s"
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, errFCMInput
+	}
+	if len(body) > maxFCMRequestBytes {
+		return nil, errFCMTooLarge
+	}
+	return body, nil
 }

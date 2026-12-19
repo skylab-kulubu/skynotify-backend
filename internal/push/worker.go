@@ -53,11 +53,15 @@ type worker struct {
 	mode   Mode
 	paused bool
 	store  deliveryStore
-	client *fcmClient
-	jitter func(time.Duration) time.Duration
+	// Complete any slow setup before reading the current registration.
+	// The returned transport must be ready for one request without refresh.
+	prepareClient func(context.Context) (*fcmClient, error)
+	now           func() time.Time
+	jitter        func(time.Duration) time.Duration
 }
 
 var errDeliveryStore = errors.New("push delivery store unavailable")
+var errDeliveryChanged = errors.New("push delivery changed")
 
 // Run drains one delivery at a time. Wait between empty polls or store
 // failures. Cancellation stops new claims and in-flight transport.
@@ -82,6 +86,13 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil || w.paused || !w.mode.Writes() {
 		return false, ctx.Err()
 	}
+	if w.prepareClient == nil {
+		return false, errFCMClient
+	}
+	clock := w.now
+	if clock == nil {
+		clock = time.Now
+	}
 	l, ok, err := w.store.Claim(ctx, w.mode)
 	if err != nil {
 		return false, errDeliveryStore
@@ -89,27 +100,45 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if !ok || l.Mode != w.mode || l.Attempts < 1 || l.ID == uuid.Nil || ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	left := l.LeaseUntil.Sub(w.client.now())
+	left := l.LeaseUntil.Sub(clock())
 	if left <= 0 {
 		return false, nil
 	}
 	attempt, cancel := context.WithTimeout(ctx, left)
 	defer cancel()
+	client, setupErr := w.prepareClient(attempt)
+	if attempt.Err() != nil || !clock().Before(l.LeaseUntil) {
+		return false, attempt.Err()
+	}
+	// Even a setup failure needs a current deadline and eligibility check
+	// before scheduling a retry. Never surface the setup error itself.
 	d, ok, err := w.store.Prepare(attempt, l, w.mode)
 	if err != nil {
 		return false, errDeliveryStore
 	}
-	if !ok || attempt.Err() != nil || !w.client.now().Before(l.LeaseUntil) {
+	if !ok || attempt.Err() != nil || !clock().Before(l.LeaseUntil) {
 		return false, attempt.Err()
 	}
 
-	in := d.Input
-	if in.Platform == "ios" && in.Type != "event.message" {
-		in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
+	outcome, floor := fcmRetry, time.Duration(0)
+	if setupErr == nil && client != nil {
+		in := d.Input
+		if in.Platform == "ios" && in.Type != "event.message" {
+			in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
+		}
+		outcome, floor, err = client.send(attempt, l.Mode, in, l.LeaseUntil, func(ctx context.Context) error {
+			current, ready, err := w.store.Prepare(ctx, l, w.mode)
+			if err != nil {
+				return errDeliveryStore
+			}
+			if !ready || !d.matches(current) {
+				return errDeliveryChanged
+			}
+			return nil
+		})
 	}
-	outcome, floor, err := w.client.send(attempt, w.mode, in, l.LeaseUntil)
-	now := w.client.now()
-	if !now.Before(l.LeaseUntil) {
+	now := clock()
+	if err == errDeliveryChanged || !now.Before(l.LeaseUntil) {
 		return false, nil
 	}
 	var result deliveryResult
@@ -136,6 +165,14 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		return false, errDeliveryStore
 	}
 	return applied, nil
+}
+
+// Prepare checks eligibility on every read. The destination and content
+// must still be those of the encoded request. Changes to the inbox count
+// alone do not invalidate a delivery.
+func (d preparedDelivery) matches(current preparedDelivery) bool {
+	d.Input.Unseen, current.Input.Unseen = nil, nil
+	return d == current
 }
 
 func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor time.Duration, now time.Time) deliveryResult {

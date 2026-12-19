@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -292,6 +293,75 @@ func TestPushDeliveryStoreUnregistered(t *testing.T) {
 			if change == "validation" || change == "refreshed" || change == "new token" {
 				f.expect(`SELECT status = 'failed' AND error_code = 'unregistered' AND lease_until IS NULL
 					FROM push_deliveries WHERE id = $1`, l.ID)
+			}
+		})
+	}
+}
+
+// Change the registration after the first transaction released its locks,
+// just before the worker checks the encoded request against the database.
+type changingQueue struct {
+	deliveryQueue
+	change func()
+	reads  int
+}
+
+func (q *changingQueue) Prepare(ctx context.Context, l lease, mode Mode) (preparedDelivery, bool, error) {
+	q.reads++
+	if q.reads == 2 {
+		q.change()
+	}
+	return q.deliveryQueue.Prepare(ctx, l, mode)
+}
+
+func TestPushDeliveryStoreFinalCheck(t *testing.T) {
+	f := newQueueFixture(t)
+	for _, change := range []string{"unchanged", "renewed", "address", "permission", "owner", "block"} {
+		t.Run(change, func(t *testing.T) {
+			f := f
+			f.t = t
+			f.register(f.user, "target")
+			f.exec(`UPDATE device_registrations SET last_seen_at = now() - interval '1 minute'`)
+			id := f.add(On, "event.message")
+			q := &changingQueue{deliveryQueue: f.deliveryQueue, change: func() {
+				switch change {
+				case "renewed":
+					f.register(f.user, "target")
+				case "address":
+					f.exec(`UPDATE device_registrations SET token = 'replacement'`)
+				case "permission":
+					f.exec(`UPDATE device_registrations SET os_permission = 'denied'`)
+				case "owner":
+					f.register(uuid.New(), "target")
+				case "block":
+					f.exec(`INSERT INTO account_blocks (sub_digest, reason, source, blocked_at)
+						SELECT sha256(convert_to(user_id::text, 'UTF8')), 'erasure', 'core_event', now() FROM device_registrations`)
+				}
+			}}
+			calls := 0
+			c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			})
+			c.now = time.Now
+			w := testWorker(q, c)
+			applied, err := w.step(t.Context())
+			if err != nil || q.reads != 2 || applied != (change == "unchanged") || calls > 1 || (calls == 1) != applied {
+				t.Fatal("unexpected dispatch or completion after final check")
+			}
+			switch change {
+			case "unchanged":
+				f.expect(`SELECT status='sent' AND lease_until IS NULL FROM push_deliveries WHERE id=$1`, id)
+			case "renewed", "address":
+				f.expect(`SELECT status='pending' AND lease_until IS NOT NULL AND attempts=1 FROM push_deliveries WHERE id=$1`, id)
+			case "owner":
+				f.expect(`SELECT NOT EXISTS(SELECT 1 FROM push_deliveries WHERE id=$1)`, id)
+			case "permission", "block":
+				code := "permission_denied"
+				if change == "block" {
+					code = "disabled"
+				}
+				f.expect(`SELECT status='failed' AND error_code=$2 AND lease_until IS NULL FROM push_deliveries WHERE id=$1`, id, code)
 			}
 		})
 	}

@@ -82,6 +82,10 @@ type fakeDeliveries struct {
 	fail                       string
 }
 
+func testWorker(store deliveryStore, c *fcmClient) worker {
+	return worker{mode: On, store: store, now: c.now, prepareClient: func(context.Context) (*fcmClient, error) { return c, nil }}
+}
+
 func testDeliveries() *fakeDeliveries {
 	in := sampleMessage()
 	in.ExpiresAt = sampleNow.Add(time.Hour)
@@ -101,7 +105,7 @@ func (s *fakeDeliveries) Claim(ctx context.Context, mode Mode) (lease, bool, err
 
 func (s *fakeDeliveries) Prepare(ctx context.Context, l lease, mode Mode) (preparedDelivery, bool, error) {
 	s.prepares++
-	if s.fail == "prepare" {
+	if s.fail == "prepare" || s.fail == "confirm" && s.prepares == 2 {
 		return preparedDelivery{}, false, errors.New("private prepare details")
 	}
 	if s.onPrepare != nil {
@@ -148,7 +152,8 @@ func TestPushWorkerGates(t *testing.T) {
 				t.Fatal("blocked request reached transport")
 				return nil, nil
 			})
-			w := worker{store: s, client: c, mode: tc.mode, paused: tc.paused}
+			w := testWorker(s, c)
+			w.mode, w.paused = tc.mode, tc.paused
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.cancelled {
@@ -163,7 +168,7 @@ func TestPushWorkerGates(t *testing.T) {
 }
 
 func TestPushWorkerStoreErrors(t *testing.T) {
-	for _, stage := range []string{"claim", "prepare", "finish"} {
+	for _, stage := range []string{"claim", "prepare", "confirm", "finish"} {
 		s := testDeliveries()
 		s.fail = stage
 		c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
@@ -172,8 +177,8 @@ func TestPushWorkerStoreErrors(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 		})
-		w := worker{mode: On, store: s, client: c}
-		if applied, err := w.step(t.Context()); applied || err != errDeliveryStore {
+		w := testWorker(s, c)
+		if applied, err := w.step(t.Context()); applied || err != errDeliveryStore || stage == "confirm" && s.finishes != 0 {
 			t.Fatal("store errors must return only a fixed class")
 		}
 	}
@@ -220,7 +225,8 @@ func TestPushWorkerResult(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": {tc.header}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})
-			w := worker{store: s, client: c, mode: tc.mode, jitter: func(time.Duration) time.Duration { return time.Second }}
+			w := testWorker(s, c)
+			w.mode, w.jitter = tc.mode, func(time.Duration) time.Duration { return time.Second }
 			applied, err := w.step(t.Context())
 			r := s.finished
 			if err != nil || !applied || calls != 1 || s.finishes != 1 || r.Status != tc.want || r.ErrorCode != tc.code {
@@ -268,7 +274,7 @@ func TestPushWorkerPrepareAndExpiry(t *testing.T) {
 				t.Fatal("ineligible delivery reached transport")
 				return nil, nil
 			})
-			w := worker{mode: On, store: s, client: c}
+			w := testWorker(s, c)
 			if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.Status != tc.want || s.finished.ErrorCode != tc.code {
 				t.Fatal("wrong local result")
 			}
@@ -290,7 +296,7 @@ func TestPushWorkerTicketThread(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 	})
-	w := worker{mode: On, store: s, client: c}
+	w := testWorker(s, c)
 	if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.Status != "sent" {
 		t.Fatal("event thread not delivered")
 	}
@@ -323,7 +329,7 @@ func TestPushWorkerLease(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 			})
 			c.now = func() time.Time { return now }
-			w := worker{mode: On, store: s, client: c}
+			w := testWorker(s, c)
 			second = w
 			applied, err := w.step(t.Context())
 			if err != nil || applied != (tc == "concurrent") || calls > 1 || (s.finished.Status == "sent") != applied {
@@ -353,22 +359,20 @@ func TestPushWorkerLeaseAtDispatch(t *testing.T) {
 			c := testFCMClient(t, func(r *http.Request) (*http.Response, error) {
 				calls++
 				body, err := io.ReadAll(r.Body)
-				if err != nil || !bytes.Contains(body, []byte(`"ttl":"3600s"`)) {
-					t.Fatal("lease changed the delivery TTL")
+				if err != nil || !bytes.Contains(body, []byte(`"ttl":"3599s"`)) {
+					t.Fatal("TTL must include time spent checking the delivery")
 				}
 				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 			})
 			// Advance the worker clock between payload construction and
 			// RoundTrip, without advancing the context timer.
-			reads := 0
 			c.now = func() time.Time {
-				reads++
-				if reads >= 4 {
+				if s.prepares == 2 {
 					return s.lease.LeaseUntil.Add(tc.offset)
 				}
 				return sampleNow
 			}
-			w := worker{mode: On, client: c, store: s}
+			w := testWorker(s, c)
 			applied, err := w.step(t.Context())
 			if err != nil || applied != tc.send || (calls == 1) != tc.send || (s.finishes == 1) != tc.send {
 				t.Fatal("transport and finish must both require a live lease")
@@ -378,7 +382,7 @@ func TestPushWorkerLeaseAtDispatch(t *testing.T) {
 }
 
 func TestPushWorkerShutdown(t *testing.T) {
-	for _, tc := range []string{"acknowledged", "interrupted", "before send", "idle"} {
+	for _, tc := range []string{"acknowledged", "interrupted", "before send", "final check", "idle"} {
 		t.Run(tc, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -395,6 +399,13 @@ func TestPushWorkerShutdown(t *testing.T) {
 				if tc == "before send" {
 					s.onPrepare = cancel
 				}
+				if tc == "final check" {
+					s.onPrepare = func() {
+						if s.prepares == 2 {
+							cancel()
+						}
+					}
+				}
 				if tc == "idle" {
 					s.claims = 1
 					time.AfterFunc(1500*time.Millisecond, cancel)
@@ -409,7 +420,7 @@ func TestPushWorkerShutdown(t *testing.T) {
 					return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 				})
 				c.now = time.Now
-				w := worker{mode: On, store: s, client: c}
+				w := testWorker(s, c)
 				w.Run(ctx)
 				wantClaims := 1
 				if tc == "idle" {
@@ -424,4 +435,125 @@ func TestPushWorkerShutdown(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPushWorkerFinalCheck(t *testing.T) {
+	for name, change := range map[string]func(*fakeDeliveries){
+		"lost permission":      func(s *fakeDeliveries) { s.ownerChanged = true },
+		"mode changed":         func(s *fakeDeliveries) { s.lease.Mode = Validate },
+		"reclaimed":            func(s *fakeDeliveries) { s.lease.Attempts++ },
+		"owner":                func(s *fakeDeliveries) { s.target.UserID = uuid.Nil },
+		"device":               func(s *fakeDeliveries) { s.target.DeviceID = uuid.Nil },
+		"renewed same address": func(s *fakeDeliveries) { s.target.LastSeenAt = s.target.LastSeenAt.Add(time.Second) },
+		"platform":             func(s *fakeDeliveries) { s.target.Input.Platform = "ios" },
+		"target kind":          func(s *fakeDeliveries) { s.target.Input.TokenKind = "fcm_token" },
+		"rotated address":      func(s *fakeDeliveries) { s.target.Input.Target = "replacement" },
+		"inbox":                func(s *fakeDeliveries) { s.target.Input.InboxID = eventUUID },
+		"deadline":             func(s *fakeDeliveries) { s.target.Input.ExpiresAt = sampleNow },
+		"content":              func(s *fakeDeliveries) { s.target.Input.Body = "replacement" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testDeliveries()
+			s.onPrepare = func() {
+				if s.prepares == 2 {
+					change(s)
+				}
+			}
+			c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
+				t.Fatal("stale delivery reached transport")
+				return nil, nil
+			})
+			w := testWorker(s, c)
+			applied, err := w.step(t.Context())
+			if applied || err != nil || s.prepares != 2 || s.finishes != 0 {
+				t.Fatal("stale attempt recorded a result")
+			}
+		})
+	}
+}
+
+func TestPushWorkerClientSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		prepares, calls int
+		status          string
+	}{
+		{"ready", 2, 1, "sent"},
+		{"setup error", 1, 0, "pending"},
+		{"empty client", 1, 0, "pending"},
+		{"too late to retry", 1, 0, "expired"},
+		{"changed during setup", 1, 0, ""},
+		{"cancelled", 0, 0, ""},
+		{"lease elapsed", 0, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testDeliveries()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			now := sampleNow
+			setups, calls := 0, 0
+			c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
+				if setups != 1 || s.prepares != 2 {
+					t.Fatal("transport called before verification")
+				}
+				calls++
+				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			})
+			c.now = func() time.Time { return now }
+			w := testWorker(s, c)
+			w.jitter = func(time.Duration) time.Duration { return time.Second }
+			w.prepareClient = func(ctx context.Context) (*fcmClient, error) {
+				setups++
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > time.Minute || s.claims != 1 || s.prepares != 0 {
+					t.Fatal("setup must be inside the lease, before reading the target")
+				}
+				now = now.Add(10 * time.Second)
+				switch tc.name {
+				case "setup error":
+					return c, errors.New("private setup details")
+				case "empty client":
+					return nil, nil
+				case "too late to retry":
+					s.target.Input.ExpiresAt = now.Add(15 * time.Second)
+					return nil, errors.New("private setup details")
+				case "changed during setup":
+					s.ownerChanged = true
+				case "cancelled":
+					cancel()
+				case "lease elapsed":
+					now = s.lease.LeaseUntil
+				}
+				return c, nil
+			}
+			applied, err := w.step(ctx)
+			if err != nil && err != context.Canceled || setups != 1 || s.prepares != tc.prepares || calls != tc.calls ||
+				applied != (tc.status != "") || s.finished.Status != tc.status {
+				t.Fatal("unexpected setup outcome")
+			}
+			if tc.status == "pending" && (s.finished.ErrorCode != "fcm_retry" || !s.finished.NextAttemptAt.Equal(now.Add(31*time.Second))) {
+				t.Fatal("setup failures should retry from the current time with a fixed error class")
+			}
+		})
+	}
+	s := testDeliveries()
+	w := worker{mode: On, store: s}
+	if _, err := w.step(t.Context()); err != errFCMClient || s.claims != 0 {
+		t.Fatal("missing preparer must not claim")
+	}
+}
+
+func TestPushWorkerSetupDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testDeliveries()
+		s.lease.LeaseUntil = time.Now().Add(2 * time.Second)
+		w := worker{mode: On, store: s, prepareClient: func(ctx context.Context) (*fcmClient, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		applied, err := w.step(t.Context())
+		if applied || err != context.DeadlineExceeded || s.prepares != 0 || s.finishes != 0 || !time.Now().Equal(s.lease.LeaseUntil) {
+			t.Fatal("setup outlived its lease")
+		}
+	})
 }
