@@ -5089,16 +5089,22 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 }
 
 const insertPushDeliveries = `-- name: InsertPushDeliveries :one
-WITH phones AS (SELECT d.id, d.user_id
+WITH people AS (SELECT DISTINCT unnest($1::uuid[]) AS user_id),
+     blocked AS (SELECT p.user_id
+                 FROM people p
+                          JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))),
+     phones AS (SELECT d.id, d.user_id, d.os_permission
                 FROM device_registrations d
-                WHERE d.user_id = ANY ($1::uuid[])
-                  AND d.os_permission <> 'denied'
-                    FOR KEY SHARE SKIP LOCKED),
+                         JOIN people p ON p.user_id = d.user_id
+                WHERE NOT EXISTS (SELECT 1 FROM blocked b WHERE b.user_id = d.user_id)
+                    FOR SHARE OF d SKIP LOCKED),
+     denied AS (SELECT user_id FROM phones GROUP BY user_id HAVING bool_and(os_permission = 'denied')),
      written AS (
-         INSERT INTO push_deliveries (notification_id, device_id, user_id, title, body, data, expires_at)
+         INSERT INTO push_deliveries (notification_id, device_id, user_id, delivery_mode, title, body, data, expires_at)
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
+                    $2::text,
                     i.title,
                     CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
                          ELSE i.summary END,
@@ -5107,25 +5113,36 @@ WITH phones AS (SELECT d.id, d.user_id
                          ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
                     LEAST(now() + interval '3 days', i.expires_at)
              FROM phones p
-                      JOIN inbox_items i ON i.notification_id = $2::uuid AND i.user_id = p.user_id
+                      JOIN inbox_items i ON i.notification_id = $3::uuid AND i.user_id = p.user_id
+             WHERE p.os_permission <> 'denied'
              RETURNING user_id)
-SELECT count(DISTINCT user_id)::int AS people
-FROM written
+SELECT (SELECT count(DISTINCT user_id) FROM written)::int AS reached,
+       (SELECT count(*) FROM blocked)::int AS blocked,
+       (SELECT count(*) FROM denied)::int AS denied
 `
 
 type InsertPushDeliveriesParams struct {
 	UserIds        []uuid.UUID `json:"user_ids"`
+	DeliveryMode   string      `json:"delivery_mode"`
 	NotificationID uuid.UUID   `json:"notification_id"`
+}
+
+type InsertPushDeliveriesRow struct {
+	Reached int `json:"reached"`
+	Blocked int `json:"blocked"`
+	Denied  int `json:"denied"`
 }
 
 // One delivery per eligible phone, with the recipient's inbox title and a
 // preview of the summary. Event messages open by inbox ID, without an event
-// link. Skip phones being deleted and count people reached.
-func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error) {
-	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.NotificationID)
-	var people int
-	err := row.Scan(&people)
-	return people, err
+// link. A block, a change of permission or a different owner may have
+// appeared during the directory lookup. Recheck here, hold eligible phones
+// against updates and skip those already being changed or deleted.
+func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (InsertPushDeliveriesRow, error) {
+	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.DeliveryMode, arg.NotificationID)
+	var i InsertPushDeliveriesRow
+	err := row.Scan(&i.Reached, &i.Blocked, &i.Denied)
+	return i, err
 }
 
 const insertSMTPRefusalBounce = `-- name: InsertSMTPRefusalBounce :exec

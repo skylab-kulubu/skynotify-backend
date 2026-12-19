@@ -16,6 +16,16 @@ bir şey gitmez.
 Başka bir değer açılışı durdurur. Gönderen yayınlanana kadar `off` kalır; açık
 olursa satırlar süreleri dolunca kapanır.
 
+SkyNotify her teslimin modunu satırı yazarken kaydeder. Mod sonradan
+değiştirilemez. Bayrağı değiştirmek ve aynı `Idempotency-Key` ile yeniden
+denemek eski teslimlerin modunu etkilemez.
+
+Gönderen yalnız kendi moduyla eşleşen satırları alabilir. `validate` ile
+yazılmış bir satır, bayrak `on` olsa bile telefona gönderilemez. `on` satırı
+`validate` modunda bekler. Aynı mod dönmezse teslimin süresi dolar.
+Modu kaydetmeyen eski sürümlerin yazdığı satırlar hiçbir modda alınmaz.
+Süpürücü süresi dolanları `expired` olarak kapatır.
+
 ## Kime gider
 
 - **Yalnız `allowed_channels`'ında `push` olan kişiye, tür zorunlu olsa da.**
@@ -42,6 +52,11 @@ kişi, son cihazı silinmiş olsa da `disabled` sayılır. Push için Keycloak'a
 yalnız engeli olmayan, izinli ve bildirimi gösterebilecek telefonu olan kişi
 sorulur. E-posta için yapılan sorgunun yanıtı varsa aynı yanıt kullanılır.
 
+Teslimi yazarken SkyNotify hesap engeline, telefonun sahibine ve iznine
+yeniden bakar. Bu sırada değiştirilen ya da silinen bir telefonu beklemeden
+atlar. Hesabı engellenen kişi `disabled`, kalan telefonlarının tümünde izni
+kapanan kişi `permission_denied`, telefonu kalmayan kişi `no_device` sayılır.
+
 Yalnız push için gereken sorgu başarısız olursa o kişinin telefon bildirimi
 atlanır. E-posta, kutu ve diğer alıcıların bildirimleri devam eder. Yanıtta
 `channels.push.skipped.directory_unavailable` yalnızca kişi sayısını verir.
@@ -57,6 +72,7 @@ Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yaz
 
 | Alan | Değer |
 |---|---|
+| `delivery_mode` | Yazıldığı andaki `validate` ya da `on`. Eski sürümlerin yazdığı satırlarda `NULL` |
 | `title` | Alıcının kutu öğesindeki başlık |
 | `body` | Alıcının kutu öğesindeki `summary` alanından en çok 240 karakter |
 | `data` | `type`, `inbox_id` ve etkinlik mesajı dışında varsa `link`. Hepsi metin |
@@ -116,8 +132,12 @@ bir sonraki açılışta yeniden kaydolur.
 
 ## Geri dönüş
 
-Bayrağı `off` yapıp yeniden başlatmak yeni satır yazmayı keser. Önceki imaja
-dönmeden önce `push` bütün türlerden çıkarılır; tanınmayan kanalı atlayan bir
-imajda çıkarılmasa da ikinci e-posta gitmez
-([`inbox.md`](inbox.md#geri-dönüş)). `down` göçü `push`'u türlerden çıkarır ve
-tabloyu düşürür.
+Bayrağı `off` yapıp tüm görevleri yeniden başlatmak yeni satır yazmayı keser.
+Eski imaja dönerken teslim modu sütunu yerinde kalır. Bu sütunu ekleyen
+[`20261220130000` göçünü geri almak](database-migrations.md#teslim-modu)
+satırları korur, ancak hangi modda yazıldıkları bilgisi kaybolur.
+
+`push` kanalını tanımayan bir sürüme dönmeden önce `push` bütün türlerden
+çıkarılır. Tanınmayan kanalı atlayan bir imajda çıkarılmasa da ikinci
+e-posta gitmez ([`inbox.md`](inbox.md#geri-dönüş)). `20261220120000` göçünü
+geri almak `push`'u türlerden çıkarır ve teslim tablosunu düşürür.

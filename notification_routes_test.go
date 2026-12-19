@@ -122,13 +122,19 @@ func newNotificationWorldWithPush(t *testing.T, pushMode push.Mode, opts ...mail
 		personPending.String(): keycloakUser("pending@example.com", true, false, "Doğrulanmamış", "Adres"),
 	}}
 
+	app := notificationApp(t, store, directory, pushMode, opts...)
+	return &notificationWorld{t: t, store: store, app: app, people: directory}
+}
+
+func notificationApp(t *testing.T, store *database.Store, directory handlers.PersonDirectory, pushMode push.Mode, opts ...mailer.Option) *fiber.App {
+	t.Helper()
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	auth := middlewares.NewAuthMiddleware("skynotify", claimsUserinfo(t), middlewares.AudienceOff)
 	// As main registers them: the person's own routes before /v1's chain.
 	registerInboxRoutes(app, auth, nil, handlers.NewInboxHandler(store))
 	api := protectedAPI(app, auth, nil)
 	registerNotificationRoutes(api, auth, handlers.NewNotificationHandler(store, mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, opts...), directory, pushMode))
-	return &notificationWorld{t: t, store: store, app: app, people: directory}
+	return app
 }
 
 // bearer is a token as Keycloak would issue it: a service account's carries

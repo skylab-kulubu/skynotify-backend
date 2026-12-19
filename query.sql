@@ -3030,18 +3030,26 @@ GROUP BY p.user_id, b.sub_digest;
 
 -- One delivery per eligible phone, with the recipient's inbox title and a
 -- preview of the summary. Event messages open by inbox ID, without an event
--- link. Skip phones being deleted and count people reached.
+-- link. A block, a change of permission or a different owner may have
+-- appeared during the directory lookup. Recheck here, hold eligible phones
+-- against updates and skip those already being changed or deleted.
 -- name: InsertPushDeliveries :one
-WITH phones AS (SELECT d.id, d.user_id
+WITH people AS (SELECT DISTINCT unnest(sqlc.arg(user_ids)::uuid[]) AS user_id),
+     blocked AS (SELECT p.user_id
+                 FROM people p
+                          JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))),
+     phones AS (SELECT d.id, d.user_id, d.os_permission
                 FROM device_registrations d
-                WHERE d.user_id = ANY (sqlc.arg(user_ids)::uuid[])
-                  AND d.os_permission <> 'denied'
-                    FOR KEY SHARE SKIP LOCKED),
+                         JOIN people p ON p.user_id = d.user_id
+                WHERE NOT EXISTS (SELECT 1 FROM blocked b WHERE b.user_id = d.user_id)
+                    FOR SHARE OF d SKIP LOCKED),
+     denied AS (SELECT user_id FROM phones GROUP BY user_id HAVING bool_and(os_permission = 'denied')),
      written AS (
-         INSERT INTO push_deliveries (notification_id, device_id, user_id, title, body, data, expires_at)
+         INSERT INTO push_deliveries (notification_id, device_id, user_id, delivery_mode, title, body, data, expires_at)
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
+                    sqlc.arg(delivery_mode)::text,
                     i.title,
                     CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
                          ELSE i.summary END,
@@ -3051,9 +3059,11 @@ WITH phones AS (SELECT d.id, d.user_id
                     LEAST(now() + interval '3 days', i.expires_at)
              FROM phones p
                       JOIN inbox_items i ON i.notification_id = sqlc.arg(notification_id)::uuid AND i.user_id = p.user_id
+             WHERE p.os_permission <> 'denied'
              RETURNING user_id)
-SELECT count(DISTINCT user_id)::int AS people
-FROM written;
+SELECT (SELECT count(DISTINCT user_id) FROM written)::int AS reached,
+       (SELECT count(*) FROM blocked)::int AS blocked,
+       (SELECT count(*) FROM denied)::int AS denied;
 
 -- The sweep: what nobody sent in time is over.
 -- name: ExpirePushDeliveries :execrows

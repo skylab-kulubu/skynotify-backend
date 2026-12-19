@@ -89,6 +89,20 @@ bir contract'tır (eskisini düşür). Bu kurala uyamayan bir sürüm bir kez
 stop-first, kesinti duyurularak yayınlanır. sqlc sorgulardaki `*`'ı üretirken
 sütun listesine açar, bu yüzden eski imaj yeni sütunları yok sayar.
 
+### Teslim modu
+
+`20261220130000` göçü [anlık bildirimlerin](push.md) `push_deliveries`
+tablosuna varsayılanı olmayan `delivery_mode` sütununu ekler. Göçten önceki
+satırlarda ve eski imaj çalışırken onun yazdıklarında bu alan `NULL` kalır.
+Eski imaj denetim ve gerçek gönderim isteklerini aynı şekilde kaydettiği
+için bu satırlara mod atanmaz. Süreleri dolunca süpürücü onları kapatır.
+Yeni imaj `validate` veya `on` yazar. Veritabanı modun sonradan değişmesini
+ve modla uyuşmayan `sent` veya `validated` sonucunu reddeder.
+
+Önceki imaja dönerken şema yerinde kalır. Testte `down` sütunu, kısıtı ve
+tetikleyiciyi kaldırır. Yine `up` çalıştırıldığında kuyruk korunur, tüm eski
+satırların modu `NULL` olur ve hiçbiri gönderilmez.
+
 ## Mevcut sürümlendirilmemiş veritabanını devralma
 
 Eski kurulumlarda tablolar bulunmasına rağmen `schema_migrations` kaydı yoktur.

@@ -743,6 +743,8 @@ type PushDelivery struct {
 	ErrorCode     *string    `json:"error_code"`
 	CreatedAt     time.Time  `json:"created_at"`
 	DoneAt        *time.Time `json:"done_at"`
+	// Mode at enqueue time. NULL means unknown: never claim, let the delivery expire.
+	DeliveryMode *string `json:"delivery_mode"`
 }
 
 type Recipient struct {

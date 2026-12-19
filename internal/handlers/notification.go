@@ -687,14 +687,21 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			result.Channels[ChannelInbox] = outcome
 		}
 		if len(pushPeople) > 0 {
-			reached, err := q.InsertPushDeliveries(ctx, database.InsertPushDeliveriesParams{NotificationID: id, UserIds: pushPeople})
+			written, err := q.InsertPushDeliveries(ctx, database.InsertPushDeliveriesParams{
+				NotificationID: id, UserIds: pushPeople, DeliveryMode: string(h.push),
+			})
 			if err != nil {
 				return err
 			}
 			outcome := result.Channels[ChannelPush]
-			outcome.Queued = reached
-			// A phone deleted since it was looked up.
-			if gone := len(pushPeople) - reached; gone > 0 {
+			outcome.Queued = written.Reached
+			if written.Blocked > 0 {
+				outcome.Skipped[SkipDisabled] += written.Blocked
+			}
+			if written.Denied > 0 {
+				outcome.Skipped[SkipPermissionDenied] += written.Denied
+			}
+			if gone := len(pushPeople) - written.Reached - written.Blocked - written.Denied; gone > 0 {
 				outcome.Skipped[SkipNoDevice] += gone
 			}
 			result.Channels[ChannelPush] = outcome
