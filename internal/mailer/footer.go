@@ -58,7 +58,7 @@ func (s *emailSender) withUnsubscribeFooter(ctx context.Context, lane Lane, job 
 	}
 	if lane == "" {
 		var err error
-		if lane, err = s.streamOf(ctx, job); err != nil {
+		if lane, _, err = s.streamOf(ctx, job); err != nil {
 			return job, err
 		}
 	}

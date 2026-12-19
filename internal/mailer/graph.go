@@ -32,6 +32,8 @@ import (
 //
 // JSON has one body: the HTML when the mail has one (Exchange writes the
 // plain-text alternative of an HTML mail itself), the plain text otherwise.
+// A problem report reply whose HTML would exceed the request limit goes
+// as its complete plain text instead.
 //
 // JSON carries only X- headers, so a duyuru mail with a List-Unsubscribe link
 // (list_unsubscribe.go) goes as MIME instead: the mail the SMTP path writes,
@@ -101,8 +103,8 @@ func recipientAddress(job database.MailQueue) (*netmail.Address, error) {
 	return address, nil
 }
 
-// graphRequest is the sendMail body of job from lane's mailbox.
-func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, lane LaneConfig, attachments []Attachment) ([]byte, error) {
+// graphRequest is the sendMail body of job from the chosen mailbox.
+func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, route mailRoute, attachments []Attachment) ([]byte, error) {
 	to, err := recipientAddress(job)
 	if err != nil {
 		return nil, err
@@ -114,7 +116,7 @@ func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, 
 	message := graphMessage{
 		Subject:                job.Subject,
 		Body:                   body,
-		From:                   recipientOf(lane.From),
+		From:                   recipientOf(route.config.From),
 		ToRecipients:           []graphRecipient{recipientOf(to)},
 		InternetMessageHeaders: []graphHeader{{Name: dsn.QueueIDHeader, Value: queueHeader(job, s.config.FQDN)}},
 		Attachments:            graphAttachments(attachments),
@@ -126,8 +128,21 @@ func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, 
 	var payload bytes.Buffer
 	encoder := json.NewEncoder(&payload)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(graphSendMail{Message: message, SaveToSentItems: false}); err != nil {
+	request := graphSendMail{Message: message, SaveToSentItems: false}
+	if err := encoder.Encode(request); err != nil {
 		return nil, err
+	}
+	// HTML escaping alone can put a valid reply over the limit. This
+	// template includes the full reply in both parts. Measure the entire
+	// JSON again before the single handoff to Graph.
+	tmpl := route.template
+	if payload.Len() > graphMaxRequest && job.BodyHtml != nil && tmpl.System &&
+		tmpl.Key != nil && *tmpl.Key == "app.problem-answered" && strings.TrimSpace(job.Body) != "" {
+		request.Message.Body = graphBody{ContentType: "Text", Content: job.Body}
+		payload.Reset()
+		if err := encoder.Encode(request); err != nil {
+			return nil, err
+		}
 	}
 	if payload.Len() > graphMaxRequest {
 		return nil, permanentError{errors.New(graphTooLargeError)}
@@ -167,12 +182,12 @@ func (s *emailSender) graphMIMERequest(ctx context.Context, job database.MailQue
 }
 
 // sendGraph sends job from lane's mailbox with Graph sendMail, as JSON.
-func (s *emailSender) sendGraph(ctx context.Context, job database.MailQueue, lane Lane, config LaneConfig, attachments []Attachment) error {
-	payload, err := s.graphRequest(ctx, job, config, attachments)
+func (s *emailSender) sendGraph(ctx context.Context, job database.MailQueue, route mailRoute, attachments []Attachment) error {
+	payload, err := s.graphRequest(ctx, job, route, attachments)
 	if err != nil {
 		return err
 	}
-	return s.postSendMail(ctx, job, lane, config, payload, "application/json")
+	return s.postSendMail(ctx, job, route.lane, route.config, payload, "application/json")
 }
 
 // sendGraphMIME sends job from lane's mailbox with Graph sendMail, as MIME
