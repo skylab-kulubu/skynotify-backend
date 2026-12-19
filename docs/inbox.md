@@ -175,3 +175,7 @@ hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı
 bu sürümden önceki bir imaja dönülürse o türün alıcıları kanal başına bir
 e-posta alır, yalnız `inbox`'lı türün isteği hata verir. Dönmeden önce `inbox`'ı bütün türlerden çıkarın (`PUT` ile ya da
 down migration, `docs/database-migrations.md`).
+
+`inbox`'tan sonra gelen kanallarda (ör. push) bu adım gerekmez: o kanalı
+tanımayan imaj onu e-posta saymaz, atlar ve uyarı yazar
+([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)).
