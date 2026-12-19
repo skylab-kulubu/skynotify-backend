@@ -10,6 +10,7 @@ import (
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/erasure"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
@@ -29,6 +30,8 @@ func TestErasureReplay(t *testing.T) {
 		"no addresses":      {strings.Replace(valid, `"`+address+`"`, "", 1), nil, true, 1, "completed"},
 		"waiting":           {valid, database.ErrAccountErasureInProgress, false, 1, "in_progress"},
 		"error":             {valid, errors.New(valid), false, 1, "store_unavailable"},
+		"another core's":    {valid, erasure.ErrUnknown, false, 1, "request_unknown"},
+		"request not asked": {valid, errReplayRequest, false, 1, "request_unverified"},
 		"live account":      {valid, errReplayNotBlocked, false, 1, "subject_not_blocked"},
 		"core not asked":    {valid, errReplayUnverifiable, false, 1, "subject_unverified"},
 		"same identities":   {strings.Replace(valid, "0193a1b2-0000-7000-8000-000000000008", sub, 1), nil, false, 0, "invalid_command"},
@@ -61,12 +64,19 @@ func TestErasureReplay(t *testing.T) {
 	}
 }
 
-// replayCore is core's member read: what it says of each person, and who was
-// asked about.
+// replayCore is core's two reads: what it says of each person and request, and
+// what was asked about.
 type replayCore struct {
-	member accessgate.Member
-	err    error
-	asked  []string
+	member     accessgate.Member
+	err        error
+	asked      []string
+	requestErr error
+	requests   []string
+}
+
+func (c *replayCore) Known(_ context.Context, command database.AccountErasure) error {
+	c.requests = append(c.requests, command.RequestID.String())
+	return c.requestErr
 }
 
 func (c *replayCore) Member(_ context.Context, sub string) (accessgate.Member, error) {
@@ -76,6 +86,7 @@ func (c *replayCore) Member(_ context.Context, sub string) (accessgate.Member, e
 
 func TestErasureReplayCommand(t *testing.T) {
 	const sub = "5f7c2a8e-0000-4000-8000-000000000001"
+	const requestID = "0193a1b2-0000-7000-8000-000000000008"
 	const line = `{"request_id":"0193a1b2-0000-7000-8000-000000000008","subject_id":"5f7c2a8e-0000-4000-8000-000000000001","emails":["replay@example.invalid"]}`
 	db := testpostgres.StartDatabase(t)
 	ctx := t.Context()
@@ -97,20 +108,36 @@ func TestErasureReplayCommand(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	gone := &replayCore{}
-	if replayFromEnv(get, gone, strings.NewReader(line), &out, &errOut) == 0 || out.Len() != 0 || len(gone.asked) != 0 {
+	if replayFromEnv(get, gone, gone, strings.NewReader(line), &out, &errOut) == 0 || out.Len() != 0 || len(gone.asked)+len(gone.requests) != 0 {
 		t.Fatal("accepted before pausing")
 	}
 	env["MAIL_SENDER"] = "paused"
 
-	// A stream of the wrong environment, or a wrong one: a person core says
-	// is live, or cannot say anything of, keeps their data and their access.
+	// Another environment's stream: this core knows neither the request nor
+	// the person, whose address may be someone's here. Nor is a line erased
+	// while core does not answer for its request.
+	for status, requestErr := range map[string]error{"request_unknown": erasure.ErrUnknown, "request_unverified": erasure.ErrUnavailable} {
+		core := &replayCore{requestErr: requestErr}
+		out.Reset()
+		errOut.Reset()
+		if replayFromEnv(get, core, core, strings.NewReader(line), &out, &errOut) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), `"status":"`+status+`"`) {
+			t.Fatalf("%s: out %q, err %q", status, out.String(), errOut.String())
+		}
+		if len(core.requests) != 1 || core.requests[0] != requestID {
+			t.Fatalf("%s: core was asked about %v", status, core.requests)
+		}
+		effects(status, [5]int{1, 0, 0, 0, 0})
+	}
+
+	// A wrong stream of this core: a person core says is live, or cannot say
+	// anything of, keeps their data and their access.
 	for status, core := range map[string]*replayCore{
 		"subject_not_blocked": {member: accessgate.Member{Found: true}},
 		"subject_unverified":  {err: errors.New("core is down")},
 	} {
 		out.Reset()
 		errOut.Reset()
-		if replayFromEnv(get, core, strings.NewReader(line), &out, &errOut) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), `"status":"`+status+`"`) {
+		if replayFromEnv(get, core, core, strings.NewReader(line), &out, &errOut) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), `"status":"`+status+`"`) {
 			t.Fatalf("%s: out %q, err %q", status, out.String(), errOut.String())
 		}
 		if len(core.asked) != 1 || core.asked[0] != sub {
@@ -122,13 +149,16 @@ func TestErasureReplayCommand(t *testing.T) {
 	// Erased in core (it no longer knows them): erased here too, once.
 	out.Reset()
 	errOut.Reset()
-	if replayFromEnv(get, gone, strings.NewReader(line+"\n"+line), &out, &errOut) != 0 || errOut.Len() != 0 || strings.Count(out.String(), `"recipients_deleted":1`) != 2 {
+	if replayFromEnv(get, gone, gone, strings.NewReader(line+"\n"+line), &out, &errOut) != 0 || errOut.Len() != 0 || strings.Count(out.String(), `"recipients_deleted":1`) != 2 {
 		t.Fatal("did not repeat receipt")
 	}
 	effects("completed", [5]int{0, 1, 1, 0, 0})
+	if len(gone.requests) != 1 {
+		t.Fatalf("core was asked %d times; a receipt answers without it", len(gone.requests))
+	}
 
 	// Without core to ask there is no replay.
-	if replayMembers(func(string) string { return "" }) != nil {
+	if members, requests := replayClients(func(string) string { return "" }); members != nil || requests != nil {
 		t.Fatal("a replay without CORE_URL")
 	}
 }

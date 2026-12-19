@@ -93,7 +93,7 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | `ACCOUNT_ACCESS_GATE_SOURCE` | `redis` | kapının okuduğu kaynak: core'un Redis'i, `compare` (Redis karar verir, kendi kayıt karşılaştırılır), `postgres` (kendi kayıt) |
 | `EVENTS_ENABLED` | `false` | `true`: core'un olaylarının tüketicisi (`skynotify.core`, [Olaylar](#olaylar)); `RABBITMQ_*` ister |
 | `EVENTS_ERASURE_ENABLED` | `false` | Core'un silme isteğini işler. `EVENTS_ENABLED=true`, `CORE_URL`, servis hesabına `account-erasures:read` izni ve havuzda en az iki bağlantı gerekir. |
-| `ACCOUNT_ERASURE_EVENT_TIMEOUT` | `5m` | Olayla gelen bir silmenin ve `erasure-replay`'in bir satırının süre sınırı (1 sn–15 dk). Silme tek işlemdir ve saklanan bütün posta gövdelerini okur; sınır bir geçişin süresinden kısa olursa iş her seferinde baştan başlar ve hata kuyruğuna düşer. |
+| `ACCOUNT_ERASURE_EVENT_TIMEOUT` | `5m` | Olayla gelen bir silmenin ve `erasure-replay`'in bir satırının süre sınırı (1 sn–9 dk: bir teslim üç kez denenir, RabbitMQ onaysız teslimi 30 dakikada geri alır). Silme tek işlemdir ve saklanan bütün posta gövdelerini okur; sınır bir geçişin süresinden kısa olursa iş her seferinde baştan başlar ve hata kuyruğuna düşer. |
 | `EVENTS_PUBLISH_ENABLED` | `false` | Makbuz yanıtlarını yayımlar. `EVENTS_ERASURE_ENABLED=true` gerekir. Kapalıyken yanıtlar PostgreSQL'de bekler. |
 
 Bütün değişkenler [`.env.example`](.env.example)'da açıklamalarıyla durur;

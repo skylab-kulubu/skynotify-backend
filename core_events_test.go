@@ -127,10 +127,17 @@ func TestErasureSwitches(t *testing.T) {
 	}
 }
 
-// One erasure's limit: five minutes unless set, and never near the 30 minutes
-// RabbitMQ gives an unacknowledged delivery.
+// One erasure's limit: five minutes unless set, and a delivery's three tries
+// within the 30 minutes RabbitMQ gives an unacknowledged one.
 func TestErasureTimeout(t *testing.T) {
-	for raw, want := range map[string]time.Duration{"": 5 * time.Minute, " 90s ": 90 * time.Second, "15m": 15 * time.Minute} {
+	delivery := maxErasureTimeout
+	for _, wait := range events.DefaultRetryDelays {
+		delivery += wait + maxErasureTimeout
+	}
+	if delivery >= 30*time.Minute {
+		t.Errorf("a delivery may take %s before it is acknowledged", delivery)
+	}
+	for raw, want := range map[string]time.Duration{"": 5 * time.Minute, " 90s ": 90 * time.Second, "9m": 9 * time.Minute} {
 		got, err := erasureTimeout(func(name string) string {
 			if name != "ACCOUNT_ERASURE_EVENT_TIMEOUT" {
 				t.Fatalf("read %s", name)
@@ -141,7 +148,7 @@ func TestErasureTimeout(t *testing.T) {
 			t.Errorf("%q = %s, %v; want %s", raw, got, err, want)
 		}
 	}
-	for _, raw := range []string{"0", "500ms", "-1m", "16m", "soon"} {
+	for _, raw := range []string{"0", "500ms", "-1m", "9m1s", "soon"} {
 		if _, err := erasureTimeout(func(string) string { return raw }); err == nil || !strings.Contains(err.Error(), "ACCOUNT_ERASURE_EVENT_TIMEOUT") {
 			t.Errorf("%q: %v", raw, err)
 		}

@@ -3,6 +3,7 @@ package erasure
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -19,6 +20,8 @@ var (
 	ErrNotLive     = errors.New("erasure claim is no longer live")
 	ErrRejected    = errors.New("erasure claim rejected")
 	ErrUnavailable = errors.New("erasure claim unavailable")
+	// ErrUnknown is a rejection: core holds no such request (404).
+	ErrUnknown = fmt.Errorf("%w: unknown request", ErrRejected)
 )
 
 // Client reads addresses from core for an unfinished step only. The caller
@@ -40,6 +43,15 @@ func NewClient(base string, tokens coremembers.TokenSource, transport http.Round
 		Timeout: 10 * time.Second, Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// Known is nil when core holds the request, open or finished. ErrUnknown is
+// another environment's request, or none: nothing is erased for it here.
+func (c *Client) Known(ctx context.Context, command database.AccountErasure) error {
+	if _, err := c.Emails(ctx, command); err != nil && !errors.Is(err, ErrNotLive) {
+		return err
+	}
+	return nil
 }
 
 func (c *Client) Emails(ctx context.Context, command database.AccountErasure) ([]string, error) {
@@ -64,6 +76,8 @@ func (c *Client) Emails(ctx context.Context, command database.AccountErasure) ([
 	switch {
 	case resp.StatusCode == http.StatusGone:
 		return nil, ErrNotLive
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, ErrUnknown
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500:
 		return nil, ErrUnavailable
 	case resp.StatusCode != http.StatusOK:

@@ -33,7 +33,8 @@ func TestClaim(t *testing.T) {
 	}{
 		"ok":                {200, good, nil},
 		"not live":          {410, good, ErrNotLive},
-		"missing":           {404, good, ErrRejected},
+		"missing":           {404, good, ErrUnknown},
+		"missing, refused":  {404, good, ErrRejected},
 		"forbidden":         {403, good, ErrRejected},
 		"retry":             {503, good, ErrUnavailable},
 		"budget":            {429, good, ErrUnavailable},
@@ -81,6 +82,28 @@ func TestClaim(t *testing.T) {
 		if _, err := client.Emails(t.Context(), cmd); !errors.Is(err, ErrUnavailable) {
 			t.Fatal("no claim without service credentials")
 		}
+	}
+}
+
+// A finished request is core's as much as an open one; one core does not
+// hold, or does not answer for, is not taken for it.
+func TestKnownRequest(t *testing.T) {
+	cmd := database.AccountErasure{RequestID: uuid.New(), Subject: "5f7c2a8e-0000-4000-8000-000000000001"}
+	open := `{"request_id":"` + cmd.RequestID.String() + `","subject_id":"` + cmd.Subject + `","emails":[]}`
+	for status, want := range map[int]error{200: nil, 410: nil, 404: ErrUnknown, 403: ErrRejected, 429: ErrUnavailable, 503: ErrUnavailable} {
+		client := NewClient("https://core.invalid", tokenSource("synthetic"), roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(open))}, nil
+		}))
+		if err := client.Known(t.Context(), cmd); !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Errorf("%d: %v, want %v", status, err, want)
+		}
+		if err := client.Known(t.Context(), cmd); status != 404 && errors.Is(err, ErrUnknown) {
+			t.Errorf("%d is taken for an unknown request", status)
+		}
+	}
+	var none *Client
+	if err := none.Known(t.Context(), cmd); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("no client: %v", err)
 	}
 }
 

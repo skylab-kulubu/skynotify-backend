@@ -30,11 +30,12 @@ type eventsConfig struct {
 	Broker         events.Broker
 }
 
-// erasureTimeoutEnv is how long one erasure may take. It stays well under
-// RabbitMQ's 30 minutes for an unacknowledged delivery.
+// erasureTimeoutEnv is how long one erasure may take. A delivery is tried
+// three times before it is acknowledged (events.DefaultRetryDelays), and the
+// three together stay under RabbitMQ's 30 minutes for an unacknowledged one.
 const erasureTimeoutEnv = "ACCOUNT_ERASURE_EVENT_TIMEOUT"
 
-const maxErasureTimeout = 15 * time.Minute
+const maxErasureTimeout = 9 * time.Minute
 
 func erasureTimeout(getenv func(string) string) (time.Duration, error) {
 	raw := strings.TrimSpace(getenv(erasureTimeoutEnv))
@@ -43,7 +44,7 @@ func erasureTimeout(getenv func(string) string) (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil || d < time.Second || d > maxErasureTimeout {
-		return 0, fmt.Errorf("%s must be a duration from 1s to 15m", erasureTimeoutEnv)
+		return 0, fmt.Errorf("%s must be a duration from 1s to 9m", erasureTimeoutEnv)
 	}
 	return d, nil
 }
@@ -140,7 +141,8 @@ func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool,
 		if db.Config().MaxConns < 2 {
 			return nil, fmt.Errorf("EVENTS_ERASURE_ENABLED needs at least two database connections")
 		}
-		options.Prefetch, options.Concurrency = 2, 1
+		// None waits in hand either: its 30 minutes would run meanwhile.
+		options.Prefetch, options.Concurrency = 1, 1
 		box, err := outbox.New(coreevents.ReplyTable)
 		if err != nil {
 			return nil, err

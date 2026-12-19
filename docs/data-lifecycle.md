@@ -933,7 +933,13 @@ one run.
    service account settings. It reads one JSON object per line with
    `request_id`, `subject_id` and `emails`. The address list is used in
    memory. A line whose request has a receipt is answered from it. For any
-   other line the command first asks, as the HTTP command and the event do,
+   other line the command first asks core whether the request is its own
+   (`GET /v1/account-erasures/{id}`, with the `account-erasures:read` role).
+   `request_unknown` is another environment's stream: nothing is erased and no
+   block is written; stop. `request_unverified` means core did not answer for
+   the request: the role is missing, core is down, or its limit of 60 requests
+   a minute is spent. Rerun the pipe: lines with a receipt are not asked about
+   again. Then it asks, as the HTTP command and the event do,
    whether core is erasing the person or no longer knows them. A live account
    is `subject_not_blocked`: nothing is erased and no block is written; stop
    and check the stream. `subject_unverified` means core could not be asked.
