@@ -155,7 +155,7 @@ func TestTheServerAppLogsMeasuresAndTracesEveryRequestByItsRoute(t *testing.T) {
 
 	before := len(accessLines(t, sink))
 	for _, target := range []string{"/health", "/ready?gate=skip", "/ready", "/v1/metrics"} {
-		response, err := app.Test(httptest.NewRequest(fiber.MethodGet, target, nil))
+		response, err := testFromInside(app, httptest.NewRequest(fiber.MethodGet, target, nil))
 		if err != nil {
 			t.Fatal(err)
 		}

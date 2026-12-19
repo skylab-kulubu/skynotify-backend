@@ -113,6 +113,7 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 	app.Use(recover.New())
 	registerPersonAndAPIRoutes(app, auth, gate, leaders, apiHandlers{
 		inbox:         handlers.NewInboxHandler(nil),
+		device:        handlers.NewDeviceHandler(nil),
 		emailDelivery: handlers.NewEmailDeliveryHandler(nil),
 		team:          handlers.NewTeamMailHandler(leaders, directory),
 		template:      handlers.NewTemplateHandler(nil),
@@ -167,6 +168,9 @@ var teamSeatRoutes = map[string]string{
 	"POST /v1/me/inbox/:id/read":           "",
 	"POST /v1/me/inbox/:id/unread":         "",
 	"POST /v1/me/inbox/:id/archive":        "",
+	"GET /v1/me/devices":                   "",
+	"PUT /v1/me/devices/:id":               "",
+	"DELETE /v1/me/devices/:id":            "",
 	"GET /v1/me/email-delivery":            "",
 }
 
@@ -179,7 +183,7 @@ func concrete(path string) string {
 }
 
 // A Leader without skynotify:access reaches Team mail's routes (and, as
-// anyone, their own inbox) and no other SkyNotify route: every route of the
+// anyone, their own inbox and devices) and no other SkyNotify route: every route of the
 // table, walked.
 func TestALeaderWithoutRolesReachesOnlyTeamMail(t *testing.T) {
 	w := newChainWorld(t, true, nil)

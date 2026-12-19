@@ -291,7 +291,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | Mail onayı | `/v1/mail_approvals` |
 | Kaynaklar | `/v1/form_mail_sources`, `/v1/news_sends`, `/v1/me/team_audiences` |
 | Bildirimler | `/v1/notifications`, `/v1/notification_types` |
-| Kişinin kendi uçları | `/v1/me/inbox`, `/v1/me/email-delivery` |
+| Kişinin kendi uçları | `/v1/me/inbox`, `/v1/me/devices`, `/v1/me/email-delivery` |
 | Bastırma, kişi geçmişi ve posta takibi | `/v1/suppressions`, `/v1/recipients/history`, `/v1/mail_queue/{itemId}` |
 | Servis uçları | `/v1/account-erasures/{request_id}`, `/v1/tracking-withdrawals/{sub}` |
 | Kimliksiz | `/health`, `/ready`, `/docs`, `/t/o/{rt}`, `/t/c/{rt}/{lt}`, `/u/{belirteç}` |
@@ -330,7 +330,7 @@ core `docs/core-events.md`); sözleşmesi [`asyncapi.json`](asyncapi.json)
   `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD`
   (`RABBITMQ_TLS`, `RABBITMQ_CA_CERT_FILE`); dağıtımda OpenBao referansları.
   Broker düşükken servis çalışır, tüketici arkada yeniden bağlanır.
-- **Ölçüler:** `GET /v1/metrics` (yalnız Docker ağı): tüketicinin
+- **Ölçüler:** `GET /v1/metrics` (yalnız kabın içinden, 127.0.0.1): tüketicinin
   `skylab_events_*` aileleri, `skynotify_core_events_total{type,result}`,
   erişim kapısının sayaçları.
 - **Sözleşme testi:** `contracts/core.asyncapi.json` core'un belgesinin
@@ -532,6 +532,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/gonderim-kaynaklari.md`](docs/gonderim-kaynaklari.md) | haberden gönderim, ekip postası, Forms kaynağı, serbest duyuruda alıcının adı |
 | [`docs/notifications.md`](docs/notifications.md) | `POST /v1/notifications` ve Bildirim türleri |
 | [`docs/inbox.md`](docs/inbox.md) | uygulama içi kutu, `/v1/me/inbox` |
+| [`docs/devices.md`](docs/devices.md) | anlık bildirim için cihaz kaydı, `/v1/me/devices` |
 | [`docs/icerik-ve-saklama.md`](docs/icerik-ve-saklama.md) | gönderilen içerik, hesapsız alıcıların saklaması |
 | [`docs/takip.md`](docs/takip.md) | açılma ve tıklama takibi, sistem ve operatör postaları, raporlar, saklama, core sözleşmesi |
 | [`docs/delivery-failures.md`](docs/delivery-failures.md) | teslim hatası sınıfları, belirsiz satırlar, yeniden deneme |

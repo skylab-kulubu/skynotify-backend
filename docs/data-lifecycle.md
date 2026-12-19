@@ -399,6 +399,12 @@ erasure:
   `user_id` (the person's Keycloak subject), the rendered `title`, `summary`
   and `link`, which can name people, and the person's `seen_at`, `read_at`,
   `archived_at`. At most 90 days.
+- `device_registrations` — the person's phones ([`devices.md`](devices.md)):
+  `user_id` (the person's Keycloak subject), the installation's `id` and push
+  `token` (never served or logged), platform, app version, language, what the
+  phone may show, and when the app first and last wrote it. Deleted when the
+  person signs out or removes the phone, when another account registers it, and
+  270 days after `last_seen_at` (the inbox sweep's run).
 
 ## Open and click tracking
 
@@ -746,6 +752,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
+| `device_registrations` | `user_id` = S | deleted |
 | `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 
 Silinmiş kullanıcı is the subject `00000000-0000-4000-8000-000000000000`
@@ -770,6 +777,15 @@ leaves again. A report about their old mail that arrives later finds its row cle
 and suppresses nothing (it locks the row first: README, "Geri dönen posta ve
 bastırma listesi").
 
+- **After the erasure.** Keycloak keeps a person in their Groups until the
+  erasure's last step, and a service can hold that step up for days. From the
+  moment `account_blocks` holds S's erasure, a send leaves S out (no queue
+  row, pending or failed) and the inbox writes S no item, whatever the
+  notification's type. S is known by the account: a Group's member, a
+  notification's `sub`. A send that knows only an address (a list, one mail to
+  an address) cannot tell; a row of an address without an account is emptied
+  by the recipient sweep. core's deletion notices (`erase_after_send`) go out
+  all the same and keep no record.
 - **Order.** One transaction under an advisory lock on `request_id`. The steps
   that leave the names findable run first. If mail must be waited for, they
   are committed and the answer is `202` with `Retry-After: 30`; the same
@@ -787,7 +803,8 @@ bastırma listesi").
   `tracking_events_deleted`, `tracking_links_cleared`,
   `suppressions_deleted`, `inbox_items_deleted`,
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
-  `attachments_deleted`, `history_views_deleted`. The counts
+  `attachments_deleted`, `history_views_deleted`,
+  `device_registrations_deleted`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),

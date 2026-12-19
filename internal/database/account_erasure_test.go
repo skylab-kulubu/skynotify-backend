@@ -214,6 +214,12 @@ INSERT INTO notifications (id, type, sent_by, idempotency_key, request_sha256) V
     ('80000000-0000-4000-8000-000000000002', 'team.joined', 'service-account-core', 'k2', 'x');
 INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title, summary, link, expires_at) VALUES
     ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day');
+
+-- Deniz's two phones go; Ayşe's stays.
+INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission) VALUES
+    ('82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'skyapp', 'ios', 'fid', 'deniz-1', 'granted'),
+    ('82000000-0000-4000-8000-000000000002', '` + erasedSub + `', 'skyapp', 'android', 'fcm_token', 'deniz-2', 'denied'),
+    ('82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'skyapp', 'ios', 'fid', 'ayse-1', 'granted');
 `
 
 // erasureTables names every table erasure may touch and the key each row is
@@ -235,6 +241,7 @@ var erasureTables = map[string]string{
 	"mail_task_links":                   "id::text",
 	"mail_tracking_events":              "id::text",
 	"inbox_items":                       "id::text",
+	"device_registrations":              "id::text",
 	"mail_suppressions":                 "address",
 	"mail_bounces":                      "id::text",
 	"mail_suppression_removals":         "id::text",
@@ -367,6 +374,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureUnsubscribesDeleted:       1,
 		AccountErasureAttachmentsDeleted:        2,
 		AccountErasureHistoryViewsDeleted:       0,
+		AccountErasureDevicesDeleted:            2,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
@@ -415,7 +423,8 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 			"70000000-0000-4000-8000-000000000061", "70000000-0000-4000-8000-000000000071",
 		},
 		// Deniz's own item, and Ayşe's that names Deniz; her other item stays.
-		"inbox_items": {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002"},
+		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002"},
+		"device_registrations": {"82000000-0000-4000-8000-000000000001", "82000000-0000-4000-8000-000000000002"},
 		// The file still to go out to Deniz and his sent mail's record;
 		// Ayşe's stays.
 		"mail_attachments": {"50000000-0000-4000-8000-0000000000f1/1", "50000000-0000-4000-8000-0000000000a1/1"},
