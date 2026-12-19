@@ -1,0 +1,83 @@
+# Anlık bildirim kanalı: `push`
+
+Bir Bildirim türünün kanallarında `push` varsa `POST /v1/notifications`, kişinin
+kayıtlı her telefonu ([`devices.md`](devices.md)) için bir teslim satırı yazar
+(`push_deliveries`). **Bu sürümde gönderen yoktur:** satırlar yazılır, telefona
+bir şey gitmez.
+
+## Bayrak: `SKYNOTIFY_PUSH`
+
+| Değer | Ne olur |
+|---|---|
+| `off` (varsayılan) | Teslim satırı yazılmaz, istek başarısız olmaz; `push`'lu türün alıcıları `push_off` sayılır. E-posta ve kutu değişmez |
+| `validate` | Satırlar yazılır; gönderen geldiğinde FCM'e yalnız denetletir, telefonda bir şey görünmez |
+| `on` | Satırlar gönderilmek üzere yazılır |
+
+Başka bir değer açılışı durdurur. Gönderen yayınlanana kadar `off` kalır; açık
+olursa satırlar süreleri dolunca kapanır.
+
+## Kime gider
+
+- **Yalnız `allowed_channels`'ında `push` olan kişiye, tür zorunlu olsa da.**
+  Alan hiç gönderilmediyse push gitmez. E-posta ve kutunun kuralı aynı kalır
+  ([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)).
+- `push`'lu tür `inbox` da taşır
+  (`400 notification_type.push_requires_inbox`): push, kutu öğesinin
+  söylediğini söyler.
+
+`channels.push`: `queued` en az bir telefonuna satır yazılan kişiler, `failed`
+kutu metni render edilemediği için bir şey almayanlar, `skipped`:
+
+| Neden | Ne zaman |
+|---|---|
+| `push_off` | `SKYNOTIFY_PUSH=off` |
+| `not_allowed` | `allowed_channels`'ta `push` yok ya da alan gönderilmedi |
+| `no_device` | Kayıtlı telefonu yok |
+| `permission_denied` | Telefonlarının hiçbirinde bildirim izni yok |
+| `unknown_person`, `disabled` | Keycloak'ta kişi yok ya da hesabı kapalı |
+
+Keycloak'a yalnız telefonu olan kişi için, e-postayla birlikte en çok bir kez
+sorulur. Yanıt vermezse e-postadaki gibi hiçbir şey saklanmaz
+(`503 notification.directory_unavailable`).
+
+## Teslim satırı
+
+Bildirimin kendi işleminde yazılır; aynı `Idempotency-Key` ikinci satır yazmaz.
+
+| Alan | Değer |
+|---|---|
+| `title`, `body` | Kutu öğesinin başlığı ve özeti; özet 240 karakterde kesilir |
+| `data` | `type`, `inbox_id`, varsa `link`; hepsi metin |
+| `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
+| `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` |
+
+## Telefon el değiştirirse
+
+Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
+satırları da silinir. **Gönderen ayrıca, teslimden hemen önce cihazın o anki
+`user_id`'sini okur; satırın `user_id`'siyle aynı değilse göndermez, satırı
+kapatır.**
+
+## Saklama ve silme
+
+Kutu süpürmesiyle birlikte (`sweepInbox`, açılışta ve saatte bir; günlüğe yalnız
+sayılar, `"event":"push_sweep"`):
+
+- süresi dolmuş bekleyen satır `expired` olur (o an gönderilmekte olan kalır);
+- sonucu yazılmış satır 7 gün sonra silinir.
+
+Hesap silme, kişinin satırlarını ve metni onu adıyla ya da adresiyle anan
+satırları siler (`push_deliveries_deleted`).
+
+**Yedekten dönüş:** eski döküm, çıkışta silinmiş ya da başka hesaba geçmiş bir
+telefonu eski kişiye geri getirir. Dönüşten sonra, push açılmadan önce
+`device_registrations` boşaltılır (teslim satırları da onunla gider); uygulamalar
+bir sonraki açılışta yeniden kaydolur.
+
+## Geri dönüş
+
+Bayrağı `off` yapıp yeniden başlatmak yeni satır yazmayı keser. Önceki imaja
+dönmeden önce `push` bütün türlerden çıkarılır; tanınmayan kanalı atlayan bir
+imajda çıkarılmasa da ikinci e-posta gitmez
+([`inbox.md`](inbox.md#geri-dönüş)). `down` göçü `push`'u türlerden çıkarır ve
+tabloyu düşürür.

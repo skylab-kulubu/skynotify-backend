@@ -239,7 +239,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | Mailing list | iç liste ya da Keycloak grubu |
 | Gönderim (`mail_tasks`), Teslim (`mail_queue` satırı) | bir gönderim, alıcı ve kanal başına bir kuyruk satırı |
 | Mail onayı | yetkisi olmayanın gönderimi; `skynotify:mails:approve` onaylar, 7 gün sonra düşer |
-| Notification, Notification type, Channel, Inbox item | core'un "ne oldu, kime" isteği; Notify kanalı (`email`, `inbox`) seçer |
+| Notification, Notification type, Channel, Inbox item | core'un "ne oldu, kime" isteği; Notify kanalı (`email`, `inbox`, `push`) seçer |
 | Message stream (`islem`, `duyuru`) | gönderen kutusunu ve kuralları seçer ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)) |
 | Suppression | geri dönen posta ya da çıkış kaydı; hesap postası muaf ([ADR 0073](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0073-skymail-reads-bounces-from-its-own-sender-mailboxes-and-one-permanent-failure-suppresses.md)) |
 | Tracked send, Open event | kişi bazında açılma ve tıklama ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)) |
@@ -411,6 +411,7 @@ belgeleriyle:
 | Geri dönen posta | `SKYNOTIFY_BOUNCE_READER`, `SKYNOTIFY_BOUNCE_MAILBOXES` | [geri-donen-posta](docs/geri-donen-posta.md) |
 | Amaç, rıza, tercih, çıkış | `SKYNOTIFY_MAIL_PURPOSE`, `SKYNOTIFY_PROMOTIONAL`, `SKYNOTIFY_LIST_CONSENT`, `SKYNOTIFY_BULK_PREFERENCE`, `SKYNOTIFY_UNSUBSCRIBE_*`, `CORE_URL` | [amac-riza-ve-cikis](docs/amac-riza-ve-cikis.md) |
 | Gönderim kaynakları | `SKYNOTIFY_NEWS_*`, `SKYNOTIFY_TEAM_SEND`, `SKYNOTIFY_FORMS_SOURCE_*` | [gonderim-kaynaklari](docs/gonderim-kaynaklari.md) |
+| Anlık bildirim | `SKYNOTIFY_PUSH` | [push](docs/push.md) |
 | İçerik ve saklama | `MAIL_CONTENT_RETENTION_DAYS`, `SENT_CONTENT_VIEWS_RETENTION_DAYS`, `SKYNOTIFY_RECIPIENT_RETENTION*` | [icerik-ve-saklama](docs/icerik-ve-saklama.md) |
 | Takip | `SKYNOTIFY_TRACKING*` | [takip](docs/takip.md) |
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
@@ -533,6 +534,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/notifications.md`](docs/notifications.md) | `POST /v1/notifications` ve Bildirim türleri |
 | [`docs/inbox.md`](docs/inbox.md) | uygulama içi kutu, `/v1/me/inbox` |
 | [`docs/devices.md`](docs/devices.md) | anlık bildirim için cihaz kaydı, `/v1/me/devices` |
+| [`docs/push.md`](docs/push.md) | `push` kanalı: bayrak, kime gider, teslim satırları, saklama |
 | [`docs/icerik-ve-saklama.md`](docs/icerik-ve-saklama.md) | gönderilen içerik, hesapsız alıcıların saklaması |
 | [`docs/takip.md`](docs/takip.md) | açılma ve tıklama takibi, sistem ve operatör postaları, raporlar, saklama, core sözleşmesi |
 | [`docs/delivery-failures.md`](docs/delivery-failures.md) | teslim hatası sınıfları, belirsiz satırlar, yeniden deneme |

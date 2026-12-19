@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 )
 
 // The in-app inbox through the chain
@@ -36,7 +37,12 @@ VALUES ('event.reminder', 'inbox', '{{.EventName}} yarın', 'Saat {{.Time}}', '/
 
 func newInboxWorld(t *testing.T) *notificationWorld {
 	t.Helper()
-	w := newNotificationWorld(t)
+	return newInboxWorldWithPush(t, push.Off)
+}
+
+func newInboxWorldWithPush(t *testing.T, pushMode push.Mode) *notificationWorld {
+	t.Helper()
+	w := newNotificationWorldWithPush(t, pushMode)
 	if _, err := w.store.Conn.Exec(context.Background(), inboxTypes); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +576,10 @@ func TestTheSeedStatesATypesInboxText(t *testing.T) {
 		{map[string]any{"default_channels": []string{"inbox"}, "lane": "bulk", "inbox": map[string]any{"title": "{{.Team"}}, "notification_type.inbox_variant_invalid"},
 		{map[string]any{"default_channels": []string{"inbox"}, "lane": "bulk", "inbox": map[string]any{"title": ""}}, "validation.error"},
 		{map[string]any{"default_channels": []string{"inbox", "inbox"}, "lane": "bulk", "inbox": inbox}, "validation.error"},
-		{map[string]any{"default_channels": []string{"push"}, "lane": "bulk"}, "validation.error"},
+		{map[string]any{"default_channels": []string{"push"}, "lane": "bulk"}, "notification_type.push_requires_inbox"},
+		{map[string]any{"default_channels": []string{"email", "push"}, "lane": "bulk"}, "notification_type.push_requires_inbox"},
+		{map[string]any{"default_channels": []string{"inbox", "push"}, "lane": "bulk"}, "notification_type.inbox_variant_required"},
+		{map[string]any{"default_channels": []string{"sms"}, "lane": "bulk"}, "validation.error"},
 	} {
 		if status, _, raw := put(c.body); status != fiber.StatusBadRequest || !strings.Contains(raw, `"code":"`+c.code+`"`) {
 			t.Errorf("PUT %v: %d %s, want 400 %s", c.body, status, raw, c.code)

@@ -11,6 +11,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/docs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
@@ -47,7 +48,7 @@ func allRoutes(t *testing.T) *fiber.App {
 		list:          handlers.NewListHandler(nil, nil),
 		mail:          handlers.NewMailHandler(nil, nil, nil),
 		approval:      handlers.NewMailApprovalHandler(nil, nil, nil, handlers.MailApprovalOptions{}),
-		notification:  handlers.NewNotificationHandler(nil, nil, nil),
+		notification:  handlers.NewNotificationHandler(nil, nil, nil, push.Off),
 		suppression:   handlers.NewSuppressionHandler(nil),
 		newsSend:      handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{}),
 	})

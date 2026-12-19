@@ -36,7 +36,7 @@ type NotificationRecipient struct {
 	Email string `json:"email" validate:"omitempty,email,max=254" example:"ayse@example.com"`
 	// The name the mail greets; left out, the name in Keycloak.
 	Name string `json:"name" validate:"max=200" example:"Ayşe Kaya"`
-	// The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it.
+	// The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it for email and inbox. push goes only to a person whose list holds push, for a required type too.
 	AllowedChannels *[]string `json:"allowed_channels" validate:"omitempty,dive,oneof=email inbox push sms" example:"email"`
 	// The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without < > , or ".
 	UnsubscribeURL string `json:"unsubscribe_url,omitempty" validate:"omitempty,max=960" example:"https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB"`
@@ -54,8 +54,8 @@ type PutNotificationType struct {
 	Category *string `json:"category" validate:"omitempty,max=64" example:"events"`
 	// A required type does not look at preferences (a login code, a ticket, a certificate).
 	Required bool `json:"required"`
-	// The channels the type goes by: email, inbox. inbox goes whatever the person's preferences say.
-	DefaultChannels []string `json:"default_channels" validate:"required,min=1,unique,dive,oneof=email inbox" example:"email,inbox"`
+	// The channels the type goes by: email, inbox, push. inbox goes whatever the person's preferences say; push needs inbox and says what the inbox item says.
+	DefaultChannels []string `json:"default_channels" validate:"required,min=1,unique,dive,oneof=email inbox push" example:"email,inbox"`
 	// The queue lane: system (never waits behind a bulk send) or bulk.
 	Lane string `json:"lane" validate:"required,oneof=system bulk" example:"bulk"`
 	// The type's inbox text: required when default_channels holds inbox, refused otherwise.

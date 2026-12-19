@@ -220,6 +220,12 @@ INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token,
     ('82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'skyapp', 'ios', 'fid', 'deniz-1', 'granted'),
     ('82000000-0000-4000-8000-000000000002', '` + erasedSub + `', 'skyapp', 'android', 'fcm_token', 'deniz-2', 'denied'),
     ('82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'skyapp', 'ios', 'fid', 'ayse-1', 'granted');
+-- The push to Deniz goes, and the one to Ayşe that names Deniz; her other one
+-- stays.
+INSERT INTO push_deliveries (id, notification_id, device_id, user_id, title, body, data, expires_at) VALUES
+    ('83000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'Ekibe katıldın', '', '{"link": "/teams/1"}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000002', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe biri katıldı', 'Deniz Yılmaz ekibe katıldı', '{}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000003', '80000000-0000-4000-8000-000000000002', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe katıldın', '', '{}', now() + interval '1 day');
 `
 
 // erasureTables names every table erasure may touch and the key each row is
@@ -242,6 +248,7 @@ var erasureTables = map[string]string{
 	"mail_tracking_events":              "id::text",
 	"inbox_items":                       "id::text",
 	"device_registrations":              "id::text",
+	"push_deliveries":                   "id::text",
 	"mail_suppressions":                 "address",
 	"mail_bounces":                      "id::text",
 	"mail_suppression_removals":         "id::text",
@@ -375,6 +382,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureAttachmentsDeleted:        2,
 		AccountErasureHistoryViewsDeleted:       0,
 		AccountErasureDevicesDeleted:            2,
+		AccountErasurePushDeliveriesDeleted:     2,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
@@ -425,6 +433,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		// Deniz's own item, and Ayşe's that names Deniz; her other item stays.
 		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002"},
 		"device_registrations": {"82000000-0000-4000-8000-000000000001", "82000000-0000-4000-8000-000000000002"},
+		"push_deliveries":      {"83000000-0000-4000-8000-000000000001", "83000000-0000-4000-8000-000000000002"},
 		// The file still to go out to Deniz and his sent mail's record;
 		// Ayşe's stays.
 		"mail_attachments": {"50000000-0000-4000-8000-0000000000f1/1", "50000000-0000-4000-8000-0000000000a1/1"},

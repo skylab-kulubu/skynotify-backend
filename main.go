@@ -38,6 +38,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
@@ -287,6 +288,11 @@ func main() {
 	if err := checkTeamSend(teamSend, trackingConfig.CoreURL, sendLanes, preferenceGate); err != nil {
 		log.Fatal().Err(err).Msg("invalid Team mail configuration")
 	}
+	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
+	pushMode, err := push.ModeFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid push configuration")
+	}
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -354,6 +360,7 @@ func main() {
 		teamLeaders = teams.NewCore(trackingConfig.CoreURL, kcClient, nil)
 	}
 	log.Info().Bool("team_send", teamSend).Msg("Team mail (SKYNOTIFY_TEAM_SEND)")
+	log.Info().Str("mode", string(pushMode)).Msg("push deliveries (SKYNOTIFY_PUSH)")
 	db := database.NewStore(conn)
 	mailerService := mailer.NewMailer(db, mailer.SMTPConfig{
 		FromEmail: cfg.SMTPFrom,
@@ -490,7 +497,7 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, pushMode),
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend: handlers.NewNewsSendHandler(db, mailerService,
 			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
@@ -1227,8 +1234,9 @@ const inboxSweepBatch = 1000
 
 // sweepInbox deletes the inbox items past their expiry — 90 days after they
 // were written, or sooner (ADR 0070; ADR-0062: each service deletes its own
-// data with its own job) — and the devices not seen for 270 days, at startup
-// and every interval after. It logs the counts only.
+// data with its own job) — the devices not seen for 270 days and the push
+// deliveries that are over, at startup and every interval after. It logs the
+// counts only.
 func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -1246,6 +1254,16 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 		}
 		if unseen > 0 {
 			log.Info().Str("event", "device_sweep").Int64("devices", unseen).Msg("deleted devices not seen for 270 days")
+		}
+		expired, err := db.ExpirePushDeliveries(ctx, time.Now())
+		if err == nil {
+			deleted, err = db.DeleteDonePushDeliveries(ctx, time.Now())
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Str("event", "push_sweep_failed").Msg("push delivery sweep failed")
+		}
+		if err == nil && expired+deleted > 0 {
+			log.Info().Str("event", "push_sweep").Int64("expired", expired).Int64("deleted", deleted).Msg("closed push deliveries past their expiry, deleted those done 7 days ago")
 		}
 		select {
 		case <-ctx.Done():
