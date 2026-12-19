@@ -70,22 +70,35 @@ func sampleMessage() fcmInput {
 }
 
 func TestFCMEventMessage(t *testing.T) {
-	// Compare the entire wire request. Even legacy rows with free text or
-	// a ticket URL must yield the same title-only notification and inbox target.
+	// Only the preview may come from the organizer. Check the entire request,
+	// including the APNs override, to exclude other text and navigation fields.
+	prefix := strings.Repeat("ğ", 238) + "🎨"
 	for _, tc := range []struct {
-		name, title, body, link, event string
+		name, title, body, link, event, preview string
 	}{
-		{"generic", "Yeni bir etkinlik mesajın var", "", "", ""},
-		{"legacy", "Örnek Atölye: Kişisel başlık", "Özel mesaj", "/events/example", "example"},
-		{"ticket", "Örnek kişi", "Bilet kodu TEST-000", "/tickets/TEST-000", "private-name"},
-		{"arbitrary", "", "Serbest metin", "https://example.invalid/private", "private-event"},
+		{"empty", "Önceki başlık", "", "/events/example", "example", ""},
+		{"message", "Yeni bir etkinlik mesajın var", "Giriş değişti 🎨", "", "", "Giriş değişti 🎨"},
+		{"multiline", "Örnek Atölye: Kişisel başlık", "İlk satır\n\"Çıkış\" 🌿", "/events/example", "example", "İlk satır\n\"Çıkış\" 🌿"},
+		{"ticket", "Örnek kişi", "Salon değişti", "/tickets/TEST-000", "private-name", "Salon değişti"},
+		{"arbitrary", "", "Serbest metin", "https://example.invalid/private", "private-event", "Serbest metin"},
+		{"exact", "", prefix + "ş", "", "", prefix + "ş"},
+		{"long", "", prefix + "şı", "", "", prefix + "…"},
+		{"trim space before ellipsis", "", strings.Repeat("ç", 238) + " ab", "", "", strings.Repeat("ç", 238) + "…"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := sampleMessage()
 			in.Title, in.Body, in.Link, in.EventID = tc.title, tc.body, tc.link, tc.event
+			text := map[string]string{"title": "Yeni bir etkinlik mesajın var"}
+			if tc.preview != "" {
+				text["body"] = tc.preview
+			}
+			alert, err := json.Marshal(text)
+			if err != nil {
+				t.Fatal(err)
+			}
 			checkPayload(t, On, in, `{"message":{
 				"fid":"sample-device",
-				"notification":{"title":"Yeni bir etkinlik mesajın var"},
+				"notification":`+string(alert)+`,
 				"data":{"type":"event.message","inbox_id":"22222222-2222-4222-8222-222222222222"},
 				"android":{"ttl":"60s","notification":{
 					"channel_id":"event_messages","tag":"11111111-1111-4111-8111-111111111111"}}
@@ -93,11 +106,11 @@ func TestFCMEventMessage(t *testing.T) {
 			in.Platform, in.TokenKind, in.Unseen = "ios", "fcm_token", new(int)
 			checkPayload(t, On, in, `{"message":{
 				"token":"sample-device",
-				"notification":{"title":"Yeni bir etkinlik mesajın var"},
+				"notification":`+string(alert)+`,
 				"data":{"type":"event.message","inbox_id":"22222222-2222-4222-8222-222222222222"},
 				"apns":{"headers":{"apns-collapse-id":"11111111-1111-4111-8111-111111111111","apns-expiration":"1796126460"},
 					"payload":{"aps":{"thread-id":"event_messages","badge":0,
-						"alert":{"title":"Yeni bir etkinlik mesajın var"}}}}
+						"alert":`+string(alert)+`}}}
 			}}`)
 		})
 	}
@@ -105,13 +118,14 @@ func TestFCMEventMessage(t *testing.T) {
 
 func TestFCMEventMessageRejectsInvalidInput(t *testing.T) {
 	for name, change := range map[string]func(*fcmInput){
-		"missing inbox item":   func(i *fcmInput) { i.InboxID = "" },
-		"nil inbox ID":         func(i *fcmInput) { i.InboxID = "00000000-0000-0000-0000-000000000000" },
-		"arbitrary target":     func(i *fcmInput) { i.InboxID = "/events/example" },
-		"noncanonical target":  func(i *fcmInput) { i.InboxID = "urn:uuid:" + i.InboxID },
-		"missing notification": func(i *fcmInput) { i.NotificationID = "" },
-		"arbitrary tag":        func(i *fcmInput) { i.NotificationID = "TEST-000" },
-		"unknown message type": func(i *fcmInput) { i.Type = "event.message.extra" },
+		"missing inbox item":    func(i *fcmInput) { i.InboxID = "" },
+		"nil inbox ID":          func(i *fcmInput) { i.InboxID = "00000000-0000-0000-0000-000000000000" },
+		"arbitrary target":      func(i *fcmInput) { i.InboxID = "/events/example" },
+		"noncanonical target":   func(i *fcmInput) { i.InboxID = "urn:uuid:" + i.InboxID },
+		"missing notification":  func(i *fcmInput) { i.NotificationID = "" },
+		"arbitrary tag":         func(i *fcmInput) { i.NotificationID = "TEST-000" },
+		"unknown message type":  func(i *fcmInput) { i.Type = "event.message.extra" },
+		"invalid preview UTF-8": func(i *fcmInput) { i.Body = strings.Repeat("ş", 240) + "\xff" },
 	} {
 		for _, platform := range []string{"ios", "android"} {
 			in := sampleMessage()
@@ -210,7 +224,14 @@ func TestFCMExpiry(t *testing.T) {
 }
 
 func TestFCMRetryKeepsDeadlineAndNotificationID(t *testing.T) {
-	android := sampleInput()
+	for _, android := range []fcmInput{sampleInput(), sampleMessage()} {
+		android.Body = "Salon değişti 🌿"
+		checkRetry(t, android)
+	}
+}
+
+func checkRetry(t *testing.T, android fcmInput) {
+	t.Helper()
 	ios := android
 	ios.Platform, ios.EventID, ios.Unseen = "ios", "sample-event", new(int)
 	for _, attempt := range []struct {
@@ -222,23 +243,24 @@ func TestFCMRetryKeepsDeadlineAndNotificationID(t *testing.T) {
 	} {
 		body, err := fcmPayload(On, android, attempt.now)
 		if err != nil || !strings.Contains(string(body), `"ttl":"`+attempt.ttl+`"`) ||
-			!strings.Contains(string(body), `"tag":"sample-notification"`) {
+			!strings.Contains(string(body), `"tag":"`+android.NotificationID+`"`) {
 			t.Fatal("Android retry must preserve the tag and use the remaining TTL")
 		}
 		body, err = fcmPayload(On, ios, attempt.now)
 		if err != nil || !strings.Contains(string(body), `"apns-expiration":"1796126460"`) ||
-			!strings.Contains(string(body), `"apns-collapse-id":"sample-notification"`) {
+			!strings.Contains(string(body), `"apns-collapse-id":"`+ios.NotificationID+`"`) {
 			t.Fatal("APNs retry must preserve both expiry and collapse ID")
 		}
 	}
 }
 
 func TestFCMPayloadSizeInBytes(t *testing.T) {
-	in := sampleInput()
-	in.Body += " \"\\\n"
-	checkPayloadSize(t, in)
-	in.Platform, in.EventID, in.Unseen = "ios", "sample-event", new(int)
-	checkPayloadSize(t, in)
+	for _, in := range []fcmInput{sampleInput(), sampleMessage()} {
+		in.Body = strings.Repeat("🎨", 236) + " \"\\\n"
+		checkPayloadSize(t, in)
+		in.Platform, in.EventID, in.Unseen = "ios", "sample-event", new(int)
+		checkPayloadSize(t, in)
+	}
 }
 
 func checkPayloadSize(t *testing.T, in fcmInput) {

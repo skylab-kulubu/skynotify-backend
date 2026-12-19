@@ -29,8 +29,8 @@ type fcmInput struct {
 	Unseen                        *int
 }
 
-// fcmPayload replaces organizer messages with a fixed lock-screen title.
-// Other types require lock-screen-safe inbox text. Never log the input or request.
+// Organizer messages show a fixed title and the message preview on the
+// lock screen. Never log the input or request.
 func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	channel := eventChannel(in.Type)
 	threadID := in.EventID
@@ -41,7 +41,7 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 		if !validMessageID(in.InboxID) || !validMessageID(in.NotificationID) {
 			return nil, errFCMInput
 		}
-		in.Title, in.Body, in.Link = "Yeni bir etkinlik mesajın var", "", ""
+		in.Title, in.Link = "Yeni bir etkinlik mesajın var", ""
 		threadID = channel
 	}
 	if !mode.Writes() || channel == "" || in.Target == "" || now.IsZero() || in.ExpiresAt.IsZero() ||
@@ -71,7 +71,11 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 		data["link"] = in.Link
 	}
 	text := map[string]string{"title": in.Title}
-	if !isMessage {
+	if isMessage && utf8.RuneCountInString(in.Body) > 240 {
+		// Match InsertPushDeliveries even if given the full inbox summary.
+		in.Body = strings.TrimRight(string([]rune(in.Body)[:239]), " ") + "…"
+	}
+	if !isMessage || in.Body != "" {
 		text["body"] = in.Body
 	}
 	message := map[string]any{"notification": text, "data": data}

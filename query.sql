@@ -3023,9 +3023,9 @@ FROM device_registrations
 WHERE user_id = ANY (sqlc.arg(user_ids)::uuid[])
 GROUP BY user_id;
 
--- One delivery per eligible phone. For event messages, keep the organizer's
--- text and the event link out of the delivery. The inbox ID opens the full
--- message for its owner. Skip phones being deleted and count people reached.
+-- One delivery per eligible phone. Preview the recipient's inbox summary
+-- under a fixed title for event messages, omitting the event link. The inbox
+-- ID opens the full message. Skip phones being deleted and count people reached.
 -- name: InsertPushDeliveries :one
 WITH phones AS (SELECT d.id, d.user_id
                 FROM device_registrations d
@@ -3039,8 +3039,7 @@ WITH phones AS (SELECT d.id, d.user_id
                     p.user_id,
                     CASE WHEN i.notification_type = 'event.message' THEN 'Yeni bir etkinlik mesajın var'
                          ELSE i.title END,
-                    CASE WHEN i.notification_type = 'event.message' THEN ''
-                         WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
+                    CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
                          ELSE i.summary END,
                     CASE WHEN i.notification_type = 'event.message'
                              THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)

@@ -5101,8 +5101,7 @@ WITH phones AS (SELECT d.id, d.user_id
                     p.user_id,
                     CASE WHEN i.notification_type = 'event.message' THEN 'Yeni bir etkinlik mesajın var'
                          ELSE i.title END,
-                    CASE WHEN i.notification_type = 'event.message' THEN ''
-                         WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
+                    CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
                          ELSE i.summary END,
                     CASE WHEN i.notification_type = 'event.message'
                              THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
@@ -5120,9 +5119,9 @@ type InsertPushDeliveriesParams struct {
 	NotificationID uuid.UUID   `json:"notification_id"`
 }
 
-// One delivery per eligible phone. For event messages, keep the organizer's
-// text and the event link out of the delivery. The inbox ID opens the full
-// message for its owner. Skip phones being deleted and count people reached.
+// One delivery per eligible phone. Preview the recipient's inbox summary
+// under a fixed title for event messages, omitting the event link. The inbox
+// ID opens the full message. Skip phones being deleted and count people reached.
 func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error) {
 	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.NotificationID)
 	var people int

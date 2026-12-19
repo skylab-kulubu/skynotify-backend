@@ -45,17 +45,22 @@ Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yaz
 
 | Alan | Değer |
 |---|---|
-| `title`, `body` | Etkinlik mesajı dışında kutu öğesinin başlığı ve en çok 240 karakterlik özeti |
+| `title` | Kutu öğesinin başlığı. Etkinlik mesajında sabit başlık kullanılır |
+| `body` | Alıcının kutu öğesindeki `summary` alanından en çok 240 karakter |
 | `data` | `type`, `inbox_id` ve etkinlik mesajı dışında varsa `link`. Hepsi metin |
 | `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
 | `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` |
 
 ### Etkinlik mesajı (`event.message`)
 
-Telefonda yalnız “Yeni bir etkinlik mesajın var” görünür. Teslim satırının
-`title` alanı bu sabit metindir, `body` boş metindir. `data` yalnızca
-`type` (`event.message`) ve alıcının kutu öğesinin kimliğini (`inbox_id`)
-taşır. Düzenleyicinin başlığı ve mesajın tamamı kutuda ve e-postada kalır.
+Telefonda “Yeni bir etkinlik mesajın var” başlığının altında mesaj düz metin
+olarak görünür. Mesaj 240 karakteri aşarsa ilk 239 karakterin sonundaki
+boşluklar kaldırılır ve `…` eklenir. Gövde boşsa yalnız başlık görünür.
+Önizlemeler açıksa mesaj kilit ekranında da okunabilir.
+
+`data` yalnızca `type` (`event.message`) ve alıcının kutu öğesinin kimliğini
+(`inbox_id`) taşır. Düzenleyicinin başlığı ve mesajın tamamı kutuda ve
+e-postada kalır.
 
 Bildirime dokunulduğunda uygulama, oturumdaki kişinin erişim belirteciyle
 [`POST /v1/me/inbox/{inbox_id}/read`](inbox.md#kişinin-kendi-uçları) çağrısı

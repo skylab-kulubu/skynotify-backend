@@ -121,9 +121,8 @@ func TestPushWritesADeliveryForEachPhone(t *testing.T) {
 	}
 }
 
-// The organizer's words and the event link stay off the phone's lock
-// screen. The inbox ID in each delivery opens only its recipient's message.
-func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
+func newEventMessageWorld(t *testing.T) *notificationWorld {
+	t.Helper()
 	w := newPushWorld(t, push.On)
 	w.exec(`
 		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
@@ -132,11 +131,23 @@ func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 		VALUES ('event.message', 'event.messages', false, '{email,inbox,push}', 'system');
 		INSERT INTO notification_variants (type, channel, title, summary, link)
 		VALUES ('event.message', 'inbox', '{{.EventName}}: {{.Title}}', '{{.Message}}', '/events/{{.EventId}}');`)
+	return w
+}
+
+func eventMessage(message string, recipients ...map[string]any) map[string]any {
+	body := notification("event.message", recipients...)
+	body["variables"] = map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-9", "Title": "Salon değişti", "Message": message}
+	return body
+}
+
+// The phone shows the start of the message under a fixed title. Only its
+// recipient can open the full text and the event link with the inbox ID.
+func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
+	w := newEventMessageWorld(t)
 	w.phone(personAyse, "granted")
 	w.phone(personMehmet, "granted")
 	message := "Yeni salon bilgisi\n" + strings.Repeat("ş", 300)
-	body := notification("event.message", recipient(personAyse, "", "email", "push"), recipient(personMehmet, "", "push"))
-	body["variables"] = map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-9", "Title": "Salon değişti", "Message": message}
+	body := eventMessage(message, recipient(personAyse, "", "email", "push"), recipient(personMehmet, "", "push"))
 	result := w.send("message-1", body)
 	if result.Channels["push"].Queued != 2 || result.Channels["inbox"].Queued != 2 || result.Channels["email"].Queued != 1 {
 		t.Fatalf("channels %+v", result.Channels)
@@ -162,9 +173,9 @@ func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 			t.Fatal(err)
 		}
 		id, err := uuid.Parse(data["inbox_id"])
-		if err != nil || preview != "Yeni bir etkinlik mesajın var" || text != "" ||
+		if err != nil || preview != "Yeni bir etkinlik mesajın var" || text != string([]rune(message)[:239])+"…" ||
 			!reflect.DeepEqual(data, map[string]string{"type": "event.message", "inbox_id": id.String()}) {
-			t.Error("the delivery must contain only the fixed title, type and inbox ID")
+			t.Error("want the fixed title, message preview and only the type and inbox ID in data")
 		}
 		expectMissing(other, id)
 		status, item := w.mark(person, id, "read")
@@ -174,6 +185,45 @@ func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 		}
 		w.exec(`DELETE FROM inbox_items WHERE id = $1`, id)
 		expectMissing(person, id)
+	}
+}
+
+func TestEventMessagePushPreview(t *testing.T) {
+	w := newEventMessageWorld(t)
+	w.phone(personAyse, "granted")
+	w.phone(personMehmet, "granted")
+	w.phone(personZeynep, "denied")
+	prefix := strings.Repeat("🪐", 239)
+	for _, tc := range []struct{ key, message, want string }{
+		{"empty", "", ""},
+		{"short", "İkinci kat, 19.00", "İkinci kat, 19.00"},
+		{"exact", prefix + "ş", prefix + "ş"},
+		{"long", prefix + "şğ", prefix + "…"},
+		{"space", strings.Repeat("ş", 238) + " 12", strings.Repeat("ş", 238) + "…"},
+	} {
+		body := eventMessage(tc.message, recipient(personAyse, "", "push"),
+			recipient(personMehmet, "", []string{}...), recipient(personZeynep, "", "push"))
+		result := w.send(tc.key, body)
+		if got := result.Channels["push"]; got.Queued != 1 || got.Skipped["not_allowed"] != 1 || got.Skipped["permission_denied"] != 1 {
+			t.Fatalf("%s: push %+v", tc.key, got)
+		}
+		if n := w.count(`SELECT count(*) FROM push_deliveries WHERE notification_id = $1 AND user_id = $2
+			AND title = 'Yeni bir etkinlik mesajın var' AND body = $3`, result.ID, personAyse, tc.want); n != 1 {
+			t.Errorf("%s: unexpected event message preview", tc.key)
+		}
+	}
+}
+
+// Replaying a notification keeps an older title-only delivery as it was.
+func TestEventMessagePushRetryKeepsAnEarlierDelivery(t *testing.T) {
+	w := newEventMessageWorld(t)
+	w.phone(personAyse, "granted")
+	body := eventMessage("Salon 2", recipient(personAyse, "", "push"))
+	first := w.send("earlier-message", body)
+	w.exec(`UPDATE push_deliveries SET body = '' WHERE notification_id = $1`, first.ID)
+	again := w.send("earlier-message", body)
+	if again.ID != first.ID || w.count(`SELECT count(*) FROM push_deliveries WHERE body = ''`) != 1 {
+		t.Error("a retry replaced the earlier title-only delivery")
 	}
 }
 
