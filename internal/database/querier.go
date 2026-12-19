@@ -596,8 +596,8 @@ type Querier interface {
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
 	// The push channel (docs/push.md).
-	// Which of the people have a phone, and whether any of it may show a
-	// notification.
+	// People with a registered phone and whether any phone may show a notification.
+	// Include blocked accounts even after their last phone was removed.
 	ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]ListPushPeopleRow, error)
 	// Who opened one recipient's mail of a sensitive send, oldest first, down
 	// idx_sent_content_views_task.

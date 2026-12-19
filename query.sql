@@ -3015,13 +3015,18 @@ WHERE last_seen_at < sqlc.arg(at)::timestamptz - interval '270 days';
 
 -- The push channel (docs/push.md).
 
--- Which of the people have a phone, and whether any of it may show a
--- notification.
+-- People with a registered phone and whether any phone may show a notification.
+-- Include blocked accounts even after their last phone was removed.
 -- name: ListPushPeople :many
-SELECT user_id, bool_or(os_permission <> 'denied')::boolean AS permitted
-FROM device_registrations
-WHERE user_id = ANY (sqlc.arg(user_ids)::uuid[])
-GROUP BY user_id;
+WITH people AS (SELECT unnest(sqlc.arg(user_ids)::uuid[]) AS user_id)
+SELECT p.user_id::uuid AS user_id,
+       COALESCE(bool_or(d.os_permission <> 'denied'), false)::boolean AS permitted,
+       (b.sub_digest IS NOT NULL)::boolean AS blocked
+FROM people p
+         LEFT JOIN device_registrations d ON d.user_id = p.user_id
+         LEFT JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))
+WHERE d.id IS NOT NULL OR b.sub_digest IS NOT NULL
+GROUP BY p.user_id, b.sub_digest;
 
 -- One delivery per eligible phone, with the recipient's inbox title and a
 -- preview of the summary. Event messages open by inbox ID, without an event

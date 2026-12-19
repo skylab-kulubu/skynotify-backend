@@ -6906,20 +6906,26 @@ func (q *Queries) ListPublishedMainModes(ctx context.Context, templateIds []uuid
 
 const listPushPeople = `-- name: ListPushPeople :many
 
-SELECT user_id, bool_or(os_permission <> 'denied')::boolean AS permitted
-FROM device_registrations
-WHERE user_id = ANY ($1::uuid[])
-GROUP BY user_id
+WITH people AS (SELECT unnest($1::uuid[]) AS user_id)
+SELECT p.user_id::uuid AS user_id,
+       COALESCE(bool_or(d.os_permission <> 'denied'), false)::boolean AS permitted,
+       (b.sub_digest IS NOT NULL)::boolean AS blocked
+FROM people p
+         LEFT JOIN device_registrations d ON d.user_id = p.user_id
+         LEFT JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))
+WHERE d.id IS NOT NULL OR b.sub_digest IS NOT NULL
+GROUP BY p.user_id, b.sub_digest
 `
 
 type ListPushPeopleRow struct {
 	UserID    uuid.UUID `json:"user_id"`
 	Permitted bool      `json:"permitted"`
+	Blocked   bool      `json:"blocked"`
 }
 
 // The push channel (docs/push.md).
-// Which of the people have a phone, and whether any of it may show a
-// notification.
+// People with a registered phone and whether any phone may show a notification.
+// Include blocked accounts even after their last phone was removed.
 func (q *Queries) ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]ListPushPeopleRow, error) {
 	rows, err := q.db.Query(ctx, listPushPeople, userIds)
 	if err != nil {
@@ -6929,7 +6935,7 @@ func (q *Queries) ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]Li
 	var items []ListPushPeopleRow
 	for rows.Next() {
 		var i ListPushPeopleRow
-		if err := rows.Scan(&i.UserID, &i.Permitted); err != nil {
+		if err := rows.Scan(&i.UserID, &i.Permitted, &i.Blocked); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

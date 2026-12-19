@@ -10,6 +10,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
@@ -270,14 +273,84 @@ func TestPushOfARequiredTypeNeedsThePersonsPermission(t *testing.T) {
 		t.Errorf("with allowed_channels: %+v", result)
 	}
 
-	// Keycloak not answering keeps nothing, as for e-mail.
+	// Even for a required type, the inbox does not wait for a push lookup.
 	w.phone(personBroken, "granted")
-	s := w.post(bearer(t, coreService, true, coreRoles...), "joined-down", joined(recipient(personBroken, "", "push")))
-	if s.status != fiber.StatusServiceUnavailable || s.error.Code != "notification.directory_unavailable" {
-		t.Errorf("Keycloak down: %d %s", s.status, s.raw)
+	result = w.send("joined-down", joined(recipient(personBroken, "", "push")))
+	if got := result.Channels["push"]; got.Queued != 0 || got.Skipped["directory_unavailable"] != 1 || result.Channels["inbox"].Queued != 1 {
+		t.Errorf("push lookup failed: %+v", result)
 	}
-	if n := w.count(`SELECT count(*) FROM notifications`); n != 2 {
-		t.Errorf("%d notifications kept, want 2", n)
+}
+
+func TestPushDirectoryFailureSkipsOnlyThatPersonsPush(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.phone(personBroken, "granted")
+	w.phone(personBroken, "provisional")
+	w.phone(personAyse, "granted")
+	sink := &lockedBuffer{}
+	previous := log.Logger
+	log.Logger = zerolog.New(sink)
+	t.Cleanup(func() { log.Logger = previous })
+
+	body := reminder("evt-9", recipient(personBroken, "broken@example.com", "email", "push"),
+		recipient(personAyse, "", "email", "push"), recipient(personBroken, "", "push"))
+	token := bearer(t, coreService, true, coreRoles...)
+	first := w.post(token, "push-directory", body)
+	want := handlers.ChannelResult{Queued: 1, Skipped: map[string]int{"directory_unavailable": 1}}
+	if first.status != fiber.StatusCreated || !reflect.DeepEqual(first.result.Channels["push"], want) ||
+		first.result.Channels["inbox"].Queued != 2 || first.result.Channels["email"].Queued != 2 || first.result.Duplicates != 1 {
+		t.Fatalf("status %d, result %+v", first.status, first.result)
+	}
+	if again := w.post(token, "push-directory", body); again.replayed != "true" || !reflect.DeepEqual(again.result, first.result) {
+		t.Error("retry lost the push skip count")
+	}
+	if w.people.asked != 2 || w.count(`SELECT count(*) FROM push_deliveries`) != 1 ||
+		w.count(`SELECT count(*) FROM push_deliveries WHERE user_id = $1`, personAyse) != 1 ||
+		w.count(`SELECT count(*) FROM inbox_items WHERE user_id = $1`, personBroken) != 1 ||
+		w.count(`SELECT count(*) FROM mail_queue WHERE recipient_sub = $1`, personBroken) != 1 {
+		t.Error("want one lookup per person, the other person's push and the original mail and inbox items")
+	}
+	lines := sink.String()
+	if strings.Count(lines, `"skipped_directory_unavailable":1`) != 1 {
+		t.Error("want one anonymous push skip count")
+	}
+	for _, private := range []string{personBroken.String(), "broken@example.com", "keycloak did not answer", "Kodlama Gecesi"} {
+		if strings.Contains(lines, private) || strings.Contains(string(first.raw), private) {
+			t.Error("a recipient, notification text or directory error appeared in the log or response")
+		}
+	}
+}
+
+func TestPushDoesNotHideAnEmailDirectoryFailure(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.phone(personBroken, "granted")
+	w.phone(personAyse, "granted")
+	body := reminder("evt-9", recipient(personAyse, "", "email", "push"), recipient(personBroken, "", "email", "push"))
+	s := w.post(bearer(t, coreService, true, coreRoles...), "email-directory", body)
+	if s.status != fiber.StatusServiceUnavailable || s.error.Code != "notification.directory_unavailable" {
+		t.Fatalf("email lookup failed: %d %s", s.status, s.error.Code)
+	}
+	if w.count(`SELECT count(*) FROM notifications`) != 0 || w.count(`SELECT count(*) FROM inbox_items`) != 0 ||
+		w.count(`SELECT count(*) FROM mail_queue`) != 0 || w.count(`SELECT count(*) FROM push_deliveries`) != 0 {
+		t.Error("the failed e-mail lookup must leave nothing queued")
+	}
+}
+
+func TestPushSkipsPeopleWithAnErasureBlock(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.phone(personBroken, "granted")
+	w.phone(personAyse, "granted")
+	// One blocked person's device is still registered, another's is gone.
+	for _, person := range []uuid.UUID{personBroken, personMehmet} {
+		if err := accessgate.BlockErasure(context.Background(), w.store.Conn, person.String(), accessgate.SourceCoreEvent, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := w.send("push-blocked", joined(recipient(personBroken, "", "push"),
+		recipient(personMehmet, "", "push"), recipient(personAyse, "", "push")))
+	want := handlers.ChannelResult{Queued: 1, Skipped: map[string]int{"disabled": 2}}
+	if got := result.Channels["push"]; !reflect.DeepEqual(got, want) || w.people.asked != 1 ||
+		w.count(`SELECT count(*) FROM push_deliveries WHERE user_id <> $1`, personAyse) != 0 {
+		t.Errorf("push %+v, directory lookups %d, want just the unblocked account", got, w.people.asked)
 	}
 }
 

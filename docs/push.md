@@ -33,11 +33,23 @@ kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 | `not_allowed` | `allowed_channels`'ta `push` yok ya da alan gönderilmedi |
 | `no_device` | Kayıtlı telefonu yok |
 | `permission_denied` | Telefonlarının hiçbirinde bildirim izni yok |
-| `unknown_person`, `disabled` | Keycloak'ta kişi yok ya da hesabı kapalı |
+| `unknown_person` | Keycloak'ta kişi yok |
+| `disabled` | Hesap Keycloak'ta kapalı veya SkyNotify'da engelli |
+| `directory_unavailable` | Yalnız push için gereken kişi sorgusuna Keycloak yanıt vermedi |
 
-Keycloak'a yalnız telefonu olan kişi için, e-postayla birlikte en çok bir kez
-sorulur. Yanıt vermezse e-postadaki gibi hiçbir şey saklanmaz
-(`503 notification.directory_unavailable`).
+SkyNotify, hesap engelini cihazlarla birlikte kontrol eder. Silme engeli olan
+kişi, son cihazı silinmiş olsa da `disabled` sayılır. Push için Keycloak'a
+yalnız engeli olmayan, izinli ve bildirimi gösterebilecek telefonu olan kişi
+sorulur. E-posta için yapılan sorgunun yanıtı varsa aynı yanıt kullanılır.
+
+Yalnız push için gereken sorgu başarısız olursa o kişinin telefon bildirimi
+atlanır. E-posta, kutu ve diğer alıcıların bildirimleri devam eder. Yanıtta
+`channels.push.skipped.directory_unavailable` yalnızca kişi sayısını verir.
+Aynı `Idempotency-Key` ile tekrarda bu sonuç döner, sorgu yenilenmez.
+
+E-posta adresi için gereken sorgu başarısız olursa hiçbir şey kaydedilmez.
+Çağıran `503 notification.directory_unavailable` yanıtından sonra aynı
+anahtarla yeniden deneyebilir.
 
 ## Teslim satırı
 

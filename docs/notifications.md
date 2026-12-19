@@ -134,13 +134,17 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | `no_address` | İstekte de Keycloak'ta da adres yok |
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
-Push'un kendi nedenleri (`push_off`, `no_device`, `permission_denied`)
+Push için SkyNotify'daki hesap engeli de `disabled` sayılır. Yalnız push için
+gereken kişi sorgusuna Keycloak yanıt vermezse o kişinin telefon bildirimi
+atlanır ve `channels.push.skipped.directory_unavailable` sayısı artar. Diğer
+alıcılar, e-posta ve kutu etkilenmez. Push'a özgü tüm nedenler
 [`push.md`](push.md#kime-gider)'dedir.
 
-İstekte adres verilmişse Keycloak'a sorulmaz: adresi veren çağıran onun
-doğruluğundan sorumludur. Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve
-saklanmaz: `503 notification.directory_unavailable`, aynı anahtarla yeniden
-denenir.
+İstekte verilen e-posta adresinin doğruluğundan çağıran sorumludur. Bu adres
+için Keycloak'a sorulmaz. Adresin Keycloak'tan alınması gerekirken sorgu
+başarısız olursa hiçbir şey kuyruğa girmez ve kaydedilmez. Çağıran
+`503 notification.directory_unavailable` yanıtından sonra aynı anahtarla
+yeniden deneyebilir.
 
 E-posta türün anahtarındaki şablonla, türün şeridinde, kişinin `sub`'ı
 `mail_queue.recipient_sub`'a yazılarak kuyruğa girer (bir gönderim,
