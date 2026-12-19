@@ -24,7 +24,28 @@ type eventsConfig struct {
 	Enabled bool
 	Erasure bool
 	Publish bool
-	Broker  events.Broker
+	// ErasureTimeout bounds one erasure, an event's or a replayed line's
+	// (ACCOUNT_ERASURE_EVENT_TIMEOUT).
+	ErasureTimeout time.Duration
+	Broker         events.Broker
+}
+
+// erasureTimeoutEnv is how long one erasure may take. It stays well under
+// RabbitMQ's 30 minutes for an unacknowledged delivery.
+const erasureTimeoutEnv = "ACCOUNT_ERASURE_EVENT_TIMEOUT"
+
+const maxErasureTimeout = 15 * time.Minute
+
+func erasureTimeout(getenv func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv(erasureTimeoutEnv))
+	if raw == "" {
+		return coreevents.DefaultErasureTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second || d > maxErasureTimeout {
+		return 0, fmt.Errorf("%s must be a duration from 1s to 15m", erasureTimeoutEnv)
+	}
+	return d, nil
 }
 
 // String is the startup line's summary, never the password.
@@ -63,6 +84,13 @@ func eventsConfigFromEnv(getenv func(string) string) (eventsConfig, error) {
 	}
 	if !config.Enabled {
 		return config, nil
+	}
+	if config.Erasure {
+		timeout, err := erasureTimeout(getenv)
+		if err != nil {
+			return eventsConfig{}, err
+		}
+		config.ErasureTimeout = timeout
 	}
 	broker, err := events.BrokerFromEnv(getenv)
 	if err != nil {
@@ -132,7 +160,7 @@ func startCoreEvents(ctx context.Context, config eventsConfig, db *pgxpool.Pool,
 			run.publisher = events.NewPublisher(run.publishing, coreevents.ReplyExchange, "skynotify")
 			run.relay = outbox.NewRelay(db, box, run.publisher, outbox.RelayOptions{Logger: logger})
 		}
-		run.handler.WithErasure(subjects, claim, run.relay)
+		run.handler.WithErasure(subjects, claim, run.relay).WithErasureTimeout(config.ErasureTimeout)
 	}
 	consumer, err := events.NewConsumer(config.Broker, coreevents.Records{Store: records}, options)
 	if err != nil {

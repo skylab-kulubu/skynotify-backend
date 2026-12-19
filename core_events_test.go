@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skykit-go/events"
@@ -123,5 +124,26 @@ func TestErasureSwitches(t *testing.T) {
 				t.Fatal("wrong switches")
 			}
 		})
+	}
+}
+
+// One erasure's limit: five minutes unless set, and never near the 30 minutes
+// RabbitMQ gives an unacknowledged delivery.
+func TestErasureTimeout(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": 5 * time.Minute, " 90s ": 90 * time.Second, "15m": 15 * time.Minute} {
+		got, err := erasureTimeout(func(name string) string {
+			if name != "ACCOUNT_ERASURE_EVENT_TIMEOUT" {
+				t.Fatalf("read %s", name)
+			}
+			return raw
+		})
+		if err != nil || got != want {
+			t.Errorf("%q = %s, %v; want %s", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"0", "500ms", "-1m", "16m", "soon"} {
+		if _, err := erasureTimeout(func(string) string { return raw }); err == nil || !strings.Contains(err.Error(), "ACCOUNT_ERASURE_EVENT_TIMEOUT") {
+			t.Errorf("%q: %v", raw, err)
+		}
 	}
 }

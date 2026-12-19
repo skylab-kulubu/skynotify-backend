@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
@@ -28,6 +29,8 @@ func TestErasureReplay(t *testing.T) {
 		"no addresses":      {strings.Replace(valid, `"`+address+`"`, "", 1), nil, true, 1, "completed"},
 		"waiting":           {valid, database.ErrAccountErasureInProgress, false, 1, "in_progress"},
 		"error":             {valid, errors.New(valid), false, 1, "store_unavailable"},
+		"live account":      {valid, errReplayNotBlocked, false, 1, "subject_not_blocked"},
+		"core not asked":    {valid, errReplayUnverifiable, false, 1, "subject_unverified"},
 		"same identities":   {strings.Replace(valid, "0193a1b2-0000-7000-8000-000000000008", sub, 1), nil, false, 0, "invalid_command"},
 		"uppercase request": {strings.Replace(valid, "0193a1b2", "0193A1B2", 1), nil, false, 0, "invalid_command"},
 		"extra field":       {strings.Replace(valid, `"emails":`, `"x":0,"emails":`, 1), nil, false, 0, "invalid_command"},
@@ -37,7 +40,7 @@ func TestErasureReplay(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			n := 0
-			rc := replayLines(strings.NewReader(tc.input), &out, &errOut, func(ctx context.Context, c database.AccountErasure) (*database.AccountErasureReceipt, error) {
+			rc := replayLines(strings.NewReader(tc.input), &out, &errOut, time.Minute, func(ctx context.Context, c database.AccountErasure) (*database.AccountErasureReceipt, error) {
 				n++
 				return &database.AccountErasureReceipt{RequestID: c.RequestID, CompletedAt: time.Now(), Counts: []byte(`{"recipients_deleted":2}`)}, tc.failure
 			})
@@ -58,7 +61,21 @@ func TestErasureReplay(t *testing.T) {
 	}
 }
 
+// replayCore is core's member read: what it says of each person, and who was
+// asked about.
+type replayCore struct {
+	member accessgate.Member
+	err    error
+	asked  []string
+}
+
+func (c *replayCore) Member(_ context.Context, sub string) (accessgate.Member, error) {
+	c.asked = append(c.asked, sub)
+	return c.member, c.err
+}
+
 func TestErasureReplayCommand(t *testing.T) {
+	const sub = "5f7c2a8e-0000-4000-8000-000000000001"
 	const line = `{"request_id":"0193a1b2-0000-7000-8000-000000000008","subject_id":"5f7c2a8e-0000-4000-8000-000000000001","emails":["replay@example.invalid"]}`
 	db := testpostgres.StartDatabase(t)
 	ctx := t.Context()
@@ -70,18 +87,48 @@ func TestErasureReplayCommand(t *testing.T) {
 	}
 	env := map[string]string{"DATABASE_URL": db.URL}
 	get := func(k string) string { return env[k] }
+	effects := func(name string, want [5]int) {
+		t.Helper()
+		var got [5]int
+		err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM recipients),(SELECT count(*) FROM account_blocks),(SELECT count(*) FROM account_erasure_receipts),(SELECT count(*) FROM skynotify_event_outbox),(SELECT count(*) FROM consumed_events)`).Scan(&got[0], &got[1], &got[2], &got[3], &got[4])
+		if err != nil || got != want {
+			t.Fatalf("%s: recipients, blocks, receipts, replies, consumed events = %v (%v), want %v", name, got, err, want)
+		}
+	}
 	var out, errOut bytes.Buffer
-	if replayFromEnv(get, strings.NewReader(line), &out, &errOut) == 0 || out.Len() != 0 {
+	gone := &replayCore{}
+	if replayFromEnv(get, gone, strings.NewReader(line), &out, &errOut) == 0 || out.Len() != 0 || len(gone.asked) != 0 {
 		t.Fatal("accepted before pausing")
 	}
 	env["MAIL_SENDER"] = "paused"
+
+	// A stream of the wrong environment, or a wrong one: a person core says
+	// is live, or cannot say anything of, keeps their data and their access.
+	for status, core := range map[string]*replayCore{
+		"subject_not_blocked": {member: accessgate.Member{Found: true}},
+		"subject_unverified":  {err: errors.New("core is down")},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if replayFromEnv(get, core, strings.NewReader(line), &out, &errOut) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), `"status":"`+status+`"`) {
+			t.Fatalf("%s: out %q, err %q", status, out.String(), errOut.String())
+		}
+		if len(core.asked) != 1 || core.asked[0] != sub {
+			t.Fatalf("%s: core was asked %d times", status, len(core.asked))
+		}
+		effects(status, [5]int{1, 0, 0, 0, 0})
+	}
+
+	// Erased in core (it no longer knows them): erased here too, once.
+	out.Reset()
 	errOut.Reset()
-	if replayFromEnv(get, strings.NewReader(line+"\n"+line), &out, &errOut) != 0 || errOut.Len() != 0 || strings.Count(out.String(), `"recipients_deleted":1`) != 2 {
+	if replayFromEnv(get, gone, strings.NewReader(line+"\n"+line), &out, &errOut) != 0 || errOut.Len() != 0 || strings.Count(out.String(), `"recipients_deleted":1`) != 2 {
 		t.Fatal("did not repeat receipt")
 	}
-	var recipients, blocks, receipts, replies, events int
-	err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM recipients),(SELECT count(*) FROM account_blocks),(SELECT count(*) FROM account_erasure_receipts),(SELECT count(*) FROM skynotify_event_outbox),(SELECT count(*) FROM consumed_events)`).Scan(&recipients, &blocks, &receipts, &replies, &events)
-	if err != nil || recipients != 0 || blocks != 1 || receipts != 1 || replies != 0 || events != 0 {
-		t.Fatal("unexpected replay effects")
+	effects("completed", [5]int{0, 1, 1, 0, 0})
+
+	// Without core to ask there is no replay.
+	if replayMembers(func(string) string { return "" }) != nil {
+		t.Fatal("a replay without CORE_URL")
 	}
 }

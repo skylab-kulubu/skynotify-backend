@@ -83,6 +83,7 @@ type Handler struct {
 	subjects ErasureSubjects
 	claim    Claim
 	relay    *outbox.Relay
+	timeout  time.Duration
 	block    Blocker
 	now      func() time.Time
 	log      *slog.Logger

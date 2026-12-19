@@ -920,9 +920,15 @@ one run.
      docker exec -i "${C:?}" /app/skynotify-backend erasure-replay
    ```
 
-   The command needs `MAIL_SENDER=paused`. It reads one JSON object per
-   line with `request_id`, `subject_id` and `emails`. The address list is
-   used in memory. The command blocks access, runs the same erasure under
+   The command needs `MAIL_SENDER=paused`, `CORE_URL` and SkyNotify's own
+   service account settings. It reads one JSON object per line with
+   `request_id`, `subject_id` and `emails`. The address list is used in
+   memory. A line whose request has a receipt is answered from it. For any
+   other line the command first asks, as the HTTP command and the event do,
+   whether core is erasing the person or no longer knows them. A live account
+   is `subject_not_blocked`: nothing is erased and no block is written; stop
+   and check the stream. `subject_unverified` means core could not be asked.
+   Then the command blocks access, runs the same erasure under
    the request lock and records its receipt. It publishes no event. Each
    success prints the line number, `completed` and counts. On error only
    the line number and error class go to stderr. A failed pipeline or an

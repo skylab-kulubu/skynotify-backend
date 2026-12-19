@@ -82,6 +82,19 @@ func (h *Handler) WithErasure(subjects ErasureSubjects, claim Claim, relay *outb
 	return h
 }
 
+// DefaultErasureTimeout bounds one delivery's erasure. The whole erasure is
+// one transaction that reads every stored mail body for the person's name, so
+// its time grows with the mail kept: a delivery cut short rolls back and
+// starts again from the beginning, and a limit below what one pass takes
+// ends in the dead-letter queue.
+const DefaultErasureTimeout = 5 * time.Minute
+
+// WithErasureTimeout replaces DefaultErasureTimeout.
+func (h *Handler) WithErasureTimeout(d time.Duration) *Handler {
+	h.timeout = d
+	return h
+}
+
 func (h *Handler) erase(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	if h.subjects == nil {
 		return events.Permanent(errDisabled)
@@ -90,7 +103,11 @@ func (h *Handler) erase(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	if !ok {
 		return events.Permanent(errors.New("invalid erasure request"))
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := h.timeout
+	if timeout <= 0 {
+		timeout = DefaultErasureTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	switch h.subjects.Erasing(ctx, cmd.Subject) {
 	case accessgate.ErasingYes:

@@ -93,6 +93,7 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | `ACCOUNT_ACCESS_GATE_SOURCE` | `redis` | kapının okuduğu kaynak: core'un Redis'i, `compare` (Redis karar verir, kendi kayıt karşılaştırılır), `postgres` (kendi kayıt) |
 | `EVENTS_ENABLED` | `false` | `true`: core'un olaylarının tüketicisi (`skynotify.core`, [Olaylar](#olaylar)); `RABBITMQ_*` ister |
 | `EVENTS_ERASURE_ENABLED` | `false` | Core'un silme isteğini işler. `EVENTS_ENABLED=true`, `CORE_URL`, servis hesabına `account-erasures:read` izni ve havuzda en az iki bağlantı gerekir. |
+| `ACCOUNT_ERASURE_EVENT_TIMEOUT` | `5m` | Olayla gelen bir silmenin ve `erasure-replay`'in bir satırının süre sınırı (1 sn–15 dk). Silme tek işlemdir ve saklanan bütün posta gövdelerini okur; sınır bir geçişin süresinden kısa olursa iş her seferinde baştan başlar ve hata kuyruğuna düşer. |
 | `EVENTS_PUBLISH_ENABLED` | `false` | Makbuz yanıtlarını yayımlar. `EVENTS_ERASURE_ENABLED=true` gerekir. Kapalıyken yanıtlar PostgreSQL'de bekler. |
 
 Bütün değişkenler [`.env.example`](.env.example)'da açıklamalarıyla durur;
@@ -373,6 +374,14 @@ yayıncıları doğrulandıktan sonra core'un çift yolu açılır.
 `skynotify.core.dlq` kuyruğuna gider. Erişim engeli olayı çalışmaya devam
 eder. Geri dönüşte önce core'un olay üretimi durdurulur. Bekleyen işler
 ve yanıtlar kontrol edilip tamamlandıktan sonra tüketim kapatılır.
+SkyNotify bu olayı bilmeyen eski bir imaja alınmadan önce de core HTTP'ye
+döner: eski imaj silme isteğini tanımadığı için onaylayıp atar, hata kuyruğu
+ve alarm oluşmaz.
+
+Adı geçen başka bir posta sırada ya da duraklatılmışsa silme bekler. Olayın
+denemeleri yaklaşık 71 dakikada biter ve istek hata kuyruğuna düşer; core 48
+saat cevap bekler. Operatör gönderimin bitmesini sağlar (sürdürür ya da iptal
+eder), sonra mesajı hata kuyruğundan geri koyar.
 `PUT /v1/account-erasures/{request_id}` geçiş boyunca kullanılabilir.
 [Yedekten dönüşte tekrar](docs/data-lifecycle.md) hizmetin kendi komutuyla
 da yapılabilir.
