@@ -94,6 +94,13 @@ subject, a digest, an address or a name.
 
 ## Account erasure
 
+With `EVENTS_ERASURE_ENABLED=true`, the `core.account.erasure_requested`
+consumer uses the same independent check of core's decision as the HTTP
+route below. It commits the `core_event` block before taking the request
+lock. A failed claim check, pending send or rolled-back erasure leaves
+access blocked. The event handler uses a second database connection for
+this block while the consumption transaction is open.
+
 The erase route, `PUT /v1/account-erasures/{request_id}`, is registered
 before `/v1`'s `skynotify:access` chain and has its own token rules.
 

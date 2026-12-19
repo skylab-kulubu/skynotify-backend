@@ -833,8 +833,8 @@ replay its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/m
 `MAIL_SENDER` is `on` (the default, also when unset) or `paused`. Any other
 value stops startup. It is a plain environment value, not a secret. It is not a
 database flag, because a restored dump would bring back the flag's old value
-too. Scaling SkyNotify to zero is no substitute: the replay goes to SkyNotify's
-API.
+too. Keep SkyNotify running for the HTTP replay or for the restore command
+that reads a pipe inside the container.
 
 Paused, SkyNotify:
 
@@ -903,18 +903,53 @@ one run.
    person, so the tool reads each person's addresses from the matching core
    and Keycloak backups, loaded into temporary Postgres databases with no
    network and named by `CORE_SNAPSHOT_DATABASE_URL` and
-   `KEYCLOAK_SNAPSHOT_DATABASE_URL`. It sends the normal Erasure command with
-   those addresses. Run it on core's side, a dry run first and then with
-   `--apply`:
+   `KEYCLOAK_SNAPSHOT_DATABASE_URL`. Set `DUMPED_AT` to the `start_utc` of
+   `skynotify.dump` in the dump folder's `MANIFEST.txt`. Step 2 records a
+   different time. Run the dry run first.
 
    ```sh
-   core-backend replay-from-backup --service skynotify --dumped-at <T>
-   core-backend replay-from-backup --service skynotify --dumped-at <T> --apply
+   core-backend replay-from-backup --service skynotify --dumped-at "${DUMPED_AT:?}"
    ```
 
-   `<T>` is when the SkyNotify dump was taken: `start_utc` of `skynotify.dump` in
-   the dump folder's `MANIFEST.txt`. It is not the restore instant from
-   step 2. Expect `200` with a receipt for each request.
+   For `http` and `both`, use the existing HTTP replay. Expect a 200 receipt
+   for each completed request.
+
+   ```sh
+   core-backend replay-from-backup --service skynotify --dumped-at "${DUMPED_AT:?}" --apply
+   ```
+
+   For `event`, use a core build supporting `--emit` and pipe the stream
+   directly into the restored container from step 4. Use Bash with
+   `pipefail` to detect a failure on either side. Keep command tracing off.
+   Never print, duplicate or save the stream.
+
+   ```bash
+   set -o pipefail
+   core-backend replay-from-backup --service skynotify --dumped-at "${DUMPED_AT:?}" --emit |
+     docker exec -i "${C:?}" /app/skynotify-backend erasure-replay
+   ```
+
+   The command needs `MAIL_SENDER=paused`, `CORE_URL` and SkyNotify's own
+   service account settings. It reads one JSON object per line with
+   `request_id`, `subject_id` and `emails`. The address list is used in
+   memory. A line whose request has a receipt is answered from it. For any
+   other line the command first asks core whether the request is its own
+   (`GET /v1/account-erasures/{id}`, with the `account-erasures:read` role).
+   `request_unknown` is another environment's stream: nothing is erased and no
+   block is written; stop. `request_unverified` means core did not answer for
+   the request: the role is missing, core is down, or its limit of 60 requests
+   a minute is spent. Rerun the pipe: lines with a receipt are not asked about
+   again. Then it asks, as the HTTP command and the event do,
+   whether core is erasing the person or no longer knows them. A live account
+   is `subject_not_blocked`: nothing is erased and no block is written; stop
+   and check the stream. `subject_unverified` means core could not be asked.
+   Then the command blocks access, runs the same erasure under
+   the request lock and records its receipt. It publishes no event. Each
+   success prints the line number, `completed` and counts. On error only
+   the line number and error class go to stderr. A failed pipeline or an
+   `in_progress` line means the sender must stay paused. Resolve the
+   failure and rerun the pipe. Compare completed lines with the dry run
+   before moving on.
 
    **Do not send a replay with `emails: []` first.** SkyNotify answers a
    repeated `request_id` with the receipt it recorded. An `emails: []` replay
