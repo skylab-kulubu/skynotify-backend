@@ -121,6 +121,62 @@ func TestPushWritesADeliveryForEachPhone(t *testing.T) {
 	}
 }
 
+// The organizer's words and the event link stay off the phone's lock
+// screen. The inbox ID in each delivery opens only its recipient's message.
+func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.exec(`
+		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
+		VALUES ('event.message', 'Etkinlik mesajı', '{{.EventName}}: {{.Title}}', '<p>{{.Message}}</p>', '{{.Message}}', '', false);
+		INSERT INTO notification_types (key, category, required, default_channels, lane)
+		VALUES ('event.message', 'event.messages', false, '{email,inbox,push}', 'system');
+		INSERT INTO notification_variants (type, channel, title, summary, link)
+		VALUES ('event.message', 'inbox', '{{.EventName}}: {{.Title}}', '{{.Message}}', '/events/{{.EventId}}');`)
+	w.phone(personAyse, "granted")
+	w.phone(personMehmet, "granted")
+	message := "Yeni salon bilgisi\n" + strings.Repeat("ş", 300)
+	body := notification("event.message", recipient(personAyse, "", "email", "push"), recipient(personMehmet, "", "push"))
+	body["variables"] = map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-9", "Title": "Salon değişti", "Message": message}
+	result := w.send("message-1", body)
+	if result.Channels["push"].Queued != 2 || result.Channels["inbox"].Queued != 2 || result.Channels["email"].Queued != 1 {
+		t.Fatalf("channels %+v", result.Channels)
+	}
+	const title = "Kodlama Gecesi: Salon değişti"
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE subject = $1 AND body = $2`, title, message); n != 1 {
+		t.Error("the e-mail lost the title or full message")
+	}
+	expectMissing := func(person, id uuid.UUID) {
+		t.Helper()
+		status, raw := w.call(personToken(t, person, "skynotify"), fiber.MethodPost, "/v1/me/inbox/"+id.String()+"/read")
+		if status != fiber.StatusNotFound || strings.Contains(string(raw), "Salon değişti") ||
+			strings.Contains(string(raw), "Yeni salon bilgisi") || strings.Contains(string(raw), "evt-9") {
+			t.Errorf("want 404 without message content, got status %d", status)
+		}
+	}
+
+	for person, other := range map[uuid.UUID]uuid.UUID{personAyse: personMehmet, personMehmet: personAyse} {
+		var preview, text string
+		var data map[string]string
+		if err := w.store.Conn.QueryRow(context.Background(),
+			`SELECT title, body, data FROM push_deliveries WHERE user_id = $1`, person).Scan(&preview, &text, &data); err != nil {
+			t.Fatal(err)
+		}
+		id, err := uuid.Parse(data["inbox_id"])
+		if err != nil || preview != "Yeni bir etkinlik mesajın var" || text != "" ||
+			!reflect.DeepEqual(data, map[string]string{"type": "event.message", "inbox_id": id.String()}) {
+			t.Error("the delivery must contain only the fixed title, type and inbox ID")
+		}
+		expectMissing(other, id)
+		status, item := w.mark(person, id, "read")
+		if status != fiber.StatusOK || item.ID != id || item.Type != "event.message" || item.ReadAt == nil ||
+			item.Title != title || item.Summary != message || item.Link == nil || *item.Link != "/events/evt-9" {
+			t.Errorf("opening the delivery did not return the full inbox item: %d", status)
+		}
+		w.exec(`DELETE FROM inbox_items WHERE id = $1`, id)
+		expectMissing(person, id)
+	}
+}
+
 // Push looks at allowed_channels for a required type too, and a request that
 // does not carry them, as core sends today, goes nowhere by push; e-mail and
 // the inbox are as they were.

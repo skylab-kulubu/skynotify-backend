@@ -21,9 +21,8 @@ olursa satırlar süreleri dolunca kapanır.
 - **Yalnız `allowed_channels`'ında `push` olan kişiye, tür zorunlu olsa da.**
   Alan hiç gönderilmediyse push gitmez. E-posta ve kutunun kuralı aynı kalır
   ([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)).
-- `push`'lu tür `inbox` da taşır
-  (`400 notification_type.push_requires_inbox`): push, kutu öğesinin
-  söylediğini söyler.
+- `push` kanalı için `inbox` da gerekir. Eksikse istek
+  `400 notification_type.push_requires_inbox` ile reddedilir.
 
 `channels.push`: `queued` en az bir telefonuna satır yazılan kişiler, `failed`
 kutu metni render edilemediği için bir şey almayanlar, `skipped`:
@@ -42,14 +41,27 @@ sorulur. Yanıt vermezse e-postadaki gibi hiçbir şey saklanmaz
 
 ## Teslim satırı
 
-Bildirimin kendi işleminde yazılır; aynı `Idempotency-Key` ikinci satır yazmaz.
+Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yazmaz.
 
 | Alan | Değer |
 |---|---|
-| `title`, `body` | Kutu öğesinin başlığı ve özeti; özet 240 karakterde kesilir |
-| `data` | `type`, `inbox_id`, varsa `link`; hepsi metin |
+| `title`, `body` | Etkinlik mesajı dışında kutu öğesinin başlığı ve en çok 240 karakterlik özeti |
+| `data` | `type`, `inbox_id` ve etkinlik mesajı dışında varsa `link`. Hepsi metin |
 | `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
 | `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` |
+
+### Etkinlik mesajı (`event.message`)
+
+Telefonda yalnız “Yeni bir etkinlik mesajın var” görünür. Teslim satırının
+`title` alanı bu sabit metindir, `body` boş metindir. `data` yalnızca
+`type` (`event.message`) ve alıcının kutu öğesinin kimliğini (`inbox_id`)
+taşır. Düzenleyicinin başlığı ve mesajın tamamı kutuda ve e-postada kalır.
+
+Bildirime dokunulduğunda uygulama, oturumdaki kişinin erişim belirteciyle
+[`POST /v1/me/inbox/{inbox_id}/read`](inbox.md#kişinin-kendi-uçları) çağrısı
+yapar. `200` yanıtındaki `title` ve `summary` ile mesajı açar. Aynı yanıttaki
+`link` ile kullanıcı isterse etkinliğe geçer. Öğe silinmişse, süresi dolmuşsa
+veya başka bir hesaba aitse yanıt `404` olur ve uygulama içerik göstermez.
 
 ## Telefon el değiştirirse
 

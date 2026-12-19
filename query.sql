@@ -3023,10 +3023,9 @@ FROM device_registrations
 WHERE user_id = ANY (sqlc.arg(user_ids)::uuid[])
 GROUP BY user_id;
 
--- A notification's deliveries: one for each phone of the people that may
--- show it, with the text of the person's inbox item. Answers how many people
--- got at least one. A phone being deleted right now is left out: its
--- registration is not waited for.
+-- One delivery per eligible phone. For event messages, keep the organizer's
+-- text and the event link out of the delivery. The inbox ID opens the full
+-- message for its owner. Skip phones being deleted and count people reached.
 -- name: InsertPushDeliveries :one
 WITH phones AS (SELECT d.id, d.user_id
                 FROM device_registrations d
@@ -3038,9 +3037,14 @@ WITH phones AS (SELECT d.id, d.user_id
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
-                    i.title,
-                    CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…' ELSE i.summary END,
-                    jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)),
+                    CASE WHEN i.notification_type = 'event.message' THEN 'Yeni bir etkinlik mesajın var'
+                         ELSE i.title END,
+                    CASE WHEN i.notification_type = 'event.message' THEN ''
+                         WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
+                         ELSE i.summary END,
+                    CASE WHEN i.notification_type = 'event.message'
+                             THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
+                         ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
                     LEAST(now() + interval '3 days', i.expires_at)
              FROM phones p
                       JOIN inbox_items i ON i.notification_id = sqlc.arg(notification_id)::uuid AND i.user_id = p.user_id

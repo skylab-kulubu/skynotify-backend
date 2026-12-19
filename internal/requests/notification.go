@@ -54,7 +54,7 @@ type PutNotificationType struct {
 	Category *string `json:"category" validate:"omitempty,max=64" example:"events"`
 	// A required type does not look at preferences (a login code, a ticket, a certificate).
 	Required bool `json:"required"`
-	// The channels the type goes by: email, inbox, push. inbox goes whatever the person's preferences say; push needs inbox and says what the inbox item says.
+	// The type can use email, inbox and push. Inbox ignores the recipient's preferences. Push requires inbox and normally shows the inbox text. For event.message, push shows only a fixed title and carries no message or link.
 	DefaultChannels []string `json:"default_channels" validate:"required,min=1,unique,dive,oneof=email inbox push" example:"email,inbox"`
 	// The queue lane: system (never waits behind a bulk send) or bulk.
 	Lane string `json:"lane" validate:"required,oneof=system bulk" example:"bulk"`
