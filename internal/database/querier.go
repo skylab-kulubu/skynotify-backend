@@ -484,9 +484,9 @@ type Querier interface {
 	// the caller already used the key (a concurrent request with it waits here
 	// for the first to commit or roll back).
 	InsertNotification(ctx context.Context, arg InsertNotificationParams) (uuid.UUID, error)
-	// One delivery per eligible phone. Preview the recipient's inbox summary
-	// under a fixed title for event messages, omitting the event link. The inbox
-	// ID opens the full message. Skip phones being deleted and count people reached.
+	// One delivery per eligible phone, with the recipient's inbox title and a
+	// preview of the summary. Event messages open by inbox ID, without an event
+	// link. Skip phones being deleted and count people reached.
 	InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error)
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error

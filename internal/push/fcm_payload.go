@@ -6,10 +6,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
+
+const maxFCMRequestBytes = 4096
 
 var (
 	errFCMInput    = errors.New("invalid or unsupported push input")
@@ -29,8 +32,8 @@ type fcmInput struct {
 	Unseen                        *int
 }
 
-// Organizer messages show a fixed title and the message preview on the
-// lock screen. Never log the input or request.
+// Organizer messages show the queued inbox title and preview on the lock
+// screen. Never log the input or request.
 func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	channel := eventChannel(in.Type)
 	threadID := in.EventID
@@ -38,10 +41,10 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	if isMessage {
 		// Older deliveries can contain the full message and an event link.
 		// Only the recipient's inbox item may be used to open the message.
-		if !validMessageID(in.InboxID) || !validMessageID(in.NotificationID) {
+		if !validMessageID(in.InboxID) || !validMessageID(in.NotificationID) || utf8.RuneCountInString(in.Title) > 200 {
 			return nil, errFCMInput
 		}
-		in.Title, in.Link = "Yeni bir etkinlik mesajın var", ""
+		in.Link = ""
 		threadID = channel
 	}
 	if !mode.Writes() || channel == "" || in.Target == "" || now.IsZero() || in.ExpiresAt.IsZero() ||
@@ -123,10 +126,47 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 		return nil, errFCMInput
 	}
 	// Count the whole encoded request, including JSON escapes and the target.
-	if len(body) > 4096 {
+	if len(body) <= maxFCMRequestBytes {
+		return body, nil
+	}
+	if !isMessage || in.Body == "" {
 		return nil, errFCMTooLarge
 	}
-	return body, nil
+	return fitEventPreview(request, text)
+}
+
+// The APNs alert and notification share text. Search by code point, measuring
+// the whole request each time to account for JSON escaping and both copies.
+func fitEventPreview(request map[string]any, text map[string]string) ([]byte, error) {
+	runes := []rune(text["body"])
+	delete(text, "body")
+	best, err := json.Marshal(request)
+	if err != nil {
+		return nil, errFCMInput
+	}
+	if len(best) > maxFCMRequestBytes {
+		return nil, errFCMTooLarge
+	}
+	for lo, hi := 1, len(runes)-1; lo <= hi; {
+		mid := (lo + hi) / 2
+		prefix := strings.TrimRightFunc(string(runes[:mid]), unicode.IsSpace)
+		if prefix == "" {
+			lo = mid + 1
+			continue
+		}
+		text["body"] = prefix + "…"
+		candidate, err := json.Marshal(request)
+		if err != nil {
+			return nil, errFCMInput
+		}
+		if len(candidate) > maxFCMRequestBytes {
+			hi = mid - 1
+		} else {
+			best = candidate
+			lo = mid + 1
+		}
+	}
+	return best, nil
 }
 
 // Accept only the canonical UUID form written by PostgreSQL.

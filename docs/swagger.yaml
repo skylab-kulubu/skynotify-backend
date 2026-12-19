@@ -3487,8 +3487,10 @@ components:
         default_channels:
           description: The type can use email, inbox and push. Inbox ignores the recipient's
             preferences. Push requires inbox and normally shows the inbox text. For
-            event.message, push shows a fixed title and a message preview of up to
-            240 Unicode code points, with no link.
+            event.message, push shows the event name and the organizer's subject in
+            the inbox title (up to 200 Unicode code points), followed by a message
+            preview of up to 240 Unicode code points, with no link. The preview may
+            be shorter or omitted to keep the JSON request within 4096 bytes.
           example:
           - email
           - inbox
@@ -7780,23 +7782,29 @@ paths:
         kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes
         to the recipient''s registered phones only if allowed_channels includes push,
         even for a required type. Push normally shows the inbox text. For event.message,
-        the phone shows a preview of the inbox message under the fixed title “Yeni
-        bir etkinlik mesajın var”. The preview may appear on the lock screen. If the
+        the phone shows the inbox title above a preview of the message. The title
+        combines the event name (up to 118 Unicode code points), a colon and a space,
+        and the organizer''s subject (up to 80), for a maximum of 200 Unicode code
+        points. Both the title and the preview may appear on the lock screen. If the
         message exceeds 240 Unicode code points, SkyNotify takes the first 239, trims
         trailing spaces and appends “…”. The push data contains only type and the
-        recipient''s inbox_id, with no link. On tap, the signed-in recipient retrieves
-        the full title and message from the inbox with POST /v1/me/inbox/{inbox_id}/read.
-        An optional type of the bulk lane may give a recipient core''s unsubscribe_url:
-        the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE
-        is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)
-        from the duyuru mailbox; any other type refuses it. The Idempotency-Key header
-        is required: the same key from the same caller answers the first answer again
-        (Idempotent-Replayed: true) and queues nothing; a different request with it
-        is 422. A notification to exactly one recipient may carry Mail attachments
-        (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries
-        them, the inbox ignores them; they are not part of the Idempotency-Key''s
-        digest. Only a service account''s token with skynotify:notifications:send
-        may call it.'
+        recipient''s inbox_id, with no link. At send time, if the JSON request exceeds
+        4096 bytes, SkyNotify keeps the full title and data and uses the longest Unicode
+        prefix of the preview that fits with “…” appended. If no meaningful preview
+        fits, the phone shows only the title. If the title and data alone exceed the
+        limit, sending fails. The inbox and e-mail keep the full message. On tap,
+        the signed-in recipient retrieves the full title and message from the inbox
+        with POST /v1/me/inbox/{inbox_id}/read. An optional type of the bulk lane
+        may give a recipient core''s unsubscribe_url: the e-mail renders it as .UnsubscribeUrl
+        and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe
+        and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type
+        refuses it. The Idempotency-Key header is required: the same key from the
+        same caller answers the first answer again (Idempotent-Replayed: true) and
+        queues nothing; a different request with it is 422. A notification to exactly
+        one recipient may carry Mail attachments (ADR 0082), by the rules of POST
+        /mail_tasks/single: only its e-mail carries them, the inbox ignores them;
+        they are not part of the Idempotency-Key''s digest. Only a service account''s
+        token with skynotify:notifications:send may call it.'
       operationId: sendNotification
       parameters:
       - description: 'The notification''s own key: 1 to 255 visible ASCII characters,

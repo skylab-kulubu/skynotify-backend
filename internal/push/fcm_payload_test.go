@@ -1,6 +1,7 @@
 package push
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -60,35 +61,41 @@ func TestFCMPayload(t *testing.T) {
 	}
 }
 
+const sampleTitle = "GECEKODU 2026: Atölye 15 dakika geç başlayacak"
+
 func sampleMessage() fcmInput {
 	in := sampleInput()
 	in.Type = "event.message"
 	in.NotificationID = "11111111-1111-4111-8111-111111111111"
 	in.InboxID = "22222222-2222-4222-8222-222222222222"
-	in.Title, in.Body, in.Link = "Yeni bir etkinlik mesajın var", "", ""
+	in.Title, in.Body, in.Link = sampleTitle, "", ""
 	return in
 }
 
 func TestFCMEventMessage(t *testing.T) {
-	// Only the preview may come from the organizer. Check the entire request,
-	// including the APNs override, to exclude other text and navigation fields.
+	// Check the queued title and preview on both platforms. The APNs override
+	// must match, and only the inbox item may be used to open the message.
 	prefix := strings.Repeat("ğ", 238) + "🎨"
+	turkishTitle := strings.Repeat("İ", 118) + ": " + strings.Repeat("ş", 80)
+	emojiTitle := strings.Repeat("🌿", 118) + ": " + strings.Repeat("🎨", 80)
+	emojiBody := strings.Repeat("🚀", 240)
 	for _, tc := range []struct {
 		name, title, body, link, event, preview string
 	}{
-		{"empty", "Önceki başlık", "", "/events/example", "example", ""},
-		{"message", "Yeni bir etkinlik mesajın var", "Giriş değişti 🎨", "", "", "Giriş değişti 🎨"},
+		{"legacy without body", "Yeni bir etkinlik mesajın var", "", "/events/example", "example", ""},
+		{"message", sampleTitle, "Giriş değişti 🎨", "", "", "Giriş değişti 🎨"},
 		{"multiline", "Örnek Atölye: Kişisel başlık", "İlk satır\n\"Çıkış\" 🌿", "/events/example", "example", "İlk satır\n\"Çıkış\" 🌿"},
-		{"ticket", "Örnek kişi", "Salon değişti", "/tickets/TEST-000", "private-name", "Salon değişti"},
-		{"arbitrary", "", "Serbest metin", "https://example.invalid/private", "private-event", "Serbest metin"},
-		{"exact", "", prefix + "ş", "", "", prefix + "ş"},
-		{"long", "", prefix + "şı", "", "", prefix + "…"},
-		{"trim space before ellipsis", "", strings.Repeat("ç", 238) + " ab", "", "", strings.Repeat("ç", 238) + "…"},
+		{"ticket", sampleTitle, "Salon değişti", "/tickets/TEST-000", "private-name", "Salon değişti"},
+		{"arbitrary", sampleTitle, "Serbest metin", "https://example.invalid/private", "private-event", "Serbest metin"},
+		{"Turkish boundary", turkishTitle, prefix + "ş", "", "", prefix + "ş"},
+		{"four-byte boundary", emojiTitle, emojiBody, "", "", emojiBody},
+		{"long", sampleTitle, prefix + "şı", "", "", prefix + "…"},
+		{"trim space before ellipsis", sampleTitle, strings.Repeat("ç", 238) + " ab", "", "", strings.Repeat("ç", 238) + "…"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := sampleMessage()
 			in.Title, in.Body, in.Link, in.EventID = tc.title, tc.body, tc.link, tc.event
-			text := map[string]string{"title": "Yeni bir etkinlik mesajın var"}
+			text := map[string]string{"title": tc.title}
 			if tc.preview != "" {
 				text["body"] = tc.preview
 			}
@@ -118,14 +125,18 @@ func TestFCMEventMessage(t *testing.T) {
 
 func TestFCMEventMessageRejectsInvalidInput(t *testing.T) {
 	for name, change := range map[string]func(*fcmInput){
-		"missing inbox item":    func(i *fcmInput) { i.InboxID = "" },
-		"nil inbox ID":          func(i *fcmInput) { i.InboxID = "00000000-0000-0000-0000-000000000000" },
-		"arbitrary target":      func(i *fcmInput) { i.InboxID = "/events/example" },
-		"noncanonical target":   func(i *fcmInput) { i.InboxID = "urn:uuid:" + i.InboxID },
-		"missing notification":  func(i *fcmInput) { i.NotificationID = "" },
-		"arbitrary tag":         func(i *fcmInput) { i.NotificationID = "TEST-000" },
-		"unknown message type":  func(i *fcmInput) { i.Type = "event.message.extra" },
-		"invalid preview UTF-8": func(i *fcmInput) { i.Body = strings.Repeat("ş", 240) + "\xff" },
+		"empty title":               func(i *fcmInput) { i.Title = "" },
+		"blank title":               func(i *fcmInput) { i.Title = " \t\n" },
+		"invalid title UTF-8":       func(i *fcmInput) { i.Title += "\xff" },
+		"title over 200 characters": func(i *fcmInput) { i.Title = strings.Repeat("ş", 201) },
+		"missing inbox item":        func(i *fcmInput) { i.InboxID = "" },
+		"nil inbox ID":              func(i *fcmInput) { i.InboxID = "00000000-0000-0000-0000-000000000000" },
+		"arbitrary target":          func(i *fcmInput) { i.InboxID = "/events/example" },
+		"noncanonical target":       func(i *fcmInput) { i.InboxID = "urn:uuid:" + i.InboxID },
+		"missing notification":      func(i *fcmInput) { i.NotificationID = "" },
+		"arbitrary tag":             func(i *fcmInput) { i.NotificationID = "TEST-000" },
+		"unknown message type":      func(i *fcmInput) { i.Type = "event.message.extra" },
+		"invalid preview UTF-8":     func(i *fcmInput) { i.Body = strings.Repeat("ş", 240) + "\xff" },
 	} {
 		for _, platform := range []string{"ios", "android"} {
 			in := sampleMessage()
@@ -255,26 +266,94 @@ func checkRetry(t *testing.T, android fcmInput) {
 }
 
 func TestFCMPayloadSizeInBytes(t *testing.T) {
-	for _, in := range []fcmInput{sampleInput(), sampleMessage()} {
-		in.Body = strings.Repeat("🎨", 236) + " \"\\\n"
-		checkPayloadSize(t, in)
-		in.Platform, in.EventID, in.Unseen = "ios", "sample-event", new(int)
-		checkPayloadSize(t, in)
+	message := sampleMessage()
+	message.Title = strings.Repeat("🌿", 118) + ": " + strings.Repeat("🎨", 80)
+	for _, platform := range []string{"android", "ios"} {
+		for _, in := range []fcmInput{sampleInput(), message} {
+			in.Platform, in.EventID, in.Unseen = platform, "sample-event", new(int)
+			in.Body = strings.Repeat("🚀", 240)
+			exact, want := paddedRequest(t, in, 4096)
+			checkWire(t, exact, want)
+
+			over, _ := paddedRequest(t, in, 4097)
+			if in.Type == "event.message" {
+				// Replacing one four-byte character saves a byte per alert.
+				in.Body = strings.Repeat("🚀", 239) + "…"
+				size := 4096
+				if platform == "ios" {
+					size--
+				}
+				_, want = paddedRequest(t, in, size)
+				checkWire(t, over, want)
+			} else if body, err := fcmPayload(Validate, over, sampleNow); body != nil || !errors.Is(err, errFCMTooLarge) {
+				t.Fatal("other notification types must still reject 4097 bytes")
+			}
+		}
+	}
+
+	// The repeated APNs alert puts this delivery over the limit on iOS only.
+	message.Target = strings.Repeat("x", 256)
+	message.Body = strings.Repeat("🚀", 240)
+	if body, err := fcmPayload(On, message, sampleNow); err != nil || !bytes.Contains(body, []byte(message.Body)) {
+		t.Fatal("Android preview should fit unchanged")
+	}
+	message.Platform, message.Unseen = "ios", new(int)
+	body, err := fcmPayload(On, message, sampleNow)
+	if err != nil || len(body) > 4096 || len(body)+8 <= 4096 || bytes.Count(body, []byte("🚀…")) != 2 {
+		t.Fatal("both iOS previews must fit with less than one more emoji of space")
 	}
 }
 
-func checkPayloadSize(t *testing.T, in fcmInput) {
+func TestFCMEventMessagePreviewFallback(t *testing.T) {
+	for _, platform := range []string{"android", "ios"} {
+		for _, tc := range []struct {
+			name, body, preview string
+			size                int
+		}{
+			{"JSON escapes", "İ\n\"\\&<🚀>son", "İ\n\"\\&<🚀…", 4096},
+			{"trailing whitespace", "ş \t 🚀son", "ş…", 4093},
+			{"one retained rune", "🎨🚀🚀", "🎨…", 4096},
+			{"one input rune", "🎨", "", 4096},
+			{"no room for preview", "Çok uzun", "", 4096},
+			{"whitespace only", "  \t  ", "", 4096},
+		} {
+			t.Run(platform+"/"+tc.name, func(t *testing.T) {
+				in := sampleMessage()
+				in.Platform, in.Unseen, in.Body = platform, new(int), tc.preview
+				in, want := paddedRequest(t, in, tc.size)
+				in.Body = tc.body
+				checkWire(t, in, want)
+			})
+		}
+		in := sampleMessage()
+		in.Platform, in.Unseen = platform, new(int)
+		in, _ = paddedRequest(t, in, 4097)
+		for _, preview := range []string{"", "Metin"} {
+			in.Body = preview
+			if body, err := fcmPayload(Validate, in, sampleNow); body != nil || !errors.Is(err, errFCMTooLarge) {
+				t.Fatal("a title that does not fit must fail")
+			}
+		}
+	}
+}
+
+// Pad only the synthetic target after encoding a request known to fit. The
+// expected bytes thus include every original setting and both iOS alerts.
+func paddedRequest(t *testing.T, in fcmInput, size int) (fcmInput, []byte) {
 	t.Helper()
 	body, err := fcmPayload(Validate, in, sampleNow)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(body) > size {
+		t.Fatal("unexpected fixture size")
 	}
-	in.Target += strings.Repeat("x", 4096-len(body))
-	if body, err = fcmPayload(Validate, in, sampleNow); err != nil || len(body) != 4096 {
-		t.Fatal("exactly 4096 bytes should fit")
-	}
-	in.Target += "x"
-	if body, err = fcmPayload(Validate, in, sampleNow); body != nil || !errors.Is(err, errFCMTooLarge) {
-		t.Fatal("4097 bytes should fail")
+	original := in.Target
+	in.Target += strings.Repeat("x", size-len(body))
+	return in, bytes.Replace(body, []byte(original), []byte(in.Target), 1)
+}
+
+func checkWire(t *testing.T, in fcmInput, want []byte) {
+	t.Helper()
+	body, err := fcmPayload(Validate, in, sampleNow)
+	if err != nil || !bytes.Equal(body, want) {
+		t.Fatalf("%s: unexpected request, got %d bytes, want %d", in.Platform, len(body), len(want))
 	}
 }

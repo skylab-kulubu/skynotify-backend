@@ -3023,9 +3023,9 @@ FROM device_registrations
 WHERE user_id = ANY (sqlc.arg(user_ids)::uuid[])
 GROUP BY user_id;
 
--- One delivery per eligible phone. Preview the recipient's inbox summary
--- under a fixed title for event messages, omitting the event link. The inbox
--- ID opens the full message. Skip phones being deleted and count people reached.
+-- One delivery per eligible phone, with the recipient's inbox title and a
+-- preview of the summary. Event messages open by inbox ID, without an event
+-- link. Skip phones being deleted and count people reached.
 -- name: InsertPushDeliveries :one
 WITH phones AS (SELECT d.id, d.user_id
                 FROM device_registrations d
@@ -3037,8 +3037,7 @@ WITH phones AS (SELECT d.id, d.user_id
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
-                    CASE WHEN i.notification_type = 'event.message' THEN 'Yeni bir etkinlik mesajın var'
-                         ELSE i.title END,
+                    i.title,
                     CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
                          ELSE i.summary END,
                     CASE WHEN i.notification_type = 'event.message'

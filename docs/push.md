@@ -45,7 +45,7 @@ Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yaz
 
 | Alan | Değer |
 |---|---|
-| `title` | Kutu öğesinin başlığı. Etkinlik mesajında sabit başlık kullanılır |
+| `title` | Alıcının kutu öğesindeki başlık |
 | `body` | Alıcının kutu öğesindeki `summary` alanından en çok 240 karakter |
 | `data` | `type`, `inbox_id` ve etkinlik mesajı dışında varsa `link`. Hepsi metin |
 | `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
@@ -53,14 +53,25 @@ Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yaz
 
 ### Etkinlik mesajı (`event.message`)
 
-Telefonda “Yeni bir etkinlik mesajın var” başlığının altında mesaj düz metin
-olarak görünür. Mesaj 240 karakteri aşarsa ilk 239 karakterin sonundaki
-boşluklar kaldırılır ve `…` eklenir. Gövde boşsa yalnız başlık görünür.
-Önizlemeler açıksa mesaj kilit ekranında da okunabilir.
+Telefon bildiriminin başlığında önce etkinliğin adı, ardından düzenleyicinin
+yazdığı konu yer alır. Örneğin “GECEKODU 2026: Atölye 15 dakika geç başlayacak”.
+SkyNotify kutu başlığını (en çok 200 karakter) olduğu gibi kullanır.
+
+Başlığın altında mesaj düz metin olarak görünür. Kuyruktaki gövde en çok
+240 karakterdir. Daha uzun mesajlarda ilk 239 karakterin sonundaki boşluklar
+kaldırılır ve `…` eklenir. Gövde boşsa yalnız başlık görünür. Önizlemeler
+açıksa başlık ve mesaj kilit ekranında da okunabilir.
 
 `data` yalnızca `type` (`event.message`) ve alıcının kutu öğesinin kimliğini
-(`inbox_id`) taşır. Düzenleyicinin başlığı ve mesajın tamamı kutuda ve
-e-postada kalır.
+(`inbox_id`) taşır. Mesajın tamamı kutuda ve e-postada kalır.
+
+FCM için hazırlanan JSON isteğinin tamamı 4096 baytı aşarsa SkyNotify
+başlığı ve `data` alanını korur. Mesajın başından, Unicode karakterleri
+bölmeden, sondaki boşluklar temizlenip `…` eklendiğinde isteğe sığan en uzun
+metni alır. Aynı önizlemeyi `notification.body` ve iOS'ta
+`apns.payload.aps.alert.body` alanlarına yazar. Hiçbir önizleme sığmazsa
+yalnız başlık görünür. Gövdesiz istek de sığmazsa hata döner. Diğer bildirim
+türlerinde 4096 baytı aşan istekler doğrudan hata verir.
 
 Bildirime dokunulduğunda uygulama, oturumdaki kişinin erişim belirteciyle
 [`POST /v1/me/inbox/{inbox_id}/read`](inbox.md#kişinin-kendi-uçları) çağrısı

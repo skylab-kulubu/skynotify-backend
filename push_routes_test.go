@@ -140,8 +140,8 @@ func eventMessage(message string, recipients ...map[string]any) map[string]any {
 	return body
 }
 
-// The phone shows the start of the message under a fixed title. Only its
-// recipient can open the full text and the event link with the inbox ID.
+// The phone shows the event name and subject above the message preview.
+// Only the recipient can open the full text and event link with the inbox ID.
 func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 	w := newEventMessageWorld(t)
 	w.phone(personAyse, "granted")
@@ -166,16 +166,16 @@ func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 	}
 
 	for person, other := range map[uuid.UUID]uuid.UUID{personAyse: personMehmet, personMehmet: personAyse} {
-		var preview, text string
+		var phoneTitle, text string
 		var data map[string]string
 		if err := w.store.Conn.QueryRow(context.Background(),
-			`SELECT title, body, data FROM push_deliveries WHERE user_id = $1`, person).Scan(&preview, &text, &data); err != nil {
+			`SELECT title, body, data FROM push_deliveries WHERE user_id = $1`, person).Scan(&phoneTitle, &text, &data); err != nil {
 			t.Fatal(err)
 		}
 		id, err := uuid.Parse(data["inbox_id"])
-		if err != nil || preview != "Yeni bir etkinlik mesajın var" || text != string([]rune(message)[:239])+"…" ||
+		if err != nil || phoneTitle != title || text != string([]rune(message)[:239])+"…" ||
 			!reflect.DeepEqual(data, map[string]string{"type": "event.message", "inbox_id": id.String()}) {
-			t.Error("want the fixed title, message preview and only the type and inbox ID in data")
+			t.Error("want the inbox title, message preview and only the type and inbox ID in data")
 		}
 		expectMissing(other, id)
 		status, item := w.mark(person, id, "read")
@@ -185,6 +185,29 @@ func TestEventMessagePushOpensOnlyTheRecipientsInboxItem(t *testing.T) {
 		}
 		w.exec(`DELETE FROM inbox_items WHERE id = $1`, id)
 		expectMissing(person, id)
+	}
+}
+
+func TestEventMessagePushUsesTheInboxTitleLimit(t *testing.T) {
+	w := newEventMessageWorld(t)
+	w.phone(personAyse, "granted")
+	body := eventMessage("Salon 2", recipient(personAyse, "", "push"))
+	vars := body["variables"].(map[string]any)
+	event, subject := strings.Repeat("İ", 117)+"🚀", strings.Repeat("ğ", 80)
+	vars["EventName"], vars["Title"] = event, subject
+	result := w.send("title-200", body)
+	if n := w.count(`SELECT count(*) FROM push_deliveries p
+		JOIN inbox_items i ON i.notification_id = p.notification_id AND i.user_id = p.user_id
+		WHERE p.notification_id = $1 AND p.title = i.title AND p.title = $2 AND char_length(p.title) = 200`,
+		result.ID, event+": "+subject); n != 1 {
+		t.Error("the phone must keep the complete 200-character inbox title")
+	}
+
+	vars["Title"] = subject + "ş"
+	result = w.send("title-201", body)
+	if result.Channels["inbox"].Failed != 1 || result.Channels["push"].Failed != 1 ||
+		w.count(`SELECT count(*) FROM push_deliveries WHERE notification_id = $1`, result.ID) != 0 {
+		t.Error("an overlong inbox title must not produce a delivery")
 	}
 }
 
@@ -208,7 +231,7 @@ func TestEventMessagePushPreview(t *testing.T) {
 			t.Fatalf("%s: push %+v", tc.key, got)
 		}
 		if n := w.count(`SELECT count(*) FROM push_deliveries WHERE notification_id = $1 AND user_id = $2
-			AND title = 'Yeni bir etkinlik mesajın var' AND body = $3`, result.ID, personAyse, tc.want); n != 1 {
+			AND title = 'Kodlama Gecesi: Salon değişti' AND body = $3`, result.ID, personAyse, tc.want); n != 1 {
 			t.Errorf("%s: unexpected event message preview", tc.key)
 		}
 	}
@@ -220,9 +243,9 @@ func TestEventMessagePushRetryKeepsAnEarlierDelivery(t *testing.T) {
 	w.phone(personAyse, "granted")
 	body := eventMessage("Salon 2", recipient(personAyse, "", "push"))
 	first := w.send("earlier-message", body)
-	w.exec(`UPDATE push_deliveries SET body = '' WHERE notification_id = $1`, first.ID)
+	w.exec(`UPDATE push_deliveries SET title = 'Önceki başlık', body = '' WHERE notification_id = $1`, first.ID)
 	again := w.send("earlier-message", body)
-	if again.ID != first.ID || w.count(`SELECT count(*) FROM push_deliveries WHERE body = ''`) != 1 {
+	if again.ID != first.ID || w.count(`SELECT count(*) FROM push_deliveries WHERE title = 'Önceki başlık' AND body = ''`) != 1 {
 		t.Error("a retry replaced the earlier title-only delivery")
 	}
 }
