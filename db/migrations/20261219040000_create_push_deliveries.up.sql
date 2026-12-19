@@ -20,9 +20,10 @@
 SET lock_timeout = '5s';
 
 ALTER TABLE notification_types
+    -- squawk-ignore ban-drop-constraint -- replaced below, in the same transaction, by one that lets push in too
     DROP CONSTRAINT notification_types_channels;
--- squawk-ignore constraint-missing-not-valid -- the table holds a few dozen rows, so checking them takes no time
 ALTER TABLE notification_types
+    -- squawk-ignore constraint-missing-not-valid -- the table holds a few dozen rows, so checking them takes no time
     ADD CONSTRAINT notification_types_channels CHECK (cardinality(default_channels) >= 1
         AND default_channels <@ ARRAY ['email', 'inbox', 'push']::text[]
         AND (NOT 'push' = ANY (default_channels) OR 'inbox' = ANY (default_channels)));
