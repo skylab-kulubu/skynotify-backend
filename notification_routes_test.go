@@ -24,6 +24,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
@@ -88,6 +89,11 @@ func claimsUserinfo(t *testing.T) string {
 
 func newNotificationWorld(t *testing.T, opts ...mailer.Option) *notificationWorld {
 	t.Helper()
+	return newNotificationWorldWithPush(t, push.Off, opts...)
+}
+
+func newNotificationWorldWithPush(t *testing.T, pushMode push.Mode, opts ...mailer.Option) *notificationWorld {
+	t.Helper()
 	ctx := context.Background()
 	postgres := testpostgres.StartDatabase(t)
 	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
@@ -121,7 +127,7 @@ func newNotificationWorld(t *testing.T, opts ...mailer.Option) *notificationWorl
 	// As main registers them: the person's own routes before /v1's chain.
 	registerInboxRoutes(app, auth, nil, handlers.NewInboxHandler(store))
 	api := protectedAPI(app, auth, nil)
-	registerNotificationRoutes(api, auth, handlers.NewNotificationHandler(store, mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, opts...), directory))
+	registerNotificationRoutes(api, auth, handlers.NewNotificationHandler(store, mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, opts...), directory, pushMode))
 	return &notificationWorld{t: t, store: store, app: app, people: directory}
 }
 
@@ -332,7 +338,7 @@ func TestRecipientsWithoutAnAddressAreSkippedForTheirReason(t *testing.T) {
 	}
 }
 
-// A channel this image does not know (a newer one's push, after a rollback)
+// A channel this image does not know (a newer one's SMS, after a rollback)
 // is never e-mail: the type's other channels go as they would without it, and
 // a warning names what was left out. A type with no channel it knows is
 // refused and keeps nothing, so the caller's retry still delivers.
@@ -340,9 +346,9 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 	w := newInboxWorld(t)
 	if _, err := w.store.Conn.Exec(context.Background(), `
 		ALTER TABLE notification_types DROP CONSTRAINT notification_types_channels;
-		UPDATE notification_types SET default_channels = '{push,email,inbox}' WHERE key = 'event.reminder';
-		UPDATE notification_types SET default_channels = '{email,push}' WHERE key = 'core.certificate';
-		UPDATE notification_types SET default_channels = '{push}' WHERE key = 'team.joined'`); err != nil {
+		UPDATE notification_types SET default_channels = '{sms,email,inbox}' WHERE key = 'event.reminder';
+		UPDATE notification_types SET default_channels = '{email,sms}' WHERE key = 'core.certificate';
+		UPDATE notification_types SET default_channels = '{sms}' WHERE key = 'team.joined'`); err != nil {
 		t.Fatal(err)
 	}
 	sink := &lockedBuffer{}
@@ -359,14 +365,14 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 		return lines
 	}
 
-	// Optional, everyone allowing push too: one e-mail and one item each.
-	result := w.send("reminder-push", reminder("evt-1",
-		recipient(personAyse, "ayse@example.com", "email", "push"), recipient(personMehmet, "mehmet@example.com", "push")))
+	// Optional, everyone allowing sms too: one e-mail and one item each.
+	result := w.send("reminder-sms", reminder("evt-1",
+		recipient(personAyse, "ayse@example.com", "email", "sms"), recipient(personMehmet, "mehmet@example.com", "sms")))
 	if len(result.Channels) != 2 || result.Channels["email"].Queued != 1 || result.Channels["email"].Skipped["not_allowed"] != 1 || result.Channels["inbox"].Queued != 2 {
 		t.Fatalf("optional type: %+v", result)
 	}
 	// Required: allowed_channels is not looked at, still one e-mail.
-	required := w.send("cert-push", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
+	required := w.send("cert-sms", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
 	if len(required.Channels) != 1 || required.Channels["email"].Queued != 1 {
 		t.Fatalf("required type: %+v", required)
 	}
@@ -374,12 +380,12 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 		t.Errorf("%d e-mails queued, want 2", n)
 	}
 	lines := warnings()
-	if len(lines) != 2 || lines[0]["level"] != "warn" || lines[0]["channel"] != "push" || lines[0]["type"] != "event.reminder" ||
+	if len(lines) != 2 || lines[0]["level"] != "warn" || lines[0]["channel"] != "sms" || lines[0]["type"] != "event.reminder" ||
 		lines[0]["notification_id"] != result.ID.String() || lines[0]["recipients"] != float64(2) || lines[1]["notification_id"] != required.ID.String() {
 		t.Errorf("warnings %v", lines)
 	}
 	// A retry answers the first answer: nothing more is queued or warned about.
-	w.send("cert-push", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
+	w.send("cert-sms", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
 	if got := len(warnings()); got != 2 {
 		t.Errorf("%d warnings after a retry, want 2", got)
 	}
@@ -387,7 +393,7 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 	before := w.count(`SELECT count(*) FROM notifications`)
 	joined := map[string]any{"type": "team.joined", "recipients": []map[string]any{recipient(personZeynep, "zeynep@example.com")},
 		"variables": map[string]any{"Team": "SKY SEC"}}
-	s := w.post(bearer(t, coreService, true, coreRoles...), "joined-push", joined)
+	s := w.post(bearer(t, coreService, true, coreRoles...), "joined-sms", joined)
 	if s.status != fiber.StatusConflict || s.error.Code != "notification.channels_unknown" || s.error.Params["type"] != "team.joined" {
 		t.Fatalf("only an unknown channel: %d %s", s.status, s.raw)
 	}
@@ -397,7 +403,7 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 	if n := w.count(`SELECT count(*) FROM mail_queue`); n != 2 {
 		t.Errorf("%d e-mails queued after the refusal, want 2", n)
 	}
-	if lines = warnings(); len(lines) != 3 || lines[2]["channel"] != "push" || lines[2]["type"] != "team.joined" {
+	if lines = warnings(); len(lines) != 3 || lines[2]["channel"] != "sms" || lines[2]["type"] != "team.joined" {
 		t.Errorf("warnings after the refusal %v", lines)
 	}
 	if text := sink.String(); strings.Contains(text, "ayse@example.com") || strings.Contains(text, personAyse.String()) {
@@ -405,10 +411,10 @@ func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
 	}
 
 	// Once the type has a channel this image knows, the same key delivers.
-	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE notification_types SET default_channels = '{inbox,push}' WHERE key = 'team.joined'`); err != nil {
+	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE notification_types SET default_channels = '{inbox,sms}' WHERE key = 'team.joined'`); err != nil {
 		t.Fatal(err)
 	}
-	if retried := w.send("joined-push", joined); retried.Channels["inbox"].Queued != 1 {
+	if retried := w.send("joined-sms", joined); retried.Channels["inbox"].Queued != 1 {
 		t.Errorf("retry: %+v", retried)
 	}
 }

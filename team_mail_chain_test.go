@@ -20,6 +20,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -120,7 +121,7 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 		list:          handlers.NewListHandler(nil, directory),
 		mail:          handlers.NewMailHandler(nil, nil, directory),
 		approval:      handlers.NewMailApprovalHandler(nil, nil, directory, handlers.MailApprovalOptions{ClientID: "skynotify"}),
-		notification:  handlers.NewNotificationHandler(nil, nil, nil),
+		notification:  handlers.NewNotificationHandler(nil, nil, nil, push.Off),
 		suppression:   handlers.NewSuppressionHandler(nil),
 		newsSend:      handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{}),
 	})

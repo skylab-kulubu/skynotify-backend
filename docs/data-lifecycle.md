@@ -405,6 +405,10 @@ erasure:
   phone may show, and when the app first and last wrote it. Deleted when the
   person signs out or removes the phone, when another account registers it, and
   270 days after `last_seen_at` (the inbox sweep's run).
+- `push_deliveries` — one notification for one phone ([`push.md`](push.md)):
+  `user_id`, the inbox item's title, summary and link, and how the sending
+  went. Gone with the phone's registration, or 7 days after it ended; a pending
+  one ends at most 3 days after it was written.
 
 ## Open and click tracking
 
@@ -752,6 +756,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
+| `push_deliveries` | `user_id` = S, or `title`, `body` or the link names E or N | deleted |
 | `device_registrations` | `user_id` = S | deleted |
 | `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 
@@ -795,7 +800,7 @@ bastırma listesi").
   `suppressions_deleted`, `inbox_items_deleted`,
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
   `attachments_deleted`, `history_views_deleted`,
-  `device_registrations_deleted`. The counts
+  `device_registrations_deleted`, `push_deliveries_deleted`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),
