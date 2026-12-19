@@ -1,0 +1,146 @@
+package push
+
+import (
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+var (
+	errFCMInput    = errors.New("invalid or unsupported push input")
+	errFCMExpired  = errors.New("push delivery expired")
+	errFCMTooLarge = errors.New("push request exceeds 4096 bytes")
+)
+
+// The delivery already has the inbox text (body shortened to 240 characters)
+// and optional link. EventID and the current unseen count are separate iOS
+// inputs. A missing count must not be mistaken for a zero badge.
+type fcmInput struct {
+	Platform, TokenKind, Target   string
+	NotificationID, InboxID, Type string
+	Title, Body, Link             string
+	ExpiresAt                     time.Time
+	EventID                       string
+	Unseen                        *int
+}
+
+// fcmPayload replaces organizer messages with a fixed lock-screen title.
+// Other types require lock-screen-safe inbox text. Never log the input or request.
+func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
+	channel := eventChannel(in.Type)
+	threadID := in.EventID
+	isMessage := in.Type == "event.message"
+	if isMessage {
+		// Older deliveries can contain the full message and an event link.
+		// Only the recipient's inbox item may be used to open the message.
+		if !validMessageID(in.InboxID) || !validMessageID(in.NotificationID) {
+			return nil, errFCMInput
+		}
+		in.Title, in.Body, in.Link = "Yeni bir etkinlik mesajın var", "", ""
+		threadID = channel
+	}
+	if !mode.Writes() || channel == "" || in.Target == "" || now.IsZero() || in.ExpiresAt.IsZero() ||
+		strings.TrimSpace(in.NotificationID) == "" || strings.TrimSpace(in.InboxID) == "" ||
+		strings.TrimSpace(in.Title) == "" {
+		return nil, errFCMInput
+	}
+	// Use the delivery deadline on every attempt. Never renew its lifetime.
+	left := min(in.ExpiresAt.Sub(now), 72*time.Hour)
+	if left <= 0 {
+		return nil, errFCMExpired
+	}
+	for _, r := range in.Target {
+		if r < '!' || r > '~' {
+			return nil, errFCMInput
+		}
+	}
+	// encoding/json would silently replace invalid UTF-8.
+	for _, s := range []string{in.NotificationID, in.InboxID, in.Title, in.Body, in.Link} {
+		if !utf8.ValidString(s) {
+			return nil, errFCMInput
+		}
+	}
+
+	data := map[string]string{"type": in.Type, "inbox_id": in.InboxID}
+	if in.Link != "" {
+		data["link"] = in.Link
+	}
+	text := map[string]string{"title": in.Title}
+	if !isMessage {
+		text["body"] = in.Body
+	}
+	message := map[string]any{"notification": text, "data": data}
+	switch in.TokenKind {
+	case "fid":
+		message["fid"] = in.Target
+	case "fcm_token":
+		message["token"] = in.Target
+	default:
+		return nil, errFCMInput
+	}
+
+	switch in.Platform {
+	case "android":
+		message["android"] = map[string]any{
+			"ttl":          strconv.FormatInt(int64(left/time.Second), 10) + "s",
+			"notification": map[string]string{"channel_id": channel, "tag": in.NotificationID},
+		}
+	case "ios":
+		if !utf8.ValidString(threadID) || strings.TrimSpace(threadID) == "" || in.Unseen == nil || *in.Unseen < 0 {
+			return nil, errFCMInput
+		}
+		// Less than one second left means immediate delivery only on both platforms.
+		expiration := "0"
+		if left >= time.Second {
+			expiration = strconv.FormatInt(now.Add(left).Unix(), 10)
+		}
+		// APNs payload can override the common notification. Use the same alert.
+		message["apns"] = map[string]any{
+			"headers": map[string]string{"apns-collapse-id": in.NotificationID, "apns-expiration": expiration},
+			"payload": map[string]any{"aps": map[string]any{
+				"alert": text, "thread-id": threadID, "badge": *in.Unseen,
+			}},
+		}
+	default:
+		return nil, errFCMInput
+	}
+
+	request := map[string]any{"message": message}
+	if mode == Validate {
+		request["validate_only"] = true
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, errFCMInput
+	}
+	// Count the whole encoded request, including JSON escapes and the target.
+	if len(body) > 4096 {
+		return nil, errFCMTooLarge
+	}
+	return body, nil
+}
+
+// Accept only the canonical UUID form written by PostgreSQL.
+func validMessageID(value string) bool {
+	id, err := uuid.Parse(value)
+	return err == nil && id != uuid.Nil && id.String() == value
+}
+
+func eventChannel(typ string) string {
+	switch typ {
+	case "event.ticket-created", "event.ticket-cancelled", "event.waitlist-promoted",
+		"event.updated", "event.changed", "core.event-cancelled", "core.event-reinstated",
+		"event.door-staff-added", "core.event-co-organizer-added", "core.event-co-organizer-removed":
+		return "event_updates"
+	case "event.reminder", "core.feedback-request", "core.feedback-reminder":
+		return "event_reminders"
+	case "event.message":
+		return "event_messages"
+	}
+	return ""
+}
