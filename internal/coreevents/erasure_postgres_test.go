@@ -138,7 +138,7 @@ func TestErasureTransaction(t *testing.T) {
 		t.Fatal("HTTP did not receive the receipt")
 	}
 	want, err := r.StepCounts()
-	if err != nil || want["recipients_deleted"] != 1 || len(want) != 20 {
+	if err != nil || want["recipients_deleted"] != 1 || len(want) != 21 {
 		t.Fatal("not the original receipt")
 	}
 	checkRows(t, db, 1, 1, 1)
