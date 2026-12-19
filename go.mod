@@ -8,7 +8,7 @@ require (
 	github.com/Nerzal/gocloak/v13 v13.9.0
 	github.com/bytedance/sonic v1.16.0
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/gofiber/fiber/v3 v3.7.0
+	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/google/uuid v1.6.0
@@ -21,7 +21,7 @@ require (
 	github.com/skylab-kulubu/skykit-go/pgmigrate v0.7.0
 	github.com/spf13/viper v1.21.0
 	github.com/swaggo/swag/v2 v2.0.0-rc6
-	github.com/valyala/fasthttp v1.82.0
+	github.com/valyala/fasthttp v1.83.0
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yokeTH/gofiber-scalar/scalar/v3 v3.1.14
 	go.opentelemetry.io/otel v1.48.0
@@ -51,8 +51,8 @@ require (
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-resty/resty/v2 v2.7.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
-	github.com/gofiber/schema v1.9.3 // indirect
-	github.com/gofiber/utils/v2 v2.6.4 // indirect
+	github.com/gofiber/schema v1.11.2 // indirect
+	github.com/gofiber/utils/v2 v2.6.6 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
