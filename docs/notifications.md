@@ -125,7 +125,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 |---|---|
 | `not_allowed` | İsteğe bağlı tür, kanal `allowed_channels`'ta yok |
 | `unknown_person` | Keycloak'ta bu `sub`'la kullanıcı yok |
-| `disabled` | Hesap devre dışı |
+| `disabled` | Hesap devre dışı ya da core hesabı siliyor (zorunlu türde ve adres istekte verilmişken de, her kanalda) |
 | `no_address` | İstekte de Keycloak'ta da adres yok |
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
