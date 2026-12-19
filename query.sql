@@ -2939,6 +2939,85 @@ WHERE id IN (SELECT i.id
              WHERE i.expires_at <= sqlc.arg(at)::timestamptz
              ORDER BY i.expires_at, i.id
              LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+-- A person's phones (docs/devices.md).
+
+-- Holds the registrations of one device, one person and one token to one
+-- writer at a time until the transaction ends, the keys in one order.
+-- name: LockDeviceRegistration :exec
+SELECT pg_advisory_xact_lock(keys.key)
+FROM (SELECT DISTINCT hashtextextended(part, 0) AS key
+      FROM unnest(ARRAY ['skynotify:device:' || sqlc.arg(id)::uuid::text,
+                         'skynotify:device-user:' || sqlc.arg(user_id)::uuid::text,
+                         'skynotify:device-token:' || sqlc.arg(app)::text || ':' || md5(sqlc.arg(token)::text)]) AS part
+      ORDER BY 1) AS keys;
+
+-- A token is one installation's: the row another id holds with it goes,
+-- whoever it was.
+-- name: DeleteOtherDevicesOfToken :exec
+DELETE FROM device_registrations
+WHERE app = sqlc.arg(app)::text
+  AND md5(token) = md5(sqlc.arg(token)::text)
+  AND id <> sqlc.arg(id)::uuid;
+
+-- Writes or refreshes a device. One that was another person's is the
+-- caller's from now on, as a new one.
+-- name: UpsertDeviceRegistration :one
+INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission, app_version, locale)
+VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(app), sqlc.arg(platform), sqlc.arg(token_kind), sqlc.arg(token),
+        sqlc.arg(os_permission), sqlc.arg(app_version), sqlc.arg(locale))
+ON CONFLICT (id) DO UPDATE
+    SET user_id       = EXCLUDED.user_id,
+        app           = EXCLUDED.app,
+        platform      = EXCLUDED.platform,
+        token_kind    = EXCLUDED.token_kind,
+        token         = EXCLUDED.token,
+        os_permission = EXCLUDED.os_permission,
+        app_version   = EXCLUDED.app_version,
+        locale        = EXCLUDED.locale,
+        created_at    = CASE
+                            WHEN device_registrations.user_id = EXCLUDED.user_id THEN device_registrations.created_at
+                            ELSE EXCLUDED.created_at END,
+        last_seen_at  = EXCLUDED.last_seen_at
+RETURNING *;
+
+-- The person's devices past the limit, the longest unseen first; never the
+-- one just written.
+-- name: DeleteDevicesOverLimit :exec
+DELETE FROM device_registrations
+WHERE user_id = sqlc.arg(user_id)::uuid
+  AND id IN (SELECT d.id
+             FROM device_registrations d
+             WHERE d.user_id = sqlc.arg(user_id)::uuid
+               AND d.id <> sqlc.arg(written)::uuid
+             ORDER BY d.last_seen_at DESC, d.id
+             OFFSET sqlc.arg(other_devices)::int);
+
+-- A person whose account is blocked has no devices: takes back a row written
+-- while the block was being recorded (an erasure that has already passed over
+-- the table would leave it).
+-- name: DeleteDevicesOfBlockedPerson :execrows
+DELETE FROM device_registrations
+WHERE user_id = sqlc.arg(user_id)::uuid
+  AND EXISTS (SELECT 1
+              FROM account_blocks b
+              WHERE b.sub_digest = sha256(convert_to(sqlc.arg(user_id)::uuid::text, 'UTF8')));
+
+-- name: ListDevices :many
+SELECT *
+FROM device_registrations
+WHERE user_id = sqlc.arg(user_id)::uuid
+ORDER BY last_seen_at DESC, id;
+
+-- name: DeleteDevice :exec
+DELETE FROM device_registrations
+WHERE id = sqlc.arg(id)::uuid
+  AND user_id = sqlc.arg(user_id)::uuid;
+
+-- The sweep: the devices not seen for 270 days.
+-- name: DeleteUnseenDevices :execrows
+DELETE FROM device_registrations
+WHERE last_seen_at < sqlc.arg(at)::timestamptz - interval '270 days';
+
 -- Bounces and the suppression list (README,
 -- "Geri dönen posta ve bastırma listesi").
 

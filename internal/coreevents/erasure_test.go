@@ -258,7 +258,7 @@ func TestErasureContractExamples(t *testing.T) {
 		database.AccountErasureApprovalRecipientsRemoved, database.AccountErasureApprovalPlaceholders, database.AccountErasureApprovalSendLinksDeleted,
 		database.AccountErasureTrackingEventsDeleted, database.AccountErasureTrackingLinksCleared, database.AccountErasureSuppressionsDeleted,
 		database.AccountErasureInboxItemsDeleted, database.AccountErasureInboxItemsNamingDeleted, database.AccountErasureUnsubscribesDeleted,
-		database.AccountErasureAttachmentsDeleted, database.AccountErasureHistoryViewsDeleted,
+		database.AccountErasureAttachmentsDeleted, database.AccountErasureHistoryViewsDeleted, database.AccountErasureDevicesDeleted,
 	} {
 		counts[k] = 0
 	}

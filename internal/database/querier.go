@@ -210,6 +210,14 @@ type Querier interface {
 	// sweep has emptied: their name, type and size go with the rest of the mail
 	// (the files went when each row was sent).
 	DeleteClearedMailAttachments(ctx context.Context, batchSize int) (int64, error)
+	DeleteDevice(ctx context.Context, arg DeleteDeviceParams) error
+	// A person whose account is blocked has no devices: takes back a row written
+	// while the block was being recorded (an erasure that has already passed over
+	// the table would leave it).
+	DeleteDevicesOfBlockedPerson(ctx context.Context, userID uuid.UUID) (int64, error)
+	// The person's devices past the limit, the longest unseen first; never the
+	// one just written.
+	DeleteDevicesOverLimit(ctx context.Context, arg DeleteDevicesOverLimitParams) error
 	// The inbox sweep: at most batch_size items past their expiry.
 	DeleteExpiredInboxItems(ctx context.Context, arg DeleteExpiredInboxItemsParams) (int64, error)
 	DeleteExpiredMailFormSources(ctx context.Context, arg DeleteExpiredMailFormSourcesParams) (int64, error)
@@ -233,9 +241,14 @@ type Querier interface {
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
 	// three years after they were written: the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
+	// A token is one installation's: the row another id holds with it goes,
+	// whoever it was.
+	DeleteOtherDevicesOfToken(ctx context.Context, arg DeleteOtherDevicesOfTokenParams) error
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.
 	DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSuppressionRow, error)
+	// The sweep: the devices not seen for 270 days.
+	DeleteUnseenDevices(ctx context.Context, at time.Time) (int64, error)
 	DeleteUnsubscribe(ctx context.Context, id uuid.UUID) (int64, error)
 	// Removes the address's unsubscribe from a stream: the person resubscribed.
 	// What it said is returned for the reactivation's record, never the address.
@@ -485,6 +498,7 @@ type Querier interface {
 	LastTemplateSeedVersion(ctx context.Context, templateID uuid.UUID) (TemplateVersionSummary, error)
 	// Every mailbox and mode the NDR reader has polled, without the delta link.
 	ListBounceReaderStates(ctx context.Context) ([]ListBounceReaderStatesRow, error)
+	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
 	// A page of one person's inbox, newest first: the items after the cursor
 	// (created_at, id), archived ones as archived says (exclude, include, only),
 	// none past its expiry.
@@ -639,6 +653,10 @@ type Querier interface {
 	// first, so a report either waits for it and finds the row cleared, or holds
 	// it off until the suppression it writes is there for erasure to delete.
 	LockBounceQueueRow(ctx context.Context, id uuid.UUID) (LockBounceQueueRowRow, error)
+	// A person's phones (docs/devices.md).
+	// Holds the registrations of one device, one person and one token to one
+	// writer at a time until the transaction ends, the keys in one order.
+	LockDeviceRegistration(ctx context.Context, arg LockDeviceRegistrationParams) error
 	// The next undecided request past its deadline that no one is deciding right
 	// now, locked for the expiry sweep.
 	LockDueMailApproval(ctx context.Context, asOf time.Time) (MailApproval, error)
@@ -957,6 +975,9 @@ type Querier interface {
 	UpdateMailingList(ctx context.Context, arg UpdateMailingListParams) (MailingList, error)
 	UpdateRecipient(ctx context.Context, arg UpdateRecipientParams) (Recipient, error)
 	UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) (Template, error)
+	// Writes or refreshes a device. One that was another person's is the
+	// caller's from now on, as a new one.
+	UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error)
 	// A notification type as the Template seed states it
 	// (PUT /v1/notification_types/{key}): written over, its archive left as it
 	// is.

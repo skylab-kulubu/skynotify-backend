@@ -345,7 +345,8 @@
                   "tracking_events_deleted": 0,
                   "tracking_links_cleared": 0,
                   "unsubscribes_deleted": 0,
-                  "variables_cleared": 0
+                  "variables_cleared": 0,
+                  "device_registrations_deleted": 0
                 }
               }
             }
