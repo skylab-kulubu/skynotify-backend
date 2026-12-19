@@ -206,6 +206,7 @@ func TestPushWorkerResult(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testDeliveries()
 			s.lease.Mode = tc.mode
+			s.target.LastSeenAt = sampleNow.Add(-time.Hour)
 			s.target.Input.Platform, s.target.Input.Unseen = "ios", new(int)
 			calls := 0
 			c := testFCMClient(t, func(req *http.Request) (*http.Response, error) {
@@ -230,7 +231,10 @@ func TestPushWorkerResult(t *testing.T) {
 			}
 			if tc.name == "gone" {
 				in := s.target.Input
-				want := deviceTarget{UserID: s.target.UserID, DeviceID: s.target.DeviceID, Platform: in.Platform, TokenKind: in.TokenKind, Token: in.Target}
+				want := deviceTarget{
+					UserID: s.target.UserID, DeviceID: s.target.DeviceID, LastSeenAt: s.target.LastSeenAt,
+					Platform: in.Platform, TokenKind: in.TokenKind, Token: in.Target,
+				}
 				if r.Unregistered == nil || *r.Unregistered != want {
 					t.Fatal("missing target guard")
 				}

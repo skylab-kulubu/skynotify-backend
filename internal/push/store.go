@@ -1,0 +1,125 @@
+package push
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+)
+
+// A lease outlives its database operation. No transaction or connection is
+// kept while the worker obtains credentials or waits for FCM.
+type deliveryQueue struct {
+	db *database.Store
+}
+
+var _ deliveryStore = deliveryQueue{}
+
+func (s deliveryQueue) Claim(ctx context.Context, mode Mode) (lease, bool, error) {
+	if !mode.Writes() {
+		return lease{}, false, nil
+	}
+	row, err := s.db.ClaimPushDelivery(ctx, string(mode))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lease{}, false, nil
+	}
+	if err != nil {
+		return lease{}, false, errDeliveryStore
+	}
+	return lease{ID: row.ID, Attempts: row.Attempts, Mode: Mode(row.DeliveryMode), LeaseUntil: row.LeaseUntil}, true, nil
+}
+
+func (s deliveryQueue) Prepare(ctx context.Context, l lease, mode Mode) (preparedDelivery, bool, error) {
+	if mode != l.Mode || !mode.Writes() {
+		return preparedDelivery{}, false, nil
+	}
+	var delivery preparedDelivery
+	var ready bool
+	err := s.db.InTx(ctx, func(q *database.Queries) error {
+		r, err := q.PreparePushDelivery(ctx, database.PreparePushDeliveryParams{
+			ID: l.ID, Attempts: l.Attempts, LeaseUntil: l.LeaseUntil, DeliveryMode: string(mode),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if r.Refusal != "" {
+			outcome := deliveryResult{Status: "failed", ErrorCode: r.Refusal}
+			if r.Refusal == "expired" {
+				outcome = deliveryResult{Status: "expired"}
+			}
+			_, err = q.FinishPushDelivery(ctx, finishParams(l, outcome))
+			return err
+		}
+		delivery = preparedDelivery{
+			UserID: r.UserID, DeviceID: r.DeviceID, LastSeenAt: r.LastSeenAt,
+			SourceKind: r.SourceKind, SourceRef: r.SourceRef,
+			Input: fcmInput{
+				Platform: r.Platform, TokenKind: r.TokenKind, Target: r.Token,
+				NotificationID: r.NotificationID.String(), InboxID: r.InboxID, Type: r.NotificationType,
+				Title: r.Title, Body: r.Body, Link: r.Link, ExpiresAt: r.ExpiresAt,
+			},
+		}
+		if r.Platform == "ios" {
+			delivery.Input.Unseen = &r.Unseen
+		}
+		ready = true
+		return nil
+	})
+	if err != nil {
+		return preparedDelivery{}, false, errDeliveryStore
+	}
+	return delivery, ready, nil
+}
+
+func finishParams(l lease, r deliveryResult) database.FinishPushDeliveryParams {
+	return database.FinishPushDeliveryParams{
+		ID: l.ID, Attempts: l.Attempts, LeaseUntil: l.LeaseUntil, DeliveryMode: string(l.Mode),
+		Status: r.Status, ErrorCode: r.ErrorCode, NextAttemptAt: r.NextAttemptAt,
+	}
+}
+
+func (s deliveryQueue) Finish(ctx context.Context, l lease, r deliveryResult) (bool, error) {
+	if !l.Mode.Writes() || r.Status == "sent" && l.Mode != On || r.Status == "validated" && l.Mode != Validate {
+		return false, nil
+	}
+	if r.Status == "pending" && r.NextAttemptAt.IsZero() {
+		return false, nil
+	}
+	d := r.Unregistered
+	if d == nil {
+		n, err := s.db.FinishPushDelivery(ctx, finishParams(l, r))
+		if err != nil {
+			return false, errDeliveryStore
+		}
+		return n == 1, nil
+	}
+	if l.Mode != On || r.Status != "failed" || r.ErrorCode != "unregistered" {
+		return false, nil
+	}
+	var applied bool
+	err := s.db.InTx(ctx, func(q *database.Queries) error {
+		n, err := q.DeleteUnregisteredPushDevice(ctx, database.DeleteUnregisteredPushDeviceParams{
+			ID: l.ID, Attempts: l.Attempts, LeaseUntil: l.LeaseUntil,
+			DeviceID: d.DeviceID, UserID: d.UserID, LastSeenAt: d.LastSeenAt,
+			Platform: d.Platform, TokenKind: d.TokenKind, Token: d.Token,
+		})
+		if err != nil {
+			return err
+		}
+		// If registration changed, keep it. Only a lease we still own may
+		// record this attempt as failed. A lost lease does neither.
+		if n == 0 {
+			n, err = q.FinishPushDelivery(ctx, finishParams(l, r))
+		}
+		applied = n == 1
+		return err
+	})
+	if err != nil {
+		return false, errDeliveryStore
+	}
+	return applied, nil
+}

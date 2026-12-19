@@ -3065,6 +3065,104 @@ SELECT (SELECT count(DISTINCT user_id) FROM written)::int AS reached,
        (SELECT count(*) FROM blocked)::int AS blocked,
        (SELECT count(*) FROM denied)::int AS denied;
 
+-- One due phone per claim. Unknown modes, including the old NULL rows, are
+-- never claimed. The attempt number fences even a re-claim by the same worker.
+-- name: ClaimPushDelivery :one
+WITH due AS (SELECT p.id
+             FROM push_deliveries p
+             WHERE p.status = 'pending'
+               AND p.delivery_mode IN ('on', 'validate')
+               AND p.delivery_mode = sqlc.arg(delivery_mode)::text
+               AND p.next_attempt_at <= now()
+               AND p.expires_at > now()
+               AND (p.lease_until IS NULL OR p.lease_until <= now())
+             ORDER BY p.next_attempt_at, p.id
+             LIMIT 1 FOR UPDATE SKIP LOCKED)
+UPDATE push_deliveries p
+SET attempts = p.attempts + 1, lease_until = clock_timestamp() + interval '1 minute'
+FROM due
+WHERE p.id = due.id AND p.expires_at > clock_timestamp()
+RETURNING p.id, p.attempts, p.lease_until::timestamptz AS lease_until, p.delivery_mode::text AS delivery_mode;
+
+-- Read the current address and its registration time together, immediately
+-- before sending. The caller closes a refused delivery in the same short
+-- transaction. Skip a busy registration rather than race a change of owner.
+-- name: PreparePushDelivery :one
+SELECT p.notification_id, p.device_id, p.user_id, p.title, p.body,
+       d.platform, d.token_kind, d.token, d.last_seen_at,
+       COALESCE(n.source_kind, '')::text AS source_kind,
+       COALESCE(n.source_ref, '')::text AS source_ref,
+       COALESCE(i.id::text, '')::text AS inbox_id,
+       COALESCE(i.notification_type, '')::text AS notification_type,
+       CASE WHEN i.notification_type = 'event.message' THEN ''
+            ELSE COALESCE(p.data ->> 'link', '') END::text AS link,
+       LEAST(p.expires_at, i.expires_at)::timestamptz AS expires_at,
+       CASE WHEN d.platform = 'ios' THEN
+           (SELECT count(*) FROM inbox_items u
+            WHERE u.user_id = p.user_id AND u.seen_at IS NULL
+              AND u.archived_at IS NULL AND u.expires_at > now())
+            ELSE 0 END::int AS unseen,
+       CASE WHEN LEAST(p.expires_at, i.expires_at) <= clock_timestamp() THEN 'expired'
+            WHEN d.user_id <> p.user_id THEN 'owner_changed'
+            WHEN b.sub_digest IS NOT NULL THEN 'disabled'
+            WHEN d.os_permission = 'denied' THEN 'permission_denied'
+            WHEN i.id IS NULL THEN 'inbox_missing'
+            ELSE '' END::text AS refusal
+FROM device_registrations d
+         JOIN push_deliveries p ON p.device_id = d.id
+         JOIN notifications n ON n.id = p.notification_id
+         LEFT JOIN inbox_items i ON i.notification_id = p.notification_id AND i.user_id = p.user_id
+                            AND i.id::text = p.data ->> 'inbox_id' AND i.notification_type = p.data ->> 'type'
+                            AND i.notification_type = n.type
+         LEFT JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))
+WHERE p.id = sqlc.arg(id)::uuid AND p.status = 'pending'
+  AND p.delivery_mode = sqlc.arg(delivery_mode)::text
+  AND p.attempts = sqlc.arg(attempts)::int
+  AND p.lease_until = sqlc.arg(lease_until)::timestamptz
+  AND p.lease_until > clock_timestamp()
+    FOR SHARE OF d SKIP LOCKED FOR UPDATE OF p SKIP LOCKED;
+
+-- Accept only this still-live lease. A retry that cannot fit within the
+-- original deadline becomes terminal without another claim.
+-- name: FinishPushDelivery :execrows
+WITH owned AS (SELECT p.id, p.lease_until,
+                      CASE WHEN sqlc.arg(status)::text = 'pending'
+                                AND GREATEST(sqlc.arg(next_attempt_at)::timestamptz, clock_timestamp()) >= p.expires_at
+                           THEN 'expired' ELSE sqlc.arg(status)::text END AS outcome
+               FROM push_deliveries p
+               WHERE p.id = sqlc.arg(id)::uuid AND p.status = 'pending'
+                 AND p.delivery_mode = sqlc.arg(delivery_mode)::text
+                 AND p.attempts = sqlc.arg(attempts)::int
+                 AND p.lease_until = sqlc.arg(lease_until)::timestamptz
+               FOR UPDATE SKIP LOCKED)
+UPDATE push_deliveries p
+SET status          = o.outcome,
+    lease_until     = NULL,
+    done_at         = CASE WHEN o.outcome <> 'pending' THEN clock_timestamp() END,
+    error_code      = CASE WHEN o.outcome <> 'expired' THEN NULLIF(sqlc.arg(error_code)::text, '') END,
+    next_attempt_at = CASE WHEN o.outcome = 'pending' THEN sqlc.arg(next_attempt_at)::timestamptz ELSE p.next_attempt_at END
+FROM owned o
+WHERE p.id = o.id AND o.lease_until > clock_timestamp();
+
+-- A typed FCM UNREGISTERED reply in live mode can remove only the exact
+-- registration that was sent to. Renewing even the same token protects it.
+-- Cascading deletes remove the deliveries, including this one.
+-- name: DeleteUnregisteredPushDevice :execrows
+WITH target AS (SELECT d.id, p.lease_until
+                FROM device_registrations d
+                         JOIN push_deliveries p ON p.device_id = d.id AND p.user_id = d.user_id
+                WHERE p.id = sqlc.arg(id)::uuid AND p.status = 'pending'
+                  AND p.delivery_mode = 'on'
+                  AND p.attempts = sqlc.arg(attempts)::int
+                  AND p.lease_until = sqlc.arg(lease_until)::timestamptz
+                  AND d.id = sqlc.arg(device_id)::uuid AND d.user_id = sqlc.arg(user_id)::uuid
+                  AND d.platform = sqlc.arg(platform) AND d.token_kind = sqlc.arg(token_kind)
+                  AND d.token = sqlc.arg(token) AND d.last_seen_at = sqlc.arg(last_seen_at)
+                FOR UPDATE OF d, p SKIP LOCKED)
+DELETE FROM device_registrations d
+USING target t
+WHERE d.id = t.id AND t.lease_until > clock_timestamp();
+
 -- The sweep: what nobody sent in time is over.
 -- name: ExpirePushDeliveries :execrows
 UPDATE push_deliveries

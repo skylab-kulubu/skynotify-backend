@@ -20,6 +20,7 @@ type lease struct {
 type preparedDelivery struct {
 	Input                 fcmInput
 	UserID, DeviceID      uuid.UUID
+	LastSeenAt            time.Time
 	SourceKind, SourceRef string
 }
 
@@ -27,6 +28,7 @@ type preparedDelivery struct {
 // removal. The store must never persist the address in the result or log it.
 type deviceTarget struct {
 	UserID, DeviceID           uuid.UUID
+	LastSeenAt                 time.Time
 	Platform, TokenKind, Token string
 }
 
@@ -151,7 +153,10 @@ func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor t
 	case fcmUnregistered:
 		r := deliveryResult{Status: "failed", ErrorCode: "unregistered"}
 		if l.Mode == On {
-			r.Unregistered = &deviceTarget{UserID: d.UserID, DeviceID: d.DeviceID, Platform: d.Input.Platform, TokenKind: d.Input.TokenKind, Token: d.Input.Target}
+			r.Unregistered = &deviceTarget{
+				UserID: d.UserID, DeviceID: d.DeviceID, LastSeenAt: d.LastSeenAt,
+				Platform: d.Input.Platform, TokenKind: d.Input.TokenKind, Token: d.Input.Target,
+			}
 		}
 		return r
 	case fcmAppleAuth:

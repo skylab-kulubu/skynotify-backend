@@ -42,6 +42,9 @@ type Querier interface {
 	// cancelled send. As CancelClaimedRows, a cancelled row gives up its
 	// source_ref.
 	CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error)
+	// One due phone per claim. Unknown modes, including the old NULL rows, are
+	// never claimed. The attempt number fences even a re-claim by the same worker.
+	ClaimPushDelivery(ctx context.Context, deliveryMode string) (ClaimPushDeliveryRow, error)
 	// Empties the content of up to batch_size sends none of whose rows is still to
 	// go out (pending or processing) once they are older than retention_days,
 	// sensitive or not: a sensitive send's content is kept as long as any other's,
@@ -250,6 +253,10 @@ type Querier interface {
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.
 	DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSuppressionRow, error)
+	// A typed FCM UNREGISTERED reply in live mode can remove only the exact
+	// registration that was sent to. Renewing even the same token protects it.
+	// Cascading deletes remove the deliveries, including this one.
+	DeleteUnregisteredPushDevice(ctx context.Context, arg DeleteUnregisteredPushDeviceParams) (int64, error)
 	// The sweep: the devices not seen for 270 days.
 	DeleteUnseenDevices(ctx context.Context, at time.Time) (int64, error)
 	DeleteUnsubscribe(ctx context.Context, id uuid.UUID) (int64, error)
@@ -266,6 +273,9 @@ type Querier interface {
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
+	// Accept only this still-live lease. A retry that cannot fit within the
+	// original deadline becomes terminal without another claim.
+	FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (int64, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
 	// A NULL search lists every list; else those whose name or description
@@ -734,6 +744,10 @@ type Querier interface {
 	// Pauses a send by an operator; a paused send stays paused, as it was. Its
 	// pending rows are parked: never due until it is resumed.
 	PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (int64, error)
+	// Read the current address and its registration time together, immediately
+	// before sending. The caller closes a refused delivery in the same short
+	// transaction. Skip a busy registration rather than race a change of owner.
+	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
 	// idx_mail_queue_pending_bulk. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
