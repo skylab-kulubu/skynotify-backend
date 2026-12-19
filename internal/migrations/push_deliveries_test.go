@@ -9,7 +9,7 @@ import (
 
 const (
 	beforePushDeliveries = deviceRegistrations
-	pushDeliveries       = uint(20261219040000)
+	pushDeliveries       = uint(20261220120000)
 )
 
 // Up lets push into a type's channels next to inbox only; down takes it back
