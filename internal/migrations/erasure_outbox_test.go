@@ -14,7 +14,7 @@ func TestErasureOutboxSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql, err := migrations.Files.ReadFile("20261212220000_skynotify_event_outbox.up.sql")
+	sql, err := migrations.Files.ReadFile("20261219050000_skynotify_event_outbox.up.sql")
 	if err != nil || !strings.Contains(string(sql), box.Schema()) {
 		t.Fatal("migration does not match skykit-go's outbox")
 	}

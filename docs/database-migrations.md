@@ -180,7 +180,7 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
 
 ## Hesap silme yanıtlarının giden kutusu
 
-`20261212220000`, `skynotify_event_outbox` tablosunu ve zamanı gelen
+`20261219050000`, `skynotify_event_outbox` tablosunu ve zamanı gelen
 yanıtların dizinini ekler. Mevcut tabloları değiştirmez.
 `DATABASE_MIGRATIONS_MODE=apply` seçiliyse, olay ve yayın ayarları kapalı
 olsa bile açılışta çalışır. Ayrı göç işi kullanılıyorsa silme olaylarını
