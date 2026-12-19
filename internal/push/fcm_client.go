@@ -40,7 +40,7 @@ func newFCMClient(projectID string, transport http.RoundTripper, timeout time.Du
 // send makes one attempt. The caller owns retries and the lease. Only local
 // errors and caller cancellation escape: a transport error can contain the
 // request, and a server error can echo its contents.
-func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput) (fcmOutcome, time.Duration, error) {
+func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput, leaseUntil time.Time) (fcmOutcome, time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return fcmUnknown, 0, err
 	}
@@ -48,7 +48,7 @@ func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput) (fcmOutcom
 	// fitting a preview must not extend the delivery's lifetime.
 	start := time.Now()
 	now := c.now()
-	deadline := start.Add(min(c.timeout, in.ExpiresAt.Sub(now)))
+	deadline := start.Add(min(c.timeout, in.ExpiresAt.Sub(now), leaseUntil.Sub(now)))
 	attempt, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	payload, err := fcmPayload(mode, in, now)
@@ -63,6 +63,11 @@ func (c *fcmClient) send(ctx context.Context, mode Mode, in fcmInput) (fcmOutcom
 	ready := c.now()
 	if err := ctx.Err(); err != nil {
 		return fcmUnknown, 0, err
+	}
+	// The lease may have ended while fitting the request, even if its
+	// context timer has not fired yet. It never changes the device TTL.
+	if !ready.Before(leaseUntil) {
+		return fcmUnknown, 0, context.DeadlineExceeded
 	}
 	if !ready.Before(in.ExpiresAt) {
 		return fcmUnknown, 0, errFCMExpired

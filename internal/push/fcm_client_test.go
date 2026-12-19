@@ -54,17 +54,17 @@ func TestFCMClientRejectsInvalidInput(t *testing.T) {
 		t.Error("accepted unbounded timeout")
 	}
 	c := testFCMClient(t, unexpected)
-	if _, _, err := c.send(t.Context(), Off, sampleInput()); err != errFCMInput {
+	if _, _, err := c.send(t.Context(), Off, sampleInput(), sampleNow.Add(time.Minute)); err != errFCMInput {
 		t.Error("expected off mode to skip sending")
 	}
 	in := sampleInput()
 	in.ExpiresAt = sampleNow
-	if _, _, err := c.send(t.Context(), On, in); err != errFCMExpired {
+	if _, _, err := c.send(t.Context(), On, in, sampleNow.Add(time.Minute)); err != errFCMExpired {
 		t.Error("expected expiry")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := c.send(ctx, On, sampleInput()); err != context.Canceled {
+	if _, _, err := c.send(ctx, On, sampleInput(), sampleNow.Add(time.Minute)); err != context.Canceled {
 		t.Error("expected cancellation")
 	}
 }
@@ -77,6 +77,7 @@ func TestFCMClientRechecksBeforeTransport(t *testing.T) {
 		wantErr error
 	}{
 		{"expired", time.Millisecond, fcmUnknown, errFCMExpired},
+		{"lease ended", 2 * time.Second, fcmUnknown, context.DeadlineExceeded},
 		{"cancelled", 0, fcmUnknown, context.Canceled},
 		{"timeout", 5 * time.Second, fcmRetry, nil},
 	} {
@@ -102,7 +103,11 @@ func TestFCMClientRechecksBeforeTransport(t *testing.T) {
 				}
 				return sampleNow.Add(tc.elapsed)
 			}
-			if result, _, err := c.send(ctx, On, in); err != tc.wantErr || result != tc.outcome {
+			leaseUntil := sampleNow.Add(time.Minute)
+			if tc.wantErr == context.DeadlineExceeded {
+				leaseUntil = sampleNow.Add(tc.elapsed)
+			}
+			if result, _, err := c.send(ctx, On, in, leaseUntil); err != tc.wantErr || result != tc.outcome {
 				t.Error("missed expiry, timeout or cancellation")
 			}
 		})
@@ -111,12 +116,13 @@ func TestFCMClientRechecksBeforeTransport(t *testing.T) {
 
 func TestFCMClientDeadlineIncludesPreparation(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		ttl, parent, want time.Duration
+		name                     string
+		ttl, parent, lease, want time.Duration
 	}{
-		{"delivery", 3 * time.Second, time.Minute, 3 * time.Second},
-		{"client", time.Minute, time.Minute, 5 * time.Second},
-		{"caller", time.Minute, 4 * time.Second, 4 * time.Second},
+		{"delivery", 3 * time.Second, time.Minute, time.Minute, 3 * time.Second},
+		{"client", time.Minute, time.Minute, time.Minute, 5 * time.Second},
+		{"caller", time.Minute, 4 * time.Second, time.Minute, 4 * time.Second},
+		{"lease", time.Minute, time.Minute, 2 * time.Second, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -140,7 +146,7 @@ func TestFCMClientDeadlineIncludesPreparation(t *testing.T) {
 					}
 					return time.Now()
 				}
-				if result, _, err := c.send(ctx, On, in); result != fcmSent || err != nil {
+				if result, _, err := c.send(ctx, On, in, start.Add(tc.lease)); result != fcmSent || err != nil {
 					t.Fatal("unexpected result")
 				}
 			})
@@ -202,7 +208,7 @@ func TestFCMClientSingleAttempt(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Header: header, Body: body}, nil
 			})
 			c.now = func() time.Time { return now }
-			outcome, wait, err := c.send(t.Context(), tc.mode, in)
+			outcome, wait, err := c.send(t.Context(), tc.mode, in, sampleNow.Add(time.Minute))
 			if calls != 1 || !body.closed || len(tc.body)-raw.Len() > maxFCMResponseBytes+1 {
 				t.Error("expected a single request with a bounded, closed response")
 			}
@@ -217,7 +223,7 @@ func TestFCMClientTransportFailure(t *testing.T) {
 	c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("private transport details")
 	})
-	if result, wait, err := c.send(t.Context(), On, sampleInput()); result != fcmRetry || wait != 0 || err != nil {
+	if result, wait, err := c.send(t.Context(), On, sampleInput(), sampleNow.Add(time.Minute)); result != fcmRetry || wait != 0 || err != nil {
 		t.Fatal("transport failure must return only a retry")
 	}
 }
@@ -229,7 +235,7 @@ func TestFCMClientInterruptedReply(t *testing.T) {
 			cancel()
 			return &http.Response{StatusCode: status, Body: io.NopCloser(iotest.ErrReader(r.Context().Err()))}, nil
 		})
-		result, _, err := c.send(ctx, On, sampleInput())
+		result, _, err := c.send(ctx, On, sampleInput(), sampleNow.Add(time.Minute))
 		cancel()
 		if status == 200 && (result != fcmSent || err != nil) {
 			t.Error("lost acknowledgement during shutdown")
@@ -252,11 +258,11 @@ func TestFCMClientTimeoutAndCancellation(t *testing.T) {
 			<-r.Context().Done()
 			return nil, r.Context().Err()
 		})
-		if result, _, err := c.send(ctx, On, sampleInput()); result != fcmRetry || err != nil {
+		if result, _, err := c.send(ctx, On, sampleInput(), sampleNow.Add(time.Minute)); result != fcmRetry || err != nil {
 			t.Fatal("attempt timeout must retry")
 		}
 		time.AfterFunc(time.Second, cancel)
-		if result, _, err := c.send(ctx, On, sampleInput()); result != fcmUnknown || err != context.Canceled {
+		if result, _, err := c.send(ctx, On, sampleInput(), sampleNow.Add(time.Minute)); result != fcmUnknown || err != context.Canceled {
 			t.Fatal("caller cancellation must leave the attempt unfinished")
 		}
 	})
