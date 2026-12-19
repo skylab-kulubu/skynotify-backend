@@ -43,9 +43,15 @@ Geçersiz istek `400 device.invalid`'dir; `params.field` yanlış alanın adıd�
 
 ## Uygulama ne yapar
 
-- Her açılışta ve belirteç ya da sistem izni değişince `PUT` çağırır.
-- Çıkışta, kişinin token'ı hâlâ geçerliyken önce `DELETE` çağırır, sonra
-  Firebase kaydını siler.
+- Her girişten hemen sonra, her açılışta ve belirteç ya da sistem izni
+  değişince `PUT` çağırır.
+- Çıkışta önce süren `PUT`'un bitmesini bekler, kişinin token'ı hâlâ
+  geçerliyken `DELETE` çağırır, sonra Firebase kaydını siler. `DELETE` başarısız
+  olsa ya da oturum kendiliğinden düşse de Firebase kaydını siler; bağlantı
+  yoksa bir sonraki açılışta, girişten önce.
+- `id`'yi çıkışta silinmeyen ve telefon yedeğine girmeyen bir yerde saklar:
+  yedekten kurulan ikinci telefon aynı `id`'yi taşırsa iki telefon tek kaydı
+  paylaşır.
 
 ## Kurallar
 

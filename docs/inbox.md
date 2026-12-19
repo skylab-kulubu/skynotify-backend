@@ -176,6 +176,8 @@ bu sürümden önceki bir imaja dönülürse o türün alıcıları kanal başı
 e-posta alır, yalnız `inbox`'lı türün isteği hata verir. Dönmeden önce `inbox`'ı bütün türlerden çıkarın (`PUT` ile ya da
 down migration, `docs/database-migrations.md`).
 
-`inbox`'tan sonra gelen kanallarda (ör. push) bu adım gerekmez: o kanalı
-tanımayan imaj onu e-posta saymaz, atlar ve uyarı yazar
-([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)).
+Bu korumayı içeren imajlar tanımadıkları kanalı (ör. `push`) e-posta saymaz,
+atlar ve uyarı yazar
+([`notifications.md`](notifications.md#kanal-seçimi-kişi-başına)); onlara
+dönerken bu adım gerekmez. Korumayı içermeyen daha eski bir imaja dönmeden önce
+`push` da `inbox` gibi bütün türlerden çıkarılır.
