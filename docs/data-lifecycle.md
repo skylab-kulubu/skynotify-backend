@@ -777,6 +777,15 @@ leaves again. A report about their old mail that arrives later finds its row cle
 and suppresses nothing (it locks the row first: README, "Geri dönen posta ve
 bastırma listesi").
 
+- **After the erasure.** Keycloak keeps a person in their Groups until the
+  erasure's last step, and a service can hold that step up for days. From the
+  moment `account_blocks` holds S's erasure, a send leaves S out (no queue
+  row, pending or failed) and the inbox writes S no item, whatever the
+  notification's type. S is known by the account: a Group's member, a
+  notification's `sub`. A send that knows only an address (a list, one mail to
+  an address) cannot tell; a row of an address without an account is emptied
+  by the recipient sweep. core's deletion notices (`erase_after_send`) go out
+  all the same and keep no record.
 - **Order.** One transaction under an advisory lock on `request_id`. The steps
   that leave the names findable run first. If mail must be waited for, they
   are committed and the answer is `202` with `Retry-After: 30`; the same

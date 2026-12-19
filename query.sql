@@ -1544,6 +1544,19 @@ INSERT INTO mail_queue (
     list_unsubscribe_url, source_ref, preference_checked_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
+-- The people among subs whose accounts core is erasing or has erased (an
+-- account_blocks row with reason erasure; a disabled account is not one).
+-- Queueing and the inbox write nothing to them: Keycloak keeps a person in
+-- their Groups until the erasure's last step, and a row written after
+-- SkyNotify's own erasure would never be erased.
+-- name: GetErasedPeople :many
+SELECT person::uuid AS sub
+FROM unnest(sqlc.arg(subs)::uuid[]) AS person
+WHERE EXISTS (SELECT 1
+              FROM account_blocks b
+              WHERE b.reason = 'erasure'
+                AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')));
+
 -- A recipient whose mail did not render, say a template that slices an empty
 -- full name, is written failed, with the render error the send's page shows:
 -- the send's other recipients are queued and mail_task_status reports the
@@ -2869,13 +2882,18 @@ ORDER BY type, channel;
 
 -- One notification's inbox item for each person, its text rendered once:
 -- gone in 90 days, or at expires_at when that is sooner. A person already
--- holding the notification's item is left as they are.
+-- holding the notification's item is left as they are. A person whose account
+-- is being erased gets none (GetErasedPeople).
 -- name: InsertInboxItems :execrows
 INSERT INTO inbox_items (user_id, notification_id, notification_type, title, summary, link, expires_at)
 SELECT person, sqlc.arg(notification_id)::uuid, sqlc.arg(notification_type)::text, sqlc.arg(title)::text,
        sqlc.arg(summary)::text, sqlc.narg(link)::text,
        LEAST(now() + interval '90 days', COALESCE(sqlc.narg(expires_at)::timestamptz, 'infinity'::timestamptz))
 FROM unnest(sqlc.arg(user_ids)::uuid[]) AS person
+WHERE NOT EXISTS (SELECT 1
+                  FROM account_blocks b
+                  WHERE b.reason = 'erasure'
+                    AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING;
 
 -- A page of one person's inbox, newest first: the items after the cursor
