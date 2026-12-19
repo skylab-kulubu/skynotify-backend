@@ -80,6 +80,9 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@tag.name			Gelen kutusu
 //	@tag.description	Kişinin kendi bildirimleri: liste, sayılar, okundu, görüldü, arşiv; mailin ulaşmadığı adresleri.
 
+//	@tag.name			Cihazlar
+//	@tag.description	Kişinin anlık bildirim için kaydolan telefonları: kayıt, liste, silme.
+
 //	@tag.name			Bastırma listesi
 //	@tag.description	Mail gönderilmeyen adresler: abonelikten çıkış, geri dönen mail, yeniden açma.
 
@@ -479,6 +482,7 @@ func main() {
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
 	registerPersonAndAPIRoutes(app, authMiddleware, accountAccessGate, teamLeaders, apiHandlers{
 		inbox:         handlers.NewInboxHandler(db),
+		device:        handlers.NewDeviceHandler(db),
 		emailDelivery: handlers.NewEmailDeliveryHandler(db),
 		team:          handlers.NewTeamMailHandler(teamLeaders, kcClient),
 		template:      templateHandler,
@@ -684,6 +688,7 @@ func withdrawalTokenConfig(cfg config.Config) erasuretoken.Config {
 // apiHandlers are the handlers of a person's own routes and of /v1.
 type apiHandlers struct {
 	inbox         handlers.InboxHandler
+	device        handlers.DeviceHandler
 	emailDelivery handlers.EmailDeliveryHandler
 	team          handlers.TeamMailHandler
 	template      handlers.TemplateHandler
@@ -703,6 +708,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	// Before protectedAPI: /v1/me is a person's own, with no role, and must
 	// not go through /v1's skynotify:access chain.
 	registerInboxRoutes(app, auth, gate, h.inbox)
+	registerDeviceRoutes(app, auth, gate, h.device)
 	registerEmailDeliveryRoutes(app, auth, gate, h.emailDelivery)
 	// Before protectedAPI too: a Leader without skynotify:access reaches
 	// these, and only these.
@@ -1111,6 +1117,18 @@ func registerInboxRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate a
 	me.Post("/:id/archive", person, gated, inbox.Archive)
 }
 
+// registerDeviceRoutes serves a person's own phones (docs/devices.md) at
+// /v1/me/devices with the inbox's chain: a person's own token issued for
+// SkyNotify, no role, the account access gate, before /v1's skynotify:access
+// chain.
+func registerDeviceRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader, devices handlers.DeviceHandler) {
+	me := app.Group("/v1/me/devices")
+	person, gated := auth.AuthenticatePerson, middlewares.AccountAccessGate(gate)
+	me.Get("/", person, gated, devices.List)
+	me.Put("/:id", person, gated, devices.Put)
+	me.Delete("/:id", person, gated, devices.Delete)
+}
+
 // registerEmailDeliveryRoutes serves a person's own e-mail delivery (hub
 // ticket rabbitmq-olaylar 10) at /v1/me/email-delivery: which of their own
 // addresses mail does not reach, with the inbox's chain (a person's own token
@@ -1209,8 +1227,8 @@ const inboxSweepBatch = 1000
 
 // sweepInbox deletes the inbox items past their expiry — 90 days after they
 // were written, or sooner (ADR 0070; ADR-0062: each service deletes its own
-// data with its own job) — at startup and every interval after. It logs the
-// count only.
+// data with its own job) — and the devices not seen for 270 days, at startup
+// and every interval after. It logs the counts only.
 func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -1221,6 +1239,13 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 		}
 		if deleted > 0 {
 			log.Info().Str("event", "inbox_sweep").Int64("items", deleted).Msg("deleted inbox items past their expiry")
+		}
+		unseen, err := db.DeleteUnseenDevices(ctx, time.Now())
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Str("event", "device_sweep_failed").Msg("device sweep failed")
+		}
+		if unseen > 0 {
+			log.Info().Str("event", "device_sweep").Int64("devices", unseen).Msg("deleted devices not seen for 270 days")
 		}
 		select {
 		case <-ctx.Done():
@@ -1334,8 +1359,9 @@ func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandle
 	app.Put("/v1/tracking-withdrawals/:sub", withdrawal.Withdraw)
 }
 
-// registerMetricsRoute serves /v1/metrics, Prometheus' text, to the Docker
-// network alone (InternalRouteGuard; ADR-0016), as core's and SkyMail's: the
+// registerMetricsRoute serves /v1/metrics, Prometheus' text, to callers
+// inside the container alone (InternalRouteGuard; ADR-0016), as core's and
+// SkyMail's: the
 // account access gate's decisions and comparisons, core's events (the
 // consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's),
 // the HTTP requests by route template (http_server_request_duration_seconds,

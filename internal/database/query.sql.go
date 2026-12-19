@@ -2001,6 +2001,65 @@ func (q *Queries) DeleteClearedMailAttachments(ctx context.Context, batchSize in
 	return result.RowsAffected(), nil
 }
 
+const deleteDevice = `-- name: DeleteDevice :exec
+DELETE FROM device_registrations
+WHERE id = $1::uuid
+  AND user_id = $2::uuid
+`
+
+type DeleteDeviceParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteDevice(ctx context.Context, arg DeleteDeviceParams) error {
+	_, err := q.db.Exec(ctx, deleteDevice, arg.ID, arg.UserID)
+	return err
+}
+
+const deleteDevicesOfBlockedPerson = `-- name: DeleteDevicesOfBlockedPerson :execrows
+DELETE FROM device_registrations
+WHERE user_id = $1::uuid
+  AND EXISTS (SELECT 1
+              FROM account_blocks b
+              WHERE b.sub_digest = sha256(convert_to($1::uuid::text, 'UTF8')))
+`
+
+// A person whose account is blocked has no devices: takes back a row written
+// while the block was being recorded (an erasure that has already passed over
+// the table would leave it).
+func (q *Queries) DeleteDevicesOfBlockedPerson(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDevicesOfBlockedPerson, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteDevicesOverLimit = `-- name: DeleteDevicesOverLimit :exec
+DELETE FROM device_registrations
+WHERE user_id = $1::uuid
+  AND id IN (SELECT d.id
+             FROM device_registrations d
+             WHERE d.user_id = $1::uuid
+               AND d.id <> $2::uuid
+             ORDER BY d.last_seen_at DESC, d.id
+             OFFSET $3::int)
+`
+
+type DeleteDevicesOverLimitParams struct {
+	UserID       uuid.UUID `json:"user_id"`
+	Written      uuid.UUID `json:"written"`
+	OtherDevices int       `json:"other_devices"`
+}
+
+// The person's devices past the limit, the longest unseen first; never the
+// one just written.
+func (q *Queries) DeleteDevicesOverLimit(ctx context.Context, arg DeleteDevicesOverLimitParams) error {
+	_, err := q.db.Exec(ctx, deleteDevicesOverLimit, arg.UserID, arg.Written, arg.OtherDevices)
+	return err
+}
+
 const deleteExpiredInboxItems = `-- name: DeleteExpiredInboxItems :execrows
 DELETE FROM inbox_items
 WHERE id IN (SELECT i.id
@@ -2201,6 +2260,26 @@ func (q *Queries) DeleteOldUnsubscribeReactivations(ctx context.Context, batchSi
 	return result.RowsAffected(), nil
 }
 
+const deleteOtherDevicesOfToken = `-- name: DeleteOtherDevicesOfToken :exec
+DELETE FROM device_registrations
+WHERE app = $1::text
+  AND md5(token) = md5($2::text)
+  AND id <> $3::uuid
+`
+
+type DeleteOtherDevicesOfTokenParams struct {
+	App   string    `json:"app"`
+	Token string    `json:"token"`
+	ID    uuid.UUID `json:"id"`
+}
+
+// A token is one installation's: the row another id holds with it goes,
+// whoever it was.
+func (q *Queries) DeleteOtherDevicesOfToken(ctx context.Context, arg DeleteOtherDevicesOfTokenParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherDevicesOfToken, arg.App, arg.Token, arg.ID)
+	return err
+}
+
 const deleteSuppression = `-- name: DeleteSuppression :one
 DELETE
 FROM mail_suppressions
@@ -2227,6 +2306,20 @@ func (q *Queries) DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSu
 		&i.FirstSeen,
 	)
 	return i, err
+}
+
+const deleteUnseenDevices = `-- name: DeleteUnseenDevices :execrows
+DELETE FROM device_registrations
+WHERE last_seen_at < $1::timestamptz - interval '270 days'
+`
+
+// The sweep: the devices not seen for 270 days.
+func (q *Queries) DeleteUnseenDevices(ctx context.Context, at time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnseenDevices, at)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteUnsubscribe = `-- name: DeleteUnsubscribe :execrows
@@ -2842,6 +2935,40 @@ func (q *Queries) GetDailySentCounts(ctx context.Context, arg GetDailySentCounts
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getErasedPeople = `-- name: GetErasedPeople :many
+SELECT person::uuid AS sub
+FROM unnest($1::uuid[]) AS person
+WHERE EXISTS (SELECT 1
+              FROM account_blocks b
+              WHERE b.reason = 'erasure'
+                AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
+`
+
+// The people among subs whose accounts core is erasing or has erased (an
+// account_blocks row with reason erasure; a disabled account is not one).
+// Queueing and the inbox write nothing to them: Keycloak keeps a person in
+// their Groups until the erasure's last step, and a row written after
+// SkyNotify's own erasure would never be erased.
+func (q *Queries) GetErasedPeople(ctx context.Context, subs []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, getErasedPeople, subs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var sub uuid.UUID
+		if err := rows.Scan(&sub); err != nil {
+			return nil, err
+		}
+		items = append(items, sub)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -4703,6 +4830,10 @@ SELECT person, $1::uuid, $2::text, $3::text,
        $4::text, $5::text,
        LEAST(now() + interval '90 days', COALESCE($6::timestamptz, 'infinity'::timestamptz))
 FROM unnest($7::uuid[]) AS person
+WHERE NOT EXISTS (SELECT 1
+                  FROM account_blocks b
+                  WHERE b.reason = 'erasure'
+                    AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING
 `
 
@@ -4718,7 +4849,8 @@ type InsertInboxItemsParams struct {
 
 // One notification's inbox item for each person, its text rendered once:
 // gone in 90 days, or at expires_at when that is sooner. A person already
-// holding the notification's item is left as they are.
+// holding the notification's item is left as they are. A person whose account
+// is being erased gets none (GetErasedPeople).
 func (q *Queries) InsertInboxItems(ctx context.Context, arg InsertInboxItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertInboxItems,
 		arg.NotificationID,
@@ -5207,6 +5339,45 @@ func (q *Queries) ListBounceReaderStates(ctx context.Context) ([]ListBounceReade
 			&i.Duplicate,
 			&i.NoFailure,
 			&i.Unreadable,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDevices = `-- name: ListDevices :many
+SELECT id, user_id, app, platform, token_kind, token, os_permission, app_version, locale, created_at, last_seen_at
+FROM device_registrations
+WHERE user_id = $1::uuid
+ORDER BY last_seen_at DESC, id
+`
+
+func (q *Queries) ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error) {
+	rows, err := q.db.Query(ctx, listDevices, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeviceRegistration
+	for rows.Next() {
+		var i DeviceRegistration
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.App,
+			&i.Platform,
+			&i.TokenKind,
+			&i.Token,
+			&i.OsPermission,
+			&i.AppVersion,
+			&i.Locale,
+			&i.CreatedAt,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -7481,6 +7652,36 @@ func (q *Queries) LockBounceQueueRow(ctx context.Context, id uuid.UUID) (LockBou
 		&i.SentAt,
 	)
 	return i, err
+}
+
+const lockDeviceRegistration = `-- name: LockDeviceRegistration :exec
+
+SELECT pg_advisory_xact_lock(keys.key)
+FROM (SELECT DISTINCT hashtextextended(part, 0) AS key
+      FROM unnest(ARRAY ['skynotify:device:' || $1::uuid::text,
+                         'skynotify:device-user:' || $2::uuid::text,
+                         'skynotify:device-token:' || $3::text || ':' || md5($4::text)]) AS part
+      ORDER BY 1) AS keys
+`
+
+type LockDeviceRegistrationParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	App    string    `json:"app"`
+	Token  string    `json:"token"`
+}
+
+// A person's phones (docs/devices.md).
+// Holds the registrations of one device, one person and one token to one
+// writer at a time until the transaction ends, the keys in one order.
+func (q *Queries) LockDeviceRegistration(ctx context.Context, arg LockDeviceRegistrationParams) error {
+	_, err := q.db.Exec(ctx, lockDeviceRegistration,
+		arg.ID,
+		arg.UserID,
+		arg.App,
+		arg.Token,
+	)
+	return err
 }
 
 const lockDueMailApproval = `-- name: LockDueMailApproval :one
@@ -10186,6 +10387,69 @@ func (q *Queries) UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) 
 		&i.Channel,
 		&i.SeedVariableLabels,
 		&i.OperatorVariableLabels,
+	)
+	return i, err
+}
+
+const upsertDeviceRegistration = `-- name: UpsertDeviceRegistration :one
+INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission, app_version, locale)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9)
+ON CONFLICT (id) DO UPDATE
+    SET user_id       = EXCLUDED.user_id,
+        app           = EXCLUDED.app,
+        platform      = EXCLUDED.platform,
+        token_kind    = EXCLUDED.token_kind,
+        token         = EXCLUDED.token,
+        os_permission = EXCLUDED.os_permission,
+        app_version   = EXCLUDED.app_version,
+        locale        = EXCLUDED.locale,
+        created_at    = CASE
+                            WHEN device_registrations.user_id = EXCLUDED.user_id THEN device_registrations.created_at
+                            ELSE EXCLUDED.created_at END,
+        last_seen_at  = EXCLUDED.last_seen_at
+RETURNING id, user_id, app, platform, token_kind, token, os_permission, app_version, locale, created_at, last_seen_at
+`
+
+type UpsertDeviceRegistrationParams struct {
+	ID           uuid.UUID `json:"id"`
+	UserID       uuid.UUID `json:"user_id"`
+	App          string    `json:"app"`
+	Platform     string    `json:"platform"`
+	TokenKind    string    `json:"token_kind"`
+	Token        string    `json:"-"`
+	OsPermission string    `json:"os_permission"`
+	AppVersion   string    `json:"app_version"`
+	Locale       string    `json:"locale"`
+}
+
+// Writes or refreshes a device. One that was another person's is the
+// caller's from now on, as a new one.
+func (q *Queries) UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error) {
+	row := q.db.QueryRow(ctx, upsertDeviceRegistration,
+		arg.ID,
+		arg.UserID,
+		arg.App,
+		arg.Platform,
+		arg.TokenKind,
+		arg.Token,
+		arg.OsPermission,
+		arg.AppVersion,
+		arg.Locale,
+	)
+	var i DeviceRegistration
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.App,
+		&i.Platform,
+		&i.TokenKind,
+		&i.Token,
+		&i.OsPermission,
+		&i.AppVersion,
+		&i.Locale,
+		&i.CreatedAt,
+		&i.LastSeenAt,
 	)
 	return i, err
 }

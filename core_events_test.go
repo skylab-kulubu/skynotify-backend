@@ -65,7 +65,7 @@ func TestMetricsRoute(t *testing.T) {
 	run := &coreEventsRun{cleanup: events.NewRetention(events.NewPostgres(nil), nil)}
 	registerMetricsRoute(app, accessgate.NewMetrics(accessgate.ModeEnforce, accessgate.SourceCompare), run)
 
-	response, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/v1/metrics", nil))
+	response, err := testFromInside(app, httptest.NewRequest(fiber.MethodGet, "/v1/metrics", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestMetricsRoute(t *testing.T) {
 	}
 	request := httptest.NewRequest(fiber.MethodGet, "/v1/metrics", nil)
 	request.Header.Set("X-Forwarded-For", "203.0.113.9")
-	if response, err := app.Test(request); err != nil || response.StatusCode != fiber.StatusNotFound {
+	if response, err := testFromInside(app, request); err != nil || response.StatusCode != fiber.StatusNotFound {
 		t.Fatalf("through the ingress: %v %v", response.StatusCode, err)
 	}
 }

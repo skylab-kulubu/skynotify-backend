@@ -17,6 +17,8 @@ import (
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -327,6 +329,87 @@ func TestRecipientsWithoutAnAddressAreSkippedForTheirReason(t *testing.T) {
 	}
 	if after := w.count(`SELECT count(*) FROM notifications`); after != before {
 		t.Errorf("a notification was kept although Keycloak did not answer")
+	}
+}
+
+// A channel this image does not know (a newer one's push, after a rollback)
+// is never e-mail: the type's other channels go as they would without it, and
+// a warning names what was left out. A type with no channel it knows is
+// refused and keeps nothing, so the caller's retry still delivers.
+func TestAChannelNotKnownIsNeverEmail(t *testing.T) {
+	w := newInboxWorld(t)
+	if _, err := w.store.Conn.Exec(context.Background(), `
+		ALTER TABLE notification_types DROP CONSTRAINT notification_types_channels;
+		UPDATE notification_types SET default_channels = '{push,email,inbox}' WHERE key = 'event.reminder';
+		UPDATE notification_types SET default_channels = '{email,push}' WHERE key = 'core.certificate';
+		UPDATE notification_types SET default_channels = '{push}' WHERE key = 'team.joined'`); err != nil {
+		t.Fatal(err)
+	}
+	sink := &lockedBuffer{}
+	previous := log.Logger
+	log.Logger = zerolog.New(sink)
+	t.Cleanup(func() { log.Logger = previous })
+	warnings := func() (lines []map[string]any) {
+		for _, line := range strings.Split(sink.String(), "\n") {
+			var entry map[string]any
+			if json.Unmarshal([]byte(line), &entry) == nil && entry["event"] == "notification_channel_unknown" {
+				lines = append(lines, entry)
+			}
+		}
+		return lines
+	}
+
+	// Optional, everyone allowing push too: one e-mail and one item each.
+	result := w.send("reminder-push", reminder("evt-1",
+		recipient(personAyse, "ayse@example.com", "email", "push"), recipient(personMehmet, "mehmet@example.com", "push")))
+	if len(result.Channels) != 2 || result.Channels["email"].Queued != 1 || result.Channels["email"].Skipped["not_allowed"] != 1 || result.Channels["inbox"].Queued != 2 {
+		t.Fatalf("optional type: %+v", result)
+	}
+	// Required: allowed_channels is not looked at, still one e-mail.
+	required := w.send("cert-push", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
+	if len(required.Channels) != 1 || required.Channels["email"].Queued != 1 {
+		t.Fatalf("required type: %+v", required)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue`); n != 2 {
+		t.Errorf("%d e-mails queued, want 2", n)
+	}
+	lines := warnings()
+	if len(lines) != 2 || lines[0]["level"] != "warn" || lines[0]["channel"] != "push" || lines[0]["type"] != "event.reminder" ||
+		lines[0]["notification_id"] != result.ID.String() || lines[0]["recipients"] != float64(2) || lines[1]["notification_id"] != required.ID.String() {
+		t.Errorf("warnings %v", lines)
+	}
+	// A retry answers the first answer: nothing more is queued or warned about.
+	w.send("cert-push", notification("core.certificate", recipient(personAyse, "ayse@example.com")))
+	if got := len(warnings()); got != 2 {
+		t.Errorf("%d warnings after a retry, want 2", got)
+	}
+
+	before := w.count(`SELECT count(*) FROM notifications`)
+	joined := map[string]any{"type": "team.joined", "recipients": []map[string]any{recipient(personZeynep, "zeynep@example.com")},
+		"variables": map[string]any{"Team": "SKY SEC"}}
+	s := w.post(bearer(t, coreService, true, coreRoles...), "joined-push", joined)
+	if s.status != fiber.StatusConflict || s.error.Code != "notification.channels_unknown" || s.error.Params["type"] != "team.joined" {
+		t.Fatalf("only an unknown channel: %d %s", s.status, s.raw)
+	}
+	if after := w.count(`SELECT count(*) FROM notifications`); after != before {
+		t.Errorf("a notification nobody could get was kept")
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue`); n != 2 {
+		t.Errorf("%d e-mails queued after the refusal, want 2", n)
+	}
+	if lines = warnings(); len(lines) != 3 || lines[2]["channel"] != "push" || lines[2]["type"] != "team.joined" {
+		t.Errorf("warnings after the refusal %v", lines)
+	}
+	if text := sink.String(); strings.Contains(text, "ayse@example.com") || strings.Contains(text, personAyse.String()) {
+		t.Errorf("the log names a person: %s", text)
+	}
+
+	// Once the type has a channel this image knows, the same key delivers.
+	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE notification_types SET default_channels = '{inbox,push}' WHERE key = 'team.joined'`); err != nil {
+		t.Fatal(err)
+	}
+	if retried := w.send("joined-push", joined); retried.Channels["inbox"].Queued != 1 {
+		t.Errorf("retry: %+v", retried)
 	}
 }
 

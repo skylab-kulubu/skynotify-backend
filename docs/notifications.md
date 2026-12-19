@@ -111,6 +111,13 @@ Kutu (`inbox`) tercihe bakmaz: türün kanallarında varsa isteğe bağlı türd
 her alıcıya öğe yazılır, adres gerekmez ve Keycloak'a sorulmaz
 ([`inbox.md`](inbox.md)).
 
+SkyNotify'ın tanımadığı bir kanal (daha yeni bir sürümün türe eklediği, sonra
+eski imaja dönülen) e-posta sayılmaz: atlanır, yanıtın `channels`'ında yer
+almaz ve bir uyarı satırı yazılır (aşağıda "Gözlem"); türün öteki kanalları
+aynen gider. Türün tanınan hiçbir kanalı yoksa istek
+`409 notification.channels_unknown` ile reddedilir ve hiçbir şey saklanmaz:
+çağıran aynı anahtarla yeniden dener, kanal tanınınca bildirim gider.
+
 E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 (servis hesabının `view-users` rolü). Atlanma nedenleri:
 
@@ -118,7 +125,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 |---|---|
 | `not_allowed` | İsteğe bağlı tür, kanal `allowed_channels`'ta yok |
 | `unknown_person` | Keycloak'ta bu `sub`'la kullanıcı yok |
-| `disabled` | Hesap devre dışı |
+| `disabled` | Hesap devre dışı ya da core hesabı siliyor (zorunlu türde ve adres istekte verilmişken de, her kanalda) |
 | `no_address` | İstekte de Keycloak'ta da adres yok |
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
@@ -179,7 +186,7 @@ düştüyse yazılmaz.
 |---|---|
 | 400 | `validation.error`, `notification.idempotency_key_required`, `notification.allowed_channels_required`, `notification.expires_at_past`, `notification.unsubscribe_url_not_allowed`, `notification.unsubscribe_url_invalid`, `notification.unsubscribe_url_required`, `attachment.single_recipient_only`, `attachment.too_many`, `attachment.type_not_allowed`, `attachment.content_invalid`, `attachment.content_type_mismatch`, `attachment.too_large` |
 | 403 | `server.forbidden` (rol yok), `auth.service_account_required` (kişi token'ı) |
-| 409 | `notification.email_variant_missing` (tür e-postayla gider, anahtarında kullanımda şablon yok), `notification.inbox_variant_missing` (tür kutuya gider, kutu metni yok) |
+| 409 | `notification.email_variant_missing` (tür e-postayla gider, anahtarında kullanımda şablon yok), `notification.inbox_variant_missing` (tür kutuya gider, kutu metni yok), `notification.channels_unknown` (bu sürüm türün hiçbir kanalını tanımıyor; aynı anahtarla yeniden denenir) |
 | 422 | `notification.type_unknown` (yok ya da arşivli), `notification.idempotency_key_reused` |
 | 503 | `notification.directory_unavailable` |
 
@@ -190,6 +197,13 @@ değişken yok):
 
 ```json
 {"level":"info","event":"notification_queued","notification_id":"…","type":"event.cancelled","lane":"bulk","channel":"email","queued":12,"failed":0,"skipped_not_allowed":3}
+```
+
+Tanınmayan kanal `warn` düzeyinde kendi satırını yazar (reddedilen istekte
+`notification_id` yoktur):
+
+```json
+{"level":"warn","event":"notification_channel_unknown","type":"event.cancelled","channel":"push","recipients":12,"notification_id":"…"}
 ```
 
 SkyNotify'da bugün metrik ucu yok; tür ve kanal başına kuyruk derinliği ve
