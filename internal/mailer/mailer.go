@@ -693,6 +693,9 @@ type commonMailRow struct {
 	Purpose *string
 	// SelfTest: EnqueueWithRecipientsParams.SelfTest.
 	SelfTest bool
+	// EraseAfterSend: the send keeps no record of its recipient (core's
+	// account deletion notices), so it goes to an erased person too.
+	EraseAfterSend bool
 }
 
 // queue writes sends through q: the pool's queries, or a transaction's, in
@@ -970,6 +973,7 @@ func (q *queue) enqueueSingle(ctx context.Context, arg database.CreateSingleMail
 			RecipientFullName: row.RecipientFullName,
 			RecipientEmail:    row.RecipientEmail,
 			Purpose:           arg.Purpose,
+			EraseAfterSend:    arg.EraseAfterSend,
 		},
 	}
 	if arg.TrackingRequested {
@@ -1193,8 +1197,13 @@ func (t mailTemplates) renderWith(textVars, htmlVars map[string]interface{}, rec
 // with the flag on, every person's send with SKYNOTIFY_TRACKING_OPERATOR on, or
 // a service's mail with SKYNOTIFY_TRACKING_SYSTEM on): each queued row gets a
 // token or why not, as preferences — what core said before the transaction —
-// allows, and the links a click is counted on are registered (tracking.go).
+// allows, and the links a click is counted on are registered (tracking.go). A
+// recipient whose account is being erased gets no row at all (withoutErased).
 func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict bool, kind trackingKind, preferences *TrackingPreferences) (queueResult, error) {
+	rows, err := q.withoutErased(ctx, rows)
+	if err != nil {
+		return queueResult{}, err
+	}
 	if len(rows) == 0 {
 		return queueResult{}, nil
 	}
