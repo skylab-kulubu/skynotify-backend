@@ -1643,7 +1643,7 @@
                         "additionalProperties": {
                             "$ref": "#/components/schemas/handlers.ChannelResult"
                         },
-                        "description": "By channel, each of the type's default channels.",
+                        "description": "By channel, each of the type's default channels this version knows.",
                         "type": "object"
                     },
                     "duplicates": {
@@ -9523,7 +9523,7 @@
                                 }
                             }
                         },
-                        "description": "notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing"
+                        "description": "notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing; notification.channels_unknown: this version knows none of the type's channels, nothing was queued"
                     },
                     "422": {
                         "content": {
