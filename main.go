@@ -289,10 +289,11 @@ func main() {
 		log.Fatal().Err(err).Msg("invalid Team mail configuration")
 	}
 	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
-	pushMode, err := push.ModeFromEnv(config.Value)
+	pushConfig, err := push.ConfigFromEnv(config.Value)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid push configuration")
 	}
+	pushMode := pushConfig.Mode()
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -483,7 +484,11 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents, httpObs, runtimeMetrics{})
+	var pushResults *push.ResultMetrics
+	if pushMode.Writes() {
+		pushResults = &push.ResultMetrics{}
+	}
+	registerMetricsRoute(app, gateMetrics, coreEvents, httpObs, runtimeMetrics{}, push.NewQueueMetrics(db, pushMode), pushResults)
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -552,6 +557,9 @@ func main() {
 		log.Fatal().Err(err).Msg("error starting server")
 	}
 
+	pushStopped := startPush(stop, pushMode, mailSender, func(ctx context.Context) {
+		pushConfig.Run(ctx, db, kcClient, pushResults)
+	})
 	closers = append(closers,
 		closing{name: "the readiness database pool", close: readinessDatabase.Close},
 		closing{name: "the database pool", close: conn.Close},
@@ -572,6 +580,7 @@ func main() {
 			{name: "the tracking retention run", done: trackingRetentionStopped},
 			{name: "the recipient retention run", done: recipientRetentionStopped},
 			{name: "the mailer's sends", done: mailerService.Stopped()},
+			pushStopped,
 		}, coreEvents.stopped...),
 		Close: closers,
 		Logf:  func(format string, args ...any) { log.Info().Msgf(format, args...) },
