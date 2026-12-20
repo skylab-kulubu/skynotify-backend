@@ -7789,15 +7789,16 @@ paths:
         preview of the message. The title combines the event name (up to 118 Unicode
         code points), a colon and a space, and the organizer''s subject (up to 80),
         for a maximum of 200 Unicode code points. Both the title and the preview may
-        appear on the lock screen. If the message exceeds 240 Unicode code points,
-        SkyNotify takes the first 239, trims trailing spaces and appends “…”. The
-        push data contains only type and the recipient''s inbox_id, with no link.
-        At send time, if the JSON request exceeds 4096 bytes, SkyNotify keeps the
-        full title and data and uses the longest Unicode prefix of the preview that
-        fits with “…” appended. If no meaningful preview fits, the phone shows only
-        the title. If the title and data alone exceed the limit, sending fails. The
-        inbox and e-mail keep the full message. On tap, the signed-in recipient retrieves
-        the full title and message from the inbox with POST /v1/me/inbox/{inbox_id}/read.
+        appear on the lock screen. Push trims Unicode whitespace from both ends of
+        the inbox title and message. If the message then exceeds 240 Unicode code
+        points, SkyNotify takes the first 239, trims trailing whitespace and appends
+        “…”. The push data contains only type and the recipient''s inbox_id, with
+        no link. At send time, if the JSON request exceeds 4096 bytes, SkyNotify keeps
+        the full title and data and uses the longest Unicode prefix of the preview
+        that fits with “…” appended. If no meaningful preview fits, the phone shows
+        only the title. If the title and data alone exceed the limit, sending fails.
+        The inbox and e-mail keep the full message. On tap, the signed-in recipient
+        retrieves the full title and message from the inbox with POST /v1/me/inbox/{inbox_id}/read.
         An optional type of the bulk lane may give a recipient core''s unsubscribe_url:
         the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE
         is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)
