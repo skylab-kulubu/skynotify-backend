@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 type lease struct {
@@ -18,6 +20,7 @@ type lease struct {
 }
 
 type preparedDelivery struct {
+	refusalStatus         string // set only after committing a refusal
 	Input                 fcmInput
 	UserID, DeviceID      uuid.UUID
 	LastSeenAt            time.Time
@@ -42,17 +45,21 @@ type deliveryResult struct {
 // current owner, permission, account block and expiry immediately before
 // sending. It closes ineligible rows and returns false for a lost lease.
 // Finish must atomically ignore stale attempts and check the current owner
-// and address again before acting on Unregistered.
+// and address again before acting on Unregistered. It returns the committed
+// status (a retry may have expired by then), or "" if the lease was lost.
 type deliveryStore interface {
 	Claim(context.Context, Mode) (lease, bool, error)
 	Prepare(context.Context, lease, Mode) (preparedDelivery, bool, error)
-	Finish(context.Context, lease, deliveryResult) (bool, error)
+	Finish(context.Context, lease, deliveryResult) (string, error)
 }
 
 type worker struct {
-	mode   Mode
-	paused bool
-	store  deliveryStore
+	mode             Mode
+	paused           bool
+	store            deliveryStore
+	metrics          *ResultMetrics
+	logger           *zerolog.Logger
+	nextAppleWarning time.Time
 	// Complete any slow setup before reading the current registration.
 	// The returned transport must be ready for one request without refresh.
 	prepareClient func(context.Context) (*fcmClient, error)
@@ -112,7 +119,7 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	}
 	// Even a setup failure needs a current deadline and eligibility check
 	// before scheduling a retry. Never surface the setup error itself.
-	d, ok, err := w.store.Prepare(attempt, l, w.mode)
+	d, ok, err := w.prepare(attempt, l)
 	if err != nil {
 		return false, errDeliveryStore
 	}
@@ -127,7 +134,7 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 			in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
 		}
 		outcome, floor, err = client.send(attempt, l.Mode, in, l.LeaseUntil, func(ctx context.Context) error {
-			current, ready, err := w.store.Prepare(ctx, l, w.mode)
+			current, ready, err := w.prepare(ctx, l)
 			if err != nil {
 				return errDeliveryStore
 			}
@@ -160,11 +167,40 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	// A definitive reply still counts if shutdown raced the response.
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), min(3*time.Second, l.LeaseUntil.Sub(now)))
 	defer stop()
-	applied, err := w.store.Finish(finish, l, result)
+	status, err := w.store.Finish(finish, l, result)
 	if err != nil {
 		return false, errDeliveryStore
 	}
-	return applied, nil
+	if status != "" {
+		w.metrics.record(status, result.ErrorCode)
+		if status == "failed" && result.ErrorCode == "third_party_auth_error" {
+			w.warnAppleAuth(clock())
+		}
+	}
+	return status != "", nil
+}
+
+// Run serializes deliveries. Suppress repeated warnings per worker without
+// suppressing the counter for any committed failure.
+func (w *worker) warnAppleAuth(now time.Time) {
+	if now.Before(w.nextAppleWarning) {
+		return
+	}
+	w.nextAppleWarning = now.Add(5 * time.Minute)
+	logger := w.logger
+	if logger == nil {
+		logger = &log.Logger
+	}
+	logger.Warn().Str("event", "push_apple_auth_error").
+		Msg("FCM rejected iOS authorization. Check the APNs configuration.")
+}
+
+func (w *worker) prepare(ctx context.Context, l lease) (preparedDelivery, bool, error) {
+	d, ok, err := w.store.Prepare(ctx, l, w.mode)
+	if err == nil && !ok && d.refusalStatus != "" {
+		w.metrics.record(d.refusalStatus, "refused")
+	}
+	return d, ok, err
 }
 
 // Prepare checks eligibility on every read. The destination and content

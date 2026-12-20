@@ -2534,7 +2534,7 @@ func (q *Queries) FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMail
 	return i, err
 }
 
-const finishPushDelivery = `-- name: FinishPushDelivery :execrows
+const finishPushDelivery = `-- name: FinishPushDelivery :one
 WITH owned AS (SELECT p.id, p.lease_until,
                       CASE WHEN $3::text = 'pending'
                                 AND GREATEST($2::timestamptz, clock_timestamp()) >= p.expires_at
@@ -2553,6 +2553,7 @@ SET status          = o.outcome,
     next_attempt_at = CASE WHEN o.outcome = 'pending' THEN $2::timestamptz ELSE p.next_attempt_at END
 FROM owned o
 WHERE p.id = o.id AND o.lease_until > clock_timestamp()
+RETURNING p.status
 `
 
 type FinishPushDeliveryParams struct {
@@ -2567,8 +2568,8 @@ type FinishPushDeliveryParams struct {
 
 // Accept only this still-live lease. A retry that cannot fit within the
 // original deadline becomes terminal without another claim.
-func (q *Queries) FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, finishPushDelivery,
+func (q *Queries) FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error) {
+	row := q.db.QueryRow(ctx, finishPushDelivery,
 		arg.ErrorCode,
 		arg.NextAttemptAt,
 		arg.Status,
@@ -2577,10 +2578,9 @@ func (q *Queries) FinishPushDelivery(ctx context.Context, arg FinishPushDelivery
 		arg.Attempts,
 		arg.LeaseUntil,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const flagSuppressionsExempt = `-- name: FlagSuppressionsExempt :exec
@@ -8767,6 +8767,27 @@ func (q *Queries) PublishTemplateDraft(ctx context.Context, arg PublishTemplateD
 		&i.SeedVariableLabels,
 		&i.OperatorVariableLabels,
 	)
+	return i, err
+}
+
+const readPushQueueMetrics = `-- name: ReadPushQueueMetrics :one
+SELECT count(*)::bigint AS pending,
+       GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - min(created_at)))))::bigint AS oldest_seconds
+FROM push_deliveries
+WHERE status = 'pending'
+  AND delivery_mode = $1::text
+  AND expires_at > now()
+`
+
+type ReadPushQueueMetricsRow struct {
+	Pending       int64 `json:"pending"`
+	OldestSeconds int64 `json:"oldest_seconds"`
+}
+
+func (q *Queries) ReadPushQueueMetrics(ctx context.Context, deliveryMode string) (ReadPushQueueMetricsRow, error) {
+	row := q.db.QueryRow(ctx, readPushQueueMetrics, deliveryMode)
+	var i ReadPushQueueMetricsRow
+	err := row.Scan(&i.Pending, &i.OldestSeconds)
 	return i, err
 }
 

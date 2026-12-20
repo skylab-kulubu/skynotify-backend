@@ -77,6 +77,7 @@ type fakeDeliveries struct {
 	claims, prepares, finishes int
 	ownerChanged               bool
 	finished                   deliveryResult
+	storedStatus               string
 	onPrepare                  func()
 	onFinish                   func(context.Context)
 	fail                       string
@@ -114,19 +115,22 @@ func (s *fakeDeliveries) Prepare(ctx context.Context, l lease, mode Mode) (prepa
 	return s.target, !s.ownerChanged && l == s.lease && mode == l.Mode, nil
 }
 
-func (s *fakeDeliveries) Finish(ctx context.Context, l lease, r deliveryResult) (bool, error) {
+func (s *fakeDeliveries) Finish(ctx context.Context, l lease, r deliveryResult) (string, error) {
 	s.finishes++
 	if s.fail == "finish" {
-		return false, errors.New("private finish details")
+		return "", errors.New("private finish details")
 	}
 	if s.onFinish != nil {
 		s.onFinish(ctx)
 	}
 	if l != s.lease {
-		return false, nil
+		return "", nil
 	}
 	s.finished = r
-	return true, nil
+	if s.storedStatus != "" {
+		return s.storedStatus, nil
+	}
+	return r.Status, nil
 }
 
 func TestPushWorkerGates(t *testing.T) {

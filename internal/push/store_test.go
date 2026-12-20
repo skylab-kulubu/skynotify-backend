@@ -95,8 +95,8 @@ func (f queueFixture) prepare(l lease, mode Mode, want bool) preparedDelivery {
 
 func (f queueFixture) finish(l lease, r deliveryResult, want bool) {
 	f.t.Helper()
-	if ok, err := f.Finish(f.t.Context(), l, r); err != nil || ok != want {
-		f.t.Fatalf("finish %s: applied %v, want %v, error %v", r.Status, ok, want, err)
+	if status, err := f.Finish(f.t.Context(), l, r); err != nil || (status != "") != want {
+		f.t.Fatalf("finish %s: status %q, want applied %v, error %v", r.Status, status, want, err)
 	}
 }
 
@@ -176,7 +176,9 @@ func TestPushDeliveryStoreLeaseAndRetry(t *testing.T) {
 	f.finish(c, deliveryResult{Status: "sent"}, false)
 	f.expect(`SELECT status = 'sent' AND lease_until IS NULL AND done_at IS NOT NULL AND error_code IS NULL
 		FROM push_deliveries WHERE id = $1`, first)
-	f.finish(l, deliveryResult{Status: "pending", ErrorCode: "fcm_retry", NextAttemptAt: l.LeaseUntil.Add(48 * time.Hour)}, true)
+	if status, err := f.Finish(ctx, l, deliveryResult{Status: "pending", ErrorCode: "fcm_retry", NextAttemptAt: l.LeaseUntil.Add(48 * time.Hour)}); err != nil || status != "expired" {
+		t.Fatal("retry beyond deadline must return the stored expired status")
+	}
 	f.expect(`SELECT status = 'expired' AND error_code IS NULL FROM push_deliveries WHERE id = $1`, second)
 	f.expect(`SELECT attempts = 0 AND delivery_mode IS NULL FROM push_deliveries WHERE id = $1`, old)
 	if n, err := f.db.ExpirePushDeliveries(ctx, time.Now().Add(48*time.Hour)); err != nil || n != 2 {
@@ -220,7 +222,9 @@ func TestPushDeliveryStorePrepare(t *testing.T) {
 			f.t = t
 			l := f.claim(f.add(On, "event.message"), On, 1)
 			f.exec(tc.change)
-			f.prepare(l, On, false)
+			if d := f.prepare(l, On, false); d.refusalStatus != tc.status {
+				t.Fatal("refusal must report only the status committed by Prepare")
+			}
 			f.expect(`SELECT status = $2 AND done_at IS NOT NULL AND lease_until IS NULL
 				AND COALESCE(error_code, '') = $3 FROM push_deliveries WHERE id = $1`, l.ID, tc.status, tc.code)
 			f.finish(l, deliveryResult{Status: "sent"}, false)

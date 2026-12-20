@@ -3065,6 +3065,14 @@ SELECT (SELECT count(DISTINCT user_id) FROM written)::int AS reached,
        (SELECT count(*) FROM blocked)::int AS blocked,
        (SELECT count(*) FROM denied)::int AS denied;
 
+-- name: ReadPushQueueMetrics :one
+SELECT count(*)::bigint AS pending,
+       GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - min(created_at)))))::bigint AS oldest_seconds
+FROM push_deliveries
+WHERE status = 'pending'
+  AND delivery_mode = sqlc.arg(delivery_mode)::text
+  AND expires_at > now();
+
 -- One due phone per claim. Unknown modes, including the old NULL rows, are
 -- never claimed. The attempt number fences even a re-claim by the same worker.
 -- name: ClaimPushDelivery :one
@@ -3124,7 +3132,7 @@ WHERE p.id = sqlc.arg(id)::uuid AND p.status = 'pending'
 
 -- Accept only this still-live lease. A retry that cannot fit within the
 -- original deadline becomes terminal without another claim.
--- name: FinishPushDelivery :execrows
+-- name: FinishPushDelivery :one
 WITH owned AS (SELECT p.id, p.lease_until,
                       CASE WHEN sqlc.arg(status)::text = 'pending'
                                 AND GREATEST(sqlc.arg(next_attempt_at)::timestamptz, clock_timestamp()) >= p.expires_at
@@ -3142,7 +3150,8 @@ SET status          = o.outcome,
     error_code      = CASE WHEN o.outcome <> 'expired' THEN NULLIF(sqlc.arg(error_code)::text, '') END,
     next_attempt_at = CASE WHEN o.outcome = 'pending' THEN sqlc.arg(next_attempt_at)::timestamptz ELSE p.next_attempt_at END
 FROM owned o
-WHERE p.id = o.id AND o.lease_until > clock_timestamp();
+WHERE p.id = o.id AND o.lease_until > clock_timestamp()
+RETURNING p.status;
 
 -- A typed FCM UNREGISTERED reply in live mode can remove only the exact
 -- registration that was sent to. Renewing even the same token protects it.

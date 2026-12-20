@@ -51,7 +51,7 @@ func (s deliveryQueue) Prepare(ctx context.Context, l lease, mode Mode) (prepare
 			if r.Refusal == "expired" {
 				outcome = deliveryResult{Status: "expired"}
 			}
-			_, err = q.FinishPushDelivery(ctx, finishParams(l, outcome))
+			delivery.refusalStatus, err = finishDelivery(ctx, q, l, outcome)
 			return err
 		}
 		delivery = preparedDelivery{
@@ -82,25 +82,32 @@ func finishParams(l lease, r deliveryResult) database.FinishPushDeliveryParams {
 	}
 }
 
-func (s deliveryQueue) Finish(ctx context.Context, l lease, r deliveryResult) (bool, error) {
+func finishDelivery(ctx context.Context, q *database.Queries, l lease, r deliveryResult) (string, error) {
+	status, err := q.FinishPushDelivery(ctx, finishParams(l, r))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errDeliveryStore
+	}
+	return status, nil
+}
+
+func (s deliveryQueue) Finish(ctx context.Context, l lease, r deliveryResult) (string, error) {
 	if !l.Mode.Writes() || r.Status == "sent" && l.Mode != On || r.Status == "validated" && l.Mode != Validate {
-		return false, nil
+		return "", nil
 	}
 	if r.Status == "pending" && r.NextAttemptAt.IsZero() {
-		return false, nil
+		return "", nil
 	}
 	d := r.Unregistered
 	if d == nil {
-		n, err := s.db.FinishPushDelivery(ctx, finishParams(l, r))
-		if err != nil {
-			return false, errDeliveryStore
-		}
-		return n == 1, nil
+		return finishDelivery(ctx, s.db.Queries, l, r)
 	}
 	if l.Mode != On || r.Status != "failed" || r.ErrorCode != "unregistered" {
-		return false, nil
+		return "", nil
 	}
-	var applied bool
+	var status string
 	err := s.db.InTx(ctx, func(q *database.Queries) error {
 		n, err := q.DeleteUnregisteredPushDevice(ctx, database.DeleteUnregisteredPushDeviceParams{
 			ID: l.ID, Attempts: l.Attempts, LeaseUntil: l.LeaseUntil,
@@ -113,13 +120,15 @@ func (s deliveryQueue) Finish(ctx context.Context, l lease, r deliveryResult) (b
 		// If registration changed, keep it. Only a lease we still own may
 		// record this attempt as failed. A lost lease does neither.
 		if n == 0 {
-			n, err = q.FinishPushDelivery(ctx, finishParams(l, r))
+			status, err = finishDelivery(ctx, q, l, r)
+		} else {
+			// The device removal cascades to this failed delivery.
+			status = r.Status
 		}
-		applied = n == 1
 		return err
 	})
 	if err != nil {
-		return false, errDeliveryStore
+		return "", errDeliveryStore
 	}
-	return applied, nil
+	return status, nil
 }

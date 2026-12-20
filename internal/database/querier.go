@@ -275,7 +275,7 @@ type Querier interface {
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
 	// Accept only this still-live lease. A retry that cannot fit within the
 	// original deadline becomes terminal without another claim.
-	FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (int64, error)
+	FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
 	// A NULL search lists every list; else those whose name or description
@@ -780,6 +780,7 @@ type Querier interface {
 	// caller holds the row's lock and has checked that the version is a draft of
 	// this template.
 	PublishTemplateDraft(ctx context.Context, arg PublishTemplateDraftParams) (Template, error)
+	ReadPushQueueMetrics(ctx context.Context, deliveryMode string) (ReadPushQueueMetricsRow, error)
 	// Records one poll of a mailbox: its delta link when the poll reached the
 	// end (NULL keeps the one before, so a poll that failed half way starts
 	// again from there), when, its error (NULL: none) and what the reports it
