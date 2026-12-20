@@ -43,12 +43,8 @@ Başlangıçta doğrulama yereldir. `/ready` Firebase'i sorgulamaz. İşçi bir
 teslim aldığında yetkilendirme için gereken erişim belirtecini alır ve
 süresinin son dakikasında, bir sonraki denemeden önce yeniler.
 
-**SkyApp için gerçek gönderim henüz açılmadı.** Mobile Lab'in iOS ve Android
-için kullanılan projeyi, sahiplerini ve erişim politikasını teyit etmesi
-bekleniyor. Bu teyitten önce yeni proje veya hesap açılmamalı. Bireysel App
-Store hesabının sahibi yalnız SkyApp için üretim APNs anahtarını kendisi
-oluşturup doğrulanan Firebase projesine doğrudan yükleyecek. Bu anahtar
-paylaşılmaz ve SkyNotify'a verilmez. Yükleme ve cihaz teslimi doğrulanmadı.
+iOS teslimi için APNs anahtarı doğrudan Firebase projesine yüklenir. Bu
+anahtar SkyNotify'a verilmez.
 
 Açılıştan önce cihaz kayıtlarını, tercihleri, bildirim türlerini ve gizlilik
 bilgilendirmelerini doğrulayın. Önce yalıtılmış deneme ortamında kontrollü
@@ -233,7 +229,6 @@ ve `event=push_fcm_auth_unavailable` içeren sabit bir `WARN` kaydı yazar. Bu
 uyarı da işçi başına en çok beş dakikada bir yazılır. Kayıtta servis hesabı,
 belirteç veya Google'ın yanıtı yer almaz. Servis hesabını, anahtarın
 geçerliliğini ve `oauth2.googleapis.com` erişimini kontrol edin.
-Harici bir alarm kurulmadı.
 
 Yerel testlerde `TestPushConfigLazyProvider` iki modu bellek içi taşıyıcıyla,
 `TestPushStartupGates` kapalı ve duraklatılmış başlangıcı,
