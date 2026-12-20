@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
@@ -423,6 +425,52 @@ func TestPushDeliveryStoreFinalCheck(t *testing.T) {
 				}
 				f.expect(`SELECT status='failed' AND error_code=$2 AND lease_until IS NULL FROM push_deliveries WHERE id=$1`, id, code)
 			}
+		})
+	}
+}
+
+// The queue writer trims exactly the whitespace the sender trims, from both
+// ends of the inbox texts and from the end of a shortened preview.
+func TestPushDeliveryStoreTrimsInboxText(t *testing.T) {
+	f := newQueueFixture(t)
+	var spaces strings.Builder
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.IsSpace(r) {
+			spaces.WriteRune(r)
+		}
+	}
+	all := spaces.String()
+	long := strings.Repeat("ş", 238)
+	for _, tc := range []struct{ name, title, summary, wantTitle, wantBody string }{
+		{"every space", all + "Başlık" + all, all + "İkinci kat" + all, "Başlık", "İkinci kat"},
+		{"inner text kept", "Title", "Satır 1\n\nSatır 2", "Title", "Satır 1\n\nSatır 2"},
+		{"other characters kept", "Title", "\u200bmetin\ufeff", "Title", "\u200bmetin\ufeff"},
+		{"only spaces", "Title", " \n\t\u3000", "Title", ""},
+		{"leading space before the limit", "Title", "\n \u00a0" + long + "ab", "Title", long + "ab"},
+		{"newline before the cut", "Title", long + "\n12", "Title", long + "…"},
+		{"wide space before the cut", "Title", long + "\u2003\n12" + all, "Title", long + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := f
+			f.t = t
+			var notification uuid.UUID
+			if err := f.db.Conn.QueryRow(t.Context(), `WITH n AS (
+					INSERT INTO notifications (type, sent_by, idempotency_key, request_sha256, source_kind, source_ref)
+					VALUES ('event.message', 'core', gen_random_uuid()::text, 'x', 'event', $1) RETURNING id, type
+				)
+				INSERT INTO inbox_items (user_id, notification_id, notification_type, title, summary, expires_at)
+				SELECT $2, n.id, n.type, $3, $4, now() + interval '1 day' FROM n
+				RETURNING notification_id`, eventUUID, f.user, tc.title, tc.summary).Scan(&notification); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.db.InsertPushDeliveries(t.Context(), database.InsertPushDeliveriesParams{
+				UserIds: []uuid.UUID{f.user}, DeliveryMode: string(On), NotificationID: notification,
+			})
+			if err != nil || row.Reached != 1 {
+				t.Fatalf("want one delivery: %v", err)
+			}
+			f.expect(`SELECT title = $2 AND body = $3 FROM push_deliveries WHERE notification_id = $1`,
+				notification, tc.wantTitle, tc.wantBody)
 		})
 	}
 }

@@ -21,7 +21,7 @@ var (
 )
 
 // The delivery already has the inbox text (body shortened to 240 characters)
-// and optional link. EventID and the current unseen count are separate iOS
+// and optional link. Whitespace around the title and body is never sent. EventID and the current unseen count are separate iOS
 // inputs. A missing count must not be mistaken for a zero badge.
 type fcmInput struct {
 	Platform, TokenKind, Target   string
@@ -35,6 +35,9 @@ type fcmInput struct {
 // Organizer messages show the queued inbox title and preview on the lock
 // screen. Never log the input or request.
 func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
+	// Match the queue writer, which trims the same Unicode whitespace. Rows
+	// written by older versions may still have it.
+	in.Title, in.Body = strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)
 	channel := eventChannel(in.Type)
 	threadID := in.EventID
 	isMessage := in.Type == "event.message"
@@ -76,7 +79,7 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	text := map[string]string{"title": in.Title}
 	if isMessage && utf8.RuneCountInString(in.Body) > 240 {
 		// Match InsertPushDeliveries even if given the full inbox summary.
-		in.Body = strings.TrimRight(string([]rune(in.Body)[:239]), " ") + "…"
+		in.Body = strings.TrimRightFunc(string([]rune(in.Body)[:239]), unicode.IsSpace) + "…"
 	}
 	if !isMessage || in.Body != "" {
 		text["body"] = in.Body

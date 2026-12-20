@@ -5237,21 +5237,24 @@ WITH people AS (SELECT DISTINCT unnest($1::uuid[]) AS user_id),
                 WHERE NOT EXISTS (SELECT 1 FROM blocked b WHERE b.user_id = d.user_id)
                     FOR SHARE OF d SKIP LOCKED),
      denied AS (SELECT user_id FROM phones GROUP BY user_id HAVING bool_and(os_permission = 'denied')),
+     ws AS (SELECT E' \t\n\x0B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'::text AS chars),
      written AS (
          INSERT INTO push_deliveries (notification_id, device_id, user_id, delivery_mode, title, body, data, expires_at)
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
                     $2::text,
-                    i.title,
-                    CASE WHEN char_length(i.summary) > 240 THEN rtrim(left(i.summary, 239)) || '…'
-                         ELSE i.summary END,
+                    t.title,
+                    CASE WHEN char_length(t.summary) > 240 THEN rtrim(left(t.summary, 239), ws.chars) || '…'
+                         ELSE t.summary END,
                     CASE WHEN i.notification_type = 'event.message'
                              THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
                          ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
                     LEAST(now() + interval '3 days', i.expires_at)
              FROM phones p
                       JOIN inbox_items i ON i.notification_id = $3::uuid AND i.user_id = p.user_id
+                      CROSS JOIN ws
+                      CROSS JOIN LATERAL (SELECT btrim(i.title, ws.chars) AS title, btrim(i.summary, ws.chars) AS summary) t
              WHERE p.os_permission <> 'denied'
              RETURNING user_id)
 SELECT (SELECT count(DISTINCT user_id) FROM written)::int AS reached,
@@ -5273,9 +5276,11 @@ type InsertPushDeliveriesRow struct {
 
 // One delivery per eligible phone, with the recipient's inbox title and a
 // preview of the summary. Event messages open by inbox ID, without an event
-// link. A block, a change of permission or a different owner may have
-// appeared during the directory lookup. Recheck here, hold eligible phones
-// against updates and skip those already being changed or deleted.
+// link. Trim the Unicode whitespace Go's unicode.IsSpace accepts from both
+// ends of both texts and from the end of a shortened preview. A block, a
+// change of permission or a different owner may have appeared during the
+// directory lookup. Recheck here, hold eligible phones against updates and
+// skip those already being changed or deleted.
 func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (InsertPushDeliveriesRow, error) {
 	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.DeliveryMode, arg.NotificationID)
 	var i InsertPushDeliveriesRow

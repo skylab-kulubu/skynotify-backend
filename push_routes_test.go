@@ -227,6 +227,8 @@ func TestEventMessagePushPreview(t *testing.T) {
 		{"exact", prefix + "ş", prefix + "ş"},
 		{"long", prefix + "şğ", prefix + "…"},
 		{"space", strings.Repeat("ş", 238) + " 12", strings.Repeat("ş", 238) + "…"},
+		{"newline", strings.Repeat("ş", 238) + "\n12", strings.Repeat("ş", 238) + "…"},
+		{"around", "\n  İkinci kat \u00a0", "İkinci kat"},
 	} {
 		body := eventMessage(tc.message, recipient(personAyse, "", "push"),
 			recipient(personMehmet, "", []string{}...), recipient(personZeynep, "", "push"))

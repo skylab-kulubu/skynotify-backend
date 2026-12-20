@@ -103,8 +103,8 @@ Bildirimin kendi işleminde yazılır. Aynı `Idempotency-Key` ikinci satır yaz
 | Alan | Değer |
 |---|---|
 | `delivery_mode` | Yazıldığı andaki `validate` ya da `on`. Eski sürümlerin yazdığı satırlarda `NULL` |
-| `title` | Alıcının kutu öğesindeki başlık |
-| `body` | Alıcının kutu öğesindeki `summary` alanından en çok 240 karakter |
+| `title` | Alıcının kutu öğesindeki başlık, baştaki ve sondaki boşluklar olmadan |
+| `body` | Alıcının kutu öğesindeki `summary` alanından, baştaki ve sondaki boşluklar çıkarıldıktan sonra en çok 240 karakter |
 | `data` | `type`, `inbox_id` ve etkinlik mesajı dışında varsa `link`. Hepsi metin |
 | `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
 | `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` |
@@ -118,9 +118,10 @@ ve en çok 80 karakterlik konuyu birleştirir. SkyNotify bu başlığı
 (en çok 200 karakter) olduğu gibi kullanır.
 
 Başlığın altında mesaj düz metin olarak görünür. Kuyruktaki gövde en çok
-240 karakterdir. Daha uzun mesajlarda ilk 239 karakterin sonundaki boşluklar
-kaldırılır ve `…` eklenir. Gövde boşsa yalnız başlık görünür. Önizlemeler
-açıksa başlık ve mesaj kilit ekranında da okunabilir.
+240 karakterdir. Başlığın ve mesajın başındaki ve sonundaki boşluklar, satır
+sonları dahil, telefona gitmez. Daha uzun mesajlarda ilk 239 karakterin
+sonundaki boşluklar da kaldırılır ve `…` eklenir. Gövde boşsa yalnız başlık
+görünür. Önizlemeler açıksa başlık ve mesaj kilit ekranında da okunabilir.
 
 `data` yalnızca `type` (`event.message`) ve alıcının kutu öğesinin kimliğini
 (`inbox_id`) taşır. Mesajın tamamı kutuda ve e-postada kalır.

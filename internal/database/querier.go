@@ -496,9 +496,11 @@ type Querier interface {
 	InsertNotification(ctx context.Context, arg InsertNotificationParams) (uuid.UUID, error)
 	// One delivery per eligible phone, with the recipient's inbox title and a
 	// preview of the summary. Event messages open by inbox ID, without an event
-	// link. A block, a change of permission or a different owner may have
-	// appeared during the directory lookup. Recheck here, hold eligible phones
-	// against updates and skip those already being changed or deleted.
+	// link. Trim the Unicode whitespace Go's unicode.IsSpace accepts from both
+	// ends of both texts and from the end of a shortened preview. A block, a
+	// change of permission or a different owner may have appeared during the
+	// directory lookup. Recheck here, hold eligible phones against updates and
+	// skip those already being changed or deleted.
 	InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (InsertPushDeliveriesRow, error)
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error

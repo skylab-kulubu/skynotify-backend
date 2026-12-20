@@ -123,6 +123,46 @@ func TestFCMEventMessage(t *testing.T) {
 	}
 }
 
+// Older queue rows can still carry whitespace around the inbox text. It
+// never reaches the phone, and never precedes the ellipsis of a preview.
+func TestFCMTrimsInboxText(t *testing.T) {
+	in := sampleInput()
+	in.Title, in.Body = " \tÖrnek\n", "\u00a0Çizim 🎨\u3000\n"
+	checkPayload(t, On, in, `{"message":{
+		"fid":"sample-device",
+		"notification":{"title":"Örnek","body":"Çizim 🎨"},
+		"data":{"type":"event.updated","inbox_id":"sample-inbox","link":"/sample"},
+		"android":{"ttl":"60s","notification":{"channel_id":"event_updates","tag":"sample-notification"}}
+	}}`)
+	long := strings.Repeat("ç", 238)
+	for _, tc := range []struct{ name, title, body, preview string }{
+		{"around", "\n" + sampleTitle + " ", "  Salon 2\n", "Salon 2"},
+		{"only spaces", sampleTitle, " \n\u2003", ""},
+		{"newline before the cut", sampleTitle, "\n " + long + "\nab ", long + "…"},
+		{"wide space before the cut", sampleTitle, long + "\u2003\u00a0ab", long + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sampleMessage()
+			in.Title, in.Body = tc.title, tc.body
+			text := map[string]string{"title": sampleTitle}
+			if tc.preview != "" {
+				text["body"] = tc.preview
+			}
+			alert, err := json.Marshal(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkPayload(t, On, in, `{"message":{
+				"fid":"sample-device",
+				"notification":`+string(alert)+`,
+				"data":{"type":"event.message","inbox_id":"22222222-2222-4222-8222-222222222222"},
+				"android":{"ttl":"60s","notification":{
+					"channel_id":"event_messages","tag":"11111111-1111-4111-8111-111111111111"}}
+			}}`)
+		})
+	}
+}
+
 func TestFCMEventMessageRejectsInvalidInput(t *testing.T) {
 	for name, change := range map[string]func(*fcmInput){
 		"empty title":               func(i *fcmInput) { i.Title = "" },
