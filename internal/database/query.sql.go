@@ -3119,6 +3119,40 @@ func (q *Queries) GetDailySentCounts(ctx context.Context, arg GetDailySentCounts
 	return items, nil
 }
 
+const getErasedPeople = `-- name: GetErasedPeople :many
+SELECT person::uuid AS sub
+FROM unnest($1::uuid[]) AS person
+WHERE EXISTS (SELECT 1
+              FROM account_blocks b
+              WHERE b.reason = 'erasure'
+                AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
+`
+
+// The people among subs whose accounts core is erasing or has erased (an
+// account_blocks row with reason erasure; a disabled account is not one).
+// Queueing and the inbox write nothing to them: Keycloak keeps a person in
+// their Groups until the erasure's last step, and a row written after
+// SkyNotify's own erasure would never be erased.
+func (q *Queries) GetErasedPeople(ctx context.Context, subs []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, getErasedPeople, subs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var sub uuid.UUID
+		if err := rows.Scan(&sub); err != nil {
+			return nil, err
+		}
+		items = append(items, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getHeldTasks = `-- name: GetHeldTasks :many
 SELECT id, (cancelled_at IS NOT NULL)::boolean AS cancelled
 FROM mail_tasks
@@ -4973,6 +5007,10 @@ SELECT person, $1::uuid, $2::text, $3::text,
        $4::text, $5::text,
        LEAST(now() + interval '90 days', COALESCE($6::timestamptz, 'infinity'::timestamptz))
 FROM unnest($7::uuid[]) AS person
+WHERE NOT EXISTS (SELECT 1
+                  FROM account_blocks b
+                  WHERE b.reason = 'erasure'
+                    AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING
 `
 
@@ -4988,7 +5026,8 @@ type InsertInboxItemsParams struct {
 
 // One notification's inbox item for each person, its text rendered once:
 // gone in 90 days, or at expires_at when that is sooner. A person already
-// holding the notification's item is left as they are.
+// holding the notification's item is left as they are. A person whose account
+// is being erased gets none (GetErasedPeople).
 func (q *Queries) InsertInboxItems(ctx context.Context, arg InsertInboxItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertInboxItems,
 		arg.NotificationID,

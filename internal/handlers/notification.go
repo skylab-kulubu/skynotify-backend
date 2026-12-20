@@ -45,7 +45,8 @@ const (
 	SkipNotAllowed = "not_allowed"
 	// Keycloak has no user of that sub.
 	SkipUnknownPerson = "unknown_person"
-	// The Keycloak account is disabled, or a local account block stops push.
+	// The Keycloak account is disabled, core is erasing it, or a local
+	// account block stops push.
 	SkipDisabled = "disabled"
 	// No address on the channel: none in the request and none in Keycloak.
 	SkipNoAddress = "no_address"
@@ -275,7 +276,7 @@ func channelAllowed(required bool, allowed *[]string, channel string) bool {
 // pushPeople are those of people push goes to, and why the others are left
 // out. A lookup needed for e-mail has already succeeded or stopped the
 // request. A lookup needed only for push can skip just this person's push.
-func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool, people []*person) ([]uuid.UUID, ChannelResult, error) {
+func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool, people []*person, erased map[uuid.UUID]bool) ([]uuid.UUID, ChannelResult, error) {
 	outcome := ChannelResult{Skipped: map[string]int{}}
 	if !h.push.Writes() {
 		outcome.Skipped[SkipPushOff] = len(people)
@@ -284,6 +285,11 @@ func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool,
 	var allowed []*person
 	var subs []uuid.UUID
 	for _, p := range people {
+		// As on the other channels, before the person's own choices.
+		if erased[p.recipient.Sub] {
+			outcome.Skipped[SkipDisabled]++
+			continue
+		}
 		if !channelAllowed(required, p.recipient.AllowedChannels, ChannelPush) {
 			outcome.Skipped[SkipNotAllowed]++
 			continue
@@ -532,6 +538,21 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	}
 	result.Recipients = len(people)
 
+	// A person whose account core is erasing gets nothing on any channel,
+	// whatever the type: a row written now would outlive their erasure.
+	subs := make([]uuid.UUID, 0, len(people))
+	for _, p := range people {
+		subs = append(subs, p.recipient.Sub)
+	}
+	gone, err := h.db.GetErasedPeople(ctx, subs)
+	if err != nil {
+		return err
+	}
+	erased := make(map[uuid.UUID]bool, len(gone))
+	for _, sub := range gone {
+		erased[sub] = true
+	}
+
 	var emails []mailer.RecipientInfo
 	var inboxPeople []uuid.UUID
 	var inboxText renderedInbox
@@ -545,6 +566,10 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			// text is the same for everyone, so it renders once; when it does
 			// not, nobody gets an item and every recipient is counted failed.
 			for _, p := range people {
+				if erased[p.recipient.Sub] {
+					outcome.Skipped[SkipDisabled]++
+					continue
+				}
 				if !channelAllowed(kind.Required, p.recipient.AllowedChannels, channel) {
 					outcome.Skipped[SkipNotAllowed]++
 					continue
@@ -560,6 +585,10 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			continue
 		}
 		for _, p := range people {
+			if erased[p.recipient.Sub] {
+				outcome.Skipped[SkipDisabled]++
+				continue
+			}
 			if !channelAllowed(kind.Required, p.recipient.AllowedChannels, channel) {
 				outcome.Skipped[SkipNotAllowed]++
 				continue
@@ -584,7 +613,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	// can open the full message from the notification.
 	var pushPeople []uuid.UUID
 	if slices.Contains(channels, ChannelPush) {
-		to, outcome, err := h.pushPeople(ctx, kind.Required, people)
+		to, outcome, err := h.pushPeople(ctx, kind.Required, people, erased)
 		if err != nil {
 			return err
 		}

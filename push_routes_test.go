@@ -342,15 +342,16 @@ func TestPushSkipsPeopleWithAnErasureBlock(t *testing.T) {
 	w := newPushWorld(t, push.On)
 	w.phone(personBroken, "granted")
 	w.phone(personAyse, "granted")
-	// One blocked person's device is still registered, another's is gone.
-	for _, person := range []uuid.UUID{personBroken, personMehmet} {
+	// One blocked person's device is still registered, another's is gone. A
+	// third did not allow push: being erased still comes first.
+	for _, person := range []uuid.UUID{personBroken, personMehmet, personPending} {
 		if err := accessgate.BlockErasure(context.Background(), w.store.Conn, person.String(), accessgate.SourceCoreEvent, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	result := w.send("push-blocked", joined(recipient(personBroken, "", "push"),
-		recipient(personMehmet, "", "push"), recipient(personAyse, "", "push")))
-	want := handlers.ChannelResult{Queued: 1, Skipped: map[string]int{"disabled": 2}}
+		recipient(personMehmet, "", "push"), recipient(personAyse, "", "push"), recipient(personPending, "", "email")))
+	want := handlers.ChannelResult{Queued: 1, Skipped: map[string]int{"disabled": 3}}
 	if got := result.Channels["push"]; !reflect.DeepEqual(got, want) || w.people.asked != 1 ||
 		w.count(`SELECT count(*) FROM push_deliveries WHERE user_id <> $1`, personAyse) != 0 {
 		t.Errorf("push %+v, directory lookups %d, want just the unblocked account", got, w.people.asked)
@@ -413,10 +414,16 @@ func TestPushRechecksEligibilityAtInsert(t *testing.T) {
 	result := w.send("changed", joined(recipient(personAyse, "", "push"), recipient(personMehmet, "", "push"),
 		recipient(personNoMail, "", "push"), recipient(personPending, "", "push")))
 	want := handlers.ChannelResult{Queued: 1, Skipped: map[string]int{"disabled": 1, "permission_denied": 1, "no_device": 1}}
-	if !reflect.DeepEqual(result.Channels["push"], want) || w.people.asked != 4 || result.Channels["inbox"].Queued != 4 ||
+	// Ayşe's erasure began during the lookup: the inbox write sees it too.
+	if !reflect.DeepEqual(result.Channels["push"], want) || w.people.asked != 4 || result.Channels["inbox"].Queued != 3 ||
 		w.count(`SELECT count(*) FROM push_deliveries`) != 1 ||
 		w.count(`SELECT count(*) FROM push_deliveries WHERE user_id = $1`, personPending) != 1 {
-		t.Errorf("want just the unchanged person's push and all inbox items, got %+v", result.Channels)
+		t.Errorf("want just the unchanged person's push and the others' inbox items, got %+v", result.Channels)
+	}
+	if n := w.count(`SELECT (SELECT count(*) FROM mail_queue WHERE recipient_sub = $1)
+		+ (SELECT count(*) FROM inbox_items WHERE user_id = $1)
+		+ (SELECT count(*) FROM push_deliveries WHERE user_id = $1)`, personAyse); n != 0 {
+		t.Errorf("%d rows for the erased person", n)
 	}
 }
 

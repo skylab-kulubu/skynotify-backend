@@ -316,6 +316,12 @@ type Querier interface {
 	// is one of them (every send's when NULL); the kind is read once per send,
 	// not once per recipient.
 	GetDailySentCounts(ctx context.Context, arg GetDailySentCountsParams) ([]GetDailySentCountsRow, error)
+	// The people among subs whose accounts core is erasing or has erased (an
+	// account_blocks row with reason erasure; a disabled account is not one).
+	// Queueing and the inbox write nothing to them: Keycloak keeps a person in
+	// their Groups until the erasure's last step, and a row written after
+	// SkyNotify's own erasure would never be erased.
+	GetErasedPeople(ctx context.Context, subs []uuid.UUID) ([]uuid.UUID, error)
 	// Which of the sends of rows just taken are paused or cancelled: their rows
 	// go back parked, or are written cancelled, instead of being sent (a retry
 	// or an expired lease put one back after the pause or the cancel).
@@ -469,7 +475,8 @@ type Querier interface {
 	HoldBulkLane(ctx context.Context, arg HoldBulkLaneParams) (time.Time, error)
 	// One notification's inbox item for each person, its text rendered once:
 	// gone in 90 days, or at expires_at when that is sooner. A person already
-	// holding the notification's item is left as they are.
+	// holding the notification's item is left as they are. A person whose account
+	// is being erased gets none (GetErasedPeople).
 	InsertInboxItems(ctx context.Context, arg InsertInboxItemsParams) (int64, error)
 	// A service's Mail attachment (ADR 0082; migration 20261122150000) on each
 	// queue row of the send still to go out by e-mail: a single mail has one, a
