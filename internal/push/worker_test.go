@@ -46,6 +46,25 @@ func TestPushEventThread(t *testing.T) {
 	}
 }
 
+func TestPushIOSThread(t *testing.T) {
+	for _, tc := range []struct {
+		name, typ, link, kind, ref, want string
+	}{
+		{"event link", "event.updated", "/events/" + eventUUID, "", "", eventUUID},
+		{"event source", "event.reminder", "", "event", eventUUID, eventUUID},
+		{"ticket only", "event.ticket-created", "/tickets/" + ticketUUID, "ticket", ticketUUID, "event_updates"},
+		{"person only", "core.feedback-request", "", "person", ticketUUID, "event_reminders"},
+		{"web link", "event.updated", "https://my.yildizskylab.com/x", "", "", "event_updates"},
+		{"malformed event link", "event.updated", "/events/AAAABBBB-1111-4111-8111-111111111111", "", "", ""},
+		{"bad event source", "event.updated", "", "event", "sample", ""},
+		{"conflicting events", "event.updated", "/events/" + eventUUID, "event", ticketUUID, ""},
+	} {
+		if got := iosThread(tc.typ, tc.link, tc.kind, tc.ref); got != tc.want {
+			t.Errorf("%s: wrong iOS thread %q", tc.name, got)
+		}
+	}
+}
+
 func TestPushRetryAt(t *testing.T) {
 	got := retryAt(sampleNow, sampleNow.Add(time.Hour), 1, time.Minute, nil)
 	if delay := got.Sub(sampleNow); delay <= time.Minute || delay > 75*time.Second {
@@ -498,6 +517,33 @@ func TestPushWorkerTicketThread(t *testing.T) {
 	w := testWorker(s, c)
 	if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.Status != "sent" {
 		t.Fatal("event thread not delivered")
+	}
+}
+
+// A ticket or person source and a link outside /events/ name no event. iOS
+// still gets the notification, grouped by its channel.
+func TestPushWorkerThreadWithoutEvent(t *testing.T) {
+	for _, tc := range []struct{ link, kind, ref string }{
+		{"/tickets/" + ticketUUID, "ticket", ticketUUID},
+		{"", "person", ticketUUID},
+		{"https://my.yildizskylab.com/profile", "", ""},
+	} {
+		s := testDeliveries()
+		in := sampleInput()
+		in.Platform, in.Unseen, in.Type, in.Link = "ios", new(int), "event.ticket-created", tc.link
+		s.target.Input = in
+		s.target.SourceKind, s.target.SourceRef = tc.kind, tc.ref
+		c := testFCMClient(t, func(r *http.Request) (*http.Response, error) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Contains(body, []byte(`"thread-id":"event_updates"`)) || bytes.Contains(body, []byte(`"thread-id":"`+ticketUUID)) {
+				t.Fatal("expected the channel as the iOS thread")
+			}
+			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		})
+		w := testWorker(s, c)
+		if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.Status != "sent" {
+			t.Fatalf("%q: a notification without an event was not sent", tc.link)
+		}
 	}
 }
 

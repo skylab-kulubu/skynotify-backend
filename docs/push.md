@@ -176,7 +176,10 @@ bildirim kimliği Android'de `tag`, iOS'ta `apns-collapse-id` olarak kullanılı
 Bu, tekrar görünme olasılığını azaltır. Tek gösterim garantisi yoktur.
 Android'de `collapse_key` gönderilmez. iOS rozeti görülmemiş kutu öğelerini
 sayar. `thread-id` etkinlik mesajı için `event_messages`, diğer türler için
-etkinlik kimliğidir.
+etkinlik kimliğidir. Bağlantı `/events/{uuid}` değilse ve bildirimin kaynağı
+bir etkinlik değilse türün kanal adı (`event_updates`, `event_reminders`)
+kullanılır. Bozuk ya da birbiriyle çelişen etkinlik kimliği `invalid_input`
+ile kapanır. `apns-collapse-id` her durumda bildirimin kendi kimliğidir.
 
 ## Telefon el değiştirirse
 

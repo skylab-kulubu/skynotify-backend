@@ -180,7 +180,7 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if !authUnavailable {
 		in := d.Input
 		if in.Platform == "ios" && in.Type != "event.message" {
-			in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
+			in.EventID = iosThread(in.Type, in.Link, d.SourceKind, d.SourceRef)
 		}
 		outcome, floor, err = client.send(attempt, l.Mode, in, l.LeaseUntil, func(ctx context.Context) error {
 			err := w.checkRecipient(ctx, d.UserID)
@@ -317,6 +317,17 @@ func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor t
 	default:
 		return deliveryResult{Status: "failed", ErrorCode: "fcm_unknown"}
 	}
+}
+
+// iosThread groups a notification about an event by the event. One that
+// names no event at all, neither by an /events/ link nor by an event source,
+// is grouped by its type's channel: a fixed name that carries nothing of the
+// person. A malformed or conflicting event stays empty and is refused.
+func iosThread(typ, link, kind, ref string) string {
+	if !strings.HasPrefix(link, "/events/") && kind != "event" {
+		return eventChannel(typ)
+	}
+	return eventThread(link, kind, ref)
 }
 
 // A ticket notification's source can be a ticket. Only a canonical event
