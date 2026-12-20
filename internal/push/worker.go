@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -53,10 +55,16 @@ type deliveryStore interface {
 	Finish(context.Context, lease, deliveryResult) (string, error)
 }
 
+// RecipientResolver reads the current account. A missing user is (nil, nil).
+type RecipientResolver interface {
+	GetUser(context.Context, string) (*gocloak.User, error)
+}
+
 type worker struct {
 	mode             Mode
 	paused           bool
 	store            deliveryStore
+	recipients       RecipientResolver
 	metrics          *ResultMetrics
 	logger           *zerolog.Logger
 	nextAppleWarning time.Time
@@ -69,11 +77,47 @@ type worker struct {
 
 var errDeliveryStore = errors.New("push delivery store unavailable")
 var errDeliveryChanged = errors.New("push delivery changed")
+var errRecipientRefused = errors.New("push recipient refused")
+var errDirectoryUnavailable = errors.New("push directory unavailable")
 
-// Run drains one delivery at a time. Wait between empty polls or store
+func (w *worker) hasResolver() bool {
+	// A nil client pointer wrapped in the interface must not claim work.
+	v := reflect.ValueOf(w.recipients)
+	switch v.Kind() {
+	case reflect.Invalid:
+		return false
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		return !v.IsNil()
+	}
+	return true
+}
+
+// No database locks span this read. The caller takes a fresh device and
+// permission snapshot only after the directory confirms the exact owner.
+func (w *worker) checkRecipient(ctx context.Context, id uuid.UUID) error {
+	if id == uuid.Nil {
+		return errRecipientRefused
+	}
+	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := lookup.Err(); err != nil {
+		return err
+	}
+	sub := id.String()
+	user, err := w.recipients.GetUser(lookup, sub)
+	if err != nil || lookup.Err() != nil {
+		return errDirectoryUnavailable
+	}
+	if user == nil || user.ID == nil || *user.ID != sub || !gocloak.PBool(user.Enabled) {
+		return errRecipientRefused
+	}
+	return nil
+}
+
+// Run drains one delivery at a time. Wait between empty polls or dependency
 // failures. Cancellation stops new claims and in-flight transport.
 func (w *worker) Run(ctx context.Context) {
-	if w.paused || !w.mode.Writes() {
+	if w.paused || !w.mode.Writes() || !w.hasResolver() {
 		return
 	}
 	for ctx.Err() == nil {
@@ -95,6 +139,9 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	}
 	if w.prepareClient == nil {
 		return false, errFCMClient
+	}
+	if !w.hasResolver() {
+		return false, errDirectoryUnavailable
 	}
 	clock := w.now
 	if clock == nil {
@@ -134,6 +181,13 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 			in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
 		}
 		outcome, floor, err = client.send(attempt, l.Mode, in, l.LeaseUntil, func(ctx context.Context) error {
+			err := w.checkRecipient(ctx, d.UserID)
+			if attempt.Err() != nil {
+				return attempt.Err()
+			}
+			if err != nil {
+				return err
+			}
 			current, ready, err := w.prepare(ctx, l)
 			if err != nil {
 				return errDeliveryStore
@@ -148,10 +202,18 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if err == errDeliveryChanged || !now.Before(l.LeaseUntil) {
 		return false, nil
 	}
+	directoryUnavailable := err == errDirectoryUnavailable
 	var result deliveryResult
 	switch err {
 	case nil:
 		result = w.result(l, d, outcome, floor, now)
+	case errRecipientRefused:
+		result = deliveryResult{Status: "failed", ErrorCode: "refused"}
+	case errDirectoryUnavailable:
+		result = w.result(l, d, fcmRetry, 0, now)
+		if result.Status == "pending" {
+			result.ErrorCode = "directory_unavailable"
+		}
 	case errFCMExpired:
 		result.Status = "expired"
 	case errFCMInput:
@@ -176,6 +238,10 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		if status == "failed" && result.ErrorCode == "third_party_auth_error" {
 			w.warnAppleAuth(clock())
 		}
+	}
+	if directoryUnavailable {
+		// Back off even if the next queued delivery is for another user.
+		return status != "", errDirectoryUnavailable
 	}
 	return status != "", nil
 }

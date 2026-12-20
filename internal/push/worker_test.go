@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
 )
 
@@ -83,8 +84,19 @@ type fakeDeliveries struct {
 	fail                       string
 }
 
+type testRecipientResolver func(context.Context, string) (*gocloak.User, error)
+
+func (f testRecipientResolver) GetUser(ctx context.Context, id string) (*gocloak.User, error) {
+	return f(ctx, id)
+}
+
+var testRecipientEnabled = testRecipientResolver(func(_ context.Context, id string) (*gocloak.User, error) {
+	enabled := true
+	return &gocloak.User{ID: &id, Enabled: &enabled}, nil
+})
+
 func testWorker(store deliveryStore, c *fcmClient) worker {
-	return worker{mode: On, store: store, now: c.now, prepareClient: func(context.Context) (*fcmClient, error) { return c, nil }}
+	return worker{mode: On, store: store, recipients: testRecipientEnabled, now: c.now, prepareClient: func(context.Context) (*fcmClient, error) { return c, nil }}
 }
 
 func testDeliveries() *fakeDeliveries {
@@ -186,6 +198,187 @@ func TestPushWorkerStoreErrors(t *testing.T) {
 			t.Fatal("store errors must return only a fixed class")
 		}
 	}
+}
+
+func TestPushWorkerMissingResolver(t *testing.T) {
+	for _, mode := range []Mode{On, Validate} {
+		for _, r := range []RecipientResolver{nil, testRecipientResolver(nil), (*testRecipientResolver)(nil)} {
+			s := testDeliveries()
+			w := testWorker(s, testFCMClient(t, nil))
+			w.mode, w.recipients = mode, r
+			w.Run(t.Context())
+			if applied, err := w.step(t.Context()); applied || err != errDirectoryUnavailable || s.claims != 0 {
+				t.Fatal("worker without recipient lookup must not claim")
+			}
+		}
+	}
+}
+
+func TestPushWorkerRecipient(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, code, metric string
+		err                        error
+	}{
+		{"enabled", "sent", "", "sent", nil},
+		{"disabled", "failed", "refused", "refused", nil},
+		{"deleted", "failed", "refused", "refused", nil},
+		{"missing flag", "failed", "refused", "refused", nil},
+		{"missing ID", "failed", "refused", "refused", nil},
+		{"other account", "failed", "refused", "refused", nil},
+		{"validation disabled", "failed", "refused", "refused", nil},
+		{"empty owner", "failed", "refused", "refused", nil},
+		{"invalid payload", "failed", "invalid_input", "failed", nil},
+		{"unavailable", "pending", "directory_unavailable", "retry", errDirectoryUnavailable},
+		{"cannot retry", "expired", "", "expired", errDirectoryUnavailable},
+		{"expired at finish", "pending", "directory_unavailable", "expired", errDirectoryUnavailable},
+		{"cancelled", "", "", "", context.Canceled},
+		{"reclaimed", "", "", "", nil},
+		{"write failed", "", "", "", errDeliveryStore},
+		{"permission changed", "", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s := testDeliveries()
+			now := sampleNow
+			switch tc.name {
+			case "empty owner":
+				s.target.UserID = uuid.Nil
+			case "invalid payload":
+				s.target.Input.Title = ""
+			case "cannot retry":
+				s.target.Input.ExpiresAt = now.Add(20 * time.Second)
+			case "validation disabled":
+				s.lease.Mode = Validate
+			}
+			reads, sends := 0, 0
+			c := testFCMClient(t, func(r *http.Request) (*http.Response, error) {
+				sends++
+				body, err := io.ReadAll(r.Body)
+				if reads != 1 || s.prepares != 2 || err != nil || !bytes.Contains(body, []byte(`"ttl":"3599s"`)) {
+					t.Fatal("dispatch requires fresh account, device and TTL")
+				}
+				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			})
+			c.now = func() time.Time { return now }
+			w := testWorker(s, c)
+			w.mode, w.metrics = s.lease.Mode, new(ResultMetrics)
+			w.jitter = func(time.Duration) time.Duration { return time.Second }
+			w.recipients = testRecipientResolver(func(ctx context.Context, id string) (*gocloak.User, error) {
+				reads++
+				if id != ticketUUID || s.prepares != 1 || ctx.Err() != nil {
+					t.Fatal("account lookup must follow the initial target read")
+				}
+				now = now.Add(time.Second)
+				u, _ := testRecipientEnabled(ctx, id)
+				switch tc.name {
+				case "deleted":
+					return nil, nil
+				case "missing flag":
+					u.Enabled = nil
+				case "missing ID":
+					u.ID = nil
+				case "other account":
+					*u.ID = eventUUID
+				case "reclaimed", "disabled", "validation disabled", "write failed":
+					*u.Enabled = false
+					if tc.name == "reclaimed" {
+						s.lease.Attempts++
+					}
+					if tc.name == "write failed" {
+						s.fail = "finish"
+					}
+				case "permission changed":
+					s.ownerChanged = true
+				case "cancelled":
+					cancel()
+					return nil, ctx.Err()
+				case "unavailable", "cannot retry", "expired at finish":
+					if tc.name == "expired at finish" {
+						s.storedStatus = "expired"
+					}
+					return u, errors.New("private directory details")
+				}
+				return u, nil
+			})
+			applied, err := w.step(ctx)
+			if err != tc.err || applied != (tc.status != "") || s.finished.Status != tc.status || s.finished.ErrorCode != tc.code ||
+				s.finished.Unregistered != nil || (sends == 1) != (tc.status == "sent") || sends > 1 {
+				t.Fatal("incorrect account decision, error class or dispatch")
+			}
+			if reads > 1 || (reads == 0) != (tc.name == "invalid payload" || tc.name == "empty owner") ||
+				(tc.name == "cancelled" || tc.name == "permission changed") && s.finishes != 0 {
+				t.Fatal("unexpected account lookup or result write")
+			}
+			if tc.status == "pending" && !s.finished.NextAttemptAt.Equal(now.Add(31*time.Second)) {
+				t.Fatal("directory failures must use the retry schedule")
+			}
+			got := w.metrics.Prometheus()
+			if tc.metric == "" {
+				if got != new(ResultMetrics).Prometheus() {
+					t.Fatal("uncommitted account result counted")
+				}
+			} else if strings.Count(got, "} 1\n") != 1 || !strings.Contains(got, `skynotify_push_deliveries_total{result="`+tc.metric+`"} 1`+"\n") {
+				t.Fatal("expected one committed result")
+			}
+		})
+	}
+}
+
+func TestPushWorkerRecipientDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		lease, ttl, elapsed time.Duration
+		status              string
+	}{
+		{"lookup limit", time.Minute, time.Hour, 3 * time.Second, "pending"},
+		{"delivery expired", time.Minute, time.Second, time.Second, "expired"},
+		{"lease expired", time.Second, time.Hour, time.Second, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				s := testDeliveries()
+				s.lease.LeaseUntil = start.Add(tc.lease)
+				s.target.Input.ExpiresAt = start.Add(tc.ttl)
+				c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
+					t.Fatal("lookup timed out before sending")
+					return nil, nil
+				})
+				c.now = time.Now
+				w := testWorker(s, c)
+				w.recipients = testRecipientResolver(func(ctx context.Context, id string) (*gocloak.User, error) {
+					<-ctx.Done()
+					return testRecipientEnabled(ctx, id) // even a late positive reply is unusable
+				})
+				applied, err := w.step(t.Context())
+				if time.Since(start) != tc.elapsed || s.finished.Status != tc.status || applied != (tc.status != "") ||
+					applied && err != errDirectoryUnavailable || !applied && s.finishes != 0 {
+					t.Fatal("lookup outlived its deadline or used a stale response")
+				}
+			})
+		})
+	}
+}
+
+func TestPushWorkerRecipientBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testDeliveries()
+		s.lease.LeaseUntil = time.Now().Add(time.Minute)
+		s.target.Input.ExpiresAt = time.Now().Add(time.Hour)
+		c := testFCMClient(t, nil)
+		c.now = time.Now
+		w := testWorker(s, c)
+		w.recipients = testRecipientResolver(func(context.Context, string) (*gocloak.User, error) {
+			return nil, errors.New("private details")
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		w.Run(ctx)
+		if s.claims != 2 || s.finishes != 1 || s.finished.Status != "pending" {
+			t.Fatal("expected a pause before the next claim after a directory failure")
+		}
+	})
 }
 
 func TestPushWorkerResult(t *testing.T) {
@@ -551,7 +744,7 @@ func TestPushWorkerSetupDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testDeliveries()
 		s.lease.LeaseUntil = time.Now().Add(2 * time.Second)
-		w := worker{mode: On, store: s, prepareClient: func(ctx context.Context) (*fcmClient, error) {
+		w := worker{mode: On, store: s, recipients: testRecipientEnabled, prepareClient: func(ctx context.Context) (*fcmClient, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}}

@@ -2,10 +2,12 @@ package push
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
@@ -316,6 +318,60 @@ func (q *changingQueue) Prepare(ctx context.Context, l lease, mode Mode) (prepar
 		q.change()
 	}
 	return q.deliveryQueue.Prepare(ctx, l, mode)
+}
+
+func TestPushDeliveryStoreRecipient(t *testing.T) {
+	f := newQueueFixture(t)
+	for _, name := range []string{"disabled", "deleted", "other account", "unavailable", "permission changed"} {
+		t.Run(name, func(t *testing.T) {
+			f := f
+			f.t = t
+			id := f.add(On, "event.message")
+			c := testFCMClient(t, func(*http.Request) (*http.Response, error) {
+				t.Fatal("ineligible account reached the transport")
+				return nil, nil
+			})
+			c.now = time.Now
+			w := testWorker(f.deliveryQueue, c)
+			w.recipients = testRecipientResolver(func(ctx context.Context, sub string) (*gocloak.User, error) {
+				if sub != f.user.String() {
+					t.Fatal("wrong account lookup")
+				}
+				user, _ := testRecipientEnabled(ctx, sub)
+				switch name {
+				case "deleted":
+					return nil, nil
+				case "disabled":
+					*user.Enabled = false
+				case "other account":
+					*user.ID = uuid.NewString()
+				case "unavailable":
+					return nil, errors.New("private details")
+				case "permission changed":
+					// Neither row may still be locked during the directory read.
+					f.exec(`SELECT p.id FROM push_deliveries p JOIN device_registrations d ON d.id=p.device_id
+						WHERE p.id=$1 FOR UPDATE OF d,p NOWAIT`, id)
+					f.exec(`UPDATE device_registrations SET os_permission='denied' WHERE id=$1`, f.device)
+				}
+				return user, nil
+			})
+			applied, err := w.step(t.Context())
+			if applied != (name != "permission changed") || (err != nil) != (name == "unavailable") {
+				t.Fatal("unexpected account decision")
+			}
+			switch name {
+			case "unavailable":
+				f.expect(`SELECT status='pending' AND error_code='directory_unavailable' AND next_attempt_at>now()
+					AND lease_until IS NULL AND attempts=1 FROM push_deliveries WHERE id=$1`, id)
+			case "permission changed":
+				f.expect(`SELECT status='failed' AND error_code='permission_denied' AND lease_until IS NULL
+					FROM push_deliveries WHERE id=$1`, id)
+			default:
+				f.expect(`SELECT status='failed' AND error_code='refused' AND lease_until IS NULL AND attempts=1
+					FROM push_deliveries WHERE id=$1`, id)
+			}
+		})
+	}
 }
 
 func TestPushDeliveryStoreFinalCheck(t *testing.T) {
