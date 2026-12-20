@@ -22,6 +22,7 @@ func TestPushResultMetrics(t *testing.T) {
 		body := m.Prometheus()
 		if strings.Count(body, "skynotify_push_deliveries_total{") != 7 ||
 			!strings.Contains(body, "skynotify_push_apple_auth_errors_total "+apple+"\n") ||
+			!strings.Contains(body, "skynotify_push_fcm_auth_unavailable_total 0\n") ||
 			strings.Contains(body, "private") {
 			t.Fatal("unexpected series")
 		}

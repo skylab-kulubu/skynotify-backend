@@ -68,6 +68,7 @@ type worker struct {
 	metrics          *ResultMetrics
 	logger           *zerolog.Logger
 	nextAppleWarning time.Time
+	nextAuthWarning  time.Time
 	// Complete any slow setup before reading the current registration.
 	// The returned transport must be ready for one request without refresh.
 	prepareClient func(context.Context) (*fcmClient, error)
@@ -175,7 +176,8 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	}
 
 	outcome, floor := fcmRetry, time.Duration(0)
-	if setupErr == nil && client != nil {
+	authUnavailable := setupErr != nil || client == nil
+	if !authUnavailable {
 		in := d.Input
 		if in.Platform == "ios" && in.Type != "event.message" {
 			in.EventID = eventThread(in.Link, d.SourceKind, d.SourceRef)
@@ -207,6 +209,9 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	switch err {
 	case nil:
 		result = w.result(l, d, outcome, floor, now)
+		if authUnavailable && result.Status == "pending" {
+			result.ErrorCode = "fcm_auth_unavailable"
+		}
 	case errRecipientRefused:
 		result = deliveryResult{Status: "failed", ErrorCode: "refused"}
 	case errDirectoryUnavailable:
@@ -236,7 +241,14 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if status != "" {
 		w.metrics.record(status, result.ErrorCode)
 		if status == "failed" && result.ErrorCode == "third_party_auth_error" {
-			w.warnAppleAuth(clock())
+			w.warn(&w.nextAppleWarning, clock(), "push_apple_auth_error",
+				"FCM rejected iOS authorization. Check the APNs configuration.")
+		}
+		if authUnavailable {
+			// Retried or expired, either way FCM was never asked.
+			w.metrics.recordFCMAuth()
+			w.warn(&w.nextAuthWarning, clock(), "push_fcm_auth_unavailable",
+				"Could not prepare FCM authorization. Check the service account and its token exchange.")
 		}
 	}
 	if directoryUnavailable {
@@ -246,19 +258,19 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	return status != "", nil
 }
 
-// Run serializes deliveries. Suppress repeated warnings per worker without
-// suppressing the counter for any committed failure.
-func (w *worker) warnAppleAuth(now time.Time) {
-	if now.Before(w.nextAppleWarning) {
+// Run serializes deliveries. Suppress repeated warnings of one kind per
+// worker for five minutes without suppressing any counter. The text is fixed:
+// never a person, address, message or provider response.
+func (w *worker) warn(next *time.Time, now time.Time, event, message string) {
+	if now.Before(*next) {
 		return
 	}
-	w.nextAppleWarning = now.Add(5 * time.Minute)
+	*next = now.Add(5 * time.Minute)
 	logger := w.logger
 	if logger == nil {
 		logger = &log.Logger
 	}
-	logger.Warn().Str("event", "push_apple_auth_error").
-		Msg("FCM rejected iOS authorization. Check the APNs configuration.")
+	logger.Warn().Str("event", event).Msg(message)
 }
 
 func (w *worker) prepare(ctx context.Context, l lease) (preparedDelivery, bool, error) {

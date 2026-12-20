@@ -3,6 +3,7 @@ package push
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -698,6 +700,9 @@ func TestPushWorkerClientSetup(t *testing.T) {
 			})
 			c.now = func() time.Time { return now }
 			w := testWorker(s, c)
+			var logs bytes.Buffer
+			logger := zerolog.New(&logs)
+			w.logger, w.metrics = &logger, new(ResultMetrics)
 			w.jitter = func(time.Duration) time.Duration { return time.Second }
 			w.prepareClient = func(ctx context.Context) (*fcmClient, error) {
 				setups++
@@ -728,8 +733,19 @@ func TestPushWorkerClientSetup(t *testing.T) {
 				applied != (tc.status != "") || s.finished.Status != tc.status {
 				t.Fatal("unexpected setup outcome")
 			}
-			if tc.status == "pending" && (s.finished.ErrorCode != "fcm_retry" || !s.finished.NextAttemptAt.Equal(now.Add(31*time.Second))) {
-				t.Fatal("setup failures should retry from the current time with a fixed error class")
+			if tc.status == "pending" && (s.finished.ErrorCode != "fcm_auth_unavailable" || !s.finished.NextAttemptAt.Equal(now.Add(31*time.Second))) {
+				t.Fatal("setup failures should retry from the current time with their own error class")
+			}
+			// A committed setup failure warns with fixed text and is counted
+			// apart from FCM's own retries.
+			failed := tc.status == "pending" || tc.status == "expired"
+			var fields map[string]string
+			if failed != (logs.Len() > 0) || failed && (json.Unmarshal(logs.Bytes(), &fields) != nil || len(fields) != 3 ||
+				fields["level"] != "warn" || fields["event"] != "push_fcm_auth_unavailable" || strings.Contains(logs.String(), "private")) {
+				t.Fatal("expected one static warning only for a committed setup failure")
+			}
+			if strings.Contains(w.metrics.Prometheus(), "skynotify_push_fcm_auth_unavailable_total 1\n") != failed {
+				t.Fatal("setup failure counter did not match the committed outcome")
 			}
 		})
 	}
@@ -737,6 +753,45 @@ func TestPushWorkerClientSetup(t *testing.T) {
 	w := worker{mode: On, store: s}
 	if _, err := w.step(t.Context()); err != errFCMClient || s.claims != 0 {
 		t.Fatal("missing preparer must not claim")
+	}
+}
+
+// Each committed setup failure is counted. The warning repeats at most every
+// five minutes per worker, independently of the Apple warning.
+func TestPushWorkerFCMAuthWarning(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+	now := sampleNow
+	c := testFCMClient(t, nil)
+	c.now = func() time.Time { return now }
+	w := testWorker(nil, c)
+	w.logger, w.metrics = &logger, new(ResultMetrics)
+	w.jitter = func(time.Duration) time.Duration { return time.Second }
+	w.nextAppleWarning = sampleNow.Add(time.Hour)
+	w.prepareClient = func(context.Context) (*fcmClient, error) { return nil, errFCMAuth }
+	for _, tc := range []struct {
+		offset time.Duration
+		warn   bool
+	}{
+		{0, true}, {time.Minute, false}, {5*time.Minute - time.Nanosecond, false}, {5 * time.Minute, true}, {6 * time.Minute, false},
+	} {
+		now = sampleNow.Add(tc.offset)
+		s := testDeliveries()
+		s.lease.LeaseUntil = now.Add(time.Minute)
+		s.target.Input.ExpiresAt = now.Add(time.Hour)
+		w.store = s
+		logs.Reset()
+		if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.ErrorCode != "fcm_auth_unavailable" {
+			t.Fatal("expected a committed retry")
+		}
+		if tc.warn != strings.Contains(logs.String(), `"event":"push_fcm_auth_unavailable"`) || !tc.warn && logs.Len() != 0 {
+			t.Fatalf("unexpected warning at %s", tc.offset)
+		}
+	}
+	got := w.metrics.Prometheus()
+	if !strings.Contains(got, "skynotify_push_fcm_auth_unavailable_total 5\n") ||
+		!strings.Contains(got, `skynotify_push_deliveries_total{result="retry"} 5`+"\n") {
+		t.Fatal("warning suppression affected the counters")
 	}
 }
 

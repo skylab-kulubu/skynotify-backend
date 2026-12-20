@@ -162,7 +162,8 @@ az kalmışsa sıfır yazılır. İşçi süre dolduktan sonra yeni istek başla
 | HTTP 404 ve FCM'in `UNREGISTERED` kodu | `unregistered` sayılır. Yalnız `on` modunda, aşağıdaki denetimlerden geçen kayıt kaldırılabilir |
 | iOS için HTTP 401 ve `THIRD_PARTY_AUTH_ERROR` | `failed` ve ayrı Apple hata sayacı. APNs ayarını hesap sahibiyle kontrol edin |
 | HTTP 400 veya 403 | `failed`, hata kodu `fcm_rejected`. Cihaz kaydı korunur |
-| HTTP 429, 500, 503, bağlantı hatası veya geçici yetkilendirme hazırlığı hatası | Kalan süre elverirse yeniden denenir |
+| HTTP 429, 500, 503 veya bağlantı hatası | Kalan süre elverirse yeniden denenir, hata kodu `fcm_retry` |
+| Erişim belirteci alınamadı veya yetkilendirme hazırlanamadı | FCM'e istek gitmez. Kalan süre elverirse yeniden denenir, hata kodu `fcm_auth_unavailable`. Ayrı sayaç ve uyarı |
 | Diğer yanıtlar, düz 401 ve 404 dahil | `failed`, hata kodu `fcm_unknown`. Cihaz kaydı korunur |
 
 İlk bekleme 30 saniyedir, her denemede iki katına çıkar ve 10 dakikada
@@ -210,6 +211,7 @@ Kabın içinden erişilen `GET /v1/metrics`, `validate` ve `on` modlarında
 | `skynotify_push_oldest_pending_age_seconds` | Aynı kümedeki en eski satırın saniye cinsinden yaşı. Kuyruk boşsa sıfır |
 | `skynotify_push_deliveries_total{result="…"}` | İşçinin kaydettiği sonuçlar. `sent`, `validated`, `retry`, `failed`, `expired`, `unregistered`, `refused` |
 | `skynotify_push_apple_auth_errors_total` | Apple kimlik hataları. Bunlar ayrıca `failed` içinde sayılır |
+| `skynotify_push_fcm_auth_unavailable_total` | Yetkilendirme hazırlanamadığı için FCM'e gidemeyen denemeler. Bunlar ayrıca `retry` ya da `expired` içinde sayılır |
 
 Kuyruk sorgusu başarısızsa o okumada iki kuyruk ölçümü de yayımlanmaz.
 Sayaçlar süreç başınadır. Süpürücünün kapattığı satırlar işçi sayaçlarına
@@ -220,7 +222,15 @@ olarak kaydettiğinde Apple hata sayacını her defasında artırır. İlkinde h
 `event=push_apple_auth_error` içeren sabit bir `WARN` kaydı yazar. Aynı işçi
 bir sonraki uyarıyı en erken beş dakika sonra yeni bir hata kaydedildiğinde
 yazar. Kira kaybında, veritabanı hatasında, genel 401 yanıtında veya Android
-tesliminde bu uyarı verilmez. Harici bir alarm kurulmadı.
+tesliminde bu uyarı verilmez.
+
+Erişim belirteci alınamadığında veya yetkilendirme hazırlanamadığında işçi
+sonucu kaydedince `skynotify_push_fcm_auth_unavailable_total` sayacını artırır
+ve `event=push_fcm_auth_unavailable` içeren sabit bir `WARN` kaydı yazar. Bu
+uyarı da işçi başına en çok beş dakikada bir yazılır. Kayıtta servis hesabı,
+belirteç veya Google'ın yanıtı yer almaz. Servis hesabını, anahtarın
+geçerliliğini ve `oauth2.googleapis.com` erişimini kontrol edin.
+Harici bir alarm kurulmadı.
 
 Yerel testlerde `TestPushConfigLazyProvider` iki modu bellek içi taşıyıcıyla,
 `TestPushStartupGates` kapalı ve duraklatılmış başlangıcı,

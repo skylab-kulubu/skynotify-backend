@@ -12,6 +12,7 @@ type ResultMetrics struct {
 	mu      sync.Mutex
 	results map[string]uint64
 	apple   uint64
+	fcmAuth uint64
 }
 
 func (m *ResultMetrics) record(status, code string) {
@@ -42,6 +43,17 @@ func (m *ResultMetrics) record(status, code string) {
 	}
 }
 
+// recordFCMAuth counts a committed attempt that never reached FCM because
+// its authorization could not be prepared.
+func (m *ResultMetrics) recordFCMAuth() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fcmAuth++
+}
+
 // Prometheus returns the fixed result series, including zero counts. Apple
 // errors are also included in failed. A disabled worker supplies nil.
 func (m *ResultMetrics) Prometheus() string {
@@ -59,5 +71,8 @@ func (m *ResultMetrics) Prometheus() string {
 	b.WriteString("# HELP skynotify_push_apple_auth_errors_total Committed iOS third-party authentication failures.\n")
 	b.WriteString("# TYPE skynotify_push_apple_auth_errors_total counter\n")
 	fmt.Fprintf(&b, "skynotify_push_apple_auth_errors_total %d\n", m.apple)
+	b.WriteString("# HELP skynotify_push_fcm_auth_unavailable_total Committed attempts without FCM authorization, also counted as retry or expired.\n")
+	b.WriteString("# TYPE skynotify_push_fcm_auth_unavailable_total counter\n")
+	fmt.Fprintf(&b, "skynotify_push_fcm_auth_unavailable_total %d\n", m.fcmAuth)
 	return b.String()
 }
