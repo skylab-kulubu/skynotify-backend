@@ -32,7 +32,7 @@ import (
 //
 // JSON has one body: the HTML when the mail has one (Exchange writes the
 // plain-text alternative of an HTML mail itself), the plain text otherwise.
-// A problem report reply whose HTML would exceed the request limit goes
+// A problem report reply whose HTML request is over graphMaxAnswerHTML goes
 // as its complete plain text instead.
 //
 // JSON carries only X- headers, so a duyuru mail with a List-Unsubscribe link
@@ -136,7 +136,7 @@ func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, 
 	// template includes the full reply in both parts. Measure the entire
 	// JSON again before the single handoff to Graph.
 	tmpl := route.template
-	if payload.Len() > graphMaxRequest && job.BodyHtml != nil && tmpl.System &&
+	if payload.Len() > graphMaxAnswerHTML && job.BodyHtml != nil && tmpl.System &&
 		tmpl.Key != nil && *tmpl.Key == "app.problem-answered" && strings.TrimSpace(job.Body) != "" {
 		request.Message.Body = graphBody{ContentType: "Text", Content: job.Body}
 		payload.Reset()
@@ -153,6 +153,11 @@ func (s *emailSender) graphRequest(ctx context.Context, job database.MailQueue, 
 // graphMaxRequest is the largest sendMail request Graph takes (4 MB); a
 // larger mail is refused before it is sent, as Graph would refuse it (413).
 const graphMaxRequest = 4 << 20
+
+// graphMaxAnswerHTML is the largest HTML request of a problem report reply.
+// Microsoft says only "4 MB"; if Graph counts it as 4,000,000 bytes, a larger
+// reply would be refused for good, though its plain text fits.
+const graphMaxAnswerHTML = 4_000_000
 
 // graphTooLargeError is a mail over graphMaxRequest: never sent.
 const graphTooLargeError = "graph_rejected: the mail is over Graph's 4 MB request limit, not sent"

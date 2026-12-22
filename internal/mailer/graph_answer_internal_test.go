@@ -100,11 +100,24 @@ func TestGraphProblemAnswer(t *testing.T) {
 	job.BodyHtml, job.Body = &html, "private-reply"
 	small := sendAnswer(t, template, job, "HTML")
 	sendAnswer(t, sendLane{System: true, Key: &other}, job, "HTML")
-	html += strings.Repeat("a", graphMaxRequest-small)
-	if sendAnswer(t, template, job, "HTML") != graphMaxRequest {
-		t.Fatal("expected exactly 4 MiB")
+	// 4,000,000 bytes is the last HTML answer; one more goes as plain text.
+	html += strings.Repeat("a", 4_000_000-small)
+	if sendAnswer(t, template, job, "HTML") != 4_000_000 {
+		t.Fatal("expected exactly 4,000,000 bytes")
 	}
 	html += "x"
+	sendAnswer(t, template, job, "Text")
+	// Any other mail stays HTML up to 4 MiB and is refused above it.
+	if sendAnswer(t, sendLane{System: true, Key: &other}, job, "HTML") != 4_000_001 {
+		t.Fatal("expected another mail to stay HTML above 4,000,000 bytes")
+	}
+	html += strings.Repeat("a", graphMaxRequest-4_000_001)
+	if sendAnswer(t, sendLane{System: true, Key: &other}, job, "HTML") != graphMaxRequest {
+		t.Fatal("expected exactly 4 MiB")
+	}
+	sendAnswer(t, template, job, "Text")
+	html += "x"
+	sendAnswer(t, sendLane{System: true, Key: &other}, job, "")
 	sendAnswer(t, template, job, "Text")
 
 	// A valid PATCH can expand beyond 4 MiB when HTML escapes the answer.
