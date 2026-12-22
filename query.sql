@@ -1393,10 +1393,13 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <=
        (SELECT count(*) FROM events WHERE kind = 'uncertain')                          AS uncertain_events,
        (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')            AS schedules_waiting,
        (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'firing')               AS schedules_firing,
+       -- By its time, not schedule_due_at: that moves on with every attempt and
+       -- every process that takes it, and a send Keycloak or core keeps waiting
+       -- would never count.
        (SELECT count(*)
         FROM mail_tasks
         WHERE schedule_state IN ('scheduled', 'firing')
-          AND schedule_due_at <= now())                                                AS schedules_due,
+          AND scheduled_at <= now())                                                   AS schedules_due,
        (SELECT count(*)
         FROM mail_tasks
         WHERE schedule_state IN ('scheduled', 'firing')

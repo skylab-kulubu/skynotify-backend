@@ -634,7 +634,7 @@ const docTemplate = `{
                     },
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus",
-                        "description": "scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.",
+                        "description": "scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.",
                         "enum": [
                             "scheduled"
                         ]
@@ -832,7 +832,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "next_at": {
-                        "description": "When the next one goes out; null with none waiting. In the past: its first attempts failed, or no process fires.",
+                        "description": "When the next one is due; null with none waiting. Of one that could not go out yet it is the next attempt, of one going out now the time another process may take it over. More than a minute in the past: no process fires them.",
                         "type": "string"
                     },
                     "waiting": {
@@ -2002,7 +2002,7 @@ const docTemplate = `{
                     },
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus",
-                        "description": "scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.",
+                        "description": "scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.",
                         "enum": [
                             "scheduled"
                         ]
@@ -4340,7 +4340,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Send later, at this time: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now. Leave it out to send at once.",
+                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -4790,6 +4790,129 @@ const docTemplate = `{
                 ],
                 "type": "object"
             },
+            "requests.ScheduleMailTask": {
+                "properties": {
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send: club:duyuru, club:haber, team:\u003cKeycloak group id\u003e:duyuru or team:\u003cid\u003e:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).",
+                        "example": "club:duyuru",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "The sender's statement that the mail's main purpose is not promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "type": "boolean"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When it goes out: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now.",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking: each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links. Ignored (and answered false) while SkyNotify's tracking is off and for a System or sensitive template, which are never tracked; a mailing list's address-only recipients are tracked too.",
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "With islem, required and true: the sender's statement that the mail is about the recipient's own application or transaction (a changed place or time, a missing document, a result). Ignored with duyuru.",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "mail_list_id",
+                    "scheduled_at",
+                    "template_id"
+                ],
+                "type": "object"
+            },
+            "requests.ScheduleSingleMail": {
+                "properties": {
+                    "attachments": {
+                        "description": "A service's Mail attachments (ADR 0082): at most 2, PDF or PNG, 2 MB decoded in all; a person's token is refused (400 attachment.service_only). Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same mail.",
+                        "items": {
+                            "$ref": "#/components/schemas/requests.MailAttachment"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send: club:duyuru, club:haber, team:\u003cKeycloak group id\u003e:duyuru or team:\u003cid\u003e:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).",
+                        "example": "club:duyuru",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "The sender's statement that the mail's main purpose is not promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "type": "boolean"
+                    },
+                    "erase_after_send": {
+                        "description": "A service's mail that keeps no record of its recipient (core's account deletion notices, sent after the person's Erasure command): never tracked, in the system lane, and its queue row is erased the moment its outcome is written, as Account erasure leaves mail to an erased person (recipient Silinmiş kullanıcı, no address, no content, no variables; the row, its status and its dates stay). A person's token is refused (400 mail_task.erase_after_send_not_allowed). The answer says erase_after_send true when the send was queued so.",
+                        "type": "boolean"
+                    },
+                    "own_event_statement": {
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipient_email": {
+                        "type": "string"
+                    },
+                    "recipient_full_name": {
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When it goes out: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now.",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking for a mail a person sends (the compose form's people). Ignored (and answered false) while SkyNotify's tracking is off, and for a System template or a sensitive one (a template that says nothing counts as sensitive for one person). A service's token (account and transaction mail) does not ask: the field is ignored, and its mail is tracked only while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM), in the system lane, with no click address on a link a variable fills and none at all in a sensitive mail. The recipient's account is looked up in Keycloak by address before the send is queued: the one enabled user whose primary e-mail equals it (case-insensitively) and is verified; none such, or Keycloak not answering, is tracked without an account, and core decides for the account found (it says no only for an inactive account or while its brake is on).",
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "With islem, required and true: the sender's statement that the mail is about the recipient's own application or transaction (a changed place or time, a missing document, a result). Ignored with duyuru.",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "recipient_email",
+                    "scheduled_at"
+                ],
+                "type": "object"
+            },
             "requests.SendFormSource": {
                 "properties": {
                     "body_variables": {
@@ -4982,7 +5105,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Send later, at this time: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now. Leave it out to send at once.",
+                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -6876,7 +6999,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail.audience_unavailable: the Keycloak group is unknown or gone"
+                        "description": "mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list)"
                     },
                     "500": {
                         "content": {
@@ -7383,6 +7506,196 @@ const docTemplate = `{
                 ]
             }
         },
+        "/mail_tasks/scheduled/list": {
+            "post": {
+                "description": "Writes a send to a mailing list or a Keycloak group that goes out at scheduled_at: POST /mail_tasks with a time, by the same rules (purpose, category, tracking, who may send). Nothing is queued now. At its time the sender's account and role are checked again, and the audience, its preferences, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the send can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person with skynotify:mails:write only.",
+                "operationId": "scheduleMailTask",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.ScheduleMailTask",
+                                "summary": "task",
+                                "description": "The send and its time"
+                            }
+                        }
+                    },
+                    "description": "The send and its time",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.CreatedMailTask"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /mail_tasks"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such template, or the template or the list is archived"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.not_supported: a service's token does not schedule"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.content_invalid (params.error): the template does not render with these variables; mail.audience_unavailable: neither a list nor a Keycloak group"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Schedule a send to a list or a group",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/scheduled/single": {
+            "post": {
+                "description": "Writes a mail to one person that goes out at scheduled_at: POST /mail_tasks/single with a time, by the same rules for a person's mail (purpose, category, tracking). Nothing is queued now. At its time the sender's account and role are checked again, and the person's preference, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the mail can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person who may do both only (skynotify:mails:write); a service's mail, an Idempotency-Key, attachments and erase_after_send are refused.",
+                "operationId": "scheduleSingleMail",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.ScheduleSingleMail",
+                                "summary": "mail",
+                                "description": "The mail and its time"
+                            }
+                        }
+                    },
+                    "description": "The mail and its time",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.CreatedMailTask"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.not_allowed: the caller may send this mail, but could not change or cancel it once scheduled (skynotify:mails:write)"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such template, or it is archived"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.not_supported: a service's token does not schedule"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.content_invalid (params.error): the template does not render with these variables"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Schedule a mail to one person",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
         "/mail_tasks/single": {
             "post": {
                 "description": "Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off, or for a System or sensitive template). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README \"Posta eki\"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.",
@@ -7447,7 +7760,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_task.idempotency_key_reused: the key was used for a different mail"
+                        "description": "mail_task.idempotency_key_reused: the key was used for a different mail; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/single)"
                     },
                     "500": {
                         "content": {

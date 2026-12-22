@@ -72,11 +72,13 @@ type LaneState struct {
 type ScheduleState struct {
 	// Waiting are the ones no process is firing, Firing the ones one is.
 	Waiting, Firing int64
-	// Due are the ones whose time, or whose next attempt's, has come: none for
-	// longer than a moment while a process runs.
+	// Due are the ones whose time has come and that have not gone out, one
+	// waiting for another attempt included: none for longer than a moment
+	// while a process fires them and Keycloak and core answer.
 	Due int64
 	// NextWeek are the ones that go out within 7 days, and Next is when the
-	// first of all goes; nil when there is none.
+	// first of all is due, by its next attempt after a failed one; nil when
+	// there is none.
 	NextWeek int64
 	Next     *time.Time
 }

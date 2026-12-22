@@ -184,6 +184,27 @@ func TestAProcessWithAWrongClockFiresOnTime(t *testing.T) {
 	if claim == nil || claim.ID != due {
 		t.Fatalf("a process 6 hours behind took %+v, want the send that is due", claim)
 	}
+
+	// It stays overdue while a process holds it and while it waits for its
+	// next attempt: whoever watches the count sees Keycloak or core keep it.
+	overdue := func(when string, waiting, firing int64) {
+		t.Helper()
+		mailer.ForgetEngineState(ahead)
+		if s := engineStateOf(t, ahead).Schedules; s.Waiting != waiting || s.Firing != firing || s.Due != 1 || s.Next == nil || time.Until(*s.Next) <= 0 {
+			t.Errorf("%s the engine counts %+v, want 1 overdue and the next one later", when, s)
+		}
+	}
+	overdue("while it goes out", 1, 1)
+	if outcome, err := behind.FailSchedule(context.Background(), claim, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable}); err != nil || outcome.GivenUp {
+		t.Fatalf("%+v, %v", outcome, err)
+	}
+	overdue("while it waits for another attempt", 2, 0)
+	if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_tasks SET schedule_due_at = now() WHERE id = $1`, due); err != nil {
+		t.Fatal(err)
+	}
+	if claim = claimSchedule(t, behind); claim == nil || claim.ID != due {
+		t.Fatalf("a process 6 hours behind took %+v again, want the send that is due", claim)
+	}
 	if outcome, err := behind.FailSchedule(context.Background(), claim, &mailer.ScheduleFailure{Code: mailer.FireAudienceEmpty, Final: true}); err != nil || !outcome.GivenUp {
 		t.Fatalf("%+v, %v", outcome, err)
 	}

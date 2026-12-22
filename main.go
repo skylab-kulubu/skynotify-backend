@@ -808,6 +808,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks := api.Group("/mail_tasks")
 	tasks.Post("/", auth.RequireAnyPermission(handlers.SendToLists...), mail.CreateTask)
 	tasks.Post("/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendSingle)
+	// The same two for later, at paths of their own: an image from before
+	// scheduling answers 404 instead of sending at once what it was asked to
+	// send later (docs/zamanlanmis-gonderim.md).
+	tasks.Post("/scheduled/list", auth.RequireAnyPermission(handlers.SendToLists...), mail.ScheduleTask)
+	tasks.Post("/scheduled/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.ScheduleSingle)
 	// Forms respondents are a bulk audience like a list: a direct send takes
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).

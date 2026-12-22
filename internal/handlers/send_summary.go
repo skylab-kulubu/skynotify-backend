@@ -308,7 +308,7 @@ type EngineSchedules struct {
 	Waiting int64 `json:"waiting"`
 	// How many of them go out within 7 days.
 	Next7Days int64 `json:"next_7_days"`
-	// When the next one goes out; null with none waiting. In the past: its first attempts failed, or no process fires.
+	// When the next one is due; null with none waiting. Of one that could not go out yet it is the next attempt, of one going out now the time another process may take it over. More than a minute in the past: no process fires them.
 	NextAt *time.Time `json:"next_at"`
 }
 

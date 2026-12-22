@@ -545,8 +545,8 @@ hiçbirinde yoktur.
 | `budget.minute`, `budget.day` | `used` / `limit` iki şeridin, `bulk_used` / `bulk_limit` toplu şeridin payı. Bütçenin kendi hesabıdır; `limit` `0` ise sınır yoktur |
 | `paused_sends` | Duraklatılmış gönderimler: `operator`, `failure_rate` |
 | `uncertain_recipients`, `retryable_recipients` | Son 7 günün belirsiz ve "yeniden dene" ile geri konabilecek toplu alıcıları |
-| `schedules` | Zamanlanmış gönderimler: `waiting` (henüz gitmemiş), `next_7_days` (bunların 7 gün içinde gidecekleri), `next_at` (en yakını; yoksa `null`) |
-| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain`, `schedules_fired`, `schedule_failures` (zamanlanmış gönderimlerin gideni ve gidemeyeni) |
+| `schedules` | Zamanlanmış gönderimler: `waiting` (henüz gitmemiş), `next_7_days` (bunların 7 gün içinde gidecekleri), `next_at` (en yakınının zamanı, gidemeyenin sonraki denemesi; yoksa `null`) |
+| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain`, `schedules_fired`, `schedule_failures` (zamanlanmış gönderimlerin gideni ve vazgeçileni; hesap silmenin durdurduğu da sayılır, geri yüklemenin kapattığı sayılmaz) |
 
 Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka bir
 şey yok. 90 gün saklanır. Bir gönderimin kendi geçmişi `mail_task_events`'tedir.
@@ -565,7 +565,7 @@ Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka b
 | `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
 | `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |
 | `skynotify_tasks_paused{reason}`, `skynotify_uncertain_rows`, `skynotify_retryable_rows` | gösterge | veritabanı |
-| `skynotify_schedules{state}` (`scheduled`, `firing`), `skynotify_schedules_due` (zamanı gelmiş, henüz hiçbir sürecin almadığı) | gösterge | veritabanı |
+| `skynotify_schedules{state}` (`scheduled`, `firing`), `skynotify_schedules_due` (zamanı gelmiş ama gitmemiş; yeniden denenen de sayılır) | gösterge | veritabanı |
 | `skynotify_engine_state_read` | gösterge | son veritabanı okuması başarılıysa `1` |
 
 `lane` kuyruğun şerididir: `bulk` ya da `system`. Süreç sayaçları süreç

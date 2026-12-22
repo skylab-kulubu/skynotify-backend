@@ -24,10 +24,20 @@ import (
 // which version went.
 const scheduleEditMargin = 2 * time.Minute
 
+// The routes that schedule a send, as errScheduleWrongEndpoint names them. An
+// image from before scheduling answers both 404: it has no route like them.
+const (
+	scheduleListEndpoint   = "/v1/mail_tasks/scheduled/list"
+	scheduleSingleEndpoint = "/v1/mail_tasks/scheduled/single"
+)
+
 var (
 	errScheduleNotSupported = apperrors.New("schedule.not_supported",
-		"This send cannot be scheduled: nothing was sent. Leave scheduled_at out to send it now.",
+		"This send cannot be scheduled: nothing was sent. Send it now, without scheduled_at.",
 		fiber.StatusConflict)
+	errScheduleWrongEndpoint = apperrors.New("schedule.wrong_endpoint",
+		"This endpoint sends at once, so nothing was sent: a send with scheduled_at goes to params.endpoint.",
+		fiber.StatusUnprocessableEntity)
 	errScheduleNotScheduled = apperrors.New("schedule.not_scheduled",
 		"The send is not waiting for its time: it was never scheduled, has gone out, was cancelled, or could not go out.",
 		fiber.StatusConflict)
@@ -82,12 +92,75 @@ func sendSchedule(send database.ListMailTaskSendsRow) *SendSchedule {
 	return schedule
 }
 
-// scheduleTask schedules a send to a list or a Keycloak group. Its audience
-// is only checked to be there; who is in it is read when it fires.
-func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams) error {
+// sendsAtOnce refuses a send that names a time on a route that sends at once,
+// before anything else is looked at. endpoint is the one that schedules it.
+func sendsAtOnce(at *time.Time, endpoint string) error {
+	if at == nil {
+		return nil
+	}
+	return errScheduleWrongEndpoint.WithParams(map[string]interface{}{"endpoint": endpoint})
+}
+
+// ScheduleTask godoc
+//
+//	@Summary		Schedule a send to a list or a group
+//	@Description	Writes a send to a mailing list or a Keycloak group that goes out at scheduled_at: POST /mail_tasks with a time, by the same rules (purpose, category, tracking, who may send). Nothing is queued now. At its time the sender's account and role are checked again, and the audience, its preferences, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the send can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person with skynotify:mails:write only.
+//	@Tags			Mail gönderimleri
+//	@Accept			json
+//	@Produce		json
+//	@Param			task	body		requests.ScheduleMailTask	true	"The send and its time"
+//	@Success		201		{object}	handlers.CreatedMailTask
+//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /mail_tasks"
+//	@Failure		404		{object}	apperrors.Problem	"Not Found: no such template, or the template or the list is archived"
+//	@Failure		409		{object}	apperrors.Problem	"schedule.not_supported: a service's token does not schedule"
+//	@Failure		422		{object}	apperrors.Problem	"schedule.content_invalid (params.error): the template does not render with these variables; mail.audience_unavailable: neither a list nor a Keycloak group"
+//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				scheduleMailTask
+//	@Security		keycloak
+//	@Router			/mail_tasks/scheduled/list [post]
+func (h *mailHandlerImpl) ScheduleTask(c fiber.Ctx) error {
+	var params requests.ScheduleMailTask
+	if err := c.Bind().Body(&params); err != nil {
+		return err
+	}
 	if err := scheduleAsker(c); err != nil {
 		return err
 	}
+	return h.createTask(c, params.CreateMailTask, params.ScheduledAt)
+}
+
+// ScheduleSingle godoc
+//
+//	@Summary		Schedule a mail to one person
+//	@Description	Writes a mail to one person that goes out at scheduled_at: POST /mail_tasks/single with a time, by the same rules for a person's mail (purpose, category, tracking). Nothing is queued now. At its time the sender's account and role are checked again, and the person's preference, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the mail can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person who may do both only (skynotify:mails:write); a service's mail, an Idempotency-Key, attachments and erase_after_send are refused.
+//	@Tags			Mail gönderimleri
+//	@Accept			json
+//	@Produce		json
+//	@Param			mail	body		requests.ScheduleSingleMail	true	"The mail and its time"
+//	@Success		201		{object}	handlers.CreatedMailTask
+//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
+//	@Failure		403		{object}	apperrors.Problem	"schedule.not_allowed: the caller may send this mail, but could not change or cancel it once scheduled (skynotify:mails:write)"
+//	@Failure		404		{object}	apperrors.Problem	"Not Found: no such template, or it is archived"
+//	@Failure		409		{object}	apperrors.Problem	"schedule.not_supported: a service's token does not schedule"
+//	@Failure		422		{object}	apperrors.Problem	"schedule.content_invalid (params.error): the template does not render with these variables"
+//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				scheduleSingleMail
+//	@Security		keycloak
+//	@Router			/mail_tasks/scheduled/single [post]
+func (h *mailHandlerImpl) ScheduleSingle(c fiber.Ctx) error {
+	var params requests.ScheduleSingleMail
+	if err := c.Bind().Body(&params); err != nil {
+		return err
+	}
+	if err := scheduleAsker(c); err != nil {
+		return err
+	}
+	return h.sendSingle(c, params.SendSingleMail, params.ScheduledAt)
+}
+
+// scheduleTask schedules a send to a list or a Keycloak group. Its audience
+// is only checked to be there; who is in it is read when it fires.
+func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams) error {
 	switch _, err := h.db.GetMailingListById(c.Context(), *params.MailListID); {
 	case err == nil:
 		params.InternalList = true
@@ -104,7 +177,7 @@ func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams
 	return h.scheduleSend(c, params)
 }
 
-// scheduleSend answers a send route's request that names a time.
+// scheduleSend writes a send that goes out later and answers its request.
 func (h *mailHandlerImpl) scheduleSend(c fiber.Ctx, params mailer.ScheduleParams) error {
 	params.SentByName = localText(c, "user_name")
 	scheduled, err := h.mailer.Schedule(c.Context(), params)

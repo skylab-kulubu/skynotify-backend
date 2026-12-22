@@ -200,7 +200,7 @@ func (m *mailerImpl) Prometheus() string {
 	family("skynotify_schedules", "gauge", "Scheduled sends still to go out: scheduled, or being fired.")
 	fmt.Fprintf(&b, "skynotify_schedules{state=\"firing\"} %d\n", state.Schedules.Firing)
 	fmt.Fprintf(&b, "skynotify_schedules{state=\"scheduled\"} %d\n", state.Schedules.Waiting)
-	family("skynotify_schedules_due", "gauge", "Scheduled sends whose time has come and that no process has taken: more than none for longer than a minute says none fires them.")
+	family("skynotify_schedules_due", "gauge", "Scheduled sends whose time has come and that have not gone out, one waiting for another attempt included: more than none for longer than a few minutes says no process fires them, or Keycloak or core does not answer.")
 	fmt.Fprintf(&b, "skynotify_schedules_due %d\n", state.Schedules.Due)
 	return b.String()
 }

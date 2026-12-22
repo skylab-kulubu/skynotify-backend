@@ -25,6 +25,8 @@ type MailHandler interface {
 	SendFormSource(c fiber.Ctx) error
 	CreateTask(c fiber.Ctx) error
 	SendSingle(c fiber.Ctx) error
+	ScheduleTask(c fiber.Ctx) error
+	ScheduleSingle(c fiber.Ctx) error
 	GetTasks(c fiber.Ctx) error
 	GetTask(c fiber.Ctx) error
 	GetTaskQueueItems(c fiber.Ctx) error
@@ -119,7 +121,7 @@ type CreatedMailTask struct {
 	EraseAfterSend bool `json:"erase_after_send,omitempty"`
 	// How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
 	Attachments int `json:"attachments,omitempty"`
-	// scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.
+	// scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.
 	Status SendStatus `json:"status,omitempty" enums:"scheduled"`
 	// When a scheduled send goes out; left out on one queued now.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
@@ -158,7 +160,7 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 //	@Param			task	body		requests.CreateMailTask	true	"Mail task details"
 //	@Success		201		{object}	handlers.CreatedMailTask
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
-//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
+//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list)"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
 //	@ID				createMailTask
@@ -169,6 +171,14 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
+	if err := sendsAtOnce(params.ScheduledAt, scheduleListEndpoint); err != nil {
+		return err
+	}
+	return h.createTask(c, params, nil)
+}
+
+// createTask sends to a list or a Keycloak group: at once, or, with at, then.
+func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask, at *time.Time) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
@@ -197,9 +207,9 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 		return apperrors.ErrForbidden
 	}
 
-	if params.ScheduledAt != nil {
+	if at != nil {
 		return h.scheduleTask(c, mailer.ScheduleParams{
-			At: *params.ScheduledAt, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
+			At: *at, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
 			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
 		})
 	}
@@ -273,7 +283,7 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 //	@Success		201				{object}	handlers.CreatedMailTask
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
 //	@Failure		400				{object}	apperrors.Problem	"Bad Request. A person's purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; mail_task.erase_after_send_not_allowed: a person's token asked for erase_after_send; mail_task.idempotency_key_invalid; mail_task.idempotency_key_not_allowed: a person's token sent an Idempotency-Key; attachment.service_only: a person's token sent attachments; attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
-//	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail"
+//	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/single)"
 //	@Failure		500				{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
 //	@ID				sendSingleMail
@@ -284,7 +294,15 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
+	if err := sendsAtOnce(params.ScheduledAt, scheduleSingleEndpoint); err != nil {
+		return err
+	}
+	return h.sendSingle(c, params, nil)
+}
 
+// sendSingle sends to one person: at once, or, with at, then (a person's mail
+// only).
+func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail, at *time.Time) error {
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
 		return apperrors.ErrForbidden
@@ -351,12 +369,9 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	} else {
 		purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
 	}
-	if params.ScheduledAt != nil {
-		if err := scheduleAsker(c); err != nil {
-			return err
-		}
+	if at != nil {
 		return h.scheduleSend(c, mailer.ScheduleParams{
-			At: *params.ScheduledAt, SentBy: sentBy, TemplateID: templateID,
+			At: *at, SentBy: sentBy, TemplateID: templateID,
 			Recipient:     &mailer.RecipientInfo{FullName: params.RecipientFullName, Email: params.RecipientEmail},
 			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
 		})

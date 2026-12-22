@@ -22,6 +22,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -108,6 +109,13 @@ func (k *scheduleKeycloak) GetGroupMembers(ctx context.Context, id string) ([]*g
 	return k.approverDirectory.GetGroupMembers(ctx, id)
 }
 
+// Where a send is scheduled (main.go); /v1/mail_tasks and /v1/mail_tasks/single
+// send at once.
+const (
+	scheduleListPath   = "/v1/mail_tasks/scheduled/list"
+	scheduleSinglePath = "/v1/mail_tasks/scheduled/single"
+)
+
 type scheduleWorld struct {
 	*approvalWorld
 	kc     *scheduleKeycloak
@@ -117,16 +125,16 @@ type scheduleWorld struct {
 	second *handlers.ScheduleRunner
 }
 
-func newScheduleWorld(t *testing.T) *scheduleWorld {
+func newScheduleWorld(t *testing.T, extra ...mailer.Option) *scheduleWorld {
 	t.Helper()
 	ring, err := unsubscribe.NewRing(1, map[byte][]byte{1: bytes.Repeat([]byte("k"), 32)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	core := &routeVerdicts{reasons: map[string]string{}}
-	opts := []mailer.Option{purposesOn(), mailer.WithPreferenceGate(mailer.PreferenceGate{
+	opts := append([]mailer.Option{purposesOn(), mailer.WithPreferenceGate(mailer.PreferenceGate{
 		On: true, Core: core, Links: unsubscribe.Config{On: true, BaseURL: "https://api.example.org/api/skynotify", Ring: ring},
-	})}
+	})}, extra...)
 	w := &scheduleWorld{approvalWorld: newApprovalWorldWithPool(t, 0, opts...), core: core, opts: opts}
 	w.kc = &scheduleKeycloak{approverDirectory: w.directory, disabled: map[string]bool{}, gone: map[string]bool{}, roles: map[string][]string{}}
 	w.seedTemplate("mail.schedule-failed", "Zamanlanmış gönderim yapılamadı", "Zamanladığın gönderim yapılamadı",
@@ -184,12 +192,12 @@ func (s scheduledSend) error() string {
 // scheduleList schedules a list send, as yusuf, 11 minutes ahead.
 func (w *scheduleWorld) scheduleList(extra map[string]any) uuid.UUID {
 	w.t.Helper()
-	return w.schedule("/v1/mail_tasks", with(with(w.listSend(), duyuruFields), extra))
+	return w.schedule(scheduleListPath, with(with(w.listSend(), duyuruFields), extra))
 }
 
 func (w *scheduleWorld) scheduleSingle(email string) uuid.UUID {
 	w.t.Helper()
-	return w.schedule("/v1/mail_tasks/single", with(w.singleSendTo(email, "Alıcı", false), duyuruFields))
+	return w.schedule(scheduleSinglePath, with(w.singleSendTo(email, "Alıcı", false), duyuruFields))
 }
 
 func (w *scheduleWorld) schedule(path string, send map[string]any) uuid.UUID {
@@ -623,30 +631,210 @@ func TestAShutdownGivesTheSendBack(t *testing.T) {
 	}
 }
 
+// A mail to one person set for later is, at its time, the mail it would have
+// been at once: islem keeps its statement, asks for no preference and goes in
+// the system lane; a tracked one goes in the bulk lane, tracked for the account
+// its address has by then.
+func TestAScheduledSingleMailGoesOutAsTheMailItIs(t *testing.T) {
+	prefs, accounts := &routePreferences{}, &laterAccounts{}
+	w := newScheduleWorld(t, mailer.WithTracking(mailer.Tracking{
+		Config:      tracking.Config{Mode: tracking.ModeOn, BaseURL: "https://api.example.test/api/skynotify", CoreURL: "http://core.invalid"},
+		Preferences: prefs, Accounts: accounts,
+	}))
+	prefs.store, accounts.directory, w.directory.store = w.store, w.directory, w.store
+	notSensitive := false
+	w.setFreeBasic(false, &notSensitive)
+	w.core.set(func(f *routeVerdicts) { f.reasons["ayse@example.com"] = consent.ReasonOptedOut })
+	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source) VALUES ('ayse@example.com', 'duyuru', 'link')`)
+
+	for _, tc := range []struct {
+		name    string
+		send    map[string]any
+		lane    mailer.Priority
+		tracked bool
+	}{
+		{"islem", with(w.singleSendTo("ayse@example.com", "Ayşe Kaya", false), islemFields), mailer.PrioritySystem, false},
+		{"islem, tracked", with(w.singleSendTo(elif.email, "Elif", true), islemFields), mailer.PriorityBulk, true},
+		{"duyuru, tracked", with(w.singleSendTo(elif.email, "Elif", true), duyuruFields), mailer.PriorityBulk, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Nobody's account is looked for before the mail's time.
+			delete(w.directory.users, strings.ToLower(elif.email))
+			asks := w.directory.accountAsks
+			later := w.schedule(scheduleSinglePath, with(tc.send, nil))
+			if w.directory.accountAsks != asks {
+				t.Error("scheduling the mail asked for its recipient's account")
+			}
+			w.account(elif, true, true)
+			now := w.sendSingle(tc.send).ID
+			w.elapse(later, 11*time.Minute)
+			if fired := w.fire(w.first); fired != 1 {
+				t.Fatalf("%d mails fired: %+v", fired, w.read(later))
+			}
+
+			type mail struct {
+				purpose, category, status, unsubscribe, sub, reason string
+				statement, requested, token                         bool
+				lane                                                mailer.Priority
+				links                                               int
+			}
+			read := func(task uuid.UUID) mail {
+				p, email := w.purposeOf(task), tc.send["recipient_email"].(string)
+				requested, row := w.onlyRow(task)
+				status, failure, _ := w.queueRow(task, email)
+				return mail{str(p.purpose), str(p.category), status + failure, fmt.Sprint(w.count(`SELECT count(list_unsubscribe_url) FROM mail_queue WHERE task_id = $1`, task)),
+					row.sub, row.reason, p.transactional != nil && *p.transactional, requested, len(row.token) == tracking.RecipientTokenBytes, w.laneOf(task),
+					w.count(`SELECT count(*) FROM mail_task_links WHERE task_id = $1`, task)}
+			}
+			got, want := read(later), read(now)
+			if got != want {
+				t.Errorf("the scheduled mail is %+v, the one sent at once %+v", got, want)
+			}
+			if got.purpose != tc.send["purpose"] || got.statement != (tc.send["purpose"] == "islem") || got.lane != tc.lane || got.status != "pending" {
+				t.Errorf("the mail is %+v, want it pending in lane %d", got, tc.lane)
+			}
+			if got.requested != tc.tracked || got.token != tc.tracked || (tc.tracked && got.sub != elif.sub) {
+				t.Errorf("the mail is %+v, tracked %v wanted", got, tc.tracked)
+			}
+		})
+	}
+	for _, open := range append(append([]int{}, w.directory.openTx...), prefs.openTx...) {
+		if open != 0 {
+			t.Errorf("asked with a transaction open: Keycloak %v, core %v", w.directory.openTx, prefs.openTx)
+			break
+		}
+	}
+}
+
+// waitForLock waits until a statement of like waits for a lock.
+func (w *scheduleWorld) waitForLock(like string) {
+	w.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); w.count(`SELECT count(*) FROM pg_stat_activity
+	    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, like) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			w.t.Fatalf("nothing waits for a lock in %s", like)
+		}
+	}
+}
+
+// An account erased while a mail to it goes out is left no mail: a send taken
+// but not written yet is stopped under the process firing it, and one whose
+// rows are being written is waited for, then its row deleted.
+func TestAnErasureWhileASendGoesOutLeavesNoMail(t *testing.T) {
+	w := newScheduleWorld(t)
+	ctx := context.Background()
+	erase := func() (map[string]int64, error) {
+		receipt, err := w.store.EraseAccount(ctx, database.AccountErasure{RequestID: uuid.New(), Subject: uuid.NewString(), Emails: []string{"ayse@example.com"}})
+		if err != nil {
+			return nil, err
+		}
+		return receipt.StepCounts()
+	}
+	failures := func() int {
+		return w.count(`SELECT count(*) FROM mail_engine_events WHERE kind = 'schedule_fire_failed'`)
+	}
+
+	taken := w.scheduleSingle("ayse@example.com")
+	w.elapse(taken, 11*time.Minute)
+	w.kc.set(func(k *scheduleKeycloak) {
+		k.onUser = func() {
+			if counts, err := erase(); err != nil || counts[database.AccountErasureSchedulesStopped] != 1 {
+				t.Errorf("the erasure under the firing process: %v, %v", counts, err)
+			}
+		}
+	})
+	if fired := w.fire(w.first); fired != 0 {
+		t.Errorf("the send went out after the erasure stopped it")
+	}
+	w.kc.set(func(k *scheduleKeycloak) { k.onUser = nil })
+	if send := w.read(taken); send.Status != "fire_failed" || send.error() != "account_erased" || len(w.queuedRows(taken)) != 0 {
+		t.Errorf("the stopped send reads %s (%s) with %d rows", send.Status, send.error(), len(w.queuedRows(taken)))
+	}
+	if notices := w.noticesTo(yusuf.email); failures() != 1 || len(notices) != 0 {
+		t.Errorf("the engine counts %d failures and the sender was told %q, want 1 and nothing", failures(), notices)
+	}
+
+	// Its rows are written and not committed: the transaction's last write is
+	// held up.
+	written := w.scheduleSingle("ayse@example.com")
+	w.elapse(written, 11*time.Minute)
+	gate, err := w.store.Conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gate.Rollback(ctx) }()
+	if _, err := gate.Exec(ctx, `LOCK TABLE mail_engine_events IN EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if fired, err := w.first.FireDue(ctx); err != nil || fired != 1 {
+			t.Errorf("%d sends fired beside the erasure: %v", fired, err)
+		}
+	})
+	w.waitForLock("%RecordMailEngineEvent%")
+	wg.Go(func() {
+		counts, err := erase()
+		if err != nil || counts[database.AccountErasureSchedulesStopped] != 0 || counts[database.AccountErasureQueueRowsDeleted] != 1 {
+			t.Errorf("the erasure beside the firing process: %v, %v; want its 1 row deleted", counts, err)
+		}
+	})
+	w.waitForLock("%account_erased%")
+	if err := gate.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if send := w.read(written); send.Schedule.State != "fired" || w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1`, written) != 0 || failures() != 1 {
+		t.Errorf("the send that went out reads %+v; want it fired, with no row left", send.Schedule)
+	}
+}
+
 func TestSchedulingRefusals(t *testing.T) {
 	w := newScheduleWorld(t)
 	list := with(w.listSend(), duyuruFields)
 	single := with(w.singleSendTo("ayse@example.com", "Ayşe", false), duyuruFields)
 	later := map[string]any{"scheduled_at": at(time.Hour)}
 
-	params := w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", with(list, map[string]any{"scheduled_at": at(9 * time.Minute)}), 400, "schedule.too_soon")
+	params := w.refused("yusuf", http.MethodPost, scheduleListPath, with(list, map[string]any{"scheduled_at": at(9 * time.Minute)}), 400, "schedule.too_soon")
 	if earliest, err := time.Parse(time.RFC3339, fmt.Sprint(params["earliest"])); err != nil || time.Until(earliest) > 10*time.Minute {
 		t.Errorf("too_soon params %v (%v)", params, err)
 	}
-	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/single", with(single, map[string]any{"scheduled_at": at(-time.Hour)}), 400, "schedule.too_soon")
-	params = w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", with(list, map[string]any{"scheduled_at": at(30*24*time.Hour + time.Minute)}), 400, "schedule.too_far")
+	w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, map[string]any{"scheduled_at": at(-time.Hour)}), 400, "schedule.too_soon")
+	params = w.refused("yusuf", http.MethodPost, scheduleListPath, with(list, map[string]any{"scheduled_at": at(30*24*time.Hour + time.Minute)}), 400, "schedule.too_far")
 	if _, err := time.Parse(time.RFC3339, fmt.Sprint(params["latest"])); err != nil {
 		t.Errorf("too_far params %v (%v)", params, err)
 	}
-	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", with(list, with(later, map[string]any{"mail_list_id": uuid.New()})), 422, "mail.audience_unavailable")
+	w.refused("yusuf", http.MethodPost, scheduleListPath, with(list, with(later, map[string]any{"mail_list_id": uuid.New()})), 422, "mail.audience_unavailable")
+	w.refused("yusuf", http.MethodPost, scheduleListPath, list, 400, "validation.error")
+	w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, map[string]any{"scheduled_at": nil}), 400, "validation.error")
+	w.refused("yusuf", http.MethodPost, scheduleListPath, with(list, with(later, map[string]any{"attachments": []any{pdfAttachment("a.pdf", ticketPDF)}})), 400, "attachment.not_allowed")
+	w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, with(later, map[string]any{"attachments": []any{pdfAttachment("a.pdf", ticketPDF)}})), 400, "attachment.service_only")
+	w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, with(later, map[string]any{"erase_after_send": true})), 400, "mail_task.erase_after_send_not_allowed")
 	broken := w.seedTemplate("club.broken", "Bozuk", "{{.Heading.Yok}}", "<p>x</p>", "x", `[]`)
-	if params := w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/single", with(single, with(later, map[string]any{"template_id": broken.ID})), 422, "schedule.content_invalid"); params["error"] == nil {
+	if params := w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, with(later, map[string]any{"template_id": broken.ID})), 422, "schedule.content_invalid"); params["error"] == nil {
 		t.Errorf("content_invalid params %v", params)
+	}
+
+	// The routes that send at once refuse a time, whatever else the body says,
+	// and name the one that takes it. An image from before scheduling, which
+	// would not know the field, has neither of those: under /scheduled/ it
+	// answers what any path without a route does.
+	for path, scheduling := range map[string]string{"/v1/mail_tasks": scheduleListPath, "/v1/mail_tasks/single": scheduleSinglePath} {
+		send := map[string]map[string]any{scheduleListPath: list, scheduleSinglePath: single}[scheduling]
+		for _, when := range []string{at(time.Hour), at(-time.Hour)} {
+			if params := w.refused("yusuf", http.MethodPost, path, with(send, map[string]any{"scheduled_at": when}), 422, "schedule.wrong_endpoint"); params["endpoint"] != scheduling {
+				t.Errorf("%s names %v, want %s", path, params["endpoint"], scheduling)
+			}
+		}
+		w.refused("yusuf", http.MethodPost, path, with(send, with(later, map[string]any{"template_id": broken.ID, "purpose": "yok"})), 422, "schedule.wrong_endpoint")
+	}
+	if status, raw := w.call("yusuf", http.MethodPost, "/v1/mail_tasks/scheduled/before", with(list, later), nil); status != fiber.StatusNotFound {
+		t.Errorf("a path without a route = %d %s, want 404", status, raw)
 	}
 
 	// Whoever must ask for approval cannot get around it with a time, and
 	// what cannot be scheduled is refused, never sent at once.
-	w.refused("elif", http.MethodPost, "/v1/mail_tasks", with(list, later), 403, "server.forbidden")
+	w.refused("elif", http.MethodPost, scheduleListPath, with(list, later), 403, "server.forbidden")
 	w.refused("elif", http.MethodPost, "/v1/mail_approvals", with(list, later), 409, "schedule.not_supported")
 	w.refused("elif", http.MethodPost, "/v1/mail_approvals", with(with(w.peopleSend(ayseKaya), duyuruFields), later), 409, "schedule.not_supported")
 	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/form-source", with(map[string]any{
@@ -662,14 +850,35 @@ func TestSchedulingRefusals(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	auth := middlewares.NewAuthMiddleware("skynotify", claimsUserinfo(t), middlewares.AudienceOff)
 	registerMailTaskRoutes(protectedAPI(app, auth, nil), auth, handlers.NewMailHandler(w.store, w.mail, w.directory))
-	if p := postSingle(t, app, uuid.NewString(), true, "core:event.ticket-created:t1:v1", with(single, later)); p.status != 409 || p.error.Code != "schedule.not_supported" {
-		t.Errorf("a service's scheduled mail = %d %s", p.status, p.raw)
+	const key = "core:event.ticket-created:t1:v1"
+	token := func(service bool, roles ...string) string {
+		return bearer(t, uuid.NewString(), service, append(roles, "skynotify:access", "skynotify:mails:send")...)
 	}
-	if p := postSingle(t, app, uuid.NewString(), false, "", with(single, later)); p.status != 403 || p.error.Code != "schedule.not_allowed" {
-		t.Errorf("a scheduled mail of a person who controls no send = %d %s", p.status, p.raw)
+	for _, tc := range []struct {
+		name, path, token, key string
+		status                 int
+		code                   string
+	}{
+		{"a service's scheduled mail", scheduleSinglePath, token(true), "", 409, "schedule.not_supported"},
+		{"a service's scheduled mail with a key", scheduleSinglePath, token(true), key, 409, "schedule.not_supported"},
+		{"a service's scheduled list send", scheduleListPath, token(true, "skynotify:mails:write"), "", 409, "schedule.not_supported"},
+		{"a service's mail at once with a time and a key", "/v1/mail_tasks/single", token(true), key, 422, "schedule.wrong_endpoint"},
+		{"a scheduled mail of a person who controls no send", scheduleSinglePath, token(false), "", 403, "schedule.not_allowed"},
+		{"a person's scheduled mail with a key", scheduleSinglePath, token(false, "skynotify:mails:write"), key, 400, "mail_task.idempotency_key_not_allowed"},
+	} {
+		send := single
+		if tc.path == scheduleListPath {
+			send = list
+		}
+		if p := postMail(t, app, tc.path, tc.token, tc.key, with(send, later)); p.status != tc.status || p.error.Code != tc.code {
+			t.Errorf("%s = %d %s, want %d %s", tc.name, p.status, p.raw, tc.status, tc.code)
+		}
 	}
 	if n := w.count(`SELECT count(*) FROM mail_tasks t JOIN templates p ON p.id = t.template_id WHERE p.key = 'free.basic'`); n != 0 {
 		t.Errorf("%d sends were written by refused requests", n)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_task_idempotency_keys`); n != 0 {
+		t.Errorf("%d keys were kept for refused requests", n)
 	}
 }
 

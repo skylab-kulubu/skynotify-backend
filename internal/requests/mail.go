@@ -31,7 +31,7 @@ type CreateMailTask struct {
 	Tracking bool `json:"tracking"`
 	SendPurpose
 	NoAttachments
-	SendTime
+	NoSendTime
 }
 
 // SendSingleMail addresses the template either by id or by key. Keycloak's mail
@@ -51,8 +51,7 @@ type SendSingleMail struct {
 	EraseAfterSend bool `json:"erase_after_send"`
 	// A service's Mail attachments (ADR 0082): at most 2, PDF or PNG, 2 MB decoded in all; a person's token is refused (400 attachment.service_only). Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same mail.
 	Attachments []MailAttachment `json:"attachments,omitempty"`
-	// A person's mail only, and one who may control it afterwards (skynotify:mails:write; 403 schedule.not_allowed): a service's token is refused (409 schedule.not_supported).
-	SendTime
+	NoSendTime
 }
 
 // CreateFormMailSource is accepted only from the configured Forms service.
