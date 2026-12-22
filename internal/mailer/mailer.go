@@ -172,6 +172,10 @@ type Mailer interface {
 	// SenderPaused says MAIL_SENDER=paused holds this process's sender back:
 	// mail is queued but none is sent.
 	SenderPaused() bool
+	// EngineState is the sender engine as it stands (engine.go): each lane's
+	// queue, the send budget, the paused sends, the rows that need someone,
+	// and the last 24 hours' events. Counts only; the same on every replica.
+	EngineState(ctx context.Context) (EngineState, error)
 	// TrackingAvailable says SKYNOTIFY_TRACKING=on: a send may ask for open
 	// and click tracking. Off, the request is ignored.
 	TrackingAvailable() bool
@@ -232,6 +236,12 @@ type Mailer interface {
 	// (finds their account by address, asks core).
 	EnqueueTrackedSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, error)
 	EnqueueWithRecipients(ctx context.Context, params EnqueueWithRecipientsParams) (uuid.UUID, error)
+	// Schedule writes a send that goes out at params.At (schedule.go): its
+	// template version, its variables and whom it is for, but no queue row.
+	// ErrScheduleTooSoon, ErrScheduleTooFar and ErrScheduleContent refuse it;
+	// pgx.ErrNoRows when the template or the internal list is archived or not
+	// there.
+	Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error)
 }
 
 // Mailer's ways to queue a send pick the lane: Enqueue (a list),
@@ -291,10 +301,18 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
+	// ClaimSchedule, FireSchedule, FailSchedule and ReleaseSchedule fire the
+	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
+	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
+	FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error
+	FailSchedule(ctx context.Context, claim *ScheduleClaim, failure *ScheduleFailure) (ScheduleOutcome, error)
+	ReleaseSchedule(ctx context.Context, claim *ScheduleClaim) error
 	// Wake asks the dispatcher to look at the queue now. Call it after the
 	// transaction a Queue wrote in commits; the dispatcher's tick finds the
 	// rows anyway, only later.
 	Wake()
+	// Prometheus is the engine's series on /v1/metrics (engine_metrics.go).
+	Prometheus() string
 	// CountSkips is how many recipients of a send would get no mail, and
 	// why, before it is sent (skip_count.go): counts only, nothing queued.
 	CountSkips(ctx context.Context, params SkipCountParams) (SkipCount, error)
@@ -344,6 +362,9 @@ type mailerImpl struct {
 	// guard is the bulk lane's guards (WithBulkGuard; bulk_guard.go): the
 	// throttling hold and the failure rate pause, off by default.
 	guard BulkGuard
+	// metrics are what this process counted for /v1/metrics
+	// (engine_metrics.go).
+	metrics engineMetrics
 	// channels makes a worker's sender of each channel it sends (channel.go);
 	// tests replace them.
 	channels map[string]newChannelSender
@@ -661,6 +682,7 @@ func (m *mailerImpl) reclaimExpired(ctx context.Context) {
 		return
 	}
 	if reset.Uncertain > 0 {
+		m.metrics.failed(PriorityBulk, FailureUncertain, reset.Uncertain)
 		m.logger.Warn().Int64("count", reset.Uncertain).Dur("lease", m.lease).Str("event", "mail_rows_uncertain").
 			Msg("Bulk rows whose send began and whose lease ran out: written failed, uncertain, never sent again on their own")
 	}
@@ -917,36 +939,33 @@ type queueResult struct {
 	tracked bool
 }
 
+// A send is queued in two steps (audience.go): it is opened, which writes its
+// row, and its audience is resolved, which writes a queue row per recipient.
+// The three functions below take both, one after the other, in the caller's
+// transaction.
+
 func (q *queue) enqueue(ctx context.Context, arg database.CreateMailTaskParams) (uuid.UUID, bool, error) {
-	kind := q.tracking.trackingOf(arg.TrackingRequested, false)
-	arg.TrackingRequested = kind != trackNone
-	rows, err := q.q.CreateMailTask(ctx, arg)
+	send, err := q.openToList(ctx, arg)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The template or the list was archived after the caller read it.
+		q.logger.Warn().Msg("No mail queue items were created")
+		return uuid.Nil, false, nil
+	}
 	if err != nil {
 		q.logger.Err(err).Msg("Failed to enqueue mail task")
 		return uuid.Nil, false, err
 	}
-
-	if len(rows) == 0 {
+	audience, err := q.listAudience(ctx, *arg.MailListID)
+	if err != nil {
+		q.logger.Err(err).Msg("Failed to enqueue mail task")
+		return uuid.Nil, false, err
+	}
+	if len(audience) == 0 {
 		q.logger.Warn().Msg("No mail queue items were created")
 		return uuid.Nil, false, nil
 	}
-
-	commonRows := make([]commonMailRow, len(rows))
-	for i, row := range rows {
-		commonRows[i] = commonMailRow{
-			TaskID:            row.TaskID,
-			BodyVariables:     row.BodyVariables,
-			TemplateSubject:   row.TemplateSubject,
-			HtmlContent:       row.HtmlContent,
-			PlainTextContent:  row.PlainTextContent,
-			RecipientFullName: row.RecipientFullName,
-			RecipientEmail:    row.RecipientEmail,
-			Purpose:           arg.Purpose,
-		}
-	}
-
-	result, err := q.renderAndQueue(ctx, commonRows, false, kind, nil)
-	return rows[0].TaskID, result.queued, err
+	result, err := q.queueAudience(ctx, send, audience, nil)
+	return send.taskID, result.queued, err
 }
 
 // enqueueSingle queues a mail to one person; system says it is a service's
@@ -955,36 +974,13 @@ func (q *queue) enqueue(ctx context.Context, arg database.CreateMailTaskParams) 
 // ResolveSystemTracking found: the person's account, if Keycloak found one
 // by address, becomes the row's recipient_sub.
 func (q *queue) enqueueSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences, system bool) (uuid.UUID, queueResult, error) {
-	kind := q.tracking.trackingOf(arg.TrackingRequested, system)
-	arg.TrackingRequested = kind != trackNone
-	row, err := q.q.CreateSingleMailTask(ctx, arg)
+	send, err := q.openSingle(ctx, arg, system)
 	if err != nil {
 		q.logger.Err(err).Msg("Failed to enqueue single mail task")
 		return uuid.Nil, queueResult{}, err
 	}
-
-	commonRows := []commonMailRow{
-		{
-			TaskID:            row.TaskID,
-			BodyVariables:     row.BodyVariables,
-			TemplateSubject:   row.TemplateSubject,
-			HtmlContent:       row.HtmlContent,
-			PlainTextContent:  row.PlainTextContent,
-			RecipientFullName: row.RecipientFullName,
-			RecipientEmail:    row.RecipientEmail,
-			Purpose:           arg.Purpose,
-			EraseAfterSend:    arg.EraseAfterSend,
-		},
-	}
-	if arg.TrackingRequested {
-		commonRows[0].RecipientSub, _ = preferences.accountOf(row.RecipientEmail)
-	}
-
-	// A single mail has one recipient, and its caller (a login code, a Forms
-	// confirmation) is waiting for it: a mail that does not render is the
-	// send failing, and the caller is told.
-	result, err := q.renderAndQueue(ctx, commonRows, true, kind, preferences)
-	return row.TaskID, result, err
+	result, err := q.queueAudience(ctx, send, []RecipientInfo{{FullName: arg.RecipientFullName, Email: arg.RecipientEmail}}, preferences)
+	return send.taskID, result, err
 }
 
 // ErrSelfTestRecipients refuses a test mail (SelfTest) with other than one
@@ -996,60 +992,12 @@ func (q *queue) enqueueWithRecipients(ctx context.Context, params EnqueueWithRec
 	if params.SelfTest && len(params.Recipients) != 1 {
 		return uuid.Nil, false, ErrSelfTestRecipients
 	}
-	kind := q.tracking.trackingOf(params.Tracking, params.System)
-	task, err := q.q.InsertMailTask(ctx, database.InsertMailTaskParams{
-		SentBy:                  params.SentBy,
-		TemplateID:              &params.TemplateID,
-		MailListID:              params.MailListID,
-		FormSourceID:            params.FormSourceID,
-		BodyVariables:           params.BodyVariables,
-		TrackingRequested:       kind != trackNone,
-		Purpose:                 params.Purpose.Purpose,
-		Category:                params.Purpose.Category,
-		TransactionalStatement:  params.Purpose.TransactionalStatement,
-		CommercialContentAbsent: params.Purpose.CommercialContentAbsent,
-		OwnEventStatement:       params.Purpose.OwnEventStatement,
-		SelfTest:                params.SelfTest,
-	})
+	send, err := q.openToRecipients(ctx, params)
 	if err != nil {
 		return uuid.Nil, false, err
 	}
-
-	tmpl, err := q.q.GetTemplateById(ctx, *task.TemplateID)
-	if err != nil {
-		return uuid.Nil, false, err
-	}
-
-	rows := make([]commonMailRow, 0, len(params.Recipients))
-	for _, r := range params.Recipients {
-		sub := r.Sub
-		// A person's send to people known by address (a Forms source's
-		// respondents) with SKYNOTIFY_TRACKING_OPERATOR on: the account
-		// Keycloak found for the address, if any, is the row's, as for one
-		// person (enqueueSingle).
-		if sub == nil && kind == trackOperator {
-			sub, _ = params.Preferences.accountOf(r.Email)
-		}
-		rows = append(rows, commonMailRow{
-			TaskID:                task.ID,
-			BodyVariables:         params.BodyVariables,
-			TemplateSubject:       tmpl.Subject,
-			HtmlContent:           tmpl.HtmlContent,
-			PlainTextContent:      tmpl.PlainTextContent,
-			RecipientFullName:     r.FullName,
-			RecipientEmail:        r.Email,
-			RecipientSub:          sub,
-			UnsubscribeURL:        r.UnsubscribeURL,
-			RecipientVariables:    r.Variables,
-			SourceRef:             params.SourceRef,
-			UnsubscribeInBodyOnly: r.UnsubscribeInBodyOnly,
-			Purpose:               params.Purpose.Purpose,
-			SelfTest:              params.SelfTest,
-		})
-	}
-
-	result, err := q.renderAndQueue(ctx, rows, false, kind, params.Preferences)
-	return task.ID, result.queued, err
+	result, err := q.queueAudience(ctx, send, params.Recipients, params.Preferences)
+	return send.taskID, result.queued, err
 }
 
 // mailTemplates holds one template's three parsed parts.
@@ -1615,6 +1563,7 @@ func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender,
 		m.recordSendFailure(record, logger, job, err)
 		return
 	}
+	m.metrics.sent(Priority(job.Priority), job.Channel)
 	logger.Debug().Str("job_id", job.ID.String()).Msg("Sent email")
 
 	n, err := m.db.SetMailQueueItemSent(record, database.SetMailQueueItemSentParams{
@@ -1721,6 +1670,7 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 		} else if n == 0 {
 			m.lostLease(logger, job, "failed")
 		} else {
+			m.metrics.failed(Priority(job.Priority), class, 1)
 			m.suppressRefused(ctx, logger, job, sendErr)
 			m.countSendFailure(ctx, logger, job)
 		}

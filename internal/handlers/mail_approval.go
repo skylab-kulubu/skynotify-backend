@@ -297,17 +297,20 @@ type MailApprovalOptions struct {
 	// Inbox writes the notifications to the people's inboxes too
 	// (SKYNOTIFY_APPROVAL_INBOX, approval_inbox.go); the mail goes either way.
 	Inbox bool
+	// InboxMetrics counts the inbox items they write; nil counts none.
+	InboxMetrics *InboxMetrics
 }
 
 type mailApprovalHandlerImpl struct {
-	db       *database.Store
-	mailer   mailer.Transactional
-	kc       keycloak.Client
-	clientID string
-	uiURL    string
-	now      func() time.Time
-	teams    teams.Reader
-	inbox    bool
+	db           *database.Store
+	mailer       mailer.Transactional
+	kc           keycloak.Client
+	clientID     string
+	uiURL        string
+	now          func() time.Time
+	teams        teams.Reader
+	inbox        bool
+	inboxMetrics *InboxMetrics
 }
 
 // NewMailApprovalHandler serves Mail onayı. An approved send is queued with
@@ -315,14 +318,15 @@ type mailApprovalHandlerImpl struct {
 // through mail's pool methods once the action has committed.
 func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc keycloak.Client, opts MailApprovalOptions) MailApprovalHandler {
 	h := &mailApprovalHandlerImpl{
-		db:       db,
-		mailer:   mail,
-		kc:       kc,
-		clientID: opts.ClientID,
-		uiURL:    strings.TrimRight(strings.TrimSpace(opts.UIURL), "/"),
-		now:      opts.Now,
-		teams:    opts.Teams,
-		inbox:    opts.Inbox,
+		db:           db,
+		mailer:       mail,
+		kc:           kc,
+		clientID:     opts.ClientID,
+		uiURL:        strings.TrimRight(strings.TrimSpace(opts.UIURL), "/"),
+		now:          opts.Now,
+		teams:        opts.Teams,
+		inbox:        opts.Inbox,
+		inboxMetrics: opts.InboxMetrics,
 	}
 	if h.uiURL == "" {
 		h.uiURL = DefaultSkyNotifyUIURL
@@ -379,6 +383,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	}
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
+	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
 	}
 	send, err := approvalSendOf(params)
 	if err != nil {
@@ -610,6 +617,9 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 			return err
 		}
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	return h.act(c, approvalAction{
 		by:    byApprover,
 		from:  []database.MailApprovalState{database.MailApprovalStatePending},
@@ -827,6 +837,9 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	}
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
+	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
 	}
 	send, err := approvalSendOf(params)
 	if err != nil {

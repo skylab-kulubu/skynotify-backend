@@ -56,6 +56,9 @@ Her kuyruk satırı alıcısının postasını (konu, düz metin, HTML) tutar.
   de taşır, kendi açılışlarının kaydını da okur. Silinen hesabın açılışı `Silinmiş kullanıcı` döner.
   Rol e-skylab-keycloak'ta tanımlanır ve DK'ya bir kez tohumlanır; rol yokken
   uç kimseye açık değildir (zararsız).
+- Zamanlanmış gönderimde süre gittiği, gidemediği ya da iptal edildiği andan
+  sayılır; zamanını bekleyen gönderimin içeriğine dokunulmaz
+  ([`docs/zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)).
 - Süpürücü beş dakikada bir `MAIL_CONTENT_RETENTION_DAYS` (varsayılan `365`,
   1–3650) dolmuş gönderimlerin içeriğini boşaltır (hassas ya da değil), sonra
   `SENT_CONTENT_VIEWS_RETENTION_DAYS`'ten (varsayılan `730`, 2 yıl;

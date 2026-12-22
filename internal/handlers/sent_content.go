@@ -98,7 +98,9 @@ func (c contentCaller) has(role string) bool {
 // sendContent is what decides how a send's content is shown.
 type sendContent struct {
 	sensitive bool
-	createdAt time.Time
+	// since is when the retention begins (mail_task_content_since): when the
+	// send was made, or when a scheduled one went out or is to.
+	since     time.Time
 	clearedAt *time.Time
 	maskedAt  *time.Time
 }
@@ -108,7 +110,7 @@ type sendContent struct {
 // there is no rule by sender, kind or sensitivity (Yusuf, 2026-11-24).
 // sensitive is mail_task_content_sensitive(), which counts the locked keys.
 func (h *mailHandlerImpl) contentAccess(send sendContent) (ContentAccess, *time.Time) {
-	expires := send.createdAt.Add(h.retention())
+	expires := send.since.Add(h.retention())
 	if !h.now().Before(expires) {
 		return ContentExpired, nil
 	}
@@ -190,7 +192,7 @@ func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 
 	access, expires := h.contentAccess(sendContent{
 		sensitive: row.ContentSensitive,
-		createdAt: row.TaskCreatedAt,
+		since:     row.TaskContentSince,
 		clearedAt: row.ContentClearedAt,
 		maskedAt:  row.ContentMaskedAt,
 	})

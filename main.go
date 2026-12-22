@@ -446,12 +446,14 @@ func main() {
 
 	templateHandler := handlers.NewTemplateHandler(db)
 	listHandler := handlers.NewListHandler(db, kcClient)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes))
+	inboxMetrics := &handlers.InboxMetrics{}
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
-		ClientID: cfg.KeycloakClientID,
-		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
-		Teams:    teamLeaders,
-		Inbox:    approvalInbox,
+		ClientID:     cfg.KeycloakClientID,
+		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
+		Teams:        teamLeaders,
+		Inbox:        approvalInbox,
+		InboxMetrics: inboxMetrics,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
@@ -485,7 +487,7 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents, httpObs, runtimeMetrics{})
+	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{})
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -499,7 +501,7 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics)),
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend: handlers.NewNewsSendHandler(db, mailerService,
 			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
@@ -509,6 +511,13 @@ func main() {
 	// whose lease ran out: the API, /ready and the erase endpoint serve as
 	// ever, and nothing is sent.
 	mailerService.Start(workers, 3)
+	// The scheduled sends (docs/zamanlanmis-gonderim.md). MAIL_SENDER=paused
+	// does not hold them: a send that fires is queued, as one sent now is.
+	schedulesStopped := make(chan struct{})
+	go func() {
+		defer close(schedulesStopped)
+		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+	}()
 	approvalsStopped := make(chan struct{})
 	go func() {
 		defer close(approvalsStopped)
@@ -567,6 +576,7 @@ func main() {
 		SendCutGrace: sendCutGrace,
 		StopWorkers:  stopWorkers,
 		Wait: append([]stopping{
+			{name: "the scheduled sends", done: schedulesStopped},
 			{name: "the mail approval expiry sweep", done: approvalsStopped},
 			{name: "the mail content sweep", done: contentSweepStopped},
 			{name: "the inbox sweep", done: inboxSweepStopped},
@@ -798,6 +808,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks := api.Group("/mail_tasks")
 	tasks.Post("/", auth.RequireAnyPermission(handlers.SendToLists...), mail.CreateTask)
 	tasks.Post("/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendSingle)
+	// The same two for later, at paths of their own: an image from before
+	// scheduling answers 404 instead of sending at once what it was asked to
+	// send later (docs/zamanlanmis-gonderim.md).
+	tasks.Post("/scheduled/list", auth.RequireAnyPermission(handlers.SendToLists...), mail.ScheduleTask)
+	tasks.Post("/scheduled/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.ScheduleSingle)
 	// Forms respondents are a bulk audience like a list: a direct send takes
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).
@@ -806,8 +821,13 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// submit it for approval (the handler checks the audience's roles).
 	tasks.Post("/skip-count", auth.RequireAnyPermission("skynotify:mails:write", "skynotify:mails:send", "skynotify:templates:read"), mail.CountSkips)
 	tasks.Get("/", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTasks)
-	// Before /:id, which would otherwise take "summary" for a task id.
+	// Before /:id, which would otherwise take "summary" or "report" for a task
+	// id.
 	tasks.Get("/summary", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSummary)
+	tasks.Get("/report", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSendReport)
+	// CSV files, for who reads the same rows; each download is recorded.
+	api.Get("/mail_tasks.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadSends)
+	tasks.Get("/:id/recipients.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadRecipients)
 	// A setting, not a send: anyone who may use SkyNotify (skynotify:access).
 	tasks.Get("/tracking-mode", mail.GetTrackingMode)
 	tasks.Get("/:id", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTask)
@@ -823,6 +843,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
+	// A send not gone yet: its time, variables and tracking, by the same rule.
+	tasks.Patch("/:id/schedule", control, mail.EditSchedule)
 	// Retrying a send's failures (motor 05): who controls every send is
 	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
 	// caller retry only their own sends, and puts the uncertain recipients
@@ -860,18 +882,23 @@ const contentSweepBatch = 20
 // statement deletes.
 const viewSweepBatch = 500
 
+// engineEventRetentionDays is how long the sender engine's events
+// (mail_engine_events: counts, no person) are kept.
+const engineEventRetentionDays = 90
+
 // clearMailContent empties the content of the sends due — past
 // retentionDays, sensitive or not, once none of its rows is still to go out —
 // at startup and every interval after (docs/data-lifecycle.md, sent mail
 // content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
 // 2026-11-24). It runs while the sender is paused too: it touches no row still
 // to go out. Then it deletes the records of who opened a sensitive mail and of
-// who read a mail history (recipient_history_views) older
-// than viewRetentionDays, the bounces older than a year
+// who read a mail history (recipient_history_views) or downloaded a CSV file
+// (csv_downloads) older than viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
-// single mails older than 72 hours, and the attachment records (name, type,
-// size) of the sends it emptied. It logs counts only.
+// single mails older than 72 hours, the sender engine's events older than 90
+// days, and the attachment records (name, type, size) of the sends it emptied.
+// It logs counts only.
 func clearMailContent(ctx context.Context, db *database.Store, retentionDays, viewRetentionDays int, interval time.Duration) {
 	log.Info().Int("retention_days", retentionDays).Int("view_retention_days", viewRetentionDays).
 		Msg("mail content sweep (MAIL_CONTENT_RETENTION_DAYS, SENT_CONTENT_VIEWS_RETENTION_DAYS)")
@@ -908,6 +935,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		if reads > 0 {
 			log.Info().Int64("reads", reads).Msg("deleted the records of mail history reads past retention")
 		}
+		downloads, err := db.DeleteCSVDownloads(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("CSV download record sweep failed")
+		}
+		if downloads > 0 {
+			log.Info().Int64("downloads", downloads).Msg("deleted the records of CSV downloads past retention")
+		}
 		bounces, err := db.DeleteMailBounces(ctx, bounce.RetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("bounce sweep failed")
@@ -935,6 +969,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if keys > 0 {
 			log.Info().Int64("keys", keys).Msg("deleted the Idempotency-Keys of single mails past 72 hours")
+		}
+		events, err := db.DeleteMailEngineEvents(ctx, engineEventRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("sender engine event sweep failed")
+		}
+		if events > 0 {
+			log.Info().Int64("events", events).Msg("deleted the sender engine's events past retention")
 		}
 		select {
 		case <-ctx.Done():
@@ -1087,6 +1128,7 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 // reads the reversals; either role reads the list. skynotify:mails:read reads
 // all of it and writes none (DK, see registerTemplateRoutes).
 func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware, suppressions handlers.SuppressionHandler) {
+	api.Get("/suppressions.csv", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.Download)
 	group := api.Group("/suppressions")
 	group.Get("/", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.List)
 	group.Get("/reactivations", auth.RequireAnyPermission(handlers.ReadReactivations...), suppressions.Reactivations)
@@ -1278,6 +1320,27 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 	}
 }
 
+// scheduleInterval is how often each process looks for scheduled sends whose
+// time has come: a send goes out within it of its time.
+const scheduleInterval = 30 * time.Second
+
+// fireScheduledSends fires the scheduled sends that are due, at once and then
+// every interval.
+func fireScheduledSends(ctx context.Context, schedules *handlers.ScheduleRunner, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if _, err := schedules.FireDue(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("could not look for scheduled sends that are due")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // expireMailApprovals expires the requests left undecided past their deadline
 // every interval, and tells each submitter. It is the only writer of an
 // expiry but one: an action on an overdue request expires it in its own
@@ -1387,7 +1450,8 @@ func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandle
 // SkyMail's: the
 // account access gate's decisions and comparisons, core's events (the
 // consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's),
-// the HTTP requests by route template (http_server_request_duration_seconds,
+// the sender engine (its queue, budget, sends and failures) and the inbox
+// items written, the HTTP requests by route template (http_server_request_duration_seconds,
 // http_server_active_requests) and the Go runtime's and the process's
 // families (go_*, process_*). No token: it is registered before /v1's chain,
 // and names nobody.

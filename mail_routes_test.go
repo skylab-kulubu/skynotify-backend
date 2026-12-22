@@ -24,6 +24,10 @@ func (idleMailer) Start(context.Context, int) {}
 
 func (idleMailer) SenderPaused() bool { return false }
 
+func (idleMailer) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
+}
+
 func (idleMailer) TrackingAvailable() bool { return false }
 
 func (idleMailer) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool { return false }
@@ -54,6 +58,10 @@ func (idleMailer) EnqueueTrackedSingle(context.Context, database.CreateSingleMai
 
 func (idleMailer) EnqueueWithRecipients(context.Context, mailer.EnqueueWithRecipientsParams) (uuid.UUID, error) {
 	return uuid.Nil, nil
+}
+
+func (idleMailer) Schedule(context.Context, mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return mailer.Scheduled{}, nil
 }
 
 type noGroups struct{}
@@ -96,6 +104,7 @@ func mailRoutesApp(t *testing.T, roles ...string) *fiber.App {
 func TestSendSummaryAndStatusFilterRequireMailsRead(t *testing.T) {
 	paths := []string{
 		"/v1/mail_tasks/summary",
+		"/v1/mail_tasks/report",
 		"/v1/mail_tasks?status=failed",
 		"/v1/mail_tasks/40000000-0000-4000-8000-000000000001/queue/40000000-0000-4000-8000-000000000002/content",
 	}
@@ -224,3 +233,5 @@ func TestOpenAPIDocumentDescribesTheSendSummaryAndStatusFilter(t *testing.T) {
 func (noGroups) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {
 	return nil, nil
 }
+
+func (noGroups) ClientRolesOf(context.Context, string, string) ([]string, error) { return nil, nil }

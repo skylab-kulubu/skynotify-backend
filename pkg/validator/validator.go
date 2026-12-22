@@ -50,6 +50,10 @@ type FieldError struct {
 
 type ValidationErrors = validator.ValidationErrors
 
+// embedded stands for an embedded struct in a field's namespace: its fields are
+// the outer body's own in JSON, so fieldPath leaves it out.
+const embedded = "~"
+
 func NewStructValidator() StructValidator {
 	vld := validator.New()
 
@@ -65,6 +69,9 @@ func NewStructValidator() StructValidator {
 		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
 		if name == "-" {
 			return ""
+		}
+		if name == "" && fld.Anonymous {
+			return embedded
 		}
 		return name
 	})
@@ -97,7 +104,7 @@ func ParseValidationErrors(validationErrors validator.ValidationErrors) []FieldE
 func fieldPath(e validator.FieldError) string {
 	namespace := e.Namespace()
 	if _, path, nested := strings.Cut(namespace, "."); nested {
-		return path
+		return strings.ReplaceAll(path, embedded+".", "")
 	}
 	return e.Field()
 }

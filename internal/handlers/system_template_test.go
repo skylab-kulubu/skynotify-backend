@@ -27,6 +27,10 @@ func (*recordingMailerStub) Start(context.Context, int) {}
 
 func (*recordingMailerStub) SenderPaused() bool { return false }
 
+func (*recordingMailerStub) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
+}
+
 func (*recordingMailerStub) TrackingAvailable() bool { return false }
 
 func (*recordingMailerStub) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool {
@@ -63,6 +67,10 @@ func (*recordingMailerStub) EnqueueTrackedSingle(context.Context, database.Creat
 
 func (*recordingMailerStub) EnqueueWithRecipients(context.Context, mailer.EnqueueWithRecipientsParams) (uuid.UUID, error) {
 	return uuid.New(), nil
+}
+
+func (*recordingMailerStub) Schedule(context.Context, mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return mailer.Scheduled{ID: uuid.New()}, nil
 }
 
 func systemTemplateApp(t *testing.T, db *database.Store, mail mailer.Mailer) *fiber.App {

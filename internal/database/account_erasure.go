@@ -63,6 +63,11 @@ const (
 	// The record of who read a person's mail history (GET
 	// /recipients/history): the reads of the person's addresses deleted.
 	AccountErasureHistoryViewsDeleted = "history_views_deleted"
+	// Scheduled sends (docs/zamanlanmis-gonderim.md): those not gone out yet
+	// that were for the person alone, or whose variables name them, given up;
+	// and the stored recipient of one that never went out, cleared.
+	AccountErasureSchedulesStopped          = "schedules_stopped"
+	AccountErasureScheduleRecipientsCleared = "schedule_recipients_cleared"
 )
 
 // ErrAccountErasureInProgress says a send to the person, or another person's
@@ -264,6 +269,8 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
                           UNION ALL
                           SELECT full_name FROM mail_form_source_recipients WHERE lower(email) IN (SELECT email FROM e)
 		              UNION ALL
+		              SELECT schedule_recipient_name FROM mail_tasks WHERE lower(schedule_recipient_email) IN (SELECT email FROM e)
+		              UNION ALL
 		              SELECT submitter_name FROM mail_approvals WHERE submitter_sub = @subject
 		              UNION ALL
 		              SELECT actor_name FROM mail_approval_events WHERE actor_sub = @subject
@@ -278,7 +285,9 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		              UNION ALL
 		              SELECT actor_name FROM mail_task_events WHERE actor_sub = @subject
 		              UNION ALL
-		              SELECT actor_name FROM recipient_history_views WHERE actor_sub = @subject),
+		              SELECT actor_name FROM recipient_history_views WHERE actor_sub = @subject
+		              UNION ALL
+		              SELECT actor_name FROM csv_downloads WHERE actor_sub = @subject),
 		     full_names AS (SELECT DISTINCT lower(btrim(regexp_replace(name, '\s+', ' ', 'g'))) AS name
 		                    FROM held
 		                    WHERE name IS NOT NULL)
@@ -303,6 +312,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		AccountErasureTrackingEventsDeleted, AccountErasureTrackingLinksCleared, AccountErasureSuppressionsDeleted,
 		AccountErasureInboxItemsDeleted, AccountErasureInboxItemsNamingDeleted, AccountErasureUnsubscribesDeleted,
 		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted, AccountErasureDevicesDeleted,
+		AccountErasureSchedulesStopped, AccountErasureScheduleRecipientsCleared,
 	} {
 		counts[key] = 0
 	}
@@ -318,6 +328,10 @@ func nameIn(text string) string {
 
 // A queue row's rendered mail names the person.
 var mailNames = "(" + nameIn("q.subject") + " OR " + nameIn("q.body") + " OR " + nameIn("COALESCE(q.body_html, '')") + ")"
+
+// scheduledToPerson is a scheduled single mail (t) for the person that has not
+// gone out: its recipient is on the send until it does. Never NULL.
+const scheduledToPerson = "COALESCE(lower(t.schedule_recipient_email) = ANY (@emails::text[]), false)"
 
 // A queue row is to the person when it went to one of their addresses or,
 // when the send knew who it went to (mail_queue.recipient_sub), to their
@@ -436,6 +450,31 @@ var keepNamesSteps = []erasureStep{
 	},
 
 	{
+		// A scheduled send that has not gone out does not: a mail to the
+		// person is not to be sent, and one whose variables name them is
+		// about to lose those (below), without which it is not the mail its
+		// sender scheduled. Whoever scheduled it reads why on its page (no
+		// mail tells them), and the engine counts it as one given up. One
+		// whose rows a process is writing now is waited for; it then has rows,
+		// which the steps below go through.
+		name:  "scheduled sends to or naming the person",
+		count: AccountErasureSchedulesStopped,
+		sql: `WITH stopped AS (UPDATE mail_tasks t
+		          SET schedule_state = 'fire_failed',
+		              fire_error = 'account_erased',
+		              schedule_due_at = NULL,
+		              schedule_claimed_by = NULL,
+		              schedule_claimed_at = NULL
+		          WHERE t.schedule_state IN ('scheduled', 'firing')
+		            AND (` + scheduledToPerson + ` OR ` + nameIn("t.body_variables::text") + `)
+		          RETURNING t.id),
+		          counted AS (INSERT INTO mail_engine_events (kind)
+		              SELECT 'schedule_fire_failed' FROM stopped)
+		      INSERT INTO mail_task_events (task_id, kind, reason)
+		      SELECT id, 'schedule_failed', 'account_erased'
+		      FROM stopped`,
+	},
+	{
 		// Before the person's queued rows go: a send to the person alone —
 		// Keycloak's reset and verification mails among them — holds values
 		// for them only, the link included, whether or not they name them.
@@ -445,6 +484,7 @@ var keepNamesSteps = []erasureStep{
 		      SET body_variables = '{}'::jsonb
 		      WHERE t.body_variables <> '{}'::jsonb
 		        AND (` + nameIn("t.body_variables::text") + `
+		             OR ` + scheduledToPerson + `
 		             OR (EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id)
 		                 AND NOT EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND NOT ` + toPerson + `)))`,
 	},
@@ -747,6 +787,13 @@ var dropNamesSteps = []erasureStep{
 		      SET actor_sub = @deleted_sub, actor_name = @deleted_name
 		      WHERE actor_sub = @subject`,
 	},
+	{
+		name:  "CSV downloads",
+		count: AccountErasureActorColumnsReplaced,
+		sql: `UPDATE csv_downloads
+		      SET actor_sub = @deleted_sub, actor_name = @deleted_name
+		      WHERE actor_sub = @subject`,
+	},
 }
 
 // replaceApprovalRecipients takes the person out of every Mail onayı
@@ -872,6 +919,15 @@ var dropAddressSteps = []erasureStep{
 		          list_unsubscribe_url = NULL
 		      WHERE q.status IN ('sent', 'failed')
 		        AND ` + toPerson,
+	},
+	{
+		// A scheduled single mail to the person that never went out: it has
+		// no queue row, and keeps its recipient itself.
+		name:  "scheduled mail to the person",
+		count: AccountErasureScheduleRecipientsCleared,
+		sql: `UPDATE mail_tasks t
+		      SET schedule_recipient_name = @deleted_name, schedule_recipient_email = ''
+		      WHERE ` + scheduledToPerson,
 	},
 	{
 		name:  "list memberships",

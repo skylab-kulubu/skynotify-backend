@@ -25,6 +25,12 @@ func WithMessageIDDomain(domain string) MailHandlerOption {
 	return func(h *mailHandlerImpl) { h.messageIDDomain = domain }
 }
 
+// WithBounceMailboxes sets the mailboxes the NDR reader is set to read: what
+// came back is known only while every one of them is read (bounce.ReadReader).
+func WithBounceMailboxes(mailboxes []string) MailHandlerOption {
+	return func(h *mailHandlerImpl) { h.bounceMailboxes = mailboxes }
+}
+
 // heldUntil is the next attempt a held row (a paused send, a bulk lane held)
 // is given: no attempt is planned.
 var heldUntil = time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -236,7 +242,7 @@ func (h *mailHandlerImpl) recipientMailOf(row database.GetMailQueueItemDetailRow
 	}
 	mail.Content, mail.ContentExpiresAt = h.contentAccess(sendContent{
 		sensitive: row.ContentSensitive,
-		createdAt: row.TaskCreatedAt,
+		since:     row.TaskContentSince,
 		clearedAt: row.ContentClearedAt,
 		maskedAt:  row.ContentMaskedAt,
 	})

@@ -414,6 +414,9 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	if err := bindFormSourceBody(c, &p); err != nil {
 		return err
 	}
+	if p.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	m, ok := h.mailer.(mailer.Transactional)
 	if !ok {
 		return errFormSourceUnavailable

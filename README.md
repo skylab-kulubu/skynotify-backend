@@ -224,6 +224,9 @@ flowchart LR
   kurallarını uygular, işçiye verir; işçi satırın kanalının göndericisine
   (SMTP ya da Graph) verir, sonucu yine kira sahibi olarak yazar
   ([`docs/gonderim-motoru.md`](docs/gonderim-motoru.md)).
+- **Zamanlanmış gönderim** satır yazmadan bekler; her süreç 30 saniyede bir
+  zamanı gelene bakar, onu kira ile alan tek süreç alıcıları o an okuyup kuyruğa
+  yazar ([`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md)).
 - **Arka plan işleri** aynı süreçte koşar: içerik süpürmesi, takip ve hesapsız
   alıcı saklaması, NDR okuyucu, kutu süpürmesi. Saklama işleri ve NDR okuyucu
   çok replikada advisory lock ile tek süreçte koşar.
@@ -287,7 +290,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 |---|---|
 | Şablonlar | `/v1/templates`, `/v1/templates/by-key/{key}`, sürümler, taslaklar, zorunlu değişkenler |
 | Listeler | `/v1/mailing_lists` |
-| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
+| Gönderimler | `/v1/mail_tasks` (`/single`, `/scheduled/list`, `/scheduled/single`, `/{id}/schedule`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
 | Mail onayı | `/v1/mail_approvals` |
 | Kaynaklar | `/v1/form_mail_sources`, `/v1/news_sends`, `/v1/me/team_audiences` |
 | Bildirimler | `/v1/notifications`, `/v1/notification_types` |
@@ -373,7 +376,8 @@ SKY LAB'ın iç gözlemlenebilirlik sözleşmesi, [skykit-go](https://github.com
 - **Ölçüler:** `GET /v1/metrics`'e
   `http_server_request_duration_seconds{method,route,status_code}`,
   `http_server_active_requests` ve Go çalışma zamanının `go_*`, `process_*`
-  aileleri eklendi.
+  aileleri eklendi. Gönderim motorunun `skynotify_*` ölçüleri:
+  [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md#motorun-durumu-ve-ölçüleri).
 
 ## Yerel geliştirme
 
@@ -528,6 +532,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md) | hata gövdesi, API belgesi, ters proxy ve IP, Keycloak rolleri ve Admin REST, `/v1` token audience'ı |
 | [`docs/hesap-silme-ve-tek-posta.md`](docs/hesap-silme-ve-tek-posta.md) | hesap silme ucu, kayıt bırakmayan posta, `Idempotency-Key`, posta eki |
 | [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md) | `MAIL_SENDER`, kanallar ve SMTP hataları, gönderen şeritleri (Graph, XOAUTH2), kuyruk kirası, öncelik, bütçe, kısma, görev işlemleri, olaylar, kişi geçmişi, yeniden deneme |
+| [`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md) | ileri tarihli gönderim: uçlar, tetikleme, yeniden deneme, neden gitmedi, saklama |
 | [`docs/geri-donen-posta.md`](docs/geri-donen-posta.md) | NDR okuyucu, eşleme, bastırma listesi, kişinin kendi ucu |
 | [`docs/amac-riza-ve-cikis.md`](docs/amac-riza-ve-cikis.md) | gönderim amacı ve kategori, tanıtım ve hesapsız alıcı rızası, toplu postada tercih, tek tık çıkış ucu |
 | [`docs/gonderim-kaynaklari.md`](docs/gonderim-kaynaklari.md) | haberden gönderim, ekip postası, Forms kaynağı, serbest duyuruda alıcının adı |
@@ -554,7 +559,7 @@ belgededir:
 | Hata gövdesi (RFC 9457); API belgesi (`/docs/openapi.json`); Ters proxy ve istemci IP'si; Keycloak; `/v1` token audience'ı | [api-ve-kimlik](docs/api-ve-kimlik.md) |
 | Health endpoints | [health-and-shutdown](docs/health-and-shutdown.md#in-short) |
 | Hesap silme; Kayıt bırakmayan posta (`erase_after_send`); Tek postada tekrar anahtarı (`Idempotency-Key`); Posta eki | [hesap-silme-ve-tek-posta](docs/hesap-silme-ve-tek-posta.md) |
-| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene) | [gonderim-motoru](docs/gonderim-motoru.md) |
+| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene); Motorun durumu ve ölçüleri | [gonderim-motoru](docs/gonderim-motoru.md) |
 | Geri dönen posta ve bastırma listesi | [geri-donen-posta](docs/geri-donen-posta.md) |
 | Gönderim amacı ve kategori; Tanıtım postası ve hesapsız liste alıcısı; Toplu postada tercih; Tek tık çıkış ucu | [amac-riza-ve-cikis](docs/amac-riza-ve-cikis.md) |
 | Bildirimler | [notifications](docs/notifications.md#kısaca) |

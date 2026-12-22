@@ -71,6 +71,7 @@ const maxSuppressionSearch = 254
 
 type SuppressionHandler interface {
 	List(c fiber.Ctx) error
+	Download(c fiber.Ctx) error
 	Delete(c fiber.Ctx) error
 	Reactivate(c fiber.Ctx) error
 	Reactivations(c fiber.Ctx) error
@@ -143,20 +144,9 @@ type Suppression struct {
 //	@Security		keycloak
 //	@Router			/suppressions [get]
 func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
-	var search *string
-	if q := strings.TrimSpace(c.Query("q")); q != "" {
-		if len(q) > maxSuppressionSearch {
-			return errSuppressionQueryTooLong
-		}
-		search = &q
-	}
-	var reason *string
-	switch r := c.Query("reason"); r {
-	case "":
-	case SuppressionReasonBounce, SuppressionReasonUnsubscribed:
-		reason = &r
-	default:
-		return errSuppressionReasonInvalid
+	reason, search, err := suppressionFilter(c)
+	if err != nil {
+		return err
 	}
 	limit, offset := getPaginationParams(c)
 	if limit > maxSuppressionsPage {
@@ -182,6 +172,24 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 	}
 	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(total, 10))
 	return c.JSON(items)
+}
+
+// suppressionFilter is the list's reason and q, nil when not given.
+func suppressionFilter(c fiber.Ctx) (reason, search *string, err error) {
+	if q := strings.TrimSpace(c.Query("q")); q != "" {
+		if len(q) > maxSuppressionSearch {
+			return nil, nil, errSuppressionQueryTooLong
+		}
+		search = &q
+	}
+	switch r := c.Query("reason"); r {
+	case "":
+	case SuppressionReasonBounce, SuppressionReasonUnsubscribed:
+		reason = &r
+	default:
+		return nil, nil, errSuppressionReasonInvalid
+	}
+	return reason, search, nil
 }
 
 // Delete godoc
@@ -413,6 +421,8 @@ type BounceReaderState struct {
 	Mode    string `json:"mode" enums:"dry-run,on"`
 	// null before the first poll that reached Graph.
 	LastPolledAt *time.Time `json:"last_polled_at"`
+	// The last poll that read the mailbox to the end; null before the first. Older than last_polled_at while the polls fail.
+	LastReadAt *time.Time `json:"last_read_at" extensions:"x-nullable"`
 	// The last poll's failure, Graph's status and code (graph: 403
 	// ErrorAccessDenied); null when it read the mailbox to the end.
 	LastError      *string `json:"last_error"`
@@ -465,7 +475,7 @@ func (h *suppressionHandlerImpl) Bounces(c fiber.Ctx) error {
 	}
 	for _, s := range states {
 		summary.Reader = append(summary.Reader, BounceReaderState{
-			Mailbox: s.Mailbox, Mode: s.Mode, LastPolledAt: s.LastPolledAt, LastError: s.LastError,
+			Mailbox: s.Mailbox, Mode: s.Mode, LastPolledAt: s.LastPolledAt, LastReadAt: s.LastReadAt, LastError: s.LastError,
 			Reports: s.Reports, NotDSN: s.NotDsn, Unmatched: s.Unmatched, Hard: s.Hard, Soft: s.Soft, Delay: s.Delay,
 			OtherRecipient: s.OtherRecipient, Duplicate: s.Duplicate, NoFailure: s.NoFailure, Unreadable: s.Unreadable,
 		})

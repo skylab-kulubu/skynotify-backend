@@ -162,6 +162,10 @@ func (d *approverDirectory) ClientRoleMembers(_ context.Context, clientID, role 
 	return d.approvers, d.lookupErr
 }
 
+func (d *approverDirectory) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return nil, d.lookupErr
+}
+
 // sentMail is one call into the mailer: which template, to whom, with what.
 type sentMail struct {
 	kind       string // list, group or single

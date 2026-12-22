@@ -268,6 +268,12 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   sweep, and sooner with the address: by Account erasure, and by the recipient
   retention run when it empties the address of someone without an account
   (see [Recipients without an account](#recipients-without-an-account)).
+- `csv_downloads` — who downloaded a CSV file (`GET
+  /v1/mail_tasks/{id}/recipients.csv`, `/v1/mail_tasks.csv`,
+  `/v1/suppressions.csv`): `actor_sub` with `actor_name`, when, how many rows,
+  the send, and the filters; of a search text or a sender only that one was
+  given. Written before the file is sent. Kept
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it.
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -331,7 +337,7 @@ run does:
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |
-| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
+| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` (a scheduled one: from when it went out, could not or was cancelled) ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
 | `recipient_retention_runs` | without end: one row per run, counts and times only | — |
 
 Without an account means all three: the row names no subject
@@ -362,6 +368,7 @@ bastırma listesi"):
 | `mail_suppressions` (lower-cased address, `recipient_sub`, `source`, `reason_code` — codes only —, first and last seen, count, last queue row, `exempt_flagged_at`) | until an operator removes it (`DELETE /v1/suppressions/{id}`) or the person is erased: nothing removes it by itself | Account erasure deletes the person's |
 | `mail_suppression_removals` (who, when, the removed row's source, code, count and first seen) — no address | **three years** from `removed_at`, as the record of a reversed unsubscribe, then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı |
 | `mail_queue.suppressed_but_sent` | with the row | — |
+| `mail_engine_events` (a throttle, a failure rate pause, a retry by hand, an uncertain row: its kind and when) — no person, address or send | **90 days**, then deleted by the content sweep (every 5 minutes) | — |
 | `mail_bounce_reader_state` (a sender mailbox — the club's, not a person's —, the reader's mode, Graph's delta link, last poll, its error as Graph's status and code, counts) — no personal data | while the reader reads the mailbox | — |
 
 A recipient at a suppressed address is written failed when the send is
@@ -733,7 +740,9 @@ person is cleared whole, never masked.
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
 | `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
-| `mail_tasks.body_variables` | names E or N, or every row of the send is to E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
+| `mail_tasks`, scheduled and not gone out | `schedule_recipient_email` in E, or `body_variables` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event, one of the engine's `schedule_fire_failed`); its sender gets no mail; its variables as below. One a process is writing the rows of right now is waited for, then its pending rows to them are deleted. A send S scheduled themselves for others waits, and is given up at its time: its sender has no account |
+| `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |
+| `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
 | `mail_approvals.body_variables` | names E or N | `{}` |
 | `mail_approval_recipients` | `email` in E | deleted; see below |
@@ -754,6 +763,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribes` | `address` in E | deleted |
 | `recipient_history_views` | `address_sha256` of an address in E | deleted (`history_views_deleted`) |
 | `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `csv_downloads` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
@@ -810,7 +820,8 @@ bastırma listesi").
   `suppressions_deleted`, `inbox_items_deleted`,
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
   `attachments_deleted`, `history_views_deleted`,
-  `device_registrations_deleted`. The counts
+  `device_registrations_deleted`, `schedules_stopped`,
+  `schedule_recipients_cleared`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),
@@ -903,6 +914,14 @@ one run.
    ```
 
    See below for what it prints.
+
+   Do this step soon after step 3. A paused SkyNotify still acts on the dump's
+   scheduled sends whose time has come: it gives up one more than 2 hours late
+   and queues its sender the mail that says it could not go out
+   (`mail.schedule-failed`). That mail may be misleading, since the send may
+   have gone out between the dump and the restore. It is queued after the
+   restore instant, so this command leaves it and it goes out at step 6: tell
+   those senders.
 5. **Replay.** Core replays its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0053-erasure-is-replayed-after-a-restore-from-matching-backups.md)) with its own
    tool, `core-backend replay-from-backup` (core #138): every request
    completed after the dump was taken. Core keeps no address of an erased
@@ -969,6 +988,7 @@ processing: 0
 tasks: 3
 oldest created_at: 2026-09-24T18:02:11Z
 newest created_at: 2026-09-25T23:40:05Z
+scheduled before --before, not gone out: 1
 queued at or after --before, left alone: 2
 ```
 
@@ -980,6 +1000,13 @@ queued at or after --before, left alone: 2
   is later, `--before` is past the restore instant and would close mail queued
   since: correct it before `--apply`.
 - `without created_at, counted in: N`: printed only when there are such rows.
+- `scheduled before --before, not gone out`: the scheduled sends the dump held
+  ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md)). `--apply` gives them up
+  (`fire_failed`, `restored`): one may have gone out, been cancelled or been to
+  an erased person since the dump. Whoever still wants it schedules it again.
+- `scheduled before --before, fired since: N (rows not sent: M)`: printed only
+  when a scheduled send's time came between the restore and this command. Its
+  rows are closed like the dump's.
 - `queued at or after --before, left alone`: mail queued since the restore.
   It goes out at step 6.
 - `note: …`: printed when `MAIL_SENDER` is not paused. `--apply` would refuse.

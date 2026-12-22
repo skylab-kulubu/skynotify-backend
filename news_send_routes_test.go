@@ -337,6 +337,8 @@ func TestNewsSendRefusals(t *testing.T) {
 	teamsWithout := newsSend("kayitlar", "teams")
 	badFormat := newsSend("kayitlar", "members")
 	badFormat["format"] = "html"
+	later := newsSend("kayitlar", "members")
+	later["scheduled_at"] = time.Now().Add(time.Hour).Format(time.RFC3339)
 
 	for name, test := range map[string]struct {
 		token  string
@@ -354,6 +356,7 @@ func TestNewsSendRefusals(t *testing.T) {
 		"members with teams": {token, membersWithTeams, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"teams without":      {token, teamsWithout, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"format":             {token, badFormat, fiber.StatusBadRequest, "validation.error"},
+		"a time":             {token, later, fiber.StatusConflict, "schedule.not_supported"},
 		"unknown record":     {token, newsSend("yok", "members"), fiber.StatusNotFound, "news_send.not_found"},
 		"private record":     {token, newsSend("ozel", "teams", "/UYELER/ARGE/WEBLAB"), fiber.StatusConflict, "news_send.private_record"},
 	} {

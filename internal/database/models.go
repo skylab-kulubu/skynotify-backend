@@ -257,6 +257,18 @@ type ConsumedEvent struct {
 	ProcessedAt time.Time `json:"processed_at"`
 }
 
+// Each CSV download of a send's recipients, the send list or the suppression list: who, when, how many rows. No address. Account erasure replaces the actor.
+type CsvDownload struct {
+	ID        int64      `json:"id"`
+	Kind      string     `json:"kind"`
+	TaskID    *uuid.UUID `json:"task_id"`
+	Filters   []byte     `json:"filters"`
+	RowCount  int64      `json:"row_count"`
+	ActorSub  *string    `json:"actor_sub"`
+	ActorName *string    `json:"actor_name"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // A person's phones (/v1/me/devices). token is never served or logged; a row goes on sign-out, 270 days after last_seen_at or with account erasure.
 type DeviceRegistration struct {
 	ID uuid.UUID `json:"id"`
@@ -397,6 +409,8 @@ type MailBounceReaderState struct {
 	NoFailure      int64      `json:"no_failure"`
 	Unreadable     int64      `json:"unreadable"`
 	CreatedAt      time.Time  `json:"created_at"`
+	LastReadAt     *time.Time `json:"last_read_at"`
+	RecordsSince   *time.Time `json:"records_since"`
 }
 
 // One row: the bulk lane takes nothing before held_until (a throttling reply of the relay).
@@ -405,6 +419,13 @@ type MailBulkHold struct {
 	HeldUntil time.Time `json:"held_until"`
 	Reason    string    `json:"reason"`
 	HeldAt    time.Time `json:"held_at"`
+}
+
+// The sender engine's throttles, failure rate pauses, retries by hand, uncertain rows, and scheduled sends fired and given up, counted for the last 24 hours; no person, address or send. Kept 90 days.
+type MailEngineEvent struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type MailFormSource struct {
@@ -584,9 +605,26 @@ type MailTask struct {
 	SentByService *bool `json:"sent_by_service"`
 	// How many times the send's failures were put back to pending (POST /v1/mail_tasks/{id}/retry-failed).
 	RetryRounds int16 `json:"retry_rounds"`
+	// When a scheduled send is to go out; NULL for a send that went out at once.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// scheduled, firing, fired, fire_failed or cancelled; NULL for a send that went out at once.
+	ScheduleState *string `json:"schedule_state"`
+	// When a process may take the scheduled send: its time, its next attempt, or while firing the end of the lease.
+	ScheduleDueAt     *time.Time `json:"schedule_due_at"`
+	ScheduleClaimedBy *string    `json:"schedule_claimed_by"`
+	ScheduleClaimedAt *time.Time `json:"schedule_claimed_at"`
+	FireAttempts      int        `json:"fire_attempts"`
+	// The code of a scheduled send's last failed attempt; NULL once it fired.
+	FireError *string    `json:"fire_error"`
+	FiredAt   *time.Time `json:"fired_at"`
+	// The template version a scheduled send goes out with; NULL for a send that went out at once.
+	TemplateVersionID     *uuid.UUID `json:"template_version_id"`
+	ScheduleRecipientName *string    `json:"schedule_recipient_name"`
+	// The one recipient of a scheduled single send until it fires (then its queue row has it).
+	ScheduleRecipientEmail *string `json:"schedule_recipient_email"`
 }
 
-// A send's pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
+// A send's schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
 type MailTaskEvent struct {
 	ID        int64      `json:"id"`
 	TaskID    uuid.UUID  `json:"task_id"`
@@ -598,6 +636,8 @@ type MailTaskEvent struct {
 	Hour      *time.Time `json:"hour"`
 	CreatedAt time.Time  `json:"created_at"`
 	LastAt    time.Time  `json:"last_at"`
+	// scheduled and rescheduled: the time the send was set to go out.
+	ScheduledAt *time.Time `json:"scheduled_at"`
 }
 
 // A service's Idempotency-Key on POST /mail_tasks/single: the request's digest, the send it queued and its answer, replayed to a retry. No address. Kept 72 hours.

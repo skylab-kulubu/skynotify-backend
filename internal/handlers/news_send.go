@@ -208,6 +208,9 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
 		return errNewsCommercialStatement
 	}

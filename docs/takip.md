@@ -422,6 +422,45 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
   kuralında kalır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
   kişisiz toplamı 1 yıl sonra silinir).
+- **Gönderimleri karşılaştırma:** `GET /v1/mail_tasks/report`
+  (`skynotify:mails:read`) gönderim listesinin satırlarını aynı süzgeç
+  (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `q`, `status`)
+  ve sırayla döner, her birinin toplamlarıyla; sayfa en çok 100 satır, toplam
+  `X-Total-Count`'ta. Yalnız sayı döner; SkyNotify'ın artık bilmediği sayı `0`
+  değil `null`'dır:
+
+  | Alan | Anlamı | Ne zaman `null` |
+  |---|---|---|
+  | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
+  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
+  | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
+  | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
+
+  Çıkış bağlantısı gönderimi taşımaz, bu yüzden çıkış, adresin çıkmadan önce
+  aldığı son duyuru postasına yazılır. Geri alınan çıkış sayılmaz.
+- **CSV indirme:**
+
+  | Uç | Satırlar | Rol |
+  |---|---|---|
+  | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamlarıyla | `skynotify:mails:read` |
+  | `GET /v1/suppressions.csv` | engellenen adresler listesinin `reason` ve `q` süzgecine uyan bütün satırlar | listeyi okuyan roller |
+
+  UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
+  Bilinmeyen değer boş hücredir (takipsiz posta, 90 günü geçmiş açılma). `=`,
+  `+`, `-`, `@` ile başlayan hücre formül sayılmasın diye başına `'` alır.
+  Tarih ya da sayı sanılacak metin de alır (`5.1.10` Türkçe Excel'de
+  `05.01.2010` olurdu); toplamlar sayı, zamanlar tarih kalır.
+  Dosya 500'er satır okunup gönderilir, bellekte bütünü tutulmaz; yarıda bir
+  sayfa okunamazsa bağlantı kesilir, dosya tammış gibi bitmez. Her indirme
+  dosyadan önce `csv_downloads`'a yazılır: kim, ne zaman, kaç satır, hangi
+  gönderim, hangi süzgeç (arama metni ve gönderen yazılmaz, yalnız verildiği);
+  kayıt yazılamazsa dosya verilmez. Kayıt
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS` saklanır.
+  Bir kişi aynı anda bir dosya indirir, süreç aynı anda en çok iki dosya
+  gönderir; aşılınca `429 csv.download_limit` ve `Retry-After`. 10 dakikada
+  bitmeyen dosya kesilir. Adı alınamayan Keycloak grubu "Adı alınamadı" yazılır.
 - **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
   döner; isteyen `skynotify:mails:read` olmadan da okur (erişim kuralı aynı:
