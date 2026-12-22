@@ -562,3 +562,10 @@ başlayınca sıfırlanır; birden çok replikada sayaçlar toplanır, gösterge
 toplanmaz. Göstergeler en çok 15 saniye eskidir. Veritabanı 2 saniyede yanıt
 vermezse göstergeler yazılmaz, `skynotify_engine_state_read` `0` olur, sayaçlar
 yine gelir.
+
+`skynotify_send_failures_total` yalnız kesin vazgeçilen satırları sayar: yeniden
+denenecek geçici hata sayılmaz, denemeler bitince `transient` olarak bir kez
+sayılır. Kirası dolan toplu satır `uncertain` sayılır; onu gönderen süreç
+sonucu sonradan yazarsa satır ikinci kez sayılabilir (gittiyse
+`skynotify_sent_total`'da, kesin hataysa kendi sınıfında). Kesin sayı için
+gönderimin satırlarına bakın, sayaçlar eğilimi gösterir.

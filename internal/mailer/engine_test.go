@@ -142,6 +142,66 @@ func TestTheEngineCountsWhatItLivesThrough(t *testing.T) {
 	}
 }
 
+// The events are only counted: when they cannot be written the relay's
+// throttling still holds the bulk lane, a send past its failure rate still
+// pauses, and mail still goes out.
+func TestMailGoesOutWhenTheEnginesEventsCannotBeWritten(t *testing.T) {
+	logs := captureMailerLogs(t)
+	db := laneQueue(t, 10)
+	clock := newTestClock()
+	ctx := context.Background()
+	replies := []error{nil, mailer.SMTPReply("RCPT TO", 550, "5.1.1"), mailer.SMTPReply("RCPT TO", 550, "5.1.1"), mailer.SMTPReply("MAIL FROM", 421, "4.7.0"), nil}
+	m := guarded(t, db, mailer.BulkGuard{ThrottlePause: 5 * time.Minute, FailureCount: 2, FailurePercent: 50}, mailer.RateBudget{}, clock, 10,
+		func(context.Context, database.MailQueue) error {
+			reply := replies[0]
+			replies = replies[1:]
+			return reply
+		})
+	if _, err := db.Conn.Exec(ctx, `ALTER TABLE mail_engine_events ADD CONSTRAINT refused CHECK (false)`); err != nil {
+		t.Fatal(err)
+	}
+	enqueueList(t, m)
+	bulk := bulkOf(mailer.Turn(ctx, m))
+	for _, job := range bulk[:4] {
+		if err := mailer.SendRow(ctx, m, job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := engineStateOf(t, m)
+	if state.BulkHeldUntil == nil || state.PausedByFailureRate != 1 {
+		t.Errorf("held until %v, %d sends paused by the failure rate; want the lane held and 1", state.BulkHeldUntil, state.PausedByFailureRate)
+	}
+	if state.Last24Hours != (mailer.EngineEvents{}) {
+		t.Errorf("events %+v were written: the test refuses none", state.Last24Hours)
+	}
+	for i, want := range []string{"sent", "failed", "failed", "pending"} {
+		if got := guardRowOf(t, db, bulk[i].ID); got.Status != want {
+			t.Errorf("row %d of the list is %+v, want %s", i, got, want)
+		}
+	}
+
+	enqueueSingle(t, m, "kod@example.com")
+	single := mailer.Turn(ctx, m)
+	if len(single) != 1 {
+		t.Fatalf("the next turn took %d rows, want the single mail", len(single))
+	}
+	if err := mailer.SendRow(ctx, m, single[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := guardRowOf(t, db, single[0].ID); got.Status != "sent" {
+		t.Errorf("the single mail is %+v, want sent", got)
+	}
+	lost := map[any]int{}
+	for _, line := range logs.lines(t) {
+		if message, _ := line["message"].(string); strings.HasPrefix(message, "Failed to record an event of the sender engine") {
+			lost[line["kind"]]++
+		}
+	}
+	if len(lost) != 2 || lost[mailer.EngineThrottle] != 1 || lost[mailer.EngineFailurePause] != 1 {
+		t.Errorf("lost events logged: %v, want the throttle and the pause", lost)
+	}
+}
+
 var (
 	metricComment = regexp.MustCompile(`^# (HELP [a-z_]+ .+|TYPE [a-z_]+ (counter|gauge))$`)
 	metricSample  = regexp.MustCompile(`^[a-z_]+(\{[a-z]+="[a-z_]*"(,[a-z]+="[a-z_]*")*\})? [0-9]+(\.[0-9]+)?$`)
