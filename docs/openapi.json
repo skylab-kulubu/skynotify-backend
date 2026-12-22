@@ -6872,7 +6872,7 @@
                         "content": {
                             "text/csv": {
                                 "schema": {
-                                    "type": "file"
+                                    "type": "string"
                                 }
                             }
                         },
@@ -6888,7 +6888,7 @@
                     },
                     "400": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -6898,7 +6898,7 @@
                     },
                     "403": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -6908,7 +6908,7 @@
                     },
                     "500": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -8291,7 +8291,7 @@
                         "content": {
                             "text/csv": {
                                 "schema": {
-                                    "type": "file"
+                                    "type": "string"
                                 }
                             }
                         },
@@ -8307,7 +8307,7 @@
                     },
                     "400": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -8317,7 +8317,7 @@
                     },
                     "403": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -8327,7 +8327,7 @@
                     },
                     "404": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -8337,7 +8337,7 @@
                     },
                     "500": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -11186,7 +11186,7 @@
                         "content": {
                             "text/csv": {
                                 "schema": {
-                                    "type": "file"
+                                    "type": "string"
                                 }
                             }
                         },
@@ -11202,7 +11202,7 @@
                     },
                     "400": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -11212,7 +11212,7 @@
                     },
                     "403": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
@@ -11222,7 +11222,7 @@
                     },
                     "500": {
                         "content": {
-                            "text/csv": {
+                            "application/problem+json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Problem"
                                 }
