@@ -2995,6 +2995,90 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.SendReportItem": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/handlers.SendAudience"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "delivered": {
+                        "description": "sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.",
+                        "type": "integer"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "bulk",
+                            "single",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipients": {
+                        "description": "Every recipient, skipped ones included.",
+                        "type": "integer"
+                    },
+                    "sent": {
+                        "description": "The recipients whose mail went out.",
+                        "type": "integer"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "$ref": "#/components/schemas/handlers.SendReportTracking",
+                        "description": "Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send)."
+                    },
+                    "undelivered": {
+                        "description": "The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.",
+                        "type": "integer"
+                    },
+                    "unsubscribed": {
+                        "description": "The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.SendReportTracking": {
+                "properties": {
+                    "retained": {
+                        "description": "True 90 days after the last mail went out: the counts without people, kept after the events are deleted.",
+                        "type": "boolean"
+                    },
+                    "tracked_recipients": {
+                        "type": "integer"
+                    },
+                    "unique_clickers": {
+                        "description": "Recipients who clicked one of the mail's own links; null for a send with links none of which has a role.",
+                        "type": "integer"
+                    },
+                    "unique_likely_human_opens": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.SendStatus": {
                 "enum": [
                     "failed",
@@ -6727,6 +6811,198 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Send to an immutable Forms audience",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/report": {
+            "get": {
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered a year after the send, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "operationId": "getMailTaskReport",
+                "parameters": [
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index (at most 100 rows a page)",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Derived send status",
+                        "in": "query",
+                        "name": "status",
+                        "schema": {
+                            "enum": [
+                                "failed",
+                                "sending",
+                                "sent"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Text to find (at most 200 characters)",
+                        "in": "query",
+                        "name": "q",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends of any of these kinds",
+                        "in": "query",
+                        "name": "kind",
+                        "schema": {
+                            "items": {
+                                "enum": [
+                                    "bulk",
+                                    "single",
+                                    "system"
+                                ],
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "style": "form"
+                    },
+                    {
+                        "description": "Sends of this template",
+                        "in": "query",
+                        "name": "template_id",
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends to this list or Keycloak group (mail_list_id)",
+                        "in": "query",
+                        "name": "list_id",
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends by this sender",
+                        "in": "query",
+                        "name": "sent_by",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Order",
+                        "in": "query",
+                        "name": "_sort",
+                        "schema": {
+                            "default": "created_at",
+                            "enum": [
+                                "created_at",
+                                "open_rate"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Direction",
+                        "in": "query",
+                        "name": "_order",
+                        "schema": {
+                            "default": "desc",
+                            "enum": [
+                                "asc",
+                                "desc"
+                            ],
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.SendReportItem"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of sends matching the filter",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Compare sends: what came of each",
                 "tags": [
                     "Mail gönderimleri"
                 ]
