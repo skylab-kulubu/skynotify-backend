@@ -1474,7 +1474,8 @@ func errorHandler(ctx fiber.Ctx, err error) error {
 
 	var pgError *pgconn.PgError
 	if errors.As(err, &pgError) && pgError.Code == "23505" {
-		return apperrors.WriteProblem(ctx, apperrors.ErrConflict.Status, apperrors.ErrConflict)
+		conflict := handlers.UniqueConflict(pgError.ConstraintName)
+		return apperrors.WriteProblem(ctx, conflict.Status, conflict)
 	}
 
 	var e *fiber.Error

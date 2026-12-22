@@ -56,6 +56,12 @@ func FromFiberError(f *fiber.Error) *AppError {
 	var err AppError
 
 	switch f.Code {
+	case fiber.StatusBadRequest:
+		err = *ErrRequestMalformed
+	case fiber.StatusRequestEntityTooLarge:
+		err = *ErrRequestTooLarge
+	case fiber.StatusRequestHeaderFieldsTooLarge:
+		err = *ErrRequestHeadersTooLarge
 	case fiber.StatusNotFound:
 		err = *ErrStatusNotFound
 	case fiber.StatusMethodNotAllowed:
@@ -66,8 +72,8 @@ func FromFiberError(f *fiber.Error) *AppError {
 		err = *ErrStatusTooManyRequests
 	default:
 		err = *ErrUnknownError
-		// Keep the status Fiber chose (431 header too large, 413 body too
-		// large, 400 malformed request): it is the client's error, not ours.
+		// Keep the status Fiber chose (408 request timeout, 501 unknown
+		// transfer coding): a client's error is not ours.
 		if f.Code >= 400 && f.Code < 600 {
 			err.Status = f.Code
 		}

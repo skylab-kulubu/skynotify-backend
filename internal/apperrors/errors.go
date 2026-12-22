@@ -14,6 +14,14 @@ var (
 	ErrConflict               = New("server.conflict", "The resource conflicts with existing data.", fiber.StatusConflict)
 )
 
+// A request refused before a route's handler looked at what it asks for, or
+// one whose path or query is not what the route takes.
+var (
+	ErrRequestMalformed       = New("request.malformed", "The request is malformed.", fiber.StatusBadRequest)
+	ErrRequestTooLarge        = New("request.too_large", "The request body is too large.", fiber.StatusRequestEntityTooLarge)
+	ErrRequestHeadersTooLarge = New("request.headers_too_large", "The request headers are too large.", fiber.StatusRequestHeaderFieldsTooLarge)
+)
+
 var (
 	ErrValidation = New("validation.error", "One or more validation errors occurred.", fiber.StatusBadRequest)
 )

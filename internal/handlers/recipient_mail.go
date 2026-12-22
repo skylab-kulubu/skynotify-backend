@@ -140,7 +140,7 @@ var eventOrder = map[string]int{
 //	@Param			id		path		string	true	"Task ID"
 //	@Param			itemId	path		string	true	"Queue row ID"
 //	@Success		200		{object}	handlers.RecipientMail
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"request.malformed: an id is not a UUID"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found: no such row in this send"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
@@ -360,7 +360,7 @@ type QueueItemRef struct {
 //	@Produce		json
 //	@Param			itemId	path		string	true	"Queue row ID (a UUID)"
 //	@Success		200		{object}	handlers.QueueItemRef
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request: not a UUID"
+//	@Failure		400		{object}	apperrors.Problem	"request.malformed: not a UUID"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"

@@ -5967,7 +5967,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request: not a UUID"
+                        "description": "request.malformed: not a UUID"
                     },
                     "403": {
                         "content": {
@@ -6927,7 +6927,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "request.malformed: the id is not a UUID"
                     },
                     "403": {
                         "content": {
@@ -7008,7 +7008,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "request.malformed: the id is not a UUID"
                     },
                     "403": {
                         "content": {
@@ -7281,7 +7281,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "request.malformed: an id is not a UUID"
                     },
                     "403": {
                         "content": {
@@ -10034,7 +10034,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "suppression.query_too_long (q past 254 bytes) or suppression.reason_invalid"
                     },
                     "403": {
                         "content": {
@@ -10101,7 +10101,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "suppression.days_invalid: days is not a whole number from 1 to 90"
                     },
                     "403": {
                         "content": {
@@ -10271,7 +10271,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "suppression.query_too_long: q past 254 bytes"
                     },
                     "403": {
                         "content": {
@@ -10332,7 +10332,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Bad Request"
+                        "description": "suppression.id_invalid: the id is not a UUID"
                     },
                     "403": {
                         "content": {
@@ -10426,7 +10426,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "suppression.reason_required, suppression.reason_has_address, or a malformed id"
+                        "description": "suppression.id_invalid (the id is not a UUID), suppression.reason_required or suppression.reason_has_address"
                     },
                     "403": {
                         "content": {
@@ -10605,6 +10605,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "Bad Request"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "template.key_taken: another template, current or archived, has the key"
                     },
                     "422": {
                         "content": {
@@ -10999,7 +11009,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed"
+                        "description": "template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed; template.key_taken: another template, current or archived, has the key"
                     },
                     "422": {
                         "content": {

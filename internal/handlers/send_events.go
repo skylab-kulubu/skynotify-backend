@@ -130,7 +130,7 @@ type MailTaskEventCounts struct {
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
 //	@Success		200	{array}		handlers.MailTaskEvent
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400	{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"

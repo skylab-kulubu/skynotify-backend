@@ -23,6 +23,13 @@ denetimi) için hata ve başarı gövdesini aynı tipe açan istemci kırılır.
  "detail":"…","instance":"/v1/mail_approvals/…/approve","params":{"state":"approved"}}
 ```
 
+Fiber'in geri çevirdiği istek nedenini kodla söyler: `request.malformed`
+(400: HTTP olarak okunamayan istek; gönderim uçlarında UUID olmayan kimlik),
+`request.too_large` (413), `request.headers_too_large` (431). Benzersizlik çakışması (409) yalnız
+çağıranın düzeltebileceği kısıtta özgül kod alır (`template.key_taken`);
+ötekiler `server.conflict` kalır. Yanıtta kısıt adı, SQL metni ya da çakışan
+değer yoktur; eşleme `internal/handlers/unique_conflict.go`'dadır.
+
 Hesap silme (`/v1/account-erasures`) ve takip geri alma uçları
 zaten problem+json dönüyordu; biçimleri değişmedi.
 
