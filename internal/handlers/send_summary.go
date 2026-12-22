@@ -145,7 +145,7 @@ type QueueTotals struct {
 	Ambiguous int64 `json:"ambiguous"`
 	// Account mail sent to a suppressed address anyway, flagged (in its status too).
 	SuppressedButSent int64 `json:"suppressed_but_sent"`
-	// The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.
+	// The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.
 	Refused *int64 `json:"refused" extensions:"x-nullable"`
@@ -463,7 +463,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 // mailTaskItems shapes sends the one way every screen shows them, naming the
 // Keycloak groups among them in one bounded lookup.
 func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) ([]MailTaskItem, error) {
-	reader, err := bounce.ReadReader(ctx, h.db)
+	reader, err := bounce.ReadReader(ctx, h.db, h.bounceMailboxes)
 	if err != nil {
 		return nil, err
 	}

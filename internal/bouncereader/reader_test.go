@@ -93,12 +93,13 @@ type fakeGraph struct {
 	upTo     map[string]int // delta token → how many items it had seen
 	refuse   map[string]bool
 	gone     map[string]bool // delta tokens Graph no longer knows (410)
+	fail     map[string]int  // mailbox → the status its delta answers with
 	foreign  bool            // the next delta page links elsewhere
 	requests []string
 }
 
 func newFakeGraph(t *testing.T, items ...item) *fakeGraph {
-	g := &fakeGraph{t: t, pageSize: 3, items: items, upTo: map[string]int{}, refuse: map[string]bool{}, gone: map[string]bool{}}
+	g := &fakeGraph{t: t, pageSize: 3, items: items, upTo: map[string]int{}, refuse: map[string]bool{}, gone: map[string]bool{}, fail: map[string]int{}}
 	g.server = httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.server.Close)
 	return g
@@ -129,7 +130,14 @@ func (g *fakeGraph) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := "/v1.0/users/" + mailbox
+	box, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1.0/users/"), "/")
 	switch {
+	case g.fail[box] != 0:
+		w.WriteHeader(g.fail[box])
+		_, _ = w.Write([]byte(`{"error":{"code":"ErrorAccessDenied"}}`))
+	case box != mailbox:
+		// The club's other mailboxes are empty.
+		_ = json.NewEncoder(w).Encode(map[string]any{"value": []any{}, "@odata.deltaLink": g.base() + "/users/" + box + "/mailFolders/inbox/messages/delta?$deltatoken=empty"})
 	case r.URL.Path == prefix+"/mailFolders/inbox/messages/delta":
 		g.delta(w, r)
 	case strings.HasPrefix(r.URL.Path, prefix+"/messages/") && strings.HasSuffix(r.URL.Path, "/$value"):
@@ -216,8 +224,8 @@ func (f *fakeTokens) Invalidate(token string) {
 	}
 }
 
-func newReader(db *database.Store, g *fakeGraph, mode bouncereader.Mode, logs *bytes.Buffer) *bouncereader.Reader {
-	return bouncereader.New(db, fqdn, bouncereader.Config{Mode: mode, Mailboxes: []string{mailbox}},
+func newReader(db *database.Store, g *fakeGraph, mode bouncereader.Mode, logs *bytes.Buffer, more ...string) *bouncereader.Reader {
+	return bouncereader.New(db, fqdn, bouncereader.Config{Mode: mode, Mailboxes: append([]string{mailbox}, more...)},
 		bouncereader.WithGraph(g.base(), &fakeTokens{}, nil),
 		bouncereader.WithLogger(zerolog.New(logs)))
 }

@@ -30,7 +30,7 @@ type SendReportItem struct {
 	Recipients int64 `json:"recipients"`
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
-	// sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.
+	// sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
 	Delivered *int64 `json:"delivered" extensions:"x-nullable"`
 	// The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
@@ -56,7 +56,7 @@ type SendReportTracking struct {
 // GetSendReport godoc
 //
 //	@Summary		Compare sends: what came of each
-//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, of a send from more than 30 days before it was turned on and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
+//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
@@ -122,7 +122,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 	for _, row := range rows {
 		totals[row.ID] = row
 	}
-	reader, err := bounce.ReadReader(ctx, h.db)
+	reader, err := bounce.ReadReader(ctx, h.db, h.bounceMailboxes)
 	if err != nil {
 		return nil, err
 	}

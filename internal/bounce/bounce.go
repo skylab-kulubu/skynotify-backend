@@ -91,31 +91,37 @@ func kept(firstSent, now time.Time) bool {
 	return firstSent.After(now.AddDate(0, 0, -RetentionDays))
 }
 
-// readerStopped is how long after its last poll the NDR reader (every five
-// minutes) is taken to have stopped. A bounce comes back within a day as a
-// rule.
+// readerStopped is how long after it last read a mailbox to the end the NDR
+// reader (every five minutes) is taken to have stopped: a poll or two that
+// failed is not a stop. A bounce comes back within a day as a rule.
 const readerStopped = 24 * time.Hour
 
 // Reader is what the NDR reader has recorded: every report that came back
-// from Since on, up to its last poll. The zero Reader has recorded nothing:
-// it is off, only counted (dry-run) or has not read a mailbox to the end.
+// from Since on, up to LastRead, when the mailbox read longest ago was last
+// read to the end. The zero Reader has not recorded every report of any time:
+// it was never on, or a mailbox of its was never read to the end.
 type Reader struct {
-	Since      time.Time
-	LastPolled time.Time
+	Since    time.Time
+	LastRead time.Time
 }
 
-// ReadReader reads what the NDR reader has recorded (mail_bounce_reader_state).
+// ReadReader reads what the NDR reader has recorded in mailboxes, the ones it
+// is set to read; none (it is off) takes every mailbox it recorded
+// (mail_bounce_reader_state).
 func ReadReader(ctx context.Context, q interface {
-	GetBounceReaderRecord(ctx context.Context) (database.GetBounceReaderRecordRow, error)
-}) (Reader, error) {
-	row, err := q.GetBounceReaderRecord(ctx)
+	GetBounceReaderRecord(ctx context.Context, mailboxes []string) (database.GetBounceReaderRecordRow, error)
+}, mailboxes []string) (Reader, error) {
+	if mailboxes == nil {
+		mailboxes = []string{}
+	}
+	row, err := q.GetBounceReaderRecord(ctx, mailboxes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Reader{}, nil
 	}
 	if err != nil {
 		return Reader{}, err
 	}
-	return Reader{Since: row.RecordsSince, LastPolled: row.LastPolledAt}, nil
+	return Reader{Since: row.RecordsSince, LastRead: row.LastReadAt}, nil
 }
 
 // Known says SkyNotify knows every bounce of a send whose first mail went out
@@ -126,8 +132,8 @@ func (r Reader) Known(firstSent, now time.Time) bool {
 	if r.Since.IsZero() || firstSent.Before(r.Since) || !kept(firstSent, now) {
 		return false
 	}
-	running := now.Sub(r.LastPolled) < readerStopped
-	return running || firstSent.Before(r.LastPolled.Add(-readerStopped))
+	running := now.Sub(r.LastRead) < readerStopped
+	return running || firstSent.Before(r.LastRead.Add(-readerStopped))
 }
 
 // sentAtSlack is how much earlier than the row's sent_at a report may say it

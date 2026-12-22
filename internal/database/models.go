@@ -409,6 +409,8 @@ type MailBounceReaderState struct {
 	NoFailure      int64      `json:"no_failure"`
 	Unreadable     int64      `json:"unreadable"`
 	CreatedAt      time.Time  `json:"created_at"`
+	LastReadAt     *time.Time `json:"last_read_at"`
+	RecordsSince   *time.Time `json:"records_since"`
 }
 
 // One row: the bulk lane takes nothing before held_until (a throttling reply of the relay).
