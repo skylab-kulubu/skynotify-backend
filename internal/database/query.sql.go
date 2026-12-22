@@ -2119,6 +2119,31 @@ func (q *Queries) DeleteNotificationVariant(ctx context.Context, arg DeleteNotif
 	return err
 }
 
+const deleteOldCSVDownloads = `-- name: DeleteOldCSVDownloads :execrows
+DELETE
+FROM csv_downloads
+WHERE id IN (SELECT d.id
+             FROM csv_downloads d
+             WHERE d.created_at < now() - make_interval(days => $1::int)
+             ORDER BY d.created_at
+             LIMIT $2::int FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldCSVDownloadsParams struct {
+	RetentionDays int `json:"retention_days"`
+	BatchSize     int `json:"batch_size"`
+}
+
+// Deletes up to batch_size of the oldest records of CSV downloads that are
+// older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+func (q *Queries) DeleteOldCSVDownloads(ctx context.Context, arg DeleteOldCSVDownloadsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldCSVDownloads, arg.RetentionDays, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldMailBounces = `-- name: DeleteOldMailBounces :execrows
 DELETE
 FROM mail_bounces
@@ -7226,6 +7251,108 @@ func (q *Queries) ListRecipientHistory(ctx context.Context, arg ListRecipientHis
 	return items, nil
 }
 
+const listSendRecipientsCSV = `-- name: ListSendRecipientsCSV :many
+WITH page AS (SELECT r.id
+              FROM (SELECT m.id FROM mail_queue m WHERE m.task_id = $1 OFFSET 0) r
+              WHERE r.id > $2::uuid
+              ORDER BY r.id
+              LIMIT $3::int)
+SELECT q.id,
+       q.recipient_full_name,
+       q.recipient_email,
+       COALESCE(q.status, 'pending')::text AS status,
+       q.suppressed_but_sent,
+       (CASE
+            WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
+            ELSE '' END)::text AS failure_class,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean AS undelivered,
+       observed.known::boolean AS opens_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                   WHERE e.queue_id = q.id
+                                     AND NOT e.automated_likely))::boolean AS opened,
+       (observed.known
+           AND (NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id)
+               OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id AND l.role IS NOT NULL)))::boolean AS clicks_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                            JOIN mail_task_links l ON l.id = e.link_id
+                                   WHERE e.queue_id = q.id
+                                     AND e.kind = 'click'
+                                     AND l.role = 'content'))::boolean AS clicked
+FROM page
+         JOIN mail_queue q ON q.id = page.id
+         CROSS JOIN LATERAL (SELECT COALESCE((q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)
+                                                 AND q.status = 'sent'
+                                                 AND q.sent_at > now() - interval '90 days', false) AS known) observed
+ORDER BY q.id
+`
+
+type ListSendRecipientsCSVParams struct {
+	TaskID   uuid.UUID `json:"task_id"`
+	After    uuid.UUID `json:"after"`
+	RowLimit int       `json:"row_limit"`
+}
+
+type ListSendRecipientsCSVRow struct {
+	ID                uuid.UUID `json:"id"`
+	RecipientFullName string    `json:"recipient_full_name"`
+	RecipientEmail    string    `json:"recipient_email"`
+	Status            string    `json:"status"`
+	SuppressedButSent bool      `json:"suppressed_but_sent"`
+	FailureClass      string    `json:"failure_class"`
+	Undelivered       bool      `json:"undelivered"`
+	OpensKnown        bool      `json:"opens_known"`
+	Opened            bool      `json:"opened"`
+	ClicksKnown       bool      `json:"clicks_known"`
+	Clicked           bool      `json:"clicked"`
+}
+
+// One page of a send's recipients for its CSV file (GET
+// /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
+// page never repeats or skips one while the send goes on. undelivered and
+// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+// ListTrackingRecipients does (a likely human opening or click; a click on the
+// mail's own links). opens_known is false for a mail not tracked, not sent or
+// past its 90 days, clicks_known also for a send with links none of which has
+// a role. The send's rows are found by task_id first (OFFSET 0), never by
+// walking every send's rows in id order.
+func (q *Queries) ListSendRecipientsCSV(ctx context.Context, arg ListSendRecipientsCSVParams) ([]ListSendRecipientsCSVRow, error) {
+	rows, err := q.db.Query(ctx, listSendRecipientsCSV, arg.TaskID, arg.After, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSendRecipientsCSVRow
+	for rows.Next() {
+		var i ListSendRecipientsCSVRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RecipientFullName,
+			&i.RecipientEmail,
+			&i.Status,
+			&i.SuppressedButSent,
+			&i.FailureClass,
+			&i.Undelivered,
+			&i.OpensKnown,
+			&i.Opened,
+			&i.ClicksKnown,
+			&i.Clicked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSendReportTotals = `-- name: ListSendReportTotals :many
 WITH people AS (SELECT q.id,
                        q.task_id,
@@ -7602,6 +7729,77 @@ func (q *Queries) ListSuppressionEntries(ctx context.Context, arg ListSuppressio
 			&i.Count,
 			&i.LastQueueID,
 			&i.ExemptFlaggedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSuppressionEntriesCSV = `-- name: ListSuppressionEntriesCSV :many
+SELECT e.id, e.address, e.reason, e.source, e.reason_code, e.first_seen, e.last_seen, e.count
+FROM (SELECT s.id, s.address, 'bounce'::text AS reason, s.source, s.reason_code, s.first_seen, s.last_seen, s.count
+      FROM mail_suppressions s
+      WHERE $1::text IS NULL OR $1::text = 'bounce'
+      UNION ALL
+      SELECT u.id, u.address, 'unsubscribed'::text, u.source, ''::text, u.created_at, u.created_at, 1
+      FROM mail_unsubscribes u
+      WHERE $1::text IS NULL OR $1::text = 'unsubscribed') e
+WHERE e.id > $2::uuid
+  AND ($3::text IS NULL OR strpos(e.address, lower($3::text)) > 0)
+ORDER BY e.id
+LIMIT $4::int
+`
+
+type ListSuppressionEntriesCSVParams struct {
+	Reason   *string   `json:"reason"`
+	After    uuid.UUID `json:"after"`
+	Search   *string   `json:"search"`
+	RowLimit int       `json:"row_limit"`
+}
+
+type ListSuppressionEntriesCSVRow struct {
+	ID         uuid.UUID `json:"id"`
+	Address    string    `json:"address"`
+	Reason     string    `json:"reason"`
+	Source     string    `json:"source"`
+	ReasonCode string    `json:"reason_code"`
+	FirstSeen  time.Time `json:"first_seen"`
+	LastSeen   time.Time `json:"last_seen"`
+	Count      int       `json:"count"`
+}
+
+// One page of the suppression list for its CSV file (GET /suppressions.csv):
+// ListSuppressionEntries' rows and filters, after the id after, by id (the two
+// records' ids never collide), so a page never repeats or skips one while the
+// list changes.
+func (q *Queries) ListSuppressionEntriesCSV(ctx context.Context, arg ListSuppressionEntriesCSVParams) ([]ListSuppressionEntriesCSVRow, error) {
+	rows, err := q.db.Query(ctx, listSuppressionEntriesCSV,
+		arg.Reason,
+		arg.After,
+		arg.Search,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSuppressionEntriesCSVRow
+	for rows.Next() {
+		var i ListSuppressionEntriesCSVRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Address,
+			&i.Reason,
+			&i.Source,
+			&i.ReasonCode,
+			&i.FirstSeen,
+			&i.LastSeen,
+			&i.Count,
 		); err != nil {
 			return nil, err
 		}
@@ -8845,6 +9043,34 @@ func (q *Queries) RecordBounceReaderPoll(ctx context.Context, arg RecordBounceRe
 		arg.Duplicate,
 		arg.NoFailure,
 		arg.Unreadable,
+	)
+	return err
+}
+
+const recordCSVDownload = `-- name: RecordCSVDownload :exec
+INSERT INTO csv_downloads (kind, task_id, filters, row_count, actor_sub, actor_name)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type RecordCSVDownloadParams struct {
+	Kind      string     `json:"kind"`
+	TaskID    *uuid.UUID `json:"task_id"`
+	Filters   []byte     `json:"filters"`
+	RowCount  int64      `json:"row_count"`
+	ActorSub  *string    `json:"actor_sub"`
+	ActorName *string    `json:"actor_name"`
+}
+
+// Who downloads a CSV file, written before its first byte is sent
+// (csv_downloads). row_count is how many rows it has to hold.
+func (q *Queries) RecordCSVDownload(ctx context.Context, arg RecordCSVDownloadParams) error {
+	_, err := q.db.Exec(ctx, recordCSVDownload,
+		arg.Kind,
+		arg.TaskID,
+		arg.Filters,
+		arg.RowCount,
+		arg.ActorSub,
+		arg.ActorName,
 	)
 	return err
 }

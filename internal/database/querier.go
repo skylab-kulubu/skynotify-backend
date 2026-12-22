@@ -222,6 +222,9 @@ type Querier interface {
 	DeleteExpiredInboxItems(ctx context.Context, arg DeleteExpiredInboxItemsParams) (int64, error)
 	DeleteExpiredMailFormSources(ctx context.Context, arg DeleteExpiredMailFormSourcesParams) (int64, error)
 	DeleteNotificationVariant(ctx context.Context, arg DeleteNotificationVariantParams) error
+	// Deletes up to batch_size of the oldest records of CSV downloads that are
+	// older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+	DeleteOldCSVDownloads(ctx context.Context, arg DeleteOldCSVDownloadsParams) (int64, error)
 	// Deletes up to batch_size of the oldest bounces older than retention_days
 	// (a year): the content sweep's step.
 	DeleteOldMailBounces(ctx context.Context, arg DeleteOldMailBouncesParams) (int64, error)
@@ -621,6 +624,16 @@ type Querier interface {
 	// not kept) or the row's own body was (account erasure of what named
 	// someone). No tracking token, unsubscribe link or body is selected.
 	ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error)
+	// One page of a send's recipients for its CSV file (GET
+	// /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
+	// page never repeats or skips one while the send goes on. undelivered and
+	// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+	// ListTrackingRecipients does (a likely human opening or click; a click on the
+	// mail's own links). opens_known is false for a mail not tracked, not sent or
+	// past its 90 days, clicks_known also for a send with links none of which has
+	// a role. The send's rows are found by task_id first (OFFSET 0), never by
+	// walking every send's rows in id order.
+	ListSendRecipientsCSV(ctx context.Context, arg ListSendRecipientsCSVParams) ([]ListSendRecipientsCSVRow, error)
 	// What came of each of the sends ids names (GET /mail_tasks/report), in no
 	// order; the send list's own query gives the rest of the row. Each record is
 	// read in one pass over the sends asked for.
@@ -662,6 +675,11 @@ type Querier interface {
 	// (mail_unsubscribes, its stream). reason, when given, keeps one of them;
 	// search keeps the addresses that contain it, case-insensitively.
 	ListSuppressionEntries(ctx context.Context, arg ListSuppressionEntriesParams) ([]ListSuppressionEntriesRow, error)
+	// One page of the suppression list for its CSV file (GET /suppressions.csv):
+	// ListSuppressionEntries' rows and filters, after the id after, by id (the two
+	// records' ids never collide), so a page never repeats or skips one while the
+	// list changes.
+	ListSuppressionEntriesCSV(ctx context.Context, arg ListSuppressionEntriesCSVParams) ([]ListSuppressionEntriesCSVRow, error)
 	// A template's content_sensitive changes, newest first.
 	ListTemplateContentSensitiveEvents(ctx context.Context, arg ListTemplateContentSensitiveEventsParams) ([]TemplateContentSensitiveEvent, error)
 	// Each operator's draft in progress on the given templates, newest first: the
@@ -806,6 +824,9 @@ type Querier interface {
 	// again from there), when, its error (NULL: none) and what the reports it
 	// read came to, added to the counts.
 	RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error
+	// Who downloads a CSV file, written before its first byte is sent
+	// (csv_downloads). row_count is how many rows it has to hold.
+	RecordCSVDownload(ctx context.Context, arg RecordCSVDownloadParams) error
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
 	// Writes one of the engine's events: throttle, failure_pause or

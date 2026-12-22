@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 )
 
@@ -16,7 +17,7 @@ import (
 //   - N (a News send, sent 12 hours ago): Üye 2 left an hour ago, after both
 //     mails, so N is the last one they had;
 //   - E's mail went out 100 days ago: its counts are the retained ones.
-func reportApp(t *testing.T) (*fiber.App, func(sql string, args ...any)) {
+func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args ...any)) {
 	t.Helper()
 	app, store := searchApp(t)
 	exec := func(sql string, args ...any) {
@@ -46,7 +47,7 @@ func reportApp(t *testing.T) (*fiber.App, func(sql string, args ...any)) {
 	      ('uye2@ornek.example.net', 'duyuru', 'link', now() - interval '1 hour'),
 	      ('uye3@ornek.example.net', 'duyuru', 'link', now() - interval '2 days'),
 	      ('ayse@ornek.example.net', 'duyuru', 'link', now() - interval '1 hour')`)
-	return app, exec
+	return app, store, exec
 }
 
 // readReport is the report's rows by the fixture's letters.
@@ -82,7 +83,7 @@ func outcome(t *testing.T, item handlers.SendReportItem) string {
 }
 
 func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
-	app, exec := reportApp(t)
+	app, _, exec := reportApp(t)
 	expect := func(stage string, want map[string]string) {
 		t.Helper()
 		rows := readReport(t, app, "?_end=50")
@@ -129,7 +130,7 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 
 // The report lists the send list's sends: the same filters, order and count.
 func TestSendReportListsTheSendListsSends(t *testing.T) {
-	app, _ := reportApp(t)
+	app, _, _ := reportApp(t)
 	for _, query := range []string{
 		"?_end=50", "?_start=2&_end=5", "?kind=bulk&_end=50", "?kind=bulk,single&from=2026-11-10&to=2026-11-15",
 		"?template_id=" + searchPanelTemplate + "&_end=50", "?list_id=" + searchList, "?sent_by=" + searchOther,
