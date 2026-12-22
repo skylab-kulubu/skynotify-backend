@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -29,7 +30,8 @@ func download(t *testing.T, app *fiber.App, roles, target string) [][]string {
 	t.Helper()
 	request := httptest.NewRequest("GET", target, nil)
 	request.Header.Set("X-Test-Roles", roles)
-	response, err := app.Test(request)
+	// A file of several pages takes longer than Test's second.
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,8 @@ import (
 //     Üye 1 left the stream an hour ago, Üye 3 had left before the mail;
 //   - N (a News send, sent 12 hours ago): Üye 2 left an hour ago, after both
 //     mails, so N is the last one they had;
-//   - E's mail went out 100 days ago: its counts are the retained ones.
+//   - E's mail went out yesterday and its events are closed (searchApp): its
+//     counts are the retained ones.
 func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args ...any)) {
 	t.Helper()
 	app, store := searchApp(t)
@@ -41,7 +42,7 @@ func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '12 hours' WHERE task_id = $1`, searchSendN)
 	exec(`INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, priority, sent_at)
 	      VALUES ($1, 'Üye 2', 'Uye2@ornek.example.net', 'Haber', 'G', 'sent', 0, now() - interval '12 hours')`, searchSendN)
-	exec(`UPDATE mail_queue SET sent_at = now() - interval '100 days' WHERE task_id = $1`, searchSendE)
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '1 day' WHERE task_id = $1`, searchSendE)
 	exec(`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES
 	      ('uye1@ornek.example.net', 'duyuru', 'link', now() - interval '1 hour'),
 	      ('uye2@ornek.example.net', 'duyuru', 'link', now() - interval '1 hour'),
