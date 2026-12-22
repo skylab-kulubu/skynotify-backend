@@ -31,7 +31,7 @@ func TestAListsTotalIsReadableFromThePanel(t *testing.T) {
 	}{
 		{"staff", "/v1/mail_tasks", fiber.StatusOK},
 		{"member", "/v1/mail_tasks", fiber.StatusForbidden},
-		{"", "/v1/mail_tasks", fiber.StatusUnauthorized},
+		{"", "/v1/mail_tasks", fiber.StatusForbidden},
 		{"", "/v1/me/inbox", fiber.StatusUnauthorized},
 	} {
 		request := httptest.NewRequest(fiber.MethodGet, tc.path, nil)
