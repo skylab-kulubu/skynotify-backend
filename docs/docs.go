@@ -6824,6 +6824,16 @@ const docTemplate = `{
                         },
                         "description": "OK"
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
+                    },
                     "403": {
                         "content": {
                             "application/json": {
@@ -7077,6 +7087,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
                     },
                     "403": {
                         "content": {
@@ -7438,6 +7458,16 @@ const docTemplate = `{
                         },
                         "description": "OK"
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
+                    },
                     "403": {
                         "content": {
                             "application/json": {
@@ -7596,6 +7626,16 @@ const docTemplate = `{
                         },
                         "description": "OK"
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.malformed: the id is not a UUID"
+                    },
                     "403": {
                         "content": {
                             "application/json": {
@@ -7677,6 +7717,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.malformed: the id is not a UUID; validation.error: filter, page or page_size"
                     },
                     "403": {
                         "content": {
@@ -8343,6 +8393,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
                     },
                     "404": {
                         "content": {
@@ -11563,6 +11623,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
                     },
                     "404": {
                         "content": {

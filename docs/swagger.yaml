@@ -5377,6 +5377,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.MailTaskItem'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.id_invalid: the id is not a UUID'
         "403":
           content:
             application/json:
@@ -5555,6 +5561,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.MailTaskItem'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.id_invalid: the id is not a UUID'
         "403":
           content:
             application/json:
@@ -5815,6 +5827,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.MailTaskItem'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.id_invalid: the id is not a UUID'
         "403":
           content:
             application/json:
@@ -5943,6 +5961,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.TrackingSummary'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.malformed: the id is not a UUID'
         "403":
           content:
             application/json:
@@ -6002,6 +6026,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.TrackingRecipientPage'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.malformed: the id is not a UUID; validation.error:
+            filter, page or page_size'
         "403":
           content:
             application/json:
@@ -6820,6 +6851,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.MailingListItem'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.id_invalid: the id is not a UUID'
         "404":
           content:
             application/json:
@@ -8909,6 +8946,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/handlers.Template'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'request.id_invalid: the id is not a UUID'
         "404":
           content:
             application/json:
