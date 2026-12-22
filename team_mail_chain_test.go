@@ -172,6 +172,7 @@ var teamSeatRoutes = map[string]string{
 	"PUT /v1/me/devices/:id":               "",
 	"DELETE /v1/me/devices/:id":            "",
 	"GET /v1/me/email-delivery":            "",
+	"GET /v1/me/access":                    "",
 }
 
 func concrete(path string) string {
@@ -183,7 +184,7 @@ func concrete(path string) string {
 }
 
 // A Leader without skynotify:access reaches Team mail's routes (and, as
-// anyone, their own inbox and devices) and no other SkyNotify route: every route of the
+// anyone, their own inbox, devices and access) and no other SkyNotify route: every route of the
 // table, walked.
 func TestALeaderWithoutRolesReachesOnlyTeamMail(t *testing.T) {
 	w := newChainWorld(t, true, nil)

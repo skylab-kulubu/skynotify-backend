@@ -162,6 +162,160 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.Access": {
+                "properties": {
+                    "can": {
+                        "$ref": "#/components/schemas/handlers.AccessCan"
+                    },
+                    "entry": {
+                        "$ref": "#/components/schemas/middlewares.Entry",
+                        "description": "How they get in: roles (skynotify:access), team_seat (a Leader without it: Team mail only) or none."
+                    },
+                    "team_seat": {
+                        "$ref": "#/components/schemas/handlers.AccessTeamSeat",
+                        "description": "Set only when entry is team_seat. Null with entry roles says nothing about leading a Team: core is not asked then, GET /me/team_audiences lists those Teams.",
+                        "x-nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.AccessCan": {
+                "properties": {
+                    "approval.decide": {
+                        "description": "Approve, return and reject requests.",
+                        "type": "boolean"
+                    },
+                    "approval.read_any": {
+                        "description": "Read everyone's approval requests.",
+                        "type": "boolean"
+                    },
+                    "approval.read_own": {
+                        "description": "Follow the approval requests they submitted.",
+                        "type": "boolean"
+                    },
+                    "approval.submit": {
+                        "description": "Submit a send to named people or to Forms respondents for approval.",
+                        "type": "boolean"
+                    },
+                    "approval.submit_to_list": {
+                        "description": "Submit a send to a mailing list for approval.",
+                        "type": "boolean"
+                    },
+                    "list.read": {
+                        "description": "Read the mailing lists and their recipients.",
+                        "type": "boolean"
+                    },
+                    "list.write": {
+                        "description": "Create, rename, archive and restore lists, add and remove recipients.",
+                        "type": "boolean"
+                    },
+                    "news.prepare": {
+                        "description": "Prepare a News send: preview, test mail, count.",
+                        "type": "boolean"
+                    },
+                    "news.send": {
+                        "description": "Send a News record.",
+                        "type": "boolean"
+                    },
+                    "send.control_any": {
+                        "description": "Pause, resume and cancel anyone's send.",
+                        "type": "boolean"
+                    },
+                    "send.control_own": {
+                        "description": "Pause, resume and cancel the sends they made themselves.",
+                        "type": "boolean"
+                    },
+                    "send.read": {
+                        "description": "Read every send, its recipients and content, the summary and a person's mail history.",
+                        "type": "boolean"
+                    },
+                    "send.read_content_views": {
+                        "description": "Read who opened a sensitive send's content.",
+                        "type": "boolean"
+                    },
+                    "send.retry_any": {
+                        "description": "Retry the failures of anyone's send.",
+                        "type": "boolean"
+                    },
+                    "send.retry_own": {
+                        "description": "Retry the failures of the sends they made themselves.",
+                        "type": "boolean"
+                    },
+                    "send.retry_uncertain": {
+                        "description": "Retry the recipients the mail may already have reached.",
+                        "type": "boolean"
+                    },
+                    "send.to_list": {
+                        "description": "Send to a mailing list or to Forms respondents without approval.",
+                        "type": "boolean"
+                    },
+                    "send.to_people": {
+                        "description": "Send to named people without approval.",
+                        "type": "boolean"
+                    },
+                    "suppression.reactivate": {
+                        "description": "Reverse an unsubscribe at the person's request.",
+                        "type": "boolean"
+                    },
+                    "suppression.read": {
+                        "description": "Read the suppression list.",
+                        "type": "boolean"
+                    },
+                    "suppression.read_bounces": {
+                        "description": "Read the bounce rate and the repeated soft bounces.",
+                        "type": "boolean"
+                    },
+                    "suppression.read_reactivations": {
+                        "description": "Read the reversed unsubscribes.",
+                        "type": "boolean"
+                    },
+                    "suppression.remove": {
+                        "description": "Remove a bounced address from the list.",
+                        "type": "boolean"
+                    },
+                    "template.read": {
+                        "description": "Read the templates, their versions and the notification types.",
+                        "type": "boolean"
+                    },
+                    "template.write": {
+                        "description": "Create, edit, publish, archive and restore templates.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.AccessTeam": {
+                "properties": {
+                    "code": {
+                        "example": "WEBLAB",
+                        "type": "string"
+                    },
+                    "display_name": {
+                        "$ref": "#/components/schemas/teams.DisplayName"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "path": {
+                        "example": "/UYELER/ARGE/WEBLAB",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.AccessTeamSeat": {
+                "properties": {
+                    "teams": {
+                        "description": "The Teams core says they lead, in path order; never empty.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.AccessTeam"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
             "handlers.AccountErasureCommand": {
                 "properties": {
                     "emails": {
@@ -3600,6 +3754,19 @@ const docTemplate = `{
                     }
                 },
                 "type": "object"
+            },
+            "middlewares.Entry": {
+                "enum": [
+                    "roles",
+                    "team_seat",
+                    "none"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                    "EntryRoles",
+                    "EntryTeamSeat",
+                    "EntryNone"
+                ]
             },
             "requests.AddRecipient": {
                 "properties": {
@@ -8436,6 +8603,63 @@ const docTemplate = `{
                 ]
             }
         },
+        "/me/access": {
+            "get": {
+                "description": "The caller's own access, for a client to decide which sections and buttons to show without reading the token. Each value is the answer of the function that guards the action itself; the action is still checked on every request, so this is a hint for the screen, not a permission. entry says how the caller gets in: roles (skynotify:access), team_seat (a Leader without it: Team mail to the Teams in team_seat, and their own requests) or none (every value false). A record's own state is not in it: *_own holds for the sends whose sent_by is the caller. When it cannot be known whether a caller without skynotify:access leads a Team, the answer is 503 team_mail.leadership_unavailable, never none. Only a person's own token issued for SkyNotify (aud skynotify) may call it; there is no parameter: nobody else's access can be asked. Served with Cache-Control: no-store.",
+                "operationId": "getMyAccess",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.Access"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.unauthorized: no live token, or one not issued for SkyNotify"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "auth.person_required: a service's token"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "team_mail.leadership_unavailable (Retry-After): the caller has no skynotify:access and core did not say whether they lead a Team"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "What I may do in Notify",
+                "tags": [
+                    "Yetkilerim"
+                ]
+            }
+        },
         "/me/devices": {
             "get": {
                 "description": "The caller's phones that registered for push, the last seen first, without their tokens. Only a person's own token issued for SkyNotify (aud skynotify) may call it; no role is needed.",
@@ -12441,6 +12665,10 @@ const docTemplate = `{
     },
     "openapi": "3.1.0",
     "tags": [
+        {
+            "description": "Kişinin Notify'da ne yapabildiği: hangi bölümlerin ve düğmelerin gösterileceği.",
+            "name": "Yetkilerim"
+        },
         {
             "description": "Mail şablonları: taslak, sürüm, yayın ve değişkenler.",
             "name": "Şablonlar"
