@@ -532,6 +532,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/gonderim-kaynaklari.md`](docs/gonderim-kaynaklari.md) | haberden gönderim, ekip postası, Forms kaynağı, serbest duyuruda alıcının adı |
 | [`docs/notifications.md`](docs/notifications.md) | `POST /v1/notifications` ve Bildirim türleri |
 | [`docs/inbox.md`](docs/inbox.md) | uygulama içi kutu, `/v1/me/inbox` |
+| [`docs/kisinin-yetkileri.md`](docs/kisinin-yetkileri.md) | kişinin Notify'da ne yapabildiği, `/v1/me/access` |
 | [`docs/devices.md`](docs/devices.md) | anlık bildirim için cihaz kaydı, `/v1/me/devices` |
 | [`docs/icerik-ve-saklama.md`](docs/icerik-ve-saklama.md) | gönderilen içerik, hesapsız alıcıların saklaması |
 | [`docs/takip.md`](docs/takip.md) | açılma ve tıklama takibi, sistem ve operatör postaları, raporlar, saklama, core sözleşmesi |

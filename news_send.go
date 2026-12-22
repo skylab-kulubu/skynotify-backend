@@ -101,11 +101,11 @@ func logNewsSend(cfg newsSendConfig) {
 // caller is a person. Its preview, test mail and live count
 // are for who prepares a send (skynotify:mails:write).
 func registerNewsSendRoutes(api fiber.Router, auth middlewares.AuthMiddleware, sends handlers.NewsSendHandler) {
-	prepares := auth.RequireAnyPermission("skynotify:mails:write")
+	prepares := auth.RequireAnyPermission(handlers.PrepareNews...)
 	group := api.Group("/news_sends")
 	group.Get("/availability", sends.Availability)
 	group.Post("/preview", prepares, sends.Preview)
 	group.Post("/test", prepares, sends.Test)
 	group.Post("/count", prepares, sends.Count)
-	group.Post("/", auth.RequireAnyPermission("skynotify:mails:write"), sends.Send)
+	group.Post("/", auth.RequireAnyPermission(handlers.PrepareNews...), sends.Send)
 }

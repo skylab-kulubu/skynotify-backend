@@ -120,7 +120,7 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 	if caller.sub == "" {
 		return apperrors.ErrForbidden
 	}
-	everySend := caller.has(MailApproverRole) || DirectSender(c)
+	everySend := retriesEverySend(c)
 	callerName := localText(c, "user_name")
 	ctx := c.Context()
 
@@ -135,7 +135,7 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 		if !everySend && task.SentBy != caller.sub {
 			return apperrors.ErrForbidden
 		}
-		if params.IncludeUncertain && !caller.has(MailApproverRole) {
+		if params.IncludeUncertain && !DecideApprovals.Allows(caller.roles) {
 			return errMailTaskRetryUncertainForbidden
 		}
 		switch {
