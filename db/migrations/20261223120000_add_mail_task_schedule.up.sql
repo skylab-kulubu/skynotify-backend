@@ -30,8 +30,8 @@
 --
 -- mail_task_content_since(): from when a send's content is counted for its
 -- retention: when a scheduled send fired, was given up on or was cancelled, and
--- when any other was made. NULL-safe, and the send's own columns in, so the
--- planner inlines it.
+-- when any other was made. It takes the send's own columns, so it reads no
+-- table.
 --
 -- mail_task_status(): scheduled while the send waits or fires, fire_failed when
 -- it was given up. A send with queue rows reads as before; one that fired and
@@ -115,6 +115,7 @@ CREATE FUNCTION mail_task_content_since(state TEXT, created TIMESTAMPTZ, schedul
     LANGUAGE sql
     IMMUTABLE
     PARALLEL SAFE
+    SET search_path = pg_catalog, public
 AS
 $$
 SELECT CASE state
