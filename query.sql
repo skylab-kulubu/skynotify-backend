@@ -2896,6 +2896,33 @@ WHERE NOT EXISTS (SELECT 1
                     AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING;
 
+-- Lets one writer of a Mail onayı request's inbox items on at a time until the
+-- transaction ends: the one that tells the approvers and the one that takes
+-- their items back once the request is decided. The request's own row lock is
+-- not used: someone deciding it would be refused as busy (LockMailApproval).
+-- name: LockMailApprovalInbox :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify mail approval inbox ' || sqlc.arg(approval_id)::uuid::text, 0));
+
+-- Whether a request still waits for an approver as it was submitted at
+-- submitted_at: not decided, expired or resubmitted since.
+-- name: MailApprovalWaits :one
+SELECT EXISTS (SELECT 1
+               FROM mail_approvals
+               WHERE id = sqlc.arg(id)::uuid
+                 AND state = 'pending'
+                 AND submitted_at = sqlc.arg(submitted_at)::timestamptz) AS waits;
+
+-- Ends a notification's inbox items now: what they were about is over. The
+-- inbox shows none of them any more, and its sweep deletes them.
+-- name: EndInboxItems :execrows
+UPDATE inbox_items i
+SET expires_at = now()
+FROM notifications n
+WHERE n.sent_by = sqlc.arg(sent_by)::text
+  AND n.idempotency_key = sqlc.arg(idempotency_key)::text
+  AND i.notification_id = n.id
+  AND i.expires_at > now();
+
 -- A page of one person's inbox, newest first: the items after the cursor
 -- (created_at, id), archived ones as archived says (exclude, include, only),
 -- none past its expiry.

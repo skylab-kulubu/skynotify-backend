@@ -124,13 +124,16 @@ func (h *mailApprovalHandlerImpl) deliver(ctx context.Context, view database.Get
 	case noticeRequested:
 		return h.notifyApprovers(ctx, view, notice)
 	case noticeResolved:
+		h.endWaitingItems(ctx, view)
+		h.resolvedToInbox(ctx, view, notice)
 		return h.notifySubmitter(ctx, view, notice)
 	}
 	return nil
 }
 
 func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view database.GetMailApprovalRow, notice approvalNotice) *MailApprovalNotification {
-	approvers, problem := h.approvers(ctx)
+	approvers, subs, problem := h.approvers(ctx)
+	h.requestedToInbox(ctx, view, subs)
 	if problem != "" {
 		return &MailApprovalNotification{TemplateKey: approvalRequestedKey, Problem: &problem}
 	}
@@ -227,18 +230,19 @@ func (h *mailApprovalHandlerImpl) requestURL(view database.GetMailApprovalRow) s
 
 // approvers are the holders of MailApproverRole with an address, each once —
 // the submitter too, when they hold it: they can act on it — or why there are
-// none to tell.
-func (h *mailApprovalHandlerImpl) approvers(ctx context.Context) ([]mailer.RecipientInfo, string) {
+// none to mail. subs are all of them, those without an address included: an
+// inbox needs none.
+func (h *mailApprovalHandlerImpl) approvers(ctx context.Context) (approvers []mailer.RecipientInfo, subs []string, problem string) {
 	ctx, cancel := context.WithTimeout(ctx, approvalKeycloakBudget)
 	defer cancel()
 	users, err := h.kc.ClientRoleMembers(ctx, h.clientID, MailApproverRole)
 	if err != nil {
 		log.Warn().Ctx(ctx).Err(err).Msg("could not ask Keycloak who approves mail")
-		return nil, "approver_lookup_failed"
+		return nil, nil, "approver_lookup_failed"
 	}
 	seen := map[string]bool{}
-	var approvers []mailer.RecipientInfo
 	for _, u := range users {
+		subs = append(subs, gocloak.PString(u.ID))
 		email := strings.TrimSpace(gocloak.PString(u.Email))
 		if email == "" || seen[strings.ToLower(email)] {
 			continue
@@ -247,9 +251,9 @@ func (h *mailApprovalHandlerImpl) approvers(ctx context.Context) ([]mailer.Recip
 		approvers = append(approvers, mailer.RecipientInfo{FullName: userFullName(u), Email: email})
 	}
 	if len(approvers) == 0 {
-		return nil, "no_approvers"
+		return nil, subs, "no_approvers"
 	}
-	return approvers, ""
+	return approvers, subs, ""
 }
 
 // notify queues the System template key to each recipient, one single send

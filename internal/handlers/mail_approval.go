@@ -294,6 +294,9 @@ type MailApprovalOptions struct {
 	// Teams says which Teams a person leads (core); nil while Team mail is
 	// off (SKYNOTIFY_TEAM_SEND).
 	Teams teams.Reader
+	// Inbox writes the notifications to the people's inboxes too
+	// (SKYNOTIFY_APPROVAL_INBOX, approval_inbox.go); the mail goes either way.
+	Inbox bool
 }
 
 type mailApprovalHandlerImpl struct {
@@ -304,6 +307,7 @@ type mailApprovalHandlerImpl struct {
 	uiURL    string
 	now      func() time.Time
 	teams    teams.Reader
+	inbox    bool
 }
 
 // NewMailApprovalHandler serves Mail onayı. An approved send is queued with
@@ -318,6 +322,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 		uiURL:    strings.TrimRight(strings.TrimSpace(opts.UIURL), "/"),
 		now:      opts.Now,
 		teams:    opts.Teams,
+		inbox:    opts.Inbox,
 	}
 	if h.uiURL == "" {
 		h.uiURL = DefaultSkyNotifyUIURL

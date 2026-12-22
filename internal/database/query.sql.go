@@ -2386,6 +2386,31 @@ func (q *Queries) DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateD
 	return err
 }
 
+const endInboxItems = `-- name: EndInboxItems :execrows
+UPDATE inbox_items i
+SET expires_at = now()
+FROM notifications n
+WHERE n.sent_by = $1::text
+  AND n.idempotency_key = $2::text
+  AND i.notification_id = n.id
+  AND i.expires_at > now()
+`
+
+type EndInboxItemsParams struct {
+	SentBy         string `json:"sent_by"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// Ends a notification's inbox items now: what they were about is over. The
+// inbox shows none of them any more, and its sweep deletes them.
+func (q *Queries) EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endInboxItems, arg.SentBy, arg.IdempotencyKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findMailQueueItem = `-- name: FindMailQueueItem :one
 SELECT id, task_id
 FROM mail_queue
@@ -7768,6 +7793,19 @@ func (q *Queries) LockMailApproval(ctx context.Context, id uuid.UUID) (MailAppro
 	return i, err
 }
 
+const lockMailApprovalInbox = `-- name: LockMailApprovalInbox :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify mail approval inbox ' || $1::uuid::text, 0))
+`
+
+// Lets one writer of a Mail onayı request's inbox items on at a time until the
+// transaction ends: the one that tells the approvers and the one that takes
+// their items back once the request is decided. The request's own row lock is
+// not used: someone deciding it would be refused as busy (LockMailApproval).
+func (q *Queries) LockMailApprovalInbox(ctx context.Context, approvalID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockMailApprovalInbox, approvalID)
+	return err
+}
+
 const lockMailFormSource = `-- name: LockMailFormSource :one
 SELECT id, owner_sub, form_id, form_title, prepared_at, expires_at, response_count, recipient_count, skipped_count, duplicate_count, snapshot_hash, invalidated_at, consumed_at, consumed_approval_id, consumed_task_id, consume_request_hash FROM mail_form_sources WHERE id=$1 FOR UPDATE NOWAIT
 `
@@ -8003,6 +8041,28 @@ func (q *Queries) LockUnsubscribe(ctx context.Context, id uuid.UUID) (LockUnsubs
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const mailApprovalWaits = `-- name: MailApprovalWaits :one
+SELECT EXISTS (SELECT 1
+               FROM mail_approvals
+               WHERE id = $1::uuid
+                 AND state = 'pending'
+                 AND submitted_at = $2::timestamptz) AS waits
+`
+
+type MailApprovalWaitsParams struct {
+	ID          uuid.UUID `json:"id"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
+// Whether a request still waits for an approver as it was submitted at
+// submitted_at: not decided, expired or resubmitted since.
+func (q *Queries) MailApprovalWaits(ctx context.Context, arg MailApprovalWaitsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, mailApprovalWaits, arg.ID, arg.SubmittedAt)
+	var waits bool
+	err := row.Scan(&waits)
+	return waits, err
 }
 
 const markAllInboxItems = `-- name: MarkAllInboxItems :execrows

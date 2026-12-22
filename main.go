@@ -289,6 +289,11 @@ func main() {
 	if err := checkTeamSend(teamSend, trackingConfig.CoreURL, sendLanes, preferenceGate); err != nil {
 		log.Fatal().Err(err).Msg("invalid Team mail configuration")
 	}
+	// Mail onayı's notifications in the inbox too (docs/inbox.md).
+	approvalInbox, err := handlers.ApprovalInboxFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid Mail onayı inbox configuration")
+	}
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -356,6 +361,7 @@ func main() {
 		teamLeaders = teams.NewCore(trackingConfig.CoreURL, kcClient, nil)
 	}
 	log.Info().Bool("team_send", teamSend).Msg("Team mail (SKYNOTIFY_TEAM_SEND)")
+	log.Info().Bool("approval_inbox", approvalInbox).Msg("Mail onayı notifications in the inbox (SKYNOTIFY_APPROVAL_INBOX)")
 	db := database.NewStore(conn)
 	mailerService := mailer.NewMailer(db, mailer.SMTPConfig{
 		FromEmail: cfg.SMTPFrom,
@@ -445,6 +451,7 @@ func main() {
 		ClientID: cfg.KeycloakClientID,
 		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
 		Teams:    teamLeaders,
+		Inbox:    approvalInbox,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
