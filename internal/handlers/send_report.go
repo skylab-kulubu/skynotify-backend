@@ -31,13 +31,13 @@ type SendReportItem struct {
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
 	// sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.
-	Delivered *int64 `json:"delivered"`
+	Delivered *int64 `json:"delivered" extensions:"x-nullable"`
 	// The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.
-	Undelivered *int64 `json:"undelivered"`
+	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send).
-	Tracking *SendReportTracking `json:"tracking"`
+	Tracking *SendReportTracking `json:"tracking" extensions:"x-nullable"`
 	// The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.
-	Unsubscribed *int64 `json:"unsubscribed"`
+	Unsubscribed *int64 `json:"unsubscribed" extensions:"x-nullable"`
 }
 
 // SendReportTracking is a send's opening and click totals, as
@@ -48,7 +48,7 @@ type SendReportTracking struct {
 	TrackedRecipients      int64 `json:"tracked_recipients"`
 	UniqueLikelyHumanOpens int64 `json:"unique_likely_human_opens"`
 	// Recipients who clicked one of the mail's own links; null for a send with links none of which has a role.
-	UniqueClickers *int64 `json:"unique_clickers"`
+	UniqueClickers *int64 `json:"unique_clickers" extensions:"x-nullable"`
 }
 
 // GetSendReport godoc
