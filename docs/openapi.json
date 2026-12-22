@@ -3020,7 +3020,10 @@
                     },
                     "delivered": {
                         "description": "sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.",
-                        "type": "integer"
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
                     },
                     "id": {
                         "type": "string"
@@ -3061,16 +3064,29 @@
                         "type": "string"
                     },
                     "tracking": {
-                        "$ref": "#/components/schemas/handlers.SendReportTracking",
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.SendReportTracking"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
                         "description": "Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send)."
                     },
                     "undelivered": {
                         "description": "The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.",
-                        "type": "integer"
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
                     },
                     "unsubscribed": {
                         "description": "The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.",
-                        "type": "integer"
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
                     }
                 },
                 "type": "object"
@@ -3086,7 +3102,10 @@
                     },
                     "unique_clickers": {
                         "description": "Recipients who clicked one of the mail's own links; null for a send with links none of which has a role.",
-                        "type": "integer"
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
                     },
                     "unique_likely_human_opens": {
                         "type": "integer"
