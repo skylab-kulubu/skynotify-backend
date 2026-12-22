@@ -472,7 +472,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 	for i, send := range sends {
 		access, expires := h.contentAccess(sendContent{
 			sensitive: send.ContentSensitive,
-			createdAt: send.CreatedAt,
+			since:     send.ContentSince,
 			clearedAt: send.ContentClearedAt,
 			maskedAt:  send.ContentMaskedAt,
 		})
