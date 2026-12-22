@@ -936,6 +936,9 @@ type Querier interface {
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	SetNotificationResult(ctx context.Context, arg SetNotificationResultParams) error
+	// The Template seed's sample variables, while the rest of the type stays as an
+	// operator left it: no revision of theirs.
+	SetNotificationTypeSample(ctx context.Context, arg SetNotificationTypeSampleParams) error
 	// Writes an operator's label for a variable of a template in use, replacing
 	// the one they wrote before; the set stays sorted by name, byte by byte. Like
 	// a Required variable, a setting of the row: no version, and updated_at stays.

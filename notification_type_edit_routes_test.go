@@ -179,13 +179,26 @@ func TestTheSeedDoesNotWriteOverAnOperatorsChange(t *testing.T) {
 	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 3 || now.Inbox.Title != "İptal: {{.EventName}}" {
 		t.Fatalf("a refused seed wrote: %s", now.raw)
 	}
+	// The sample variables are the seed's own: a refused seed writes them.
+	sampled := cancelledSeed()
+	sampled["category"], sampled["sample_variables"] = "activities", map[string]any{"EventName": "Kodlama Gecesi", "EventID": "evt-1", "Place": "Davutpaşa"}
+	e.refused(fiber.StatusConflict, "notification_type.seed_conflict", "Seed", http.MethodPut, cancelled, sampled)
+	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 3 || !strings.Contains(string(now.SampleVariables), "Davutpaşa") ||
+		now.Inbox.Title != "İptal: {{.EventName}}" || now.OperatorChangedByName == nil || now.Category == nil || *now.Category != "events" {
+		t.Fatalf("a refused seed's sample: %s", now.raw)
+	}
 	e.refused(fiber.StatusBadRequest, "validation.error", "Seed", http.MethodPut, cancelled+"?force=belki", cancelledSeed())
 
 	forced := e.must("Seed", http.MethodPut, cancelled+"?force=true", cancelledSeed())
 	if forced.Revision != 4 || forced.OperatorChangedAt != nil || forced.OperatorChangedByName != nil || forced.Inbox.Title != "{{.EventName}} iptal" {
 		t.Fatalf("forced: %s", forced.raw)
 	}
-	restored := e.must("Deniz Okur", http.MethodPost, cancelled+"/revisions/3/restore", nil)
+	e.refused(fiber.StatusBadRequest, "validation.error", "Deniz Okur", http.MethodPost, cancelled+"/revisions/3/restore", map[string]any{})
+	if stale := e.refused(fiber.StatusConflict, "notification_type.revision_conflict", "Deniz Okur", http.MethodPost, cancelled+"/revisions/3/restore",
+		map[string]any{"revision": 3}); stale.Params["revision"] != float64(4) {
+		t.Errorf("a restore from an older revision: %s", stale.raw)
+	}
+	restored := e.must("Deniz Okur", http.MethodPost, cancelled+"/revisions/3/restore", map[string]any{"revision": 4})
 	if restored.Revision != 5 || restored.Inbox.Title != "İptal: {{.EventName}}" || !slices.Equal(restored.DefaultChannels, []string{"inbox"}) ||
 		restored.OperatorChangedByName == nil || *restored.OperatorChangedByName != "Deniz Okur" {
 		t.Fatalf("restored: %s", restored.raw)
@@ -265,8 +278,8 @@ func TestAnOperatorsChangeIsChecked(t *testing.T) {
 	e.refused(fiber.StatusBadRequest, "notification_type.inbox_variant_required", "Ada", http.MethodPatch, "event.orphan",
 		map[string]any{"revision": 1, "default_channels": []string{"email", "inbox"}})
 	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodPatch, "event.none", map[string]any{"revision": 1})
-	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodPost, cancelled+"/revisions/9/restore", nil)
-	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodPost, cancelled+"/revisions/son/restore", nil)
+	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodPost, cancelled+"/revisions/9/restore", map[string]any{"revision": 2})
+	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodPost, cancelled+"/revisions/son/restore", map[string]any{"revision": 2})
 	e.refused(fiber.StatusNotFound, "server.not_found", "Ada", http.MethodGet, "event.none/revisions", nil)
 	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 2 {
 		t.Errorf("a refused change wrote: %s", now.raw)
@@ -369,5 +382,125 @@ func TestReadingTemplatesDoesNotChangeANotificationType(t *testing.T) {
 	}
 	reader.must("Okur", http.MethodPost, cancelled+"/inbox/preview", map[string]any{"inbox": text("x", "", "")})
 	reader.refused(fiber.StatusForbidden, "server.forbidden", "Okur", http.MethodPatch, cancelled, map[string]any{"revision": 1})
-	reader.refused(fiber.StatusForbidden, "server.forbidden", "Okur", http.MethodPost, cancelled+"/revisions/1/restore", nil)
+	reader.refused(fiber.StatusForbidden, "server.forbidden", "Okur", http.MethodPost, cancelled+"/revisions/1/restore", map[string]any{"revision": 1})
+}
+
+// A type goes by e-mail only with a template to send: without one every
+// notification of it would be refused, its inbox item with it.
+func TestEmailIsAddedOnlyWithATemplate(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	const linked = "core.linked"
+	e.must("Seed", http.MethodPut, linked, map[string]any{"category": nil, "required": true, "default_channels": []string{"inbox"}, "lane": "system",
+		"inbox": text("Eklendi", "", ""), "sample_variables": map[string]any{"Count": 2}})
+	both := map[string]any{"revision": 1, "default_channels": []string{"email", "inbox"}}
+	e.refused(fiber.StatusUnprocessableEntity, "notification_type.email_template_missing", "Ada", http.MethodPatch, linked, both)
+
+	e.must("Seed", http.MethodPut, cancelled, cancelledSeed())
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 2, "default_channels": []string{"inbox"}})
+	archive := func(at string) {
+		t.Helper()
+		if _, err := w.store.Conn.Exec(t.Context(), `UPDATE templates SET archived_at = `+at+` WHERE key = $1`, cancelled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive("now()")
+	e.refused(fiber.StatusUnprocessableEntity, "notification_type.email_template_missing", "Ada", http.MethodPatch, cancelled,
+		map[string]any{"revision": 3, "default_channels": []string{"email"}})
+	e.refused(fiber.StatusUnprocessableEntity, "notification_type.email_template_missing", "Ada", http.MethodPost, cancelled+"/revisions/2/restore",
+		map[string]any{"revision": 3})
+	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 3 || !slices.Equal(now.DefaultChannels, []string{"inbox"}) {
+		t.Errorf("a refused change wrote: %s", now.raw)
+	}
+	archive("NULL")
+	if got := e.must("Ada", http.MethodPost, cancelled+"/revisions/2/restore", map[string]any{"revision": 3}); !slices.Equal(got.DefaultChannels, []string{"email", "inbox"}) {
+		t.Errorf("restored: %s", got.raw)
+	}
+}
+
+// An inbox text ranges over a list it was given, once, and nothing it says
+// can run or grow past that.
+func TestAnInboxTextCannotRunAway(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	seed := cancelledSeed()
+	seed["sample_variables"] = map[string]any{"EventName": "Gece", "EventID": "evt-1", "Count": 1000000000,
+		"Items": []any{map[string]any{"Title": "Bir"}, map[string]any{"Title": "İki"}}}
+	e.must("Seed", http.MethodPut, cancelled, seed)
+	preview := cancelled + "/inbox/preview"
+	refused := func(method, path, summary, problem string) {
+		t.Helper()
+		if a := e.refused(fiber.StatusUnprocessableEntity, "notification_type.inbox_variant_invalid", "Ada", method, path,
+			map[string]any{"revision": 2, "inbox": text("x", summary, "")}); !strings.Contains(a.raw, problem) {
+			t.Errorf("%s: %s, want %s", summary, a.raw, problem)
+		}
+	}
+	notAllowed := func(name string) string { return `{"field":"summary","code":"not_allowed","name":"` + name + `"}` }
+	for summary, problem := range map[string]string{
+		`{{range 1000000000}}{{end}}`:                               notAllowed("range"),
+		`{{range $i := 1000000000}}{{end}}`:                         notAllowed("range"),
+		`{{$n := 1000000000}}{{range $n}}{{end}}`:                   notAllowed("range"),
+		`{{with 1000000000}}{{range .}}{{end}}{{end}}`:              notAllowed("range"),
+		`{{range len .EventName}}{{end}}`:                           notAllowed("range"),
+		`{{range .Items}}{{range $.Items}}{{end}}{{end}}`:           notAllowed("range"),
+		`{{if .Items}}{{else}}{{range (len .Items)}}{{end}}{{end}}`: notAllowed("range"),
+		`{{range .Count}}{{end}}`:                                   `{"field":"summary","code":"render"}`,
+		`{{define "a"}}a{{end}}`:                                    notAllowed("define"),
+		`{{define "a"}}{{template "a"}}{{end}}{{template "a"}}`:     notAllowed("define"),
+		`{{block "a" .}}a{{end}}`:                                   notAllowed("define"),
+		`{{template "summary" .}}`:                                  notAllowed("template"),
+		`{{$x := "aa"}}{{$x = print $x $x}}{{$x}}`:                  notAllowed("print"),
+		`{{printf "%1000000000d" 1}}`:                               notAllowed("printf"),
+		`{{if (html .EventName)}}x{{end}}`:                          notAllowed("html"),
+		`{{range .Items}}` + strings.Repeat("a", 900) + `{{end}}`:   `{"field":"summary","code":"too_long"}`,
+	} {
+		refused(http.MethodPatch, cancelled, summary, problem)
+		refused(http.MethodPost, preview, summary, problem)
+	}
+	// Without a sample to render with, what runs away is refused all the same.
+	if a := e.refused(fiber.StatusUnprocessableEntity, "notification_type.inbox_variant_invalid", "Ada", http.MethodPatch, "event.orphan",
+		map[string]any{"revision": 1, "inbox": text("x", `{{range 1000000000}}{{end}}`, "")}); !strings.Contains(a.raw, notAllowed("range")) {
+		t.Errorf("no sample: %s", a.raw)
+	}
+
+	// The output stops at its limit, however long the list.
+	long := make([]int, 2000)
+	if a := e.refused(fiber.StatusUnprocessableEntity, "notification_type.inbox_variant_invalid", "Ada", http.MethodPost, preview, map[string]any{
+		"inbox": text("x", `{{range .Items}}`+strings.Repeat("a", 3000)+`{{end}}`, ""), "variables": map[string]any{"Items": long}}); !strings.Contains(a.raw, `"too_long"`) {
+		t.Errorf("a long list: %s", a.raw)
+	}
+	if a := e.refused(fiber.StatusBadRequest, "validation.error", "Ada", http.MethodPost, preview, map[string]any{
+		"variables": map[string]any{"EventName": strings.Repeat("a", 64<<10)}}); !strings.Contains(a.raw, `"field":"variables","code":"max_length"`) {
+		t.Errorf("too many variables: %s", a.raw)
+	}
+
+	titles := `{{range $i, $item := .Items}}{{if $i}}, {{end}}{{$item.Title}}{{end}}{{range $.Items}} {{.Title}}{{end}}`
+	if a := e.must("Okur", http.MethodPost, preview, map[string]any{"inbox": text("x", titles, "")}); a.raw != `{"title":"x","summary":"Bir, İki Bir İki","link":""}` {
+		t.Errorf("a list: %s", a.raw)
+	}
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 2, "inbox": text("x", titles, "")})
+}
+
+// The text a closed inbox keeps is the operator's as much as an open one's.
+func TestTheSeedDoesNotDropAClosedInboxsText(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	closed := cancelledSeed()
+	closed["default_channels"] = []string{"email"}
+	delete(closed, "inbox")
+
+	// The seed takes the operator's closing in: the text that goes is its own.
+	e.must("Seed", http.MethodPut, cancelled, cancelledSeed())
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 2, "default_channels": []string{"email"}})
+	if got := e.must("Seed", http.MethodPut, cancelled, closed); got.Revision != 4 || got.Inbox != nil || got.OperatorChangedAt != nil {
+		t.Fatalf("the seed closed it too: %s", got.raw)
+	}
+
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 4, "inbox": text("Taslak: {{.EventName}}", "", "/events/{{.EventID}}")})
+	if conflict := e.refused(fiber.StatusConflict, "notification_type.seed_conflict", "Seed", http.MethodPut, cancelled, closed); !strings.Contains(conflict.raw, `"fields":["inbox.title","inbox.link"]`) {
+		t.Errorf("conflict: %s", conflict.raw)
+	}
+	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 5 || now.Inbox == nil || now.Inbox.Title != "Taslak: {{.EventName}}" {
+		t.Errorf("the text went: %s", now.raw)
+	}
 }

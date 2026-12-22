@@ -51,22 +51,27 @@ değiştirir. Kategori, zorunluluk, şerit ve örnek değişkenler seed'indir;
 |---|---|
 | `PATCH /v1/notification_types/{key}` | `{"revision", "default_channels"?, "inbox"?}`; verilmeyen alan olduğu gibi kalır |
 | `GET …/{key}/revisions` | Sürümler, yeniden eskiye: kim, ne zaman, türün o hali (`snapshot`) |
-| `POST …/{key}/revisions/{revision}/restore` | O sürümün kanallarını ve kutu metnini yeni bir operatör değişikliği olarak yazar |
+| `POST …/{key}/revisions/{revision}/restore` | `{"revision"}`; adresteki sürümün kanallarını ve kutu metnini yeni bir operatör değişikliği olarak yazar |
 | `POST …/{key}/inbox/preview` | Metni yazmadan render eder ([`inbox.md`](inbox.md#önizleme)) |
 
-- `revision` okunan sürümdür. Tür o arada değiştiyse hiçbir şey yazılmaz:
+- Gövdedeki `revision` türün okunan sürümüdür, zorunludur. Tür o arada değiştiyse hiçbir şey yazılmaz:
   `409 notification_type.revision_conflict` (`params.revision` şimdiki sürüm).
 - Zorunlu türden `email` çıkarılamaz:
   `422 notification_type.required_email_locked`.
+- `email` yalnız aynı anahtarda arşivlenmemiş bir şablon varken eklenir:
+  yoksa `422 notification_type.email_template_missing`. Geri yüklemede de
+  geçerlidir.
 - `inbox` kanalı açıkken metin zorunludur. Kanal kapanınca metin silinmez,
   yalnız kullanılmaz; kanal yeniden açılınca geri gelir. Metin kuralları
   [`inbox.md`](inbox.md#operatörün-metni).
 - Değişiklik sonraki bildirimlerde geçerlidir; yazılmış öğeler değişmez.
 
 **Seed operatörün değişikliğini sessizce ezmez.** Tür bir operatörün bıraktığı
-haldeyken seed kanalları ya da kutu metnini başka türlü isterse hiçbir şey
-yazılmaz: `409 notification_type.seed_conflict` (`params`: `changed_by_name`,
-`changed_at`, `fields`). `PUT …?force=true` yazar; operatörün sürümü geçmişte
+haldeyken seed kanalları ya da kutu metnini başka türlü isterse yalnız
+`sample_variables` yazılır (yeni sürüm açmaz), gerisi olduğu gibi kalır:
+`409 notification_type.seed_conflict` (`params`: `changed_by_name`,
+`changed_at`, `fields`). Kapalı kutunun sakladığı operatör metni de böyle
+korunur. `PUT …?force=true` yazar; operatörün sürümü geçmişte
 kalır, geri yüklenebilir. Seed türün şimdiki halini istiyorsa ya da yalnız
 kendi alanlarını değiştiriyorsa reddedilmez, tür yeniden seed'in olur.
 

@@ -1,16 +1,16 @@
 package handlers
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 	textt "text/template"
+	"text/template/parse"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -24,7 +24,7 @@ import (
 var (
 	errTypeSeedConflict = apperrors.New(
 		"notification_type.seed_conflict",
-		"An operator changed this notification type since the last Template seed, so nothing was written. To overwrite it, seed with ?force=true.",
+		"An operator changed this notification type since the last Template seed, so its channels and inbox text were left as they are; only the sample variables were written. To overwrite it, seed with ?force=true.",
 		fiber.StatusConflict,
 	)
 	errTypeRevisionConflict = apperrors.New(
@@ -37,6 +37,11 @@ var (
 		"The type is required: people must get it, so e-mail stays in its channels.",
 		fiber.StatusUnprocessableEntity,
 	)
+	errEmailTemplateMissing = apperrors.New(
+		"notification_type.email_template_missing",
+		"The type cannot go by e-mail: no template in use has its key. Every notification of it would be refused.",
+		fiber.StatusUnprocessableEntity,
+	)
 	errUnknownVariable = apperrors.New(
 		"notification_type.unknown_variable",
 		"The inbox text uses a variable the type's sample_variables do not hold, so the notification would not carry it.",
@@ -46,7 +51,7 @@ var (
 	// operator writes.
 	errInboxTextInvalid = apperrors.New(
 		"notification_type.inbox_variant_invalid",
-		"The inbox text does not render, is out of bounds, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full.",
+		"The inbox text does not render, is out of bounds, uses what an inbox text may not, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full.",
 		fiber.StatusUnprocessableEntity,
 	)
 )
@@ -54,6 +59,10 @@ var (
 // warnNoSample says the type has no sample variables, so the names an inbox
 // text uses could not be checked.
 const warnNoSample = "no_sample"
+
+// previewVariablesMax is the most variables a preview takes, in bytes of
+// JSON: a range is as long as the list it is given.
+const previewVariablesMax = 64 << 10
 
 // EditedNotificationType is a notification type as an operator's change left
 // it.
@@ -77,9 +86,9 @@ type NotificationTypeRevision struct {
 // InboxTextProblem is why one field of an inbox text does not render.
 type InboxTextProblem struct {
 	Field string `json:"field" enums:"title,summary,link"`
-	// syntax: not a Go text/template; unknown_variable: name is not among the variables; render: it does not render with them; empty: the title renders empty; too_long; link_not_allowed: not an in-app path or an https address on the club's domain.
-	Code string `json:"code" enums:"syntax,unknown_variable,render,empty,too_long,link_not_allowed"`
-	// The variable, with unknown_variable.
+	// syntax: not a Go text/template; unknown_variable: name is not among the variables; not_allowed: name is an action or function an inbox text may not use, or a range over anything but a named variable's list, or inside another range; render: it does not render with them; empty: the title renders empty; too_long; link_not_allowed: not an in-app path or an https address on the club's domain.
+	Code string `json:"code" enums:"syntax,not_allowed,unknown_variable,render,empty,too_long,link_not_allowed"`
+	// The variable, with unknown_variable; range, define, template or the function, with not_allowed.
 	Name string `json:"name,omitempty"`
 }
 
@@ -88,6 +97,104 @@ func inboxTextOf(text *requests.InboxVariant) *database.NotificationTypeInbox {
 		return nil
 	}
 	return &database.NotificationTypeInbox{Title: text.Title, Summary: text.Summary, Link: text.Link}
+}
+
+// inboxTextFunctions are the functions an operator's inbox text may call. The
+// others build text (print, html, ...): each step of $x = print $x $x doubles
+// it, long before anything is written.
+var inboxTextFunctions = map[string]bool{
+	"and": true, "or": true, "not": true, "len": true, "index": true, "slice": true,
+	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
+}
+
+// checkInboxTextActions parses an operator's inbox text and names what it may
+// not use: a template of its own, a function that builds text, and a range
+// that could run for longer than a list of the notification is long, that is
+// over a number or inside another range. Empty when it uses none.
+func checkInboxTextActions(name, text string) (string, error) {
+	tmpl, err := textt.New(name).Parse(text)
+	if err != nil {
+		return "", err
+	}
+	for _, defined := range tmpl.Templates() {
+		if defined.Name() != name {
+			return "define", nil
+		}
+	}
+	if tmpl.Tree == nil {
+		return "", nil
+	}
+	return refusedAction(tmpl.Tree.Root, false), nil
+}
+
+func refusedAction(node parse.Node, inRange bool) string {
+	branch := func(n *parse.BranchNode, listInRange bool) string {
+		if refused := refusedAction(n.Pipe, inRange); refused != "" {
+			return refused
+		}
+		if refused := refusedAction(n.List, listInRange); refused != "" {
+			return refused
+		}
+		return refusedAction(n.ElseList, inRange)
+	}
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return ""
+		}
+		for _, child := range n.Nodes {
+			if refused := refusedAction(child, inRange); refused != "" {
+				return refused
+			}
+		}
+	case *parse.ActionNode:
+		return refusedAction(n.Pipe, inRange)
+	case *parse.IfNode:
+		return branch(&n.BranchNode, inRange)
+	case *parse.WithNode:
+		return branch(&n.BranchNode, inRange)
+	case *parse.RangeNode:
+		if inRange || !namesAVariable(n.Pipe) {
+			return "range"
+		}
+		return branch(&n.BranchNode, true)
+	case *parse.TemplateNode:
+		return "template"
+	case *parse.PipeNode:
+		if n == nil {
+			return ""
+		}
+		for _, command := range n.Cmds {
+			for _, arg := range command.Args {
+				if refused := refusedAction(arg, inRange); refused != "" {
+					return refused
+				}
+			}
+		}
+	case *parse.ChainNode:
+		return refusedAction(n.Node, inRange)
+	case *parse.IdentifierNode:
+		if !inboxTextFunctions[n.Ident] {
+			return n.Ident
+		}
+	}
+	return ""
+}
+
+// namesAVariable reports whether a range is over a variable by its name,
+// .Items or $.Items. What a notification carries is JSON: a list there, and
+// never a number range counts to. A bare $n or dot may be one the text made.
+func namesAVariable(pipe *parse.PipeNode) bool {
+	if len(pipe.Cmds) != 1 || len(pipe.Cmds[0].Args) != 1 {
+		return false
+	}
+	switch arg := pipe.Cmds[0].Args[0].(type) {
+	case *parse.FieldNode:
+		return true
+	case *parse.VariableNode:
+		return len(arg.Ident) > 1
+	}
+	return false
 }
 
 // renderInboxText renders an inbox text with the variables, or says of each
@@ -105,6 +212,15 @@ func renderInboxText(text database.NotificationTypeInbox, vars map[string]any) (
 		names, err := mailer.ReferencedTextVariables(field.text)
 		if err != nil {
 			problems = append(problems, InboxTextProblem{Field: field.name, Code: "syntax"})
+			continue
+		}
+		refused, err := checkInboxTextActions(field.name, field.text)
+		if err != nil {
+			problems = append(problems, InboxTextProblem{Field: field.name, Code: "syntax"})
+			continue
+		}
+		if refused != "" {
+			problems = append(problems, InboxTextProblem{Field: field.name, Code: "not_allowed", Name: refused})
 			continue
 		}
 		if field.name == "link" && !allowedLinkPrefix(field.text) {
@@ -136,22 +252,29 @@ func renderInboxField(name, text string, vars map[string]any) (string, string) {
 	if err != nil {
 		return "", "syntax"
 	}
-	var b bytes.Buffer
-	if err := tmpl.Execute(&b, vars); err != nil {
+	rendered, err := executeInboxText(tmpl, vars)
+	if errors.Is(err, errInboxTextTooLong) {
+		return "", "too_long"
+	}
+	if err != nil {
 		return "", "render"
 	}
-	rendered := strings.TrimSpace(b.String())
 	return rendered, inboxFieldProblem(name, rendered)
 }
 
 // checkOperatorInboxText is an operator's inbox text checked: against the
-// type's sample variables, and rendered with them; without any, its syntax
-// and link only, with a warning.
+// type's sample variables, and rendered with them; without any, its syntax,
+// actions and link only, with a warning.
 func checkOperatorInboxText(kind database.NotificationTypeSnapshot) ([]string, error) {
 	sample, ok := kind.Sample()
 	if !ok {
 		if _, part, err := parseInboxVariant(kind.Inbox.Title, kind.Inbox.Summary, kind.Inbox.Link); err != nil {
 			return nil, errInboxTextInvalid.WithParams(map[string]interface{}{"errors": []InboxTextProblem{{Field: part, Code: "syntax"}}})
+		}
+		for _, field := range []struct{ name, text string }{{"title", kind.Inbox.Title}, {"summary", kind.Inbox.Summary}, {"link", kind.Inbox.Link}} {
+			if refused, err := checkInboxTextActions(field.name, field.text); err != nil || refused != "" {
+				return nil, errInboxTextInvalid.WithParams(map[string]interface{}{"errors": []InboxTextProblem{{Field: field.name, Code: "not_allowed", Name: refused}}})
+			}
 		}
 		if strings.TrimSpace(kind.Inbox.Title) == "" {
 			return nil, errInboxTextInvalid.WithParams(map[string]interface{}{"errors": []InboxTextProblem{{Field: "title", Code: "empty"}}})
@@ -215,15 +338,34 @@ func notificationTypeAuthor(c fiber.Ctx) database.NotificationTypeAuthor {
 	return database.NotificationTypeAuthor{Sub: localText(c, "user_id"), Name: localText(c, "user_name")}
 }
 
-// edit writes an operator's change and answers with the type.
-func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision *int, channels []string, inbox *database.NotificationTypeInbox) error {
-	var warnings []string
-	state, err := h.db.EditNotificationType(c.Context(), c.Params("key"), notificationTypeAuthor(c), revision,
-		func(now database.NotificationTypeSnapshot) (database.NotificationTypeSnapshot, error) {
-			next, notes, err := operatorChange(now, channels, inbox)
-			warnings = notes
-			return next, err
-		})
+// edit writes an operator's change of the type at revision and answers with
+// the type. The change is checked, and its text rendered, before the write
+// locks the type; the write goes through only if the type is still at
+// revision, so what was checked is what is written.
+func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision int, channels []string, inbox *database.NotificationTypeInbox) error {
+	key := c.Params("key")
+	state, err := h.db.ReadNotificationType(c.Context(), key)
+	if err != nil {
+		return err
+	}
+	if revision != state.Revision {
+		return notificationTypeError(&database.NotificationTypeRevisionConflict{Revision: state.Revision})
+	}
+	now := state.Snapshot()
+	next, warnings, err := operatorChange(now, channels, inbox)
+	if err != nil {
+		return err
+	}
+	if next.GoesTo(ChannelEmail) && !now.GoesTo(ChannelEmail) {
+		_, err := h.db.GetTemplateByKey(c.Context(), &key)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errEmailTemplateMissing
+		}
+		if err != nil {
+			return err
+		}
+	}
+	state, err = h.db.EditNotificationType(c.Context(), key, notificationTypeAuthor(c), revision, next.DefaultChannels, next.Inbox)
 	if err != nil {
 		return notificationTypeError(err)
 	}
@@ -233,7 +375,7 @@ func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision *int, channels []st
 // PatchType godoc
 //
 //	@Summary		Change a notification type's channels or inbox text
-//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
+//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
@@ -244,7 +386,7 @@ func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision *int, channels []st
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"notification_type.revision_conflict (params.revision: the type's now)"
-//	@Failure		422		{object}	apperrors.Problem	"notification_type.required_email_locked; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+//	@Failure		422		{object}	apperrors.Problem	"notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
 //	@ID				patchNotificationType
 //	@Security		keycloak
 //	@Router			/notification_types/{key} [patch]
@@ -265,7 +407,7 @@ func (h *notificationHandlerImpl) PatchType(c fiber.Ctx) error {
 	if refused != nil {
 		return apperrors.ErrValidation.WithParams(map[string]interface{}{"errors": refused})
 	}
-	return h.edit(c, params.Revision, params.DefaultChannels, inboxTextOf(params.Inbox))
+	return h.edit(c, *params.Revision, params.DefaultChannels, inboxTextOf(params.Inbox))
 }
 
 // ListTypeRevisions godoc
@@ -313,19 +455,27 @@ func (h *notificationHandlerImpl) ListTypeRevisions(c fiber.Ctx) error {
 // RestoreTypeRevision godoc
 //
 //	@Summary		Restore a notification type's revision
-//	@Description	The type's channels and inbox text as the revision had them, written as an operator's change: a new revision, under the rules of PATCH /notification_types/{key}. The category, whether the type is required, the lane and the sample variables stay as they are now. A revision without an inbox text leaves the type's own in place, unused.
+//	@Description	The type's channels and inbox text as the revision had them, written as an operator's change: a new revision, under the rules of PATCH /notification_types/{key}. The body's revision is the type's own, as read: if the type was written since, nothing is written (409). The category, whether the type is required, the lane and the sample variables stay as they are now. A revision without an inbox text leaves the type's own in place, unused.
 //	@Tags			Bildirimler
+//	@Accept			json
 //	@Produce		json
-//	@Param			key			path		string	true	"The type's key"
-//	@Param			revision	path		int		true	"The revision to restore"
+//	@Param			key			path		string								true	"The type's key"
+//	@Param			revision	path		int									true	"The revision to restore"
+//	@Param			body		body		requests.RestoreNotificationType	true	"The type's revision now"
 //	@Success		200			{object}	handlers.EditedNotificationType
+//	@Failure		400			{object}	apperrors.Problem	"validation.error"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		422			{object}	apperrors.Problem	"notification_type.required_email_locked; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+//	@Failure		409			{object}	apperrors.Problem	"notification_type.revision_conflict (params.revision: the type's now)"
+//	@Failure		422			{object}	apperrors.Problem	"notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
 //	@ID				restoreNotificationTypeRevision
 //	@Security		keycloak
 //	@Router			/notification_types/{key}/revisions/{revision}/restore [post]
 func (h *notificationHandlerImpl) RestoreTypeRevision(c fiber.Ctx) error {
+	var params requests.RestoreNotificationType
+	if err := c.Bind().Body(&params); err != nil {
+		return err
+	}
 	number, err := strconv.ParseInt(c.Params("revision"), 10, 32)
 	if err != nil {
 		return apperrors.ErrStatusNotFound
@@ -338,13 +488,13 @@ func (h *notificationHandlerImpl) RestoreTypeRevision(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return h.edit(c, nil, slices.Clone(snapshot.DefaultChannels), snapshot.Inbox)
+	return h.edit(c, *params.Revision, snapshot.DefaultChannels, snapshot.Inbox)
 }
 
 // PreviewInboxText godoc
 //
 //	@Summary		Preview a notification type's inbox text
-//	@Description	Renders an inbox text, the type's own when none is given, with the variables or, without any, with the type's sample_variables. Nothing is written or sent. A text that does not render is answered by field, every field at once.
+//	@Description	Renders an inbox text, the type's own when none is given, with the variables or, without any, with the type's sample_variables. Nothing is written or sent. A text that does not render is answered by field, every field at once. The variables are at most 64 KB of JSON.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
@@ -354,7 +504,7 @@ func (h *notificationHandlerImpl) RestoreTypeRevision(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.inbox_variant_required: the type has no inbox text and none was given"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
-//	@Failure		422		{object}	apperrors.Problem	"notification_type.inbox_variant_invalid (params.errors: field, code and, for unknown_variable, name)"
+//	@Failure		422		{object}	apperrors.Problem	"notification_type.inbox_variant_invalid (params.errors: field, code and, for unknown_variable and not_allowed, name)"
 //	@ID				previewNotificationTypeInbox
 //	@Security		keycloak
 //	@Router			/notification_types/{key}/inbox/preview [post]
@@ -362,6 +512,12 @@ func (h *notificationHandlerImpl) PreviewInboxText(c fiber.Ctx) error {
 	var params requests.PreviewInbox
 	if err := c.Bind().Body(&params); err != nil {
 		return err
+	}
+	if raw, err := json.Marshal(params.Variables); err != nil {
+		return err
+	} else if len(raw) > previewVariablesMax {
+		return apperrors.ErrValidation.WithParams(map[string]interface{}{"errors": []validator.FieldError{
+			{Field: "variables", Code: "max_length", Params: map[string]interface{}{"limit": strconv.Itoa(previewVariablesMax)}}}})
 	}
 	state, err := h.db.ReadNotificationType(c.Context(), c.Params("key"))
 	if err != nil {

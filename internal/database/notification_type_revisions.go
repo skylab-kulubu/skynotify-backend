@@ -81,14 +81,15 @@ func (s NotificationTypeSnapshot) equal(o NotificationTypeSnapshot) bool {
 }
 
 // overwritten names what a seed asking for want would change of what an
-// operator can set: the channels and, while either goes to the inbox, the
-// inbox text.
-func (s NotificationTypeSnapshot) overwritten(want NotificationTypeSnapshot) []string {
+// operator can set: the channels and the inbox text, the one a closed inbox
+// keeps too. seeded is the seed's own inbox text: with the inbox closed on
+// both sides, that one may go unasked.
+func (s NotificationTypeSnapshot) overwritten(want NotificationTypeSnapshot, seeded *NotificationTypeInbox) []string {
 	fields := []string{}
 	if !sameChannels(s.DefaultChannels, want.DefaultChannels) {
 		fields = append(fields, "default_channels")
 	}
-	if !s.GoesTo(inboxChannel) && !want.GoesTo(inboxChannel) {
+	if !s.GoesTo(inboxChannel) && !want.GoesTo(inboxChannel) && reflect.DeepEqual(s.Inbox, seeded) {
 		return fields
 	}
 	var now, asked NotificationTypeInbox
@@ -128,7 +129,8 @@ func (t NotificationTypeState) Snapshot() NotificationTypeSnapshot {
 }
 
 // NotificationTypeSeedConflict refuses a Template seed that would write over
-// what an operator changed since the last one. Nothing was written.
+// what an operator changed since the last one. The type was left as it was,
+// but for its sample variables, which are the seed's.
 type NotificationTypeSeedConflict struct {
 	ChangedAt     time.Time
 	ChangedByName *string
@@ -185,10 +187,12 @@ func (q *Queries) notificationTypeState(ctx context.Context, row NotificationTyp
 // for it. A type already so gets no new revision, and is never refused. One an
 // operator changed since the last seed is written over only when forced, or
 // when the seed leaves what the operator can set as the operator has it;
-// otherwise the error is a *NotificationTypeSeedConflict.
+// otherwise only its sample variables are written, with no new revision, and
+// the error is a *NotificationTypeSeedConflict.
 func (s *Store) SeedNotificationType(ctx context.Context, key string, author NotificationTypeAuthor, want NotificationTypeSnapshot, force bool) (NotificationTypeState, error) {
 	author.Kind = NotificationTypeSeed
 	var seeded NotificationTypeState
+	var conflict *NotificationTypeSeedConflict
 	err := s.InTx(ctx, func(q *Queries) error {
 		created, err := q.InsertNotificationType(ctx, InsertNotificationTypeParams{Key: key, Category: want.Category, Required: want.Required,
 			DefaultChannels: want.DefaultChannels, Lane: want.Lane, SampleVariables: want.SampleVariables})
@@ -220,22 +224,46 @@ func (s *Store) SeedNotificationType(ctx context.Context, key string, author Not
 			return err
 		}
 		if now.OperatorChangedAt != nil && !force {
-			if fields := now.Snapshot().overwritten(want); len(fields) > 0 {
-				return &NotificationTypeSeedConflict{ChangedAt: *now.OperatorChangedAt, ChangedByName: now.OperatorName, Fields: fields}
+			text, err := q.seededInbox(ctx, now)
+			if err != nil {
+				return err
+			}
+			if fields := now.Snapshot().overwritten(want, text); len(fields) > 0 {
+				conflict = &NotificationTypeSeedConflict{ChangedAt: *now.OperatorChangedAt, ChangedByName: now.OperatorName, Fields: fields}
+				return q.SetNotificationTypeSample(ctx, SetNotificationTypeSampleParams{Key: key, SampleVariables: want.SampleVariables})
 			}
 		}
 		seeded, err = q.writeNotificationType(ctx, now, author, want)
 		return err
 	})
+	if err == nil && conflict != nil {
+		return seeded, conflict
+	}
 	return seeded, err
 }
 
+// seededInbox is the inbox text of the revision the Template seed last wrote
+// or took over; nil when it had none, or is not recorded.
+func (q *Queries) seededInbox(ctx context.Context, now NotificationTypeState) (*NotificationTypeInbox, error) {
+	if now.SeededRevision == nil {
+		return nil, nil
+	}
+	row, err := q.GetNotificationTypeRevision(ctx, GetNotificationTypeRevisionParams{Type: now.Key, Revision: *now.SeededRevision})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	snapshot, _, err := row.Read()
+	return snapshot.Inbox, err
+}
+
 // EditNotificationType writes an operator's change of the type of the key:
-// change answers what the type should be from what it is. revision, unless
-// nil, must be the type's; otherwise the error is a
-// *NotificationTypeRevisionConflict. A change that leaves the type as it is
-// writes nothing.
-func (s *Store) EditNotificationType(ctx context.Context, key string, author NotificationTypeAuthor, revision *int, change func(NotificationTypeSnapshot) (NotificationTypeSnapshot, error)) (NotificationTypeState, error) {
+// its channels and inbox text. revision must be the type's; otherwise the
+// error is a *NotificationTypeRevisionConflict. A change that leaves the type
+// as it is writes nothing.
+func (s *Store) EditNotificationType(ctx context.Context, key string, author NotificationTypeAuthor, revision int, channels []string, inbox *NotificationTypeInbox) (NotificationTypeState, error) {
 	author.Kind = NotificationTypeOperator
 	var edited NotificationTypeState
 	err := s.InTx(ctx, func(q *Queries) error {
@@ -243,13 +271,11 @@ func (s *Store) EditNotificationType(ctx context.Context, key string, author Not
 		if err != nil {
 			return err
 		}
-		if revision != nil && *revision != now.Revision {
+		if revision != now.Revision {
 			return &NotificationTypeRevisionConflict{Revision: now.Revision}
 		}
-		want, err := change(now.Snapshot())
-		if err != nil {
-			return err
-		}
+		want := now.Snapshot()
+		want.DefaultChannels, want.Inbox = channels, inbox
 		if now.Snapshot().equal(want) {
 			edited = now
 			return nil

@@ -2807,6 +2807,15 @@ SET seeded_revision     = revision,
 WHERE key = $1
 RETURNING *;
 
+-- The Template seed's sample variables, while the rest of the type stays as an
+-- operator left it: no revision of theirs.
+-- name: SetNotificationTypeSample :exec
+UPDATE notification_types
+SET sample_variables = sqlc.narg(sample_variables)::jsonb,
+    updated_at       = now()
+WHERE key = sqlc.arg(key)::text
+  AND sample_variables IS DISTINCT FROM sqlc.narg(sample_variables)::jsonb;
+
 -- A revision already recorded stays as it is.
 -- name: InsertNotificationTypeRevision :exec
 INSERT INTO notification_type_revisions (type, revision, author_kind, author_sub, author_name, snapshot)

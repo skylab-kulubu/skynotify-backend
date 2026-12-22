@@ -80,11 +80,18 @@ type PatchNotificationType struct {
 	SampleVariables json.RawMessage `json:"sample_variables" swaggerignore:"true"`
 }
 
+// RestoreNotificationType is an operator's restore of a notification type's
+// earlier revision.
+type RestoreNotificationType struct {
+	// The type's revision now, as read (GET /notification_types/{key}); another one answers 409.
+	Revision *int `json:"revision" validate:"required" example:"5"`
+}
+
 // PreviewInbox is an inbox text to render without sending it.
 type PreviewInbox struct {
 	// The text; left out, the type's own.
 	Inbox *InboxVariant `json:"inbox,omitempty"`
-	// The variables to render it with; left out, the type's sample_variables.
+	// The variables to render it with, at most 64 KB of JSON; left out, the type's sample_variables.
 	Variables map[string]interface{} `json:"variables,omitempty"`
 }
 

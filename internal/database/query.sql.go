@@ -10099,6 +10099,26 @@ func (q *Queries) SetNotificationResult(ctx context.Context, arg SetNotification
 	return err
 }
 
+const setNotificationTypeSample = `-- name: SetNotificationTypeSample :exec
+UPDATE notification_types
+SET sample_variables = $1::jsonb,
+    updated_at       = now()
+WHERE key = $2::text
+  AND sample_variables IS DISTINCT FROM $1::jsonb
+`
+
+type SetNotificationTypeSampleParams struct {
+	SampleVariables []byte `json:"sample_variables"`
+	Key             string `json:"key"`
+}
+
+// The Template seed's sample variables, while the rest of the type stays as an
+// operator left it: no revision of theirs.
+func (q *Queries) SetNotificationTypeSample(ctx context.Context, arg SetNotificationTypeSampleParams) error {
+	_, err := q.db.Exec(ctx, setNotificationTypeSample, arg.SampleVariables, arg.Key)
+	return err
+}
+
 const setOperatorVariableLabel = `-- name: SetOperatorVariableLabel :one
 UPDATE templates
 SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')

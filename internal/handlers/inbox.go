@@ -46,6 +46,31 @@ const (
 	inboxLinkMax    = 2048
 )
 
+// inboxRenderMax is where rendering an inbox text stops, in bytes: far past
+// what an item may hold.
+const inboxRenderMax = 64 << 10
+
+var errInboxTextTooLong = errors.New("the inbox text renders past its limit")
+
+// inboxBuffer takes a text up to inboxRenderMax and then refuses it.
+type inboxBuffer struct{ bytes.Buffer }
+
+func (b *inboxBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > inboxRenderMax {
+		return 0, errInboxTextTooLong
+	}
+	return b.Buffer.Write(p)
+}
+
+// executeInboxText renders one text, trimmed.
+func executeInboxText(tmpl *textt.Template, vars map[string]any) (string, error) {
+	var b inboxBuffer
+	if err := tmpl.Execute(&b, vars); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(b.String()), nil
+}
+
 var (
 	errInboxVariantRequired = apperrors.New(
 		"notification_type.inbox_variant_required",
@@ -227,14 +252,11 @@ func (t inboxTemplates) render(vars map[string]interface{}) (renderedInbox, stri
 		name string
 		tmpl *textt.Template
 	}{{"title", t.title}, {"summary", t.summary}, {"link", t.link}} {
-		var b bytes.Buffer
-		if err := part.tmpl.Execute(&b, vars); err != nil {
+		text, err := executeInboxText(part.tmpl, vars)
+		if err != nil || inboxFieldProblem(part.name, text) != "" {
 			return renderedInbox{}, part.name
 		}
-		out[part.name] = strings.TrimSpace(b.String())
-		if inboxFieldProblem(part.name, out[part.name]) != "" {
-			return renderedInbox{}, part.name
-		}
+		out[part.name] = text
 	}
 	r := renderedInbox{title: out["title"], summary: out["summary"]}
 	if out["link"] != "" {

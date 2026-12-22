@@ -4396,7 +4396,7 @@ const docTemplate = `{
                     },
                     "variables": {
                         "additionalProperties": {},
-                        "description": "The variables to render it with; left out, the type's sample_variables.",
+                        "description": "The variables to render it with, at most 64 KB of JSON; left out, the type's sample_variables.",
                         "type": "object"
                     }
                 },
@@ -4547,6 +4547,19 @@ const docTemplate = `{
                 },
                 "required": [
                     "reason"
+                ],
+                "type": "object"
+            },
+            "requests.RestoreNotificationType": {
+                "properties": {
+                    "revision": {
+                        "description": "The type's revision now, as read (GET /notification_types/{key}); another one answers 409.",
+                        "example": 5,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "revision"
                 ],
                 "type": "object"
             },
@@ -10246,7 +10259,7 @@ const docTemplate = `{
                 ]
             },
             "patch": {
-                "description": "An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.",
+                "description": "An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.",
                 "operationId": "patchNotificationType",
                 "parameters": [
                     {
@@ -10331,7 +10344,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification_type.required_email_locked; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+                        "description": "notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
                     }
                 },
                 "security": [
@@ -10345,7 +10358,7 @@ const docTemplate = `{
                 ]
             },
             "put": {
-                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed is not written over unless force=true: 409, and nothing is written; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
+                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
                 "operationId": "putNotificationType",
                 "parameters": [
                     {
@@ -10435,7 +10448,7 @@ const docTemplate = `{
         },
         "/notification_types/{key}/inbox/preview": {
             "post": {
-                "description": "Renders an inbox text, the type's own when none is given, with the variables or, without any, with the type's sample_variables. Nothing is written or sent. A text that does not render is answered by field, every field at once.",
+                "description": "Renders an inbox text, the type's own when none is given, with the variables or, without any, with the type's sample_variables. Nothing is written or sent. A text that does not render is answered by field, every field at once. The variables are at most 64 KB of JSON.",
                 "operationId": "previewNotificationTypeInbox",
                 "parameters": [
                     {
@@ -10510,7 +10523,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification_type.inbox_variant_invalid (params.errors: field, code and, for unknown_variable, name)"
+                        "description": "notification_type.inbox_variant_invalid (params.errors: field, code and, for unknown_variable and not_allowed, name)"
                     }
                 },
                 "security": [
@@ -10611,7 +10624,7 @@ const docTemplate = `{
         },
         "/notification_types/{key}/revisions/{revision}/restore": {
             "post": {
-                "description": "The type's channels and inbox text as the revision had them, written as an operator's change: a new revision, under the rules of PATCH /notification_types/{key}. The category, whether the type is required, the lane and the sample variables stay as they are now. A revision without an inbox text leaves the type's own in place, unused.",
+                "description": "The type's channels and inbox text as the revision had them, written as an operator's change: a new revision, under the rules of PATCH /notification_types/{key}. The body's revision is the type's own, as read: if the type was written since, nothing is written (409). The category, whether the type is required, the lane and the sample variables stay as they are now. A revision without an inbox text leaves the type's own in place, unused.",
                 "operationId": "restoreNotificationTypeRevision",
                 "parameters": [
                     {
@@ -10633,6 +10646,19 @@ const docTemplate = `{
                         }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.RestoreNotificationType",
+                                "summary": "body",
+                                "description": "The type's revision now"
+                            }
+                        }
+                    },
+                    "description": "The type's revision now",
+                    "required": true
+                },
                 "responses": {
                     "200": {
                         "content": {
@@ -10643,6 +10669,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error"
                     },
                     "403": {
                         "content": {
@@ -10664,6 +10700,16 @@ const docTemplate = `{
                         },
                         "description": "Not Found"
                     },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.revision_conflict (params.revision: the type's now)"
+                    },
                     "422": {
                         "content": {
                             "application/json": {
@@ -10672,7 +10718,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification_type.required_email_locked; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+                        "description": "notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
                     }
                 },
                 "security": [
