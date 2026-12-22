@@ -451,9 +451,10 @@ var keepNamesSteps = []erasureStep{
 		// A scheduled send that has not gone out does not: a mail to the
 		// person is not to be sent, and one whose variables name them is
 		// about to lose those (below), without which it is not the mail its
-		// sender scheduled. Whoever scheduled it reads why on its page. One a
-		// process is firing now is waited for; it then has rows, which the
-		// steps below go through.
+		// sender scheduled. Whoever scheduled it reads why on its page (no
+		// mail tells them), and the engine counts it as one given up. One
+		// whose rows a process is writing now is waited for; it then has rows,
+		// which the steps below go through.
 		name:  "scheduled sends to or naming the person",
 		count: AccountErasureSchedulesStopped,
 		sql: `WITH stopped AS (UPDATE mail_tasks t
@@ -464,7 +465,9 @@ var keepNamesSteps = []erasureStep{
 		              schedule_claimed_at = NULL
 		          WHERE t.schedule_state IN ('scheduled', 'firing')
 		            AND (` + scheduledToPerson + ` OR ` + nameIn("t.body_variables::text") + `)
-		          RETURNING t.id)
+		          RETURNING t.id),
+		          counted AS (INSERT INTO mail_engine_events (kind)
+		              SELECT 'schedule_fire_failed' FROM stopped)
 		      INSERT INTO mail_task_events (task_id, kind, reason)
 		      SELECT id, 'schedule_failed', 'account_erased'
 		      FROM stopped`,

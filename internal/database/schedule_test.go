@@ -182,8 +182,75 @@ func TestAccountErasureStopsTheSendsScheduledForThePerson(t *testing.T) {
 	if n := queryCount(t, db, `SELECT count(*) FROM mail_task_events WHERE kind = 'schedule_failed' AND reason = 'account_erased'`); n != 3 {
 		t.Errorf("%d sends' events say why they stopped, want 3", n)
 	}
+	if n := queryCount(t, db, `SELECT count(*) FROM mail_engine_events WHERE kind = 'schedule_fire_failed'`); n != 3 {
+		t.Errorf("the engine counts %d sends given up, want 3", n)
+	}
 	if n := queryCount(t, db, `SELECT count(*) FROM mail_tasks WHERE schedule_recipient_name = $1`, name); n != 0 {
 		t.Errorf("%d sends still name the person", n)
+	}
+}
+
+// An erasure that comes while a process writes the rows of a send to the person
+// waits for it, then deletes the mail it queued: the send was going out when
+// the erasure looked, and must not leave the person a mail behind it.
+func TestAccountErasureWaitsForASendGoingOutToThePerson(t *testing.T) {
+	db := lifecycleStore(t)
+	ctx := context.Background()
+	const email = "deniz.arda@example.com"
+	task := seedSweepSend(t, db, sweepSend{age: time.Hour})
+	schedule(t, db, task, "firing", time.Minute)
+	if _, err := db.Conn.Exec(ctx, `UPDATE mail_tasks SET schedule_recipient_name = 'Deniz Arda', schedule_recipient_email = $2, body_variables = '{"code":"1"}'
+	                                WHERE id = $1`, task, email); err != nil {
+		t.Fatal(err)
+	}
+
+	// As the process firing it does: its rows and fired in one transaction.
+	firing, err := db.Conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = firing.Rollback(ctx) }()
+	if _, err := firing.Exec(ctx, `
+		UPDATE mail_tasks
+		SET schedule_state = 'fired', fired_at = now(), schedule_due_at = NULL, schedule_claimed_by = NULL, schedule_claimed_at = NULL,
+		    schedule_recipient_name = NULL, schedule_recipient_email = NULL
+		WHERE id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := firing.Exec(ctx, `
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status)
+		VALUES ($1, 'Deniz Arda', $2, 'Kodun', '1', 'pending')`, task, email); err != nil {
+		t.Fatal(err)
+	}
+
+	type answer struct {
+		receipt *AccountErasureReceipt
+		err     error
+	}
+	erased := make(chan answer, 1)
+	go func() {
+		receipt, err := db.EraseAccount(ctx, AccountErasure{RequestID: uuid.New(), Subject: uuid.NewString(), Emails: []string{email}})
+		erased <- answer{receipt, err}
+	}()
+	waitForLockWait(t, db, "%schedule_state = 'fire_failed'%")
+	if err := firing.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-erased
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if counts := receiptCounts(t, got.receipt); counts[AccountErasureSchedulesStopped] != 0 || counts[AccountErasureQueueRowsDeleted] != 1 {
+		t.Errorf("counts %v, want no send stopped and its 1 row deleted", counts)
+	}
+	if n := queryCount(t, db, `SELECT count(*) FROM mail_queue WHERE task_id = $1`, task); n != 0 {
+		t.Errorf("%d mails to the person are left", n)
+	}
+	if n := queryCount(t, db, `SELECT count(*) FROM mail_tasks WHERE id = $1 AND schedule_state = 'fired' AND body_variables = '{}'`, task); n != 1 {
+		t.Error("the send that went out is not there without its variables")
+	}
+	if n := queryCount(t, db, `SELECT count(*) FROM mail_engine_events`); n != 0 {
+		t.Errorf("the engine counts %d sends given up, want none", n)
 	}
 }
 

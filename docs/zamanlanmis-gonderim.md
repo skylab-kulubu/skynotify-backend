@@ -19,11 +19,15 @@ gidemeyende `fire_failed` döner.
   (`schedule_recipient_name`, `schedule_recipient_email`), gidince kuyruk
   satırındadır; gidemeyen ya da iptal edileninki içeriğiyle birlikte silinir.
 - Hesap silme, silinen kişiye gidecek ya da onu anan bekleyen gönderimi
-  durdurur (`account_erased`). Silinen kişinin başkaları için zamanladığı
+  durdurur (`account_erased`). Alıcıları o sırada yazılıyorsa bekler, sonra
+  kişiye yazılan satırı siler. Silinen kişinin başkaları için zamanladığı
   gönderim zamanı gelince `sender_not_allowed` olur.
 - Yedekten geri yüklemede `queue-close-restored` yedeğin getirdiği zamanlanmış
   gönderimlerden vazgeçer (`restored`):
   [data-lifecycle.md](data-lifecycle.md#backup-and-restore).
+- İkisinde de gönderimin olaylarına `schedule_failed` yazılır ve gönderene posta
+  gitmez; nedeni gönderimin sayfasında okunur. Motorun olaylarına
+  (`mail_engine_events`) yalnız `account_erased` yazılır.
 
 ## Göç ve geri dönüş
 
