@@ -185,7 +185,9 @@ yayınlanır: eski görev durmadan yeni görev başlamaz.
 bir işlemin arkasında sıraya giren `ALTER TABLE` tablonun bütün okuma ve
 yazmalarını bekletmez, 5 saniyede düşer ve görev yeniden başlar. Bunu
 taşımayan yeni bir dosya CI'da kırmızıdır
-(`internal/migrations/lock_timeout_test.go`).
+(`internal/migrations/lock_timeout_test.go`);
+tek istisna, tek ifadesi `CREATE`/`DROP INDEX CONCURRENTLY` olan dosyadır:
+`SET` eklenirse dosya işlemde koşar ve `CONCURRENTLY` çalışmaz.
 
 ## Kirli (dirty) sürüm
 
