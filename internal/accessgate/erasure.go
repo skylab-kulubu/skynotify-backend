@@ -75,6 +75,15 @@ func (e *ErasureCheck) Block(ctx context.Context, sub string) error {
 	return BlockErasure(ctx, e.db, sub, SourceErasureCommand, e.now())
 }
 
+// BlockEvent makes the verified block visible before erasing anything,
+// as the HTTP command does. The event transaction can then roll back or
+// wait for core without reopening access.
+func (e *ErasureCheck) BlockEvent(ctx context.Context, sub string) error {
+	ctx, cancel := context.WithTimeout(ctx, PostgresTimeout)
+	defer cancel()
+	return BlockErasure(ctx, e.db, sub, SourceCoreEvent, e.now())
+}
+
 // Erasing says whether core is erasing sub.
 func (e *ErasureCheck) Erasing(ctx context.Context, sub string) Erasing {
 	if e == nil {
