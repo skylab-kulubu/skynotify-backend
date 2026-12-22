@@ -291,7 +291,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
 		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Teslim", "Kalıcı ret",
-			"Takip edilen", "Açan", "Tıklayan", "Çıkan"},
+			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
 			if err != nil {
@@ -403,7 +403,7 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 		csvfile.Time(item.CreatedAt, zone), csvfile.Text(textOf(item.TemplateName)), csvfile.Text(audienceName(item)),
 		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[item.Status]),
 		csvfile.Number(item.Recipients), csvfile.Number(item.Sent),
-		countCell(item.Delivered), countCell(item.Undelivered), tracked, opened, clicked, countCell(item.Unsubscribed),
+		countCell(item.Delivered), countCell(item.Undelivered), countCell(item.Refused), tracked, opened, clicked, countCell(item.Unsubscribed),
 	}
 }
 

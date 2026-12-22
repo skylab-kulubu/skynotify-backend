@@ -432,7 +432,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | Alan | Anlamı | Ne zaman `null` |
   |---|---|---|
   | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
-  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | ilk posta 21 Ekim 2026'dan önceyse (ret kaydı o gün başladı) ya da 1 yıldan eskiyse (ret kayıtları silinir) |
+  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu raporları kaydetmiyorsa, ilk posta okuyucunun açılmasından 30 günden daha önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
   | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
   | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
 

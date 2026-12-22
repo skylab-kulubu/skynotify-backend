@@ -2171,6 +2171,11 @@ const docTemplate = `{
                     "processing": {
                         "type": "integer"
                     },
+                    "refused": {
+                        "description": "The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
                     "sent": {
                         "type": "integer"
                     },
@@ -2183,7 +2188,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "undelivered": {
-                        "description": "Sent, then a delivery status notification said the address does not exist (in sent too). Null when the send's bounces are not known: its first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.",
+                        "description": "The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -3005,7 +3010,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "delivered": {
-                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: a send whose first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.",
+                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -3030,6 +3035,11 @@ const docTemplate = `{
                     "recipients": {
                         "description": "Every recipient, skipped ones included.",
                         "type": "integer"
+                    },
+                    "refused": {
+                        "description": "The recipients the relay refused for good while sending (in undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.",
+                        "type": "integer",
+                        "x-nullable": true
                     },
                     "sent": {
                         "description": "The recipients whose mail went out.",
@@ -6981,7 +6991,7 @@ const docTemplate = `{
         },
         "/mail_tasks/report": {
             "get": {
-                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered of a send from before 21 October 2026 or more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, of a send from more than 30 days before it was turned on and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
                 "operationId": "getMailTaskReport",
                 "parameters": [
                     {
