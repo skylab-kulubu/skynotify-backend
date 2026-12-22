@@ -90,8 +90,8 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 //	@Description	Every recipient of the send, one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, which send and how many rows. Requires skynotify:mails:read. Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
-//	@Param			id	path		string	true	"Mail task ID"
-//	@Success		200	{file}		file	"The CSV file"
+//	@Param			id	path		string				true	"Mail task ID"
+//	@Success		200	{file}		file				"The CSV file"
 //	@Header			200	{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400	{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
@@ -190,15 +190,15 @@ func yesNo(known, yes bool) string {
 //	@Description	The sends GET /mail_tasks lists with the same filters, every page, newest first, one a row with the totals GET /mail_tasks/report gives; a total SkyNotify no longer knows is an empty cell. _start, _end, _sort and _order are not read. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, how many rows, and the filters (of q and sent_by only that they were given). Requires skynotify:mails:read. Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
-//	@Param			status		query		string		false	"Derived send status"	Enums(failed,sending,sent)
-//	@Param			q			query		string		false	"Text to find (at most 200 characters)"
-//	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
-//	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
-//	@Param			kind		query		[]string	false	"Sends of any of these kinds"	Enums(bulk,single,system)	collectionFormat(csv)
-//	@Param			template_id	query		string		false	"Sends of this template"		format(uuid)
-//	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
-//	@Param			sent_by		query		string		false	"Sends by this sender"
-//	@Success		200			{file}		file		"The CSV file"
+//	@Param			status		query		string				false	"Derived send status"	Enums(failed,sending,sent)
+//	@Param			q			query		string				false	"Text to find (at most 200 characters)"
+//	@Param			from		query		string				false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
+//	@Param			to			query		string				false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
+//	@Param			kind		query		[]string			false	"Sends of any of these kinds"							Enums(bulk,single,system)	collectionFormat(csv)
+//	@Param			template_id	query		string				false	"Sends of this template"								format(uuid)
+//	@Param			list_id		query		string				false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
+//	@Param			sent_by		query		string				false	"Sends by this sender"
+//	@Success		200			{file}		file				"The CSV file"
 //	@Header			200			{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
@@ -373,9 +373,9 @@ func countCell(count *int64) string {
 //	@Description	The rows GET /suppressions lists with the same reason and q, every page, one a row: address, why, where it was learnt, the code, first and last seen, count. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, how many rows, and the filters (of q only that it was given). Needs a role that reads the list: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read. Never cached.
 //	@Tags			Bastırma listesi
 //	@Produce		text/csv
-//	@Param			reason	query		string	false	"Only bounce or only unsubscribed rows"	Enums(bounce,unsubscribed)
-//	@Param			q		query		string	false	"Part of an address"
-//	@Success		200		{file}		file	"The CSV file"
+//	@Param			reason	query		string				false	"Only bounce or only unsubscribed rows"	Enums(bounce,unsubscribed)
+//	@Param			q		query		string				false	"Part of an address"
+//	@Success		200		{file}		file				"The CSV file"
 //	@Header			200		{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400		{object}	apperrors.Problem	"suppression.query_too_long (q past 254 bytes) or suppression.reason_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
