@@ -223,15 +223,30 @@ func TestApprovalInboxSkipsARequestDecidedMeanwhile(t *testing.T) {
 	w.wantInbox("decided meanwhile", elif, resolvedItem(request.ID, "approved"))
 }
 
+// An item written while the switch was on goes when its request is decided,
+// though the switch is off by then; the submitter then gets only the mail.
+func TestApprovalInboxClearsItemsAfterTheSwitchIsOff(t *testing.T) {
+	w := newApprovalInboxWorld(t, approvalInboxTypes)
+	request := w.submit("elif", w.listSend())
+	w.wantInbox("on", yusuf, waitingItem(request.ID))
+	w.serve(handlers.MailApprovalOptions{})
+	if status, _, failure := w.act("fatih", request.ID, "approve", nil); status != fiber.StatusOK {
+		t.Fatalf("approve = %d %+v", status, failure)
+	}
+	w.wantInbox("off", yusuf)
+	w.wantInbox("off", elif)
+}
+
 // Without the types, with one that does not go to the inbox or whose text asks
-// for what is not given, and with the switch off, the mail goes as before and
-// nothing is written.
+// for what is not given, with the database refusing the items, and with the
+// switch off, the mail goes as before and nothing is written.
 func TestApprovalInboxLeavesTheMailAlone(t *testing.T) {
 	for name, types := range map[string]string{
 		"no type":    `SELECT 1`,
 		"email only": `INSERT INTO notification_types (key, default_channels) VALUES ('mail.approval-requested', '{email}'), ('mail.approval-resolved', '{email}')`,
 		"archived":   approvalInboxTypes + `UPDATE notification_types SET archived_at = now();`,
 		"bad text":   approvalInboxTypes + `UPDATE notification_variants SET summary = '{{.RequesterName}}';`,
+		"db error":   approvalInboxTypes + `ALTER TABLE inbox_items ADD CONSTRAINT refuse_all CHECK (false);`,
 		"off":        approvalInboxTypes,
 	} {
 		t.Run(name, func(t *testing.T) {

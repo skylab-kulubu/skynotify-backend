@@ -7,8 +7,10 @@ import (
 
 // Rule is what a guarded action asks of the caller's roles: any one of these.
 // A route's guard and the caller's own answer (GET /v1/me/access) read the
-// same Rule, so the answer cannot say anything else than the guard does: to
-// change who may do something, change it here.
+// same Rule: to change who may do something, change it here.
+// TestAccessAgreesWithTheRoutes and TestAccessAgreesOnARecord hold each value
+// of the answer against one route it stands for; another route of the same
+// action is held by its guard naming the same Rule, not by a test.
 type Rule []string
 
 // Allows says roles satisfy the rule: the guard's own test

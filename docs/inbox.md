@@ -101,6 +101,10 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
 | `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin), en geç süresi dolunca | `RequestId`, `TemplateName` |
 | `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`) |
 
+- **Rolünü sonradan kaybeden** onaycı öğeyi karara ya da süre dolana kadar
+  görmeye devam eder.
+- **Ayar kapatılınca** yeni öğe yazılmaz; açıkken yazılmış bekleme öğeleri
+  karar verilince yine kalkar.
 - **Adres gerekmez.** Adresi olmayan ya da doğrulanmamış onaycı ve gönderen
   postayı alamaz, öğeyi alır.
 - **Metinde kişi, adres ve not yoktur.** `Decision` bir koddur, metin onu
@@ -153,6 +157,8 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 }
 ```
 
+- **Bağlantısız öğe `"link": null` taşır** (boş metin değil, alan da eksik
+  değil): her okuyan bunu kabul etmeli ve öğeyi bağlantısız göstermeli.
 - **Sayfalama:** `limit` 1–100, varsayılan 50. Sıra `created_at`, eşitlikte
   `id`, ikisi de azalan; `next_cursor` sonraki sayfanın `cursor`'ıdır (opak),
   son sayfada `null`. Aynı anda yazılan öğeler de kaybolmaz, iki kez gelmez.
