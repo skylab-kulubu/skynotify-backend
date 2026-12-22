@@ -237,7 +237,7 @@ type InboxItem struct {
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
 	// What the item opens: an in-app path, or an https address on yildizskylab.com or a subdomain; null when none.
-	Link       *string    `json:"link" example:"/events/6f1c2d3e"`
+	Link       *string    `json:"link" example:"/events/6f1c2d3e" extensions:"x-nullable"`
 	CreatedAt  time.Time  `json:"created_at"`
 	SeenAt     *time.Time `json:"seen_at"`
 	ReadAt     *time.Time `json:"read_at"`

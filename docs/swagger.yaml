@@ -634,6 +634,7 @@ components:
             yildizskylab.com or a subdomain; null when none.'
           example: /events/6f1c2d3e
           type: string
+          x-nullable: true
         read_at:
           type: string
         seen_at:

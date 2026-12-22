@@ -815,7 +815,8 @@ const docTemplate = `{
                     "link": {
                         "description": "What the item opens: an in-app path, or an https address on yildizskylab.com or a subdomain; null when none.",
                         "example": "/events/6f1c2d3e",
-                        "type": "string"
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "read_at": {
                         "type": "string"

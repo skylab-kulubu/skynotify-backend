@@ -151,11 +151,12 @@ func TestBuildServesProblemBodiesAsProblemJSON(t *testing.T) {
 	}
 }
 
-// A property that is another schema and may be null says so in OpenAPI 3.1's
-// terms, its description kept; one not marked stays as it is.
-func TestBuildSaysAReferenceMayBeNull(t *testing.T) {
+// A property that may be null says so in OpenAPI 3.1's terms, its description
+// kept; one not marked stays as it is.
+func TestBuildSaysAPropertyMayBeNull(t *testing.T) {
 	out, err := Build([]byte(`{"components":{"schemas":{"A":{"properties":{
 		"seat":{"$ref":"#/components/schemas/B","description":"Koltuk","x-nullable":true},
+		"link":{"type":"string","x-nullable":true},
 		"can":{"$ref":"#/components/schemas/B"}}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +169,9 @@ func TestBuildSaysAReferenceMayBeNull(t *testing.T) {
 	seat, _ := json.Marshal(properties["seat"])
 	if string(seat) != `{"anyOf":[{"$ref":"#/components/schemas/B"},{"type":"null"}],"description":"Koltuk"}` {
 		t.Errorf("seat = %s", seat)
+	}
+	if link, _ := json.Marshal(properties["link"]); string(link) != `{"type":["string","null"]}` {
+		t.Errorf("link = %s", link)
 	}
 	if can, _ := json.Marshal(properties["can"]); string(can) != `{"$ref":"#/components/schemas/B"}` {
 		t.Errorf("can = %s", can)

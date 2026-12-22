@@ -188,8 +188,9 @@ func TestAccessAgreesWithTheRoutes(t *testing.T) {
 	}
 }
 
-// The values decided on a record, on another person's: true, and the route does
-// it; false, and it refuses them (404 for a request they may not know of).
+// The values decided on a record, on another person's: true, and the route lets
+// them (409 once past the permission check: the send has no failure to retry);
+// false, and it refuses them (404 for a request they may not know of).
 func TestAccessAgreesOnARecord(t *testing.T) {
 	records := newApprovalWorld(t)
 	request := records.submit("elif", records.listSend())
@@ -208,7 +209,8 @@ func TestAccessAgreesOnARecord(t *testing.T) {
 			for key, route := range accessByRecord {
 				status, raw := w.call(who, route[0], ids.Replace(route[1]), route[2])
 				refused := status == fiber.StatusForbidden || (key == "approval.read_any" && status == fiber.StatusNotFound)
-				if got.Can[key] && status != fiber.StatusOK || !got.Can[key] && !refused {
+				let := status == fiber.StatusOK || status == fiber.StatusConflict
+				if got.Can[key] && !let || !got.Can[key] && !refused {
 					t.Errorf("%s = %v, but %s %s = %d %s", key, got.Can[key], route[0], route[1], status, raw)
 				}
 			}

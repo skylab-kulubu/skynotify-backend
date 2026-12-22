@@ -41,7 +41,7 @@ func Build(swag []byte, public ...[]byte) ([]byte, error) {
 	}
 	fixSecuritySchemes(doc)
 	for _, schema := range object(object(doc, "components"), "schemas") {
-		nullableRefs(schema)
+		nullable(schema)
 	}
 
 	for i, raw := range public {
@@ -176,22 +176,27 @@ func fixSecuritySchemes(doc map[string]any) {
 	}
 }
 
-// nullableRefs says in OpenAPI 3.1's own terms that a property marked
-// x-nullable may be null: anyOf its schema and null. swag has no way to say it
-// of a field that is another schema, and a generated client would take a
-// required one for never null.
-func nullableRefs(schema any) {
+// nullable says in OpenAPI 3.1's own terms that a property marked x-nullable
+// may be null: type [string, null], or for a field that is another schema
+// anyOf it and null. swag leaves the mark as an extension, which a generated
+// client does not read.
+func nullable(schema any) {
 	s, _ := schema.(map[string]any)
 	properties, _ := s["properties"].(map[string]any)
 	for _, property := range properties {
 		p, _ := property.(map[string]any)
-		ref, ok := p["$ref"]
-		if !ok || p["x-nullable"] != true {
+		if p["x-nullable"] != true {
 			continue
 		}
-		delete(p, "$ref")
+		if ref, ok := p["$ref"]; ok {
+			delete(p, "$ref")
+			p["anyOf"] = []any{map[string]any{"$ref": ref}, map[string]any{"type": "null"}}
+		} else if kind, ok := p["type"].(string); ok {
+			p["type"] = []any{kind, "null"}
+		} else {
+			continue
+		}
 		delete(p, "x-nullable")
-		p["anyOf"] = []any{map[string]any{"$ref": ref}, map[string]any{"type": "null"}}
 	}
 }
 

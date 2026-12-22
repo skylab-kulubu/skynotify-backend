@@ -127,6 +127,8 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 }
 ```
 
+- **Bağlantısız öğe `"link": null` taşır** (boş metin değil, alan da eksik
+  değil): her okuyan bunu kabul etmeli ve öğeyi bağlantısız göstermeli.
 - **Sayfalama:** `limit` 1–100, varsayılan 50. Sıra `created_at`, eşitlikte
   `id`, ikisi de azalan; `next_cursor` sonraki sayfanın `cursor`'ıdır (opak),
   son sayfada `null`. Aynı anda yazılan öğeler de kaybolmaz, iki kez gelmez.
