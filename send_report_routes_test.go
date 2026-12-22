@@ -156,12 +156,13 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 			}
 		}
 	}
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '45 days' WHERE task_id = $1`, searchSendA)
 	unknown("the reader on")
 
 	// A's first mail went out more than 30 days before the reader was on, and D
 	// was made then.
-	exec(`UPDATE mail_bounce_reader_state SET created_at = now() - interval '60 days' WHERE mode = 'on'`)
-	exec(`UPDATE mail_tasks SET created_at = now() - interval '91 days' WHERE id = $1`, searchSendD)
+	exec(`UPDATE mail_bounce_reader_state SET created_at = now() - interval '10 days' WHERE mode = 'on'`)
+	exec(`UPDATE mail_tasks SET created_at = now() - interval '45 days' WHERE id = $1`, searchSendD)
 	unknown("before the reader", "A", "D")
 
 	// The reader stopped a week ago: what came back since is not known.
@@ -173,7 +174,7 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	unknown("the reader never read", "A", "B", "C", "D", "E", "F", "G", "N")
 	exec(`DELETE FROM mail_bounce_reader_state WHERE mode = 'on'`)
 	unknown("the reader off", "A", "B", "C", "D", "E", "F", "G", "N")
-	if rows := readReport(t, app, "?_end=50"); *rows["D"].Refused != 1 {
+	if rows := readReport(t, app, "?_end=50"); rows["D"].Refused == nil || *rows["D"].Refused != 1 {
 		t.Errorf("the relay's refusal without the reader: %s", outcome(t, rows["D"]))
 	}
 
