@@ -119,6 +119,25 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 		t.Errorf("91 days on: %s", outcome(t, rows["A"]))
 	}
 
+	// Sent before SkyNotify recorded bounces: whether any came back is not
+	// known, on the send list too. A send none of whose mail went out has none.
+	exec(`UPDATE mail_queue SET sent_at = '2026-10-20 23:00Z' WHERE task_id = $1 AND recipient_email LIKE 'uye1@%'`, searchSendA)
+	rows := readReport(t, app, "?_end=50")
+	if rows["A"].Delivered != nil || rows["A"].Undelivered != nil {
+		t.Errorf("before bounces were recorded: %s", outcome(t, rows["A"]))
+	}
+	_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?_end=50")
+	var listed []handlers.MailTaskItem
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, send := range listed {
+		letter := sendLetter[send.ID.String()]
+		if got, want := send.RecipientCounts.Undelivered, rows[letter].Undelivered; (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s: the send list's undelivered is not the report's", letter)
+		}
+	}
+
 	// Past a year: the bounces and the content are gone, and a count SkyNotify
 	// no longer knows is null, not 0.
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '366 days' WHERE task_id = $1`, searchSendA)

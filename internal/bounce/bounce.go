@@ -74,6 +74,16 @@ const (
 // content sweep deletes older ones.
 const RetentionDays = 365
 
+// RecordedSince is the day SkyNotify began to record bounces (mail_bounces):
+// for mail sent before it no bounce is known, which is not to say none came.
+var RecordedSince = time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)
+
+// Known says SkyNotify still knows every bounce of a send whose first mail
+// went out at firstSent: they were recorded then and are not yet deleted.
+func Known(firstSent, now time.Time) bool {
+	return !firstSent.Before(RecordedSince) && firstSent.After(now.AddDate(0, 0, -RetentionDays))
+}
+
 // sentAtSlack is how much earlier than the row's sent_at a report may say it
 // arrived: Graph's receivedDateTime has whole seconds and Exchange's clock is
 // not SkyNotify's. Exchange Online's own report of a recipient it has no

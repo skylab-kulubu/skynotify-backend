@@ -120,7 +120,9 @@ reddidir (aşağıda).
 - **Sayılar**: `GET /v1/mail_tasks` ve `/{id}` `recipient_counts`'ta
   `suppressed` (kuyruğa alırken bastırılan, `failed` içinde de),
   `suppressed_but_sent` ve `undelivered` (gönderildi, sonra rapor adresin
-  olmadığını söyledi; `sent` içinde de) döner. `GET
+  olmadığını söyledi; `sent` içinde de) döner. Gönderimin ret kayıtları
+  bilinmiyorsa `undelivered` `null`'dır: ilk postası 21 Ekim 2026'dan önce
+  (ret kaydı o gün başladı) ya da 1 yıldan eskiyse (kayıtlar silinir). `GET
   /v1/mail_tasks/{id}/queue` her satırda `suppressed_but_sent` ve
   `undelivered` döner.
 - **Operatör uçları** (`skynotify:suppressions:manage`, `skynotify` istemci

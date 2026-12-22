@@ -582,7 +582,9 @@ type Querier interface {
 	// the index, filtered on mail_tasks alone (every other table is asked through
 	// EXISTS), and cut before anything is counted, so the first page costs as
 	// little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
-	// orders, with the same filters and columns.
+	// orders, with the same filters and columns. first_sent_at is when the send's
+	// first mail went out, now when none has: whether undelivered is known hangs on
+	// it (bounce.Known).
 	ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsParams) ([]ListMailTaskSendsRow, error)
 	// ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or
 	// _order=asc): the same filters and the same columns, ordered as sort and
@@ -640,8 +642,7 @@ type Querier interface {
 	//
 	// delivered and undelivered: the recipients whose mail went out and never came
 	// back with a hard bounce, and those with one (the send list's undelivered).
-	// Not known (bounces_known) once the bounces of the send's first mail are past
-	// bounce_retention_days: they are deleted, and delivered would grow.
+	// Whether they are known is the caller's to say (bounce.Known).
 	//
 	// tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
 	// live events for 90 days after the last mail and the counts without people
@@ -655,7 +656,7 @@ type Querier interface {
 	// unsubscribe no longer counts. Not known (unsubscribes_known) for a send with
 	// no mail in the duyuru stream (GetDailySentCounts' rule), and once the send's
 	// content is cleared, when its recipients' addresses may go too.
-	ListSendReportTotals(ctx context.Context, arg ListSendReportTotalsParams) ([]ListSendReportTotalsRow, error)
+	ListSendReportTotals(ctx context.Context, ids []uuid.UUID) ([]ListSendReportTotalsRow, error)
 	// The openings of a send's sensitive content, newest first: who, which queue
 	// row, how it was masked (none: as sent). No recipient
 	// (idx_sent_content_views_task).

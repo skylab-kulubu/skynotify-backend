@@ -2176,8 +2176,9 @@
                         "type": "integer"
                     },
                     "undelivered": {
-                        "description": "Sent, then a delivery status notification said the address does not exist (in sent too).",
-                        "type": "integer"
+                        "description": "Sent, then a delivery status notification said the address does not exist (in sent too). Null when the send's bounces are not known: its first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.",
+                        "type": "integer",
+                        "x-nullable": true
                     },
                     "unsubscribed": {
                         "description": "Skipped, never sent: the address left SkyNotify's duyuru stream through its own link (in suppressed and failed too).",
@@ -2997,7 +2998,7 @@
                         "type": "string"
                     },
                     "delivered": {
-                        "description": "sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.",
+                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: a send whose first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -6963,7 +6964,7 @@
         },
         "/mail_tasks/report": {
             "get": {
-                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered a year after the send, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered of a send from before 21 October 2026 or more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
                 "operationId": "getMailTaskReport",
                 "parameters": [
                     {
