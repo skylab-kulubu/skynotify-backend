@@ -30,7 +30,7 @@ type SendReportItem struct {
 	Recipients int64 `json:"recipients"`
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
-	// sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.
+	// sent without the ones that came back with a hard bounce. Null when its bounces are not known: a send whose first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.
 	Delivered *int64 `json:"delivered" extensions:"x-nullable"`
 	// The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
@@ -54,7 +54,7 @@ type SendReportTracking struct {
 // GetSendReport godoc
 //
 //	@Summary		Compare sends: what came of each
-//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered a year after the send, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
+//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered of a send from before 21 October 2026 or more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
@@ -112,7 +112,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 	for i, send := range sends {
 		ids[i] = send.ID
 	}
-	rows, err := h.db.ListSendReportTotals(ctx, database.ListSendReportTotalsParams{Ids: ids, BounceRetentionDays: bounce.RetentionDays})
+	rows, err := h.db.ListSendReportTotals(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +123,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 	groupNames := h.keycloakGroupNames(ctx, sends)
 	for i, send := range sends {
 		total := totals[send.ID]
+		bouncesKnown := bounce.Known(send.FirstSentAt, time.Now())
 		items[i] = SendReportItem{
 			ID:           send.ID,
 			CreatedAt:    send.CreatedAt,
@@ -135,8 +136,8 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 			Audience:     sendAudience(send, groupNames),
 			Recipients:   send.Pending + send.Processing + send.Sent + send.Failed,
 			Sent:         send.Sent,
-			Delivered:    knownCount(total.BouncesKnown, total.Delivered),
-			Undelivered:  knownCount(total.BouncesKnown, total.Undelivered),
+			Delivered:    knownCount(bouncesKnown, total.Delivered),
+			Undelivered:  knownCount(bouncesKnown, total.Undelivered),
 			Unsubscribed: knownCount(total.UnsubscribesKnown, total.Unsubscribed),
 		}
 		if total.TrackingKnown {

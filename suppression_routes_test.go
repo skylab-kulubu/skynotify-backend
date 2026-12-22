@@ -169,11 +169,11 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	var send struct {
 		Status          string `json:"status"`
 		RecipientCounts struct {
-			Sent              int64 `json:"sent"`
-			Failed            int64 `json:"failed"`
-			Suppressed        int64 `json:"suppressed"`
-			SuppressedButSent int64 `json:"suppressed_but_sent"`
-			Undelivered       int64 `json:"undelivered"`
+			Sent              int64  `json:"sent"`
+			Failed            int64  `json:"failed"`
+			Suppressed        int64  `json:"suppressed"`
+			SuppressedButSent int64  `json:"suppressed_but_sent"`
+			Undelivered       *int64 `json:"undelivered"`
 		} `json:"recipient_counts"`
 	}
 	if err := json.Unmarshal([]byte(body), &send); err != nil {
@@ -181,7 +181,7 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	}
 	counts := send.RecipientCounts
 	if send.Status != "sent" || counts.Sent != 2 || counts.Failed != 1 || counts.Suppressed != 1 ||
-		counts.SuppressedButSent != 1 || counts.Undelivered != 1 {
+		counts.SuppressedButSent != 1 || counts.Undelivered == nil || *counts.Undelivered != 1 {
 		t.Errorf("send = %s", body)
 	}
 

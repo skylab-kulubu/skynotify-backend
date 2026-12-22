@@ -468,3 +468,23 @@ func TestAReportThatCannotBeReadIsErrUnreadable(t *testing.T) {
 		t.Errorf("the error quotes the report: %v", err)
 	}
 }
+
+// The bounces of a send are known from the day they were first recorded until
+// the first of them may be deleted.
+func TestABouncesRecordHasABeginningAndAnEnd(t *testing.T) {
+	now := bounce.RecordedSince.AddDate(3, 0, 0)
+	for _, tc := range []struct {
+		first, now time.Time
+		want       bool
+	}{
+		{bounce.RecordedSince.Add(-time.Second), bounce.RecordedSince.AddDate(0, 0, 1), false},
+		{bounce.RecordedSince, bounce.RecordedSince.AddDate(0, 0, 1), true},
+		{now.AddDate(0, 0, -bounce.RetentionDays).Add(time.Second), now, true},
+		{now.AddDate(0, 0, -bounce.RetentionDays), now, false},
+		{now, now, true},
+	} {
+		if got := bounce.Known(tc.first, tc.now); got != tc.want {
+			t.Errorf("Known(%s, %s) = %v, want %v", tc.first, tc.now, got, tc.want)
+		}
+	}
+}

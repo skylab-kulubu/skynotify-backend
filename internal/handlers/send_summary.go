@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
@@ -144,8 +145,8 @@ type QueueTotals struct {
 	Ambiguous int64 `json:"ambiguous"`
 	// Account mail sent to a suppressed address anyway, flagged (in its status too).
 	SuppressedButSent int64 `json:"suppressed_but_sent"`
-	// Sent, then a delivery status notification said the address does not exist (in sent too).
-	Undelivered int64 `json:"undelivered"`
+	// Sent, then a delivery status notification said the address does not exist (in sent too). Null when the send's bounces are not known: its first mail went out before 21 October 2026, when SkyNotify began to record them, or more than a year ago, when they are deleted.
+	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// Skipped, never sent: the send was cancelled while the recipient was still pending (in failed too).
 	Cancelled int64 `json:"cancelled"`
 }
@@ -518,7 +519,7 @@ func recipientCounts(send database.ListMailTaskSendsRow) QueueTotals {
 		Inactive:          send.Inactive,
 		Ambiguous:         send.Ambiguous,
 		SuppressedButSent: send.SuppressedButSent,
-		Undelivered:       send.Undelivered,
+		Undelivered:       knownCount(bounce.Known(send.FirstSentAt, time.Now()), send.Undelivered),
 		Cancelled:         send.Cancelled,
 	}
 }

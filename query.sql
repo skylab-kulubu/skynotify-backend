@@ -2008,7 +2008,9 @@ ORDER BY d.day;
 -- the index, filtered on mail_tasks alone (every other table is asked through
 -- EXISTS), and cut before anything is counted, so the first page costs as
 -- little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
--- orders, with the same filters and columns.
+-- orders, with the same filters and columns. first_sent_at is when the send's
+-- first mail went out, now when none has: whether undelivered is known hangs on
+-- it (bounce.Known).
 -- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
               FROM mail_tasks mt
@@ -2087,7 +2089,8 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       (CASE WHEN rc.sent > 0 THEN COALESCE(rc.first_sent_at, mt.created_at) ELSE now() END)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2104,6 +2107,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -2244,7 +2248,8 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       (CASE WHEN rc.sent > 0 THEN COALESCE(rc.first_sent_at, mt.created_at) ELSE now() END)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2261,6 +2266,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -2287,8 +2293,7 @@ ORDER BY CASE WHEN sqlc.arg(ascending)::boolean THEN page.open_rate END ASC NULL
 --
 -- delivered and undelivered: the recipients whose mail went out and never came
 -- back with a hard bounce, and those with one (the send list's undelivered).
--- Not known (bounces_known) once the bounces of the send's first mail are past
--- bounce_retention_days: they are deleted, and delivered would grow.
+-- Whether they are known is the caller's to say (bounce.Known).
 --
 -- tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
 -- live events for 90 days after the last mail and the counts without people
@@ -2325,7 +2330,6 @@ WITH people AS (SELECT q.id,
                        count(b.queue_id)                AS undelivered,
                        count(*) FILTER (WHERE p.tracked) AS tracked,
                        bool_or(p.duyuru)                AS duyuru,
-                       min(p.sent_at)                   AS first_sent_at,
                        max(p.sent_at)                   AS last_sent_at
                 FROM people p
                          LEFT JOIN bounced b ON b.queue_id = p.id
@@ -2363,8 +2367,6 @@ WITH people AS (SELECT q.id,
      sends AS (SELECT mt.id,
                       mt.tracking_requested,
                       (mt.content_cleared_at IS NULL AND COALESCE(c.duyuru, false)) AS unsubscribes_known,
-                      COALESCE(c.first_sent_at, mt.created_at)
-                          > now() - make_interval(days => sqlc.arg(bounce_retention_days)::int) AS bounces_known,
                       mt.tracking_closed_at IS NOT NULL
                           OR COALESCE(c.last_sent_at, mt.created_at) <= now() - interval '90 days' AS retained,
                       COALESCE(l.known, true) AS clicks_known
@@ -2373,7 +2375,6 @@ WITH people AS (SELECT q.id,
                         LEFT JOIN links l ON l.task_id = mt.id
                WHERE mt.id = ANY (sqlc.arg(ids)::uuid[]))
 SELECT s.id,
-       s.bounces_known::boolean                        AS bounces_known,
        COALESCE(c.delivered, 0)::bigint                AS delivered,
        COALESCE(c.undelivered, 0)::bigint              AS undelivered,
        (s.tracking_requested AND (NOT s.retained OR tt.task_id IS NOT NULL))::boolean AS tracking_known,
