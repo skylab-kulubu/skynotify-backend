@@ -213,6 +213,11 @@ func TestABulkRowWhoseSendBeganIsUncertainAfterItsLease(t *testing.T) {
 	if !found {
 		t.Error("no log line counts the row made uncertain")
 	}
+	// It is one of the engine's events, and a row that needs someone.
+	if state := engineStateOf(t, second); state.Uncertain != 1 || state.Last24Hours.Uncertain != 1 || state.Retryable != 0 {
+		t.Errorf("the engine's state is %+v, want one uncertain row and its event", state)
+	}
+	hasLines(t, second.Prometheus(), `skynotify_send_failures_total{lane="bulk",class="uncertain"} 1`, "skynotify_uncertain_rows 1")
 }
 
 func TestABulkRowWhoseSendNeverBeganGoesBackAfterItsLease(t *testing.T) {

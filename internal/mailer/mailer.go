@@ -172,6 +172,10 @@ type Mailer interface {
 	// SenderPaused says MAIL_SENDER=paused holds this process's sender back:
 	// mail is queued but none is sent.
 	SenderPaused() bool
+	// EngineState is the sender engine as it stands (engine.go): each lane's
+	// queue, the send budget, the paused sends, the rows that need someone,
+	// and the last 24 hours' events. Counts only; the same on every replica.
+	EngineState(ctx context.Context) (EngineState, error)
 	// TrackingAvailable says SKYNOTIFY_TRACKING=on: a send may ask for open
 	// and click tracking. Off, the request is ignored.
 	TrackingAvailable() bool
@@ -295,6 +299,8 @@ type Transactional interface {
 	// transaction a Queue wrote in commits; the dispatcher's tick finds the
 	// rows anyway, only later.
 	Wake()
+	// Prometheus is the engine's series on /v1/metrics (engine_metrics.go).
+	Prometheus() string
 	// CountSkips is how many recipients of a send would get no mail, and
 	// why, before it is sent (skip_count.go): counts only, nothing queued.
 	CountSkips(ctx context.Context, params SkipCountParams) (SkipCount, error)
@@ -344,6 +350,9 @@ type mailerImpl struct {
 	// guard is the bulk lane's guards (WithBulkGuard; bulk_guard.go): the
 	// throttling hold and the failure rate pause, off by default.
 	guard BulkGuard
+	// metrics are what this process counted for /v1/metrics
+	// (engine_metrics.go).
+	metrics engineMetrics
 	// channels makes a worker's sender of each channel it sends (channel.go);
 	// tests replace them.
 	channels map[string]newChannelSender
@@ -661,6 +670,7 @@ func (m *mailerImpl) reclaimExpired(ctx context.Context) {
 		return
 	}
 	if reset.Uncertain > 0 {
+		m.metrics.failed(PriorityBulk, FailureUncertain, reset.Uncertain)
 		m.logger.Warn().Int64("count", reset.Uncertain).Dur("lease", m.lease).Str("event", "mail_rows_uncertain").
 			Msg("Bulk rows whose send began and whose lease ran out: written failed, uncertain, never sent again on their own")
 	}
@@ -1615,6 +1625,7 @@ func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender,
 		m.recordSendFailure(record, logger, job, err)
 		return
 	}
+	m.metrics.sent(Priority(job.Priority), job.Channel)
 	logger.Debug().Str("job_id", job.ID.String()).Msg("Sent email")
 
 	n, err := m.db.SetMailQueueItemSent(record, database.SetMailQueueItemSentParams{
@@ -1721,6 +1732,7 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 		} else if n == 0 {
 			m.lostLease(logger, job, "failed")
 		} else {
+			m.metrics.failed(Priority(job.Priority), class, 1)
 			m.suppressRefused(ctx, logger, job, sendErr)
 			m.countSendFailure(ctx, logger, job)
 		}

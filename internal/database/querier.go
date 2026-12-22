@@ -225,6 +225,8 @@ type Querier interface {
 	// Deletes up to batch_size of the oldest bounces older than retention_days
 	// (a year): the content sweep's step.
 	DeleteOldMailBounces(ctx context.Context, arg DeleteOldMailBouncesParams) (int64, error)
+	// Deletes up to batch_size of the engine's events older than retention_days.
+	DeleteOldMailEngineEvents(ctx context.Context, arg DeleteOldMailEngineEventsParams) (int64, error)
 	// Deletes up to batch_size of the keys older than retention_hours: the
 	// content sweep's step.
 	DeleteOldMailTaskIdempotencyKeys(ctx context.Context, arg DeleteOldMailTaskIdempotencyKeysParams) (int64, error)
@@ -319,6 +321,14 @@ type Querier interface {
 	// internal one (a Keycloak group's is Keycloak's to give), the people it goes
 	// to and the sends it queued, each in order.
 	GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApprovalRow, error)
+	// The engine as it stands (GET /mail_tasks/summary, /v1/metrics): each lane's
+	// rows still to go out, for how long its longest waiting row has been due (-1
+	// when none is; a paused send's rows are parked, never due), the sends paused by reason,
+	// the bulk rows of the last window_days made uncertain, those a retry of
+	// their send's failures would put back now (GetMailTaskRetryState's rule, the
+	// uncertain ones apart), and the engine's events of the last 24 hours. Counts
+	// and times only. Each part reads an index of its own rows.
+	GetMailEngineState(ctx context.Context, arg GetMailEngineStateParams) (GetMailEngineStateRow, error)
 	// One recipient's mail as it is kept — as sent, or as an older release's
 	// content sweep masked it — with how it is shown: whether its content is
 	// sensitive (each opening recorded), whether it was masked or emptied.
@@ -776,6 +786,9 @@ type Querier interface {
 	RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
+	// Writes one of the engine's events: throttle, failure_pause or
+	// retry_requested (ResetDeadJobs writes uncertain).
+	RecordMailEngineEvent(ctx context.Context, kind string) error
 	// Writes one of a send's own events (mail_task_events): a pause, a resume, a
 	// cancel or a retry of its failures (retry_requested), with who did it (null
 	// for SkyNotify: a send its failure rate paused). count is a cancel's skipped
@@ -871,7 +884,8 @@ type Querier interface {
 	// began (send_started_at) is not put back: the mail may have gone out, so it
 	// is written failed, uncertain, and keeps its claim, so that the claim's own
 	// late outcome of sent still lands (SetMailQueueItemSent). The system lane is
-	// put back as ever: a login code is worth a second mail.
+	// put back as ever: a login code is worth a second mail. Each row made
+	// uncertain is one of the engine's events (mail_engine_events).
 	ResetDeadJobs(ctx context.Context, leaseSeconds int) (ResetDeadJobsRow, error)
 	// Public click resolution is independent of the recipient and the flag: old
 	// mail keeps working after withdrawal. No request data becomes a target.

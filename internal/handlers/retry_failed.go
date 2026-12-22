@@ -16,10 +16,10 @@ import (
 
 const (
 	// maxManualRetries is how many times one row may be put back by hand.
-	maxManualRetries = 3
+	maxManualRetries = mailer.MaxManualRetries
 	// retryWindowDays is how long after it was queued a send's failures may
 	// be retried.
-	retryWindowDays = 7
+	retryWindowDays = mailer.RetryWindowDays
 	// SendEventRetryRequested is a retry of a send's failures, by whoever
 	// asked (mail_task_events).
 	SendEventRetryRequested = "retry_requested"
@@ -188,7 +188,10 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 			reason := retryWithUncertain
 			event.Reason = &reason
 		}
-		return q.RecordMailTaskEvent(ctx, event)
+		if err := q.RecordMailTaskEvent(ctx, event); err != nil {
+			return err
+		}
+		return q.RecordMailEngineEvent(ctx, mailer.EngineRetryRequested)
 	})
 	if err != nil {
 		return err
