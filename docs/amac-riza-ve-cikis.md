@@ -22,6 +22,7 @@ Arayüz bayrağı `GET /v1/mail_tasks/tracking-mode` ve `/summary`'nin
 `purpose_available` alanından okur.
 
 **İstek alanları** (`POST /v1/mail_tasks`, `/single`, `/form-source`,
+`/scheduled/list`, `/scheduled/single`,
 `POST /v1/mail_approvals`, `POST /v1/mail_approvals/{id}/resubmit`):
 
 | Alan | |
