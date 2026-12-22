@@ -475,8 +475,8 @@ func TestAReportThatCannotBeReadIsErrUnreadable(t *testing.T) {
 func TestABouncesRecordHasABeginningAndAnEnd(t *testing.T) {
 	now := time.Date(2030, time.May, 1, 12, 0, 0, 0, time.UTC)
 	since, stopped := now.AddDate(0, 0, -100), now.AddDate(0, 0, -10)
-	running := bounce.Reader{Since: since, LastPolled: now.Add(-5 * time.Minute)}
-	years := bounce.Reader{Since: now.AddDate(-3, 0, 0), LastPolled: now}
+	running := bounce.Reader{Since: since, LastRead: now.Add(-5 * time.Minute)}
+	years := bounce.Reader{Since: now.AddDate(-3, 0, 0), LastRead: now}
 	for _, tc := range []struct {
 		name   string
 		reader bounce.Reader
@@ -489,13 +489,24 @@ func TestABouncesRecordHasABeginningAndAnEnd(t *testing.T) {
 		{"now", running, now, true},
 		{"kept", years, now.AddDate(0, 0, -bounce.RetentionDays).Add(time.Second), true},
 		{"deleted", years, now.AddDate(0, 0, -bounce.RetentionDays), false},
-		{"a day before it stopped", bounce.Reader{Since: since, LastPolled: stopped}, stopped.Add(-25 * time.Hour), true},
-		{"as it stopped", bounce.Reader{Since: since, LastPolled: stopped}, stopped, false},
-		{"after it stopped", bounce.Reader{Since: since, LastPolled: stopped}, now, false},
+		{"a day before it stopped", bounce.Reader{Since: since, LastRead: stopped}, stopped.Add(-25 * time.Hour), true},
+		{"as it stopped", bounce.Reader{Since: since, LastRead: stopped}, stopped, false},
+		{"after it stopped", bounce.Reader{Since: since, LastRead: stopped}, now, false},
 	} {
-		if got := tc.reader.Known(tc.first, now); got != tc.want {
+		if got := tc.reader.Known(tc.first, tc.first, now); got != tc.want {
 			t.Errorf("%s: Known = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+
+	// A send that took days: what its last mail brought back was not read,
+	// though its first went out in time.
+	halted := bounce.Reader{Since: since, LastRead: stopped}
+	first := stopped.AddDate(0, 0, -5)
+	if halted.Known(first, stopped.Add(time.Hour), now) {
+		t.Error("a send whose last mail went out after the reader stopped is known")
+	}
+	if !halted.Known(first, stopped.AddDate(0, 0, -2), now) {
+		t.Error("a send that ended two days before the reader stopped is not known")
 	}
 }
 

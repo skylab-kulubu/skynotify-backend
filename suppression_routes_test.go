@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -163,8 +164,8 @@ func TestRemovingASuppressionRecordsWhoWithoutTheAddress(t *testing.T) {
 func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	app, store := suppressionApp(t, "skynotify:access", "skynotify:mails:read")
 	// The reader that recorded Ayşe's report.
-	if _, err := store.Conn.Exec(context.Background(), `INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at)
-		VALUES ('bilgi@bildirim.example.org', 'on', 'https://graph.example.com/delta', now())`); err != nil {
+	if _, err := store.Conn.Exec(context.Background(), `INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since)
+		VALUES ('bilgi@bildirim.example.org', 'on', now(), now() - interval '30 days')`); err != nil {
 		t.Fatal(err)
 	}
 	response, body := call(t, app, fiber.MethodGet, "/v1/mail_tasks/"+suppressionTask)
@@ -226,8 +227,8 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 	ctx := context.Background()
 	if _, err := store.Conn.Exec(ctx, `
 		UPDATE mail_queue SET sent_at = now() - interval '1 day' WHERE status = 'sent';
-		INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, reports, hard)
-		VALUES ('hesap@bildirim.example.org', 'on', 'https://graph.microsoft.com/v1.0/users/x/mailFolders/inbox/messages/delta?$deltatoken=secret-place', now(), 3, 1)`); err != nil {
+		INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, last_read_at, records_since, reports, hard)
+		VALUES ('hesap@bildirim.example.org', 'on', 'https://graph.microsoft.com/v1.0/users/x/mailFolders/inbox/messages/delta?$deltatoken=secret-place', now(), now() - interval '2 days', now() - interval '32 days', 3, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	response, body := call(t, app, http.MethodGet, "/v1/suppressions/bounces?days=7")
@@ -246,6 +247,9 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 			Mode    string `json:"mode"`
 			Reports int64  `json:"reports"`
 			Hard    int64  `json:"hard"`
+
+			LastPolledAt *time.Time `json:"last_polled_at"`
+			LastReadAt   *time.Time `json:"last_read_at"`
 		} `json:"reader"`
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
@@ -254,6 +258,9 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 	if got.Days != 7 || got.Sent != 2 || got.Hard != 1 || got.HardRate != 0.5 || len(got.Reader) != 1 ||
 		got.Reader[0].Mailbox != "hesap@bildirim.example.org" || got.Reader[0].Reports != 3 || got.Reader[0].Hard != 1 {
 		t.Errorf("bounces = %+v", got)
+	}
+	if r := got.Reader[0]; r.LastPolledAt == nil || r.LastReadAt == nil || !r.LastReadAt.Before(*r.LastPolledAt) {
+		t.Errorf("last polled %v, last read %v; want the read two days before", r.LastPolledAt, r.LastReadAt)
 	}
 	for _, secret := range []string{"deltatoken", "secret-place", "ayse", "@uzak"} {
 		if strings.Contains(body, secret) {
