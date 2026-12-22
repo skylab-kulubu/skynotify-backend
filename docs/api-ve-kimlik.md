@@ -24,11 +24,26 @@ denetimi) için hata ve başarı gövdesini aynı tipe açan istemci kırılır.
 ```
 
 Fiber'in geri çevirdiği istek nedenini kodla söyler: `request.malformed`
-(400: HTTP olarak okunamayan istek; gönderim uçlarında UUID olmayan kimlik),
-`request.too_large` (413), `request.headers_too_large` (431). Benzersizlik çakışması (409) yalnız
-çağıranın düzeltebileceği kısıtta özgül kod alır (`template.key_taken`);
-ötekiler `server.conflict` kalır. Yanıtta kısıt adı, SQL metni ya da çakışan
-değer yoktur; eşleme `internal/handlers/unique_conflict.go`'dadır.
+(400: HTTP olarak okunamayan istek), `request.too_large` (413),
+`request.headers_too_large` (431).
+
+Belgelenen biçimde olmayan gövde (JSON değil, alanın türü yanlış) 400
+`validation.error`'dır; `params.errors[].field` alanı, bilinmiyorsa `body`'yi
+söyler. Cihaz ucu `device.invalid`, engellenen adresi açma ucu
+`suppression.reason_required` der.
+
+Yolda UUID olmayan kimlik 400 `request.id_invalid`'dir; `params.field` hangi
+kimlik olduğunu söyler (`id`, `recipientId`, `itemId`). Yeni uç bunun için
+`handlers.pathID` kullanır. Şu uçlar kendi yanıtını korur: gönderimin takip,
+olay, içerik görüntüleme ve kuyruk satırı uçları `request.malformed`;
+engellenen adresler `suppression.id_invalid`; cihazlar `device.invalid`; onay
+istekleri, gelen kutusu, Forms kaynağı ve şablonun taslak, sürüm, zorunlu
+değişken ve değişken etiketi uçları 404 `server.not_found`.
+
+Benzersizlik çakışması (409) yalnız çağıranın düzeltebileceği kısıtta özgül kod
+alır (`template.key_taken`); ötekiler `server.conflict` kalır. Yanıtta kısıt
+adı, SQL metni ya da çakışan değer yoktur; eşleme
+`internal/handlers/unique_conflict.go`'dadır.
 
 Hesap silme (`/v1/account-erasures`) ve takip geri alma uçları
 zaten problem+json dönüyordu; biçimleri değişmedi.
