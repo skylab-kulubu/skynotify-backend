@@ -49,6 +49,9 @@ func download(t *testing.T, app *fiber.App, roles, target string) [][]string {
 	if got := response.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("%s: Cache-Control %q", target, got)
 	}
+	if got := response.Header.Get("Access-Control-Expose-Headers"); !strings.Contains(got, "Content-Disposition") {
+		t.Errorf("%s: a page of another origin does not see the file's name: Access-Control-Expose-Headers %q", target, got)
+	}
 	text, found := strings.CutPrefix(string(raw), "\ufeff")
 	if !found {
 		t.Errorf("%s: no byte order mark", target)
@@ -190,7 +193,7 @@ func TestSuppressionsCSV(t *testing.T) {
 		t.Fatalf("%d rows, want the header, one bounce and four unsubscribes", len(rows))
 	}
 	for _, want := range [][]string{
-		{"'+yok@ornek.example.net", "Ulaşmadı", "Teslim raporu", "5.1.10", "01.11.2026 10:00", "03.11.2026 11:30", "2"},
+		{"'+yok@ornek.example.net", "Ulaşmadı", "Teslim raporu", "'5.1.10", "01.11.2026 10:00", "03.11.2026 11:30", "2"},
 		{"uye1@ornek.example.net", "Abonelikten çıktı", "Çıkış bağlantısı", "", "02.11.2026 09:00", "02.11.2026 09:00", "1"},
 	} {
 		if !slices.ContainsFunc(rows, func(row []string) bool { return slices.Equal(row, want) }) {
@@ -202,6 +205,30 @@ func TestSuppressionsCSV(t *testing.T) {
 	}
 	if status, _, _ := searchGet(t, app, searchReader, "/v1/suppressions.csv?reason=x"); status != 400 {
 		t.Errorf("unknown reason: %d, want 400", status)
+	}
+}
+
+// A file's text cells that look like a date or a number stay text; its counts
+// and dates do not become text.
+func TestCSVTextsThatLookLikeDatesStayText(t *testing.T) {
+	app, _, exec := csvApp(t)
+	exec(`UPDATE templates SET name = 'Kasım 2026' WHERE id = (SELECT template_id FROM mail_tasks WHERE id = $1)`, searchSendA)
+	exec(`UPDATE mailing_lists SET name = '3/4' WHERE id = $1`, searchList)
+	exec(`UPDATE mail_queue SET recipient_full_name = '5.1.10' WHERE task_id = $1 AND recipient_email LIKE 'uye1@%'`, searchSendA)
+	found := false
+	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv") {
+		if row[0] == "01.11.2026 10:00" {
+			found = true
+			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[7] != "11" {
+				t.Errorf("row %q, want the template's and the list's names as text and the counts as numbers", row)
+			}
+		}
+	}
+	if !found {
+		t.Error("no row for the list's send")
+	}
+	if !slices.ContainsFunc(download(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/recipients.csv"), func(row []string) bool { return row[0] == "'5.1.10" }) {
+		t.Error("a name that reads as a date is not written as text")
 	}
 }
 
@@ -252,8 +279,9 @@ func TestCSVDownloadsAreRecorded(t *testing.T) {
 	}
 
 	exec(`CREATE FUNCTION refuse_download() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
-	exec(`CREATE TRIGGER refuse_download BEFORE INSERT ON csv_downloads FOR EACH ROW EXECUTE FUNCTION refuse_download()`)
+	exec(`CREATE TRIGGER refuse_download BEFORE INSERT ON csv_downloads FOR EACH ROW WHEN (NEW.kind = 'recipients') EXECUTE FUNCTION refuse_download()`)
 	if status, raw, _ := searchGet(t, app, searchReader, recipients); status != 500 || strings.Contains(raw, "ornek.example.net") {
 		t.Errorf("without its record: %d %s, want 500 and no file", status, raw)
 	}
+	download(t, app, searchReader, "/v1/suppressions.csv") // the refused one gave its place back
 }

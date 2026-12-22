@@ -449,12 +449,17 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
   Bilinmeyen değer boş hücredir (takipsiz posta, 90 günü geçmiş açılma). `=`,
   `+`, `-`, `@` ile başlayan hücre formül sayılmasın diye başına `'` alır.
+  Tarih ya da sayı sanılacak metin de alır (`5.1.10` Türkçe Excel'de
+  `05.01.2010` olurdu); toplamlar sayı, zamanlar tarih kalır.
   Dosya 500'er satır okunup gönderilir, bellekte bütünü tutulmaz; yarıda bir
   sayfa okunamazsa bağlantı kesilir, dosya tammış gibi bitmez. Her indirme
   dosyadan önce `csv_downloads`'a yazılır: kim, ne zaman, kaç satır, hangi
   gönderim, hangi süzgeç (arama metni ve gönderen yazılmaz, yalnız verildiği);
   kayıt yazılamazsa dosya verilmez. Kayıt
   `SENT_CONTENT_VIEWS_RETENTION_DAYS` saklanır.
+  Bir kişi aynı anda bir dosya indirir, süreç aynı anda en çok iki dosya
+  gönderir; aşılınca `429 csv.download_limit` ve `Retry-After`. 10 dakikada
+  bitmeyen dosya kesilir. Adı alınamayan Keycloak grubu "Adı alınamadı" yazılır.
 - **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
   döner; isteyen `skynotify:mails:read` olmadan da okur (erişim kuralı aynı:

@@ -3,12 +3,14 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"strconv"
+	"io"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/csvfile"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -38,7 +40,53 @@ type csvDownload struct {
 	// The file's name without its time and extension.
 	name   string
 	header []string
-	page   func(ctx context.Context) ([][]string, error)
+	page   func(ctx context.Context) ([][]csvfile.Cell, error)
+}
+
+// How many files are sent at once, by this process: one to a person and
+// csvDownloadsAtOnce in all, so that long files leave the database's few
+// connections to the rest. A file not read to its end in csvFileBudget is cut
+// off and gives its place back.
+const (
+	csvDownloadsAtOnce = 2
+	csvFileBudget      = 10 * time.Minute
+)
+
+var errCSVDownloadLimit = apperrors.New("csv.download_limit",
+	"One CSV download at a time per person, and only a few at once in all: try again when it ends.", fiber.StatusTooManyRequests)
+
+// csvPlaces are who downloads now.
+var csvPlaces = struct {
+	sync.Mutex
+	taken map[string]bool
+}{taken: map[string]bool{}}
+
+// takeCSVPlace takes sub's place among the downloads, or says there is none.
+// free gives it back; calling it again does nothing.
+func takeCSVPlace(sub string) (free func(), ok bool) {
+	csvPlaces.Lock()
+	defer csvPlaces.Unlock()
+	if csvPlaces.taken[sub] || len(csvPlaces.taken) >= csvDownloadsAtOnce {
+		return nil, false
+	}
+	csvPlaces.taken[sub] = true
+	return sync.OnceFunc(func() {
+		csvPlaces.Lock()
+		defer csvPlaces.Unlock()
+		delete(csvPlaces.taken, sub)
+	}), true
+}
+
+// csvStream is a file being sent. The server closes it once it is sent or the
+// client is gone.
+type csvStream struct {
+	io.Reader
+	close func()
+}
+
+func (s csvStream) Close() error {
+	s.close()
+	return nil
 }
 
 // sendCSV records the download and sends the file a page at a time. No file
@@ -47,6 +95,21 @@ type csvDownload struct {
 // cannot be read cuts the connection off, so that the file never looks whole.
 func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
+	// The panel calls from another origin, where a browser shows a script
+	// these only when they are named; the edge names none.
+	c.Set(fiber.HeaderAccessControlExposeHeaders, fiber.HeaderContentDisposition+", "+fiber.HeaderRetryAfter)
+	actor := versionAuthor(c, database.TemplateAuthorKindOperator)
+	free, ok := takeCSVPlace(textOf(actor.Sub))
+	if !ok {
+		c.Set(fiber.HeaderRetryAfter, "10")
+		return errCSVDownloadLimit
+	}
+	sending := false
+	defer func() {
+		if !sending {
+			free()
+		}
+	}()
 	filters, err := json.Marshal(d.filters)
 	if err != nil {
 		return err
@@ -54,7 +117,6 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 	if d.filters == nil {
 		filters = []byte("{}")
 	}
-	actor := versionAuthor(c, database.TemplateAuthorKindOperator)
 	if err := db.RecordCSVDownload(c.Context(), database.RecordCSVDownloadParams{
 		Kind: d.kind, TaskID: d.taskID, Filters: filters, RowCount: d.rows, ActorSub: actor.Sub, ActorName: actor.Name,
 	}); err != nil {
@@ -62,9 +124,10 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 	}
 	// The pages are read while the answer is written, after this returns: what
 	// they filter by outlives the request (newFiberConfig's Immutable).
-	ctx := context.WithoutCancel(c.Context())
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), csvFileBudget)
+	context.AfterFunc(ctx, free)
 	opened := false
-	file, err := csvfile.Open(d.header, func() ([][]string, error) {
+	file, err := csvfile.Open(d.header, func() ([][]csvfile.Cell, error) {
 		ctx, cancel := context.WithTimeout(ctx, csvPageBudget)
 		defer cancel()
 		rows, err := d.page(ctx)
@@ -74,20 +137,24 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 		return rows, err
 	})
 	if err != nil {
+		cancel()
 		return err
 	}
-	opened = true
+	opened, sending = true, true
 	c.Set(fiber.HeaderContentType, csvfile.ContentType)
 	c.Set(fiber.HeaderContentDisposition,
 		`attachment; filename="`+d.name+"-"+time.Now().In(summaryLocation()).Format("20060102-1504")+`.csv"`)
 	c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
-	return c.SendStream(file)
+	return c.SendStream(csvStream{Reader: file, close: func() {
+		free()
+		cancel()
+	}})
 }
 
 // DownloadRecipients godoc
 //
 //	@Summary		Download a send's recipients as CSV
-//	@Description	Every recipient of the send, one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, which send and how many rows. Requires skynotify:mails:read. Never cached.
+//	@Description	Every recipient of the send, one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, which send and how many rows. Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
 //	@Param			id	path		string				true	"Mail task ID"
@@ -96,6 +163,7 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 //	@Failure		400	{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
+//	@Failure		429	{object}	apperrors.Problem	"csv.download_limit"
 //	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				downloadMailTaskRecipients
 //	@Security		keycloak
@@ -117,16 +185,16 @@ func (h *mailHandlerImpl) DownloadRecipients(c fiber.Ctx) error {
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvRecipients, taskID: &id, rows: count, name: "gonderim-alicilari",
 		header: []string{"Ad", "E-posta", "Teslim", "Açtı", "Tıkladı", "Not"},
-		page: func(ctx context.Context) ([][]string, error) {
+		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			rows, err := h.db.ListSendRecipientsCSV(ctx, database.ListSendRecipientsCSVParams{TaskID: id, After: after, RowLimit: csvPageRows})
 			if err != nil {
 				return nil, err
 			}
-			page := make([][]string, len(rows))
+			page := make([][]csvfile.Cell, len(rows))
 			for i, row := range rows {
 				delivery, note := recipientOutcome(row)
-				page[i] = []string{row.RecipientFullName, row.RecipientEmail, delivery,
-					yesNo(row.OpensKnown, row.Opened), yesNo(row.ClicksKnown, row.Clicked), note}
+				page[i] = []csvfile.Cell{csvfile.Text(row.RecipientFullName), csvfile.Text(row.RecipientEmail), csvfile.Text(delivery),
+					csvfile.Text(yesNo(row.OpensKnown, row.Opened)), csvfile.Text(yesNo(row.ClicksKnown, row.Clicked)), csvfile.Text(note)}
 				after = row.ID
 			}
 			return page, nil
@@ -187,7 +255,7 @@ func yesNo(known, yes bool) string {
 // DownloadSends godoc
 //
 //	@Summary		Download the send list as CSV
-//	@Description	The sends GET /mail_tasks lists with the same filters, every page, newest first, one a row with the totals GET /mail_tasks/report gives; a total SkyNotify no longer knows is an empty cell. _start, _end, _sort and _order are not read. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, how many rows, and the filters (of q and sent_by only that they were given). Requires skynotify:mails:read. Never cached.
+//	@Description	The sends GET /mail_tasks lists with the same filters, every page, newest first, one a row with the totals GET /mail_tasks/report gives; a total SkyNotify no longer knows is an empty cell. _start, _end, _sort and _order are not read. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, how many rows, and the filters (of q and sent_by only that they were given). Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
 //	@Param			status		query		string				false	"Derived send status"	Enums(failed,sending,sent)
@@ -202,6 +270,7 @@ func yesNo(known, yes bool) string {
 //	@Header			200			{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden"
+//	@Failure		429			{object}	apperrors.Problem	"csv.download_limit"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				downloadMailTasks
 //	@Security		keycloak
@@ -223,7 +292,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
 		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Teslim", "Kalıcı ret",
 			"Takip edilen", "Açan", "Tıklayan", "Çıkan"},
-		page: func(ctx context.Context) ([][]string, error) {
+		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
 			if err != nil {
 				return nil, err
@@ -233,7 +302,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 			if err != nil {
 				return nil, err
 			}
-			page := make([][]string, len(items))
+			page := make([][]csvfile.Cell, len(items))
 			for i, item := range items {
 				page[i] = sendCells(item, zone)
 			}
@@ -242,8 +311,9 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	})
 }
 
-// addGroupNames looks up the Keycloak groups of sends whose name is not in
-// names yet, each group once for the whole file, found or not.
+// addGroupNames looks up the Keycloak groups of sends that names does not hold
+// yet, each asked once for the whole file, found or not. One this page had no
+// time left to ask (keycloakGroupNameBudget) is asked with the next page.
 func (h *mailHandlerImpl) addGroupNames(ctx context.Context, names map[uuid.UUID]*string, sends []database.ListMailTaskSendsRow) {
 	var unnamed []database.ListMailTaskSendsRow
 	for _, send := range sends {
@@ -251,7 +321,6 @@ func (h *mailHandlerImpl) addGroupNames(ctx context.Context, names map[uuid.UUID
 			continue
 		}
 		if _, looked := names[*send.MailListID]; !looked {
-			names[*send.MailListID] = nil
 			unnamed = append(unnamed, send)
 		}
 	}
@@ -323,24 +392,25 @@ var (
 )
 
 // sendCells is a send's row, in DownloadSends' columns.
-func sendCells(item SendReportItem, zone *time.Location) []string {
-	tracked, opened, clicked := "", "", ""
+func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
+	var tracked, opened, clicked csvfile.Cell
 	if item.Tracking != nil {
-		tracked = strconv.FormatInt(item.Tracking.TrackedRecipients, 10)
-		opened = strconv.FormatInt(item.Tracking.UniqueLikelyHumanOpens, 10)
+		tracked = csvfile.Number(item.Tracking.TrackedRecipients)
+		opened = csvfile.Number(item.Tracking.UniqueLikelyHumanOpens)
 		clicked = countCell(item.Tracking.UniqueClickers)
 	}
-	return []string{
-		csvfile.Time(item.CreatedAt, zone), textCell(item.TemplateName), audienceCell(item),
-		sendKindCells[item.Kind], sendStatusCells[item.Status],
-		strconv.FormatInt(item.Recipients, 10), strconv.FormatInt(item.Sent, 10),
+	return []csvfile.Cell{
+		csvfile.Time(item.CreatedAt, zone), csvfile.Text(textOf(item.TemplateName)), csvfile.Text(audienceName(item)),
+		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[item.Status]),
+		csvfile.Number(item.Recipients), csvfile.Number(item.Sent),
 		countCell(item.Delivered), countCell(item.Undelivered), tracked, opened, clicked, countCell(item.Unsubscribed),
 	}
 }
 
-// audienceCell is who a send went to: its list, group or form, or its one
-// person. A send to several people with no list (a News send) names none.
-func audienceCell(item SendReportItem) string {
+// audienceName is who a send went to: its list, group or form, or its one
+// person. A send to several people with no list (a News send) names none; a
+// group Keycloak did not name says so.
+func audienceName(item SendReportItem) string {
 	names := []*string{item.Audience.Name}
 	if item.Recipients == 1 {
 		names = append(names, item.Audience.RecipientFullName, item.Audience.RecipientEmail)
@@ -350,27 +420,31 @@ func audienceCell(item SendReportItem) string {
 			return *name
 		}
 	}
+	if item.Audience.Kind == audienceMailingList {
+		return "Adı alınamadı"
+	}
 	return ""
 }
 
-func textCell(text *string) string {
+func textOf(text *string) string {
 	if text == nil {
 		return ""
 	}
 	return *text
 }
 
-func countCell(count *int64) string {
+// countCell is empty when the count is not known.
+func countCell(count *int64) csvfile.Cell {
 	if count == nil {
-		return ""
+		return csvfile.Cell{}
 	}
-	return strconv.FormatInt(*count, 10)
+	return csvfile.Number(*count)
 }
 
 // Download godoc
 //
 //	@Summary		Download the suppression list as CSV
-//	@Description	The rows GET /suppressions lists with the same reason and q, every page, one a row: address, why, where it was learnt, the code, first and last seen, count. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe. Each download is recorded before it is sent: who, when, how many rows, and the filters (of q only that it was given). Needs a role that reads the list: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read. Never cached.
+//	@Description	The rows GET /suppressions lists with the same reason and q, every page, one a row: address, why, where it was learnt, the code, first and last seen, count. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, how many rows, and the filters (of q only that it was given). Needs a role that reads the list: skynotify:suppressions:manage, skynotify:unsubscribes:reactivate or skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Bastırma listesi
 //	@Produce		text/csv
 //	@Param			reason	query		string				false	"Only bounce or only unsubscribed rows"	Enums(bounce,unsubscribed)
@@ -379,6 +453,7 @@ func countCell(count *int64) string {
 //	@Header			200		{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400		{object}	apperrors.Problem	"suppression.query_too_long (q past 254 bytes) or suppression.reason_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
+//	@Failure		429		{object}	apperrors.Problem	"csv.download_limit"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				downloadSuppressions
 //	@Security		keycloak
@@ -404,17 +479,18 @@ func (h *suppressionHandlerImpl) Download(c fiber.Ctx) error {
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSuppressions, filters: filters, rows: count, name: "engellenen-adresler",
 		header: []string{"E-posta", "Neden", "Kaynak", "Kod", "İlk kayıt", "Son kayıt", "Sayı"},
-		page: func(ctx context.Context) ([][]string, error) {
+		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			rows, err := h.db.ListSuppressionEntriesCSV(ctx, database.ListSuppressionEntriesCSVParams{
 				Reason: reason, Search: search, After: after, RowLimit: csvPageRows,
 			})
 			if err != nil {
 				return nil, err
 			}
-			page := make([][]string, len(rows))
+			page := make([][]csvfile.Cell, len(rows))
 			for i, row := range rows {
-				page[i] = []string{row.Address, suppressionReasonCells[row.Reason], suppressionSourceCells[row.Source], row.ReasonCode,
-					csvfile.Time(row.FirstSeen, zone), csvfile.Time(row.LastSeen, zone), strconv.Itoa(row.Count)}
+				page[i] = []csvfile.Cell{csvfile.Text(row.Address), csvfile.Text(suppressionReasonCells[row.Reason]),
+					csvfile.Text(suppressionSourceCells[row.Source]), csvfile.Text(row.ReasonCode),
+					csvfile.Time(row.FirstSeen, zone), csvfile.Time(row.LastSeen, zone), csvfile.Number(int64(row.Count))}
 				after = row.ID
 			}
 			return page, nil
