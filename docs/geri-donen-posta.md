@@ -29,7 +29,7 @@ reddidir (aşağıda).
   | Değişken | Değer |
   |---|---|
   | `SKYNOTIFY_BOUNCE_READER` | `off` (ya da boş, varsayılan): hiçbir kutu okunmaz, başka değişken okunmaz. `dry-run`: okur, her raporun ne yapacağını sayar (`bounce.Evaluate`: aynı sorgular, geri alınan işlem), ret ve bastırma yazmaz. `on`: kaydeder ve bastırır. Başka değer açılışı durdurur |
-  | `SKYNOTIFY_BOUNCE_MAILBOXES` | `dry-run`/`on` için zorunlu: gönderen kutuları, virgülle ayrılmış yalın adresler (ör. `hesap@bildirim.yildizskylab.com,bilgi@bildirim.yildizskylab.com,skylab@duyuru.yildizskylab.com`); en çok 10 |
+  | `SKYNOTIFY_BOUNCE_MAILBOXES` | `dry-run`/`on` için zorunlu: gönderen kutuları, virgülle ayrılmış yalın adresler (ör. `hesap@bildirim.yildizskylab.com,bilgi@bildirim.yildizskylab.com,skylab@duyuru.yildizskylab.com`); en çok 10. Her gönderen kutusu `SKYNOTIFY_BOUNCE_MAILBOXES`'ta olmalı: listede olmayanın raporu okunmaz, onun gönderimlerinin sayısı yine de biliniyor sayılır |
   | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_KEY`, `GRAPH_CLIENT_CERT` | `dry-run`/`on` için zorunlu; gönderen şeritlerininkiyle aynı değerler |
 
   Okuyucunun kutudaki yeri (delta bağlantısı) ve sayıları
@@ -132,8 +132,8 @@ reddidir (aşağıda).
     raporu 30 gün tutar, ilk okuma hepsini okur). Daha önceki gönderim
     `null`'dır. Sonradan eklenen kutu kendi başlangıcını getirir.
   - Bir günden uzun süredir okunmayan kutu durmuş sayılır (tek tük hata
-    sayıları etkilemez): son okumadan bir gün öncesine kadarki gönderimler
-    bilinir, sonrakiler `null`'dır. 30 gün dolmadan yeniden okunursa aradaki
+    sayıları etkilemez): son postası, son okumadan en az bir gün önce giden
+    gönderimler bilinir, ötekiler `null`'dır. 30 gün dolmadan yeniden okunursa aradaki
     raporlar da alınır; daha geç okunursa kayıt baştan başlar ve ondan
     önceki gönderimler `null` olur.
   - 1 yıldan eski gönderim `null`'dır (kayıtlar silinir).

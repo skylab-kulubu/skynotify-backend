@@ -69,7 +69,7 @@ func (w *knownWorld) expect(stage string, mailboxes []string, want map[time.Dura
 	}
 	now := time.Now()
 	for ago, known := range want {
-		if got := reader.Known(now.Add(-ago), now); got != known {
+		if got := reader.Known(now.Add(-ago), now.Add(-ago), now); got != known {
 			w.t.Errorf("%s: mail sent %s ago: known = %v, want %v (%+v)", stage, ago, got, known, reader)
 		}
 	}

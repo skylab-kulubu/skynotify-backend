@@ -172,6 +172,13 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	             last_read_at = now() - interval '7 days' WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
 	unknown("a mailbox not read", "A", "B", "C", "D", "E", "F", "G", "N")
 
+	// A send that had ended by then is still known, one whose last mail went out
+	// since is not.
+	exec(`UPDATE mail_bounce_reader_state SET records_since = now() - interval '120 days' WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
+	unknown("a send that ended before", "B", "C", "E", "F", "G", "N")
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '2 days' WHERE task_id = $1 AND recipient_email LIKE 'uye5@%'`, searchSendA)
+	unknown("a send that went on after", "A", "B", "C", "E", "F", "G", "N")
+
 	// A mailbox never read to the end, or a reader that was only ever counting.
 	exec(`UPDATE mail_bounce_reader_state SET last_read_at = NULL, records_since = NULL WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
 	unknown("a mailbox never read", "A", "B", "C", "D", "E", "F", "G", "N")

@@ -2010,8 +2010,8 @@ ORDER BY d.day;
 -- little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
 -- orders, with the same filters and columns. refused is the recipients
 -- the relay refused for good while sending (in failed, and in undelivered).
--- first_sent_at is when the send's first mail went out, or when the send was
--- made while none has: whether undelivered and refused are known hangs on it
+-- first_sent_at and last_sent_at are when the send's first and last mail went
+-- out, or when the send was made while none has: whether undelivered and refused are known hangs on it
 -- (bounce.Reader.Known, bounce.RefusalsKnown).
 -- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
@@ -2093,7 +2093,8 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2111,6 +2112,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -2257,7 +2259,8 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2275,6 +2278,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id

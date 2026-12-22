@@ -531,7 +531,7 @@ func recipientCounts(send database.ListMailTaskSendsRow, reader bounce.Reader) Q
 		Inactive:          send.Inactive,
 		Ambiguous:         send.Ambiguous,
 		SuppressedButSent: send.SuppressedButSent,
-		Undelivered:       knownCount(reader.Known(send.FirstSentAt, now), send.Undelivered),
+		Undelivered:       knownCount(reader.Known(send.FirstSentAt, send.LastSentAt, now), send.Undelivered),
 		Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
 		Cancelled:         send.Cancelled,
 	}

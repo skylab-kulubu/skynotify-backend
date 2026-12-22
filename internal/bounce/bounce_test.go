@@ -493,9 +493,20 @@ func TestABouncesRecordHasABeginningAndAnEnd(t *testing.T) {
 		{"as it stopped", bounce.Reader{Since: since, LastRead: stopped}, stopped, false},
 		{"after it stopped", bounce.Reader{Since: since, LastRead: stopped}, now, false},
 	} {
-		if got := tc.reader.Known(tc.first, now); got != tc.want {
+		if got := tc.reader.Known(tc.first, tc.first, now); got != tc.want {
 			t.Errorf("%s: Known = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+
+	// A send that took days: what its last mail brought back was not read,
+	// though its first went out in time.
+	halted := bounce.Reader{Since: since, LastRead: stopped}
+	first := stopped.AddDate(0, 0, -5)
+	if halted.Known(first, stopped.Add(time.Hour), now) {
+		t.Error("a send whose last mail went out after the reader stopped is known")
+	}
+	if !halted.Known(first, stopped.AddDate(0, 0, -2), now) {
+		t.Error("a send that ended two days before the reader stopped is not known")
 	}
 }
 

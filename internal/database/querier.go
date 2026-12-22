@@ -590,8 +590,8 @@ type Querier interface {
 	// little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
 	// orders, with the same filters and columns. refused is the recipients
 	// the relay refused for good while sending (in failed, and in undelivered).
-	// first_sent_at is when the send's first mail went out, or when the send was
-	// made while none has: whether undelivered and refused are known hangs on it
+	// first_sent_at and last_sent_at are when the send's first and last mail went
+	// out, or when the send was made while none has: whether undelivered and refused are known hangs on it
 	// (bounce.Reader.Known, bounce.RefusalsKnown).
 	ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsParams) ([]ListMailTaskSendsRow, error)
 	// ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or

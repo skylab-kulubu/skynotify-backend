@@ -125,15 +125,16 @@ func ReadReader(ctx context.Context, q interface {
 }
 
 // Known says SkyNotify knows every bounce of a send whose first mail went out
-// at firstSent: the reader has recorded reports since before it, has not
-// stopped before they came, and they are not yet deleted. Without it no
+// at firstSent and last at lastSent: the reader has recorded reports since
+// before the first, has not stopped before the last one's came, and they are
+// not yet deleted. Without it no
 // bounce is known, which is not to say none came.
-func (r Reader) Known(firstSent, now time.Time) bool {
+func (r Reader) Known(firstSent, lastSent, now time.Time) bool {
 	if r.Since.IsZero() || firstSent.Before(r.Since) || !kept(firstSent, now) {
 		return false
 	}
 	running := now.Sub(r.LastRead) < readerStopped
-	return running || firstSent.Before(r.LastRead.Add(-readerStopped))
+	return running || lastSent.Before(r.LastRead.Add(-readerStopped))
 }
 
 // sentAtSlack is how much earlier than the row's sent_at a report may say it

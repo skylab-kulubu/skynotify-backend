@@ -129,7 +129,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 	now := time.Now()
 	for i, send := range sends {
 		total := totals[send.ID]
-		bouncesKnown := reader.Known(send.FirstSentAt, now)
+		bouncesKnown := reader.Known(send.FirstSentAt, send.LastSentAt, now)
 		items[i] = SendReportItem{
 			ID:           send.ID,
 			CreatedAt:    send.CreatedAt,
