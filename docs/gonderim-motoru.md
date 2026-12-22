@@ -8,6 +8,8 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 değer başlatmayı durdurur. `paused` iken mail kuyruğa yazılır ama gönderilmez:
 dağıtıcı ve işçiler başlamaz, açılışta bir uyarı logu çıkar, API ve `/ready`
 normal çalışır. `GET /v1/mail_tasks/summary` `sender_paused: true` döner.
+Zamanı gelen zamanlanmış gönderim yine tetiklenir ve kuyrukta bekler
+([`docs/zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)).
 Yedekten geri yükleme bu değerle başlar. Sonra dump'ın getirdiği kuyruk
 göndermeden kapatılır: `skynotify-backend queue-close-restored --before <RFC3339>`
 önce kuru çalışır, `--apply` ile geri yükleme anından önceki `pending` ve
@@ -353,6 +355,9 @@ geçmişini eskiden yeniye verir:
 |---|---|---|
 | `approval_*` | gönderimin geldiği Mail onayı isteğinin olayları (`submitted`, `approved`, `rejected`…) | `actor`, `note`, `approval_id` |
 | `created` | gönderim oluşturuldu | `actor` (`person`, `service` ya da `system` = SkyNotify; adı `Notify`) |
+| `scheduled`, `rescheduled` | gönderim zamanlandı; zamanı, değişkenleri ya da takibi değişti | `actor`, `scheduled_at` |
+| `schedule_failed` | zamanlanmış gönderim gidemedi, artık gitmez | `reason` (gönderimin `schedule.error`'ı) |
+| `fired` | zamanlanmış gönderimin alıcıları okundu ve kuyruğa girdi | |
 | `queued` | ilk kuyruk satırı | `counts.recipients` |
 | `paused` | duraklatıldı | `actor` (hata oranında yok), `reason` `operator`/`failure_rate` |
 | `resumed` | sürdürüldü | `actor` |
@@ -364,7 +369,7 @@ geçmişini eskiden yeniye verir:
 
 - Aynı andaki olaylar tablodaki sırayla gelir. Hata gövdesi problem+json:
   bilinmeyen gönderim 404, bozuk kimlik 400.
-- Duraklatma, sürdürme, iptal ve yeniden denemeler `mail_task_events`'e
+- Zamanlama, duraklatma, sürdürme, iptal ve yeniden denemeler `mail_task_events`'e
   (göç `20261202150000`) yazılır; öbürleri gönderimin kendi satırlarından
   okunur. Göçten önceki duraklatma ve iptal yalnız gönderimin bugünkü
   sütunlarından (`paused_by`, `cancelled_by`) görünür; o zamanki sürdürme ve
@@ -452,6 +457,9 @@ okuma kaydı sayfanın kendi okumasıdır.
   tekil posta `409 mail_task.not_bulk`. İptal edilmiş gönderim duraklatılamaz ya
   da sürdürülemez (`409 mail_task.cancelled`). Bütün alıcıları bitmiş gönderim
   duraklatılamaz ya da iptal edilemez (`409 mail_task.finished`).
+- Zamanını bekleyen gönderim (tekil dahil) iptal edilir, duraklatılıp
+  sürdürülemez (`409 mail_task.not_started`)
+  ([`docs/zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)).
 - Kim: doğrudan gönderen (kişi; `skynotify:mails:write` ve `skynotify:mails:send` birlikte: ADMIN, YK; servis hesabı hiçbir zaman) her gönderimi; `skynotify:mails:write` yalnız
   kendi gönderdiğini (`sent_by`). Ötekine 403.
 - Her duraklatma, sürdürme ve iptal kimin yaptığıyla (`actor_sub`, token'daki
@@ -537,7 +545,8 @@ hiçbirinde yoktur.
 | `budget.minute`, `budget.day` | `used` / `limit` iki şeridin, `bulk_used` / `bulk_limit` toplu şeridin payı. Bütçenin kendi hesabıdır; `limit` `0` ise sınır yoktur |
 | `paused_sends` | Duraklatılmış gönderimler: `operator`, `failure_rate` |
 | `uncertain_recipients`, `retryable_recipients` | Son 7 günün belirsiz ve "yeniden dene" ile geri konabilecek toplu alıcıları |
-| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain` |
+| `schedules` | Zamanlanmış gönderimler: `waiting` (henüz gitmemiş), `next_7_days` (bunların 7 gün içinde gidecekleri), `next_at` (en yakını; yoksa `null`) |
+| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain`, `schedules_fired`, `schedule_failures` (zamanlanmış gönderimlerin gideni ve gidemeyeni) |
 
 Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka bir
 şey yok. 90 gün saklanır. Bir gönderimin kendi geçmişi `mail_task_events`'tedir.
@@ -550,11 +559,13 @@ Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka b
 | `skynotify_sent_total{lane,channel}` | sayaç | süreç |
 | `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
 | `skynotify_throttle_events_total` | sayaç | süreç |
+| `skynotify_schedule_fire_failures_total` (vazgeçilen zamanlanmış gönderim) | sayaç | süreç |
 | `skynotify_inbox_items_written_total{source}` (`notification`, `approval`) | sayaç | süreç |
 | `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
 | `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
 | `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |
 | `skynotify_tasks_paused{reason}`, `skynotify_uncertain_rows`, `skynotify_retryable_rows` | gösterge | veritabanı |
+| `skynotify_schedules{state}` (`scheduled`, `firing`), `skynotify_schedules_due` (zamanı gelmiş, henüz hiçbir sürecin almadığı) | gösterge | veritabanı |
 | `skynotify_engine_state_read` | gösterge | son veritabanı okuması başarılıysa `1` |
 
 `lane` kuyruğun şerididir: `bulk` ya da `system`. Süreç sayaçları süreç

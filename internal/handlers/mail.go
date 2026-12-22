@@ -45,6 +45,7 @@ type MailHandler interface {
 	ResumeTask(c fiber.Ctx) error
 	CancelTask(c fiber.Ctx) error
 	RetryFailed(c fiber.Ctx) error
+	EditSchedule(c fiber.Ctx) error
 	CountSkips(c fiber.Ctx) error
 }
 
@@ -116,6 +117,10 @@ type CreatedMailTask struct {
 	EraseAfterSend bool `json:"erase_after_send,omitempty"`
 	// How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
 	Attachments int `json:"attachments,omitempty"`
+	// scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.
+	Status SendStatus `json:"status,omitempty" enums:"scheduled"`
+	// When a scheduled send goes out; left out on one queued now.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
 // createdMailTask is the answer to a send just queued.
@@ -188,6 +193,13 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
 		return apperrors.ErrForbidden
+	}
+
+	if params.ScheduledAt != nil {
+		return h.scheduleTask(c, mailer.ScheduleParams{
+			At: *params.ScheduledAt, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
+			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+		})
 	}
 
 	_, err = h.db.GetMailingListById(c.Context(), params.MailListID)
@@ -337,6 +349,16 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	} else {
 		purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
 	}
+	if params.ScheduledAt != nil {
+		if err := scheduleAsker(c); err != nil {
+			return err
+		}
+		return h.scheduleSend(c, mailer.ScheduleParams{
+			At: *params.ScheduledAt, SentBy: sentBy, TemplateID: templateID,
+			Recipient:     &mailer.RecipientInfo{FullName: params.RecipientFullName, Email: params.RecipientEmail},
+			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+		})
+	}
 	arg := database.CreateSingleMailTaskParams{
 		SentBy:                  sentBy,
 		TemplateID:              &templateID,
@@ -461,6 +483,8 @@ type MailTaskItem struct {
 	PausedReason *string `json:"paused_reason" enums:"operator,failure_rate"`
 	// When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.
 	CancelledAt *time.Time `json:"cancelled_at"`
+	// A scheduled send's schedule, also after it went out; null for a send that went out at once.
+	Schedule *SendSchedule `json:"schedule" extensions:"x-nullable"`
 }
 
 // SendPurposeFields is a send's purpose as it was written (ADR 0072 decision
@@ -486,7 +510,7 @@ type SendPurposeFields struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index"
-//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent)"	Enums(failed,sending,sent)
+//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not)"	Enums(failed,sending,sent,scheduled,fire_failed)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)"

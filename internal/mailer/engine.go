@@ -12,7 +12,7 @@ import (
 )
 
 // The engine's events (mail_engine_events): what the last 24 hours' counts
-// count. ResetDeadJobs writes a fourth kind itself, uncertain, one a row.
+// count. ResetDeadJobs writes one more kind itself, uncertain, one a row.
 const (
 	// EngineThrottle: the relay throttled the account and the bulk lane was
 	// held.
@@ -21,6 +21,10 @@ const (
 	EngineFailurePause = "failure_pause"
 	// EngineRetryRequested: someone put a send's failures back.
 	EngineRetryRequested = "retry_requested"
+	// EngineScheduleFired: a scheduled send's rows were written.
+	// EngineScheduleFireFailed: one was given up, and nothing went out.
+	EngineScheduleFired      = "schedule_fired"
+	EngineScheduleFireFailed = "schedule_fire_failed"
 )
 
 const (
@@ -49,6 +53,8 @@ type EngineState struct {
 	// days that need someone: the mail may have gone out, or a retry of its
 	// send's failures would put the row back now.
 	Uncertain, Retryable int64
+	// Schedules are the scheduled sends still to go out.
+	Schedules ScheduleState
 	// Last24Hours are the engine's events.
 	Last24Hours EngineEvents
 }
@@ -62,6 +68,19 @@ type LaneState struct {
 	OldestDue *time.Duration
 }
 
+// ScheduleState counts the scheduled sends still to go out.
+type ScheduleState struct {
+	// Waiting are the ones no process is firing, Firing the ones one is.
+	Waiting, Firing int64
+	// Due are the ones whose time, or whose next attempt's, has come: none for
+	// longer than a moment while a process runs.
+	Due int64
+	// NextWeek are the ones that go out within 7 days, and Next is when the
+	// first of all goes; nil when there is none.
+	NextWeek int64
+	Next     *time.Time
+}
+
 // BudgetState is one window of the send budget: what both lanes took and what
 // the bulk lane did, rounded up, as the budget itself counts them
 // (RateBudget.usage), and their limits. A limit of 0 is no limit.
@@ -70,10 +89,11 @@ type BudgetState struct {
 }
 
 // EngineEvents count the engine's events: throttling replies that held the
-// bulk lane, sends paused past their failure rate, retries by hand, and rows
-// written uncertain.
+// bulk lane, sends paused past their failure rate, retries by hand, rows
+// written uncertain, and scheduled sends that went out and that were given up.
 type EngineEvents struct {
 	Throttles, FailurePauses, RetryRequests, Uncertain int64
+	SchedulesFired, ScheduleFailures                   int64
 }
 
 // EngineState reads the engine's state (Mailer.EngineState).
@@ -99,9 +119,14 @@ func (m *mailerImpl) EngineState(ctx context.Context) (EngineState, error) {
 		PausedByFailureRate: row.PausedFailureRate,
 		Uncertain:           row.Uncertain,
 		Retryable:           row.Retryable,
+		Schedules: ScheduleState{
+			Waiting: row.SchedulesWaiting, Firing: row.SchedulesFiring, Due: row.SchedulesDue,
+			NextWeek: row.SchedulesNextWeek, Next: row.NextScheduleAt,
+		},
 		Last24Hours: EngineEvents{
 			Throttles: row.Throttles, FailurePauses: row.FailurePauses,
 			RetryRequests: row.RetryRequests, Uncertain: row.UncertainEvents,
+			SchedulesFired: row.SchedulesFired, ScheduleFailures: row.ScheduleFailures,
 		},
 	}
 	minute, day := m.budget.usage(at, windows)

@@ -258,7 +258,7 @@ func yesNo(known, yes bool) string {
 //	@Description	The sends GET /mail_tasks lists with the same filters, every page, newest first, one a row with the totals GET /mail_tasks/report gives; a total SkyNotify no longer knows is an empty cell. _start, _end, _sort and _order are not read. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, how many rows, and the filters (of q and sent_by only that they were given). Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
-//	@Param			status		query		string				false	"Derived send status"	Enums(failed,sending,sent)
+//	@Param			status		query		string				false	"Derived send status"	Enums(failed,sending,sent,scheduled,fire_failed)
 //	@Param			q			query		string				false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string				false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
 //	@Param			to			query		string				false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
@@ -388,7 +388,8 @@ func sendFiltersRecorded(filter database.CountMailTaskSendsParams) map[string]an
 
 var (
 	sendKindCells   = map[string]string{SendKindBulk: "Toplu", SendKindSingle: "Tekil", SendKindSystem: "Sistem"}
-	sendStatusCells = map[SendStatus]string{"sent": "Gönderildi", "sending": "Gönderiliyor", "failed": "Sorunlu"}
+	sendStatusCells = map[SendStatus]string{"sent": "Gönderildi", "sending": "Gönderiliyor", "failed": "Sorunlu",
+		"scheduled": "Zamanlandı", "fire_failed": "Gönderilemedi"}
 )
 
 // sendCells is a send's row, in DownloadSends' columns.

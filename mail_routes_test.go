@@ -60,6 +60,10 @@ func (idleMailer) EnqueueWithRecipients(context.Context, mailer.EnqueueWithRecip
 	return uuid.Nil, nil
 }
 
+func (idleMailer) Schedule(context.Context, mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return mailer.Scheduled{}, nil
+}
+
 type noGroups struct{}
 
 func (noGroups) ListGroups(context.Context) ([]*gocloak.Group, error) { return nil, nil }
@@ -229,3 +233,5 @@ func TestOpenAPIDocumentDescribesTheSendSummaryAndStatusFilter(t *testing.T) {
 func (noGroups) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {
 	return nil, nil
 }
+
+func (noGroups) ClientRolesOf(context.Context, string, string) ([]string, error) { return nil, nil }

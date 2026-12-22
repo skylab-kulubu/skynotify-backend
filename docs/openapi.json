@@ -636,6 +636,17 @@
                         ],
                         "type": "string"
                     },
+                    "scheduled_at": {
+                        "description": "When a scheduled send goes out; left out on one queued now.",
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.",
+                        "enum": [
+                            "scheduled"
+                        ]
+                    },
                     "tracking": {
                         "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
                         "type": "boolean"
@@ -791,6 +802,14 @@
                         "description": "Retries of a send's failures someone asked for.",
                         "type": "integer"
                     },
+                    "schedule_failures": {
+                        "description": "Scheduled sends given up on: they reached nobody.",
+                        "type": "integer"
+                    },
+                    "schedules_fired": {
+                        "description": "Scheduled sends that went out at their time.",
+                        "type": "integer"
+                    },
                     "throttles": {
                         "description": "Replies of the relay that held the bulk lane (bulk_held_until).",
                         "type": "integer"
@@ -809,6 +828,23 @@
                         "type": "integer"
                     },
                     "operator": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.EngineSchedules": {
+                "properties": {
+                    "next_7_days": {
+                        "description": "How many of them go out within 7 days.",
+                        "type": "integer"
+                    },
+                    "next_at": {
+                        "description": "When the next one goes out; null with none waiting. In the past: its first attempts failed, or no process fires.",
+                        "type": "string"
+                    },
+                    "waiting": {
+                        "description": "How many wait for their time, or for another attempt.",
                         "type": "integer"
                     }
                 },
@@ -1546,6 +1582,17 @@
                         "description": "The uncertain recipients a retry with include_uncertain would add now (skynotify:mails:approve; they may get the mail twice): by the same rules as retryable. 0 when the send cannot be retried.",
                         "type": "integer"
                     },
+                    "schedule": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.SendSchedule"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "A scheduled send's schedule, also after it went out; null for a send that went out at once."
+                    },
                     "sent_by": {
                         "type": "string"
                     },
@@ -1580,7 +1627,7 @@
                 "properties": {
                     "actor": {
                         "$ref": "#/components/schemas/handlers.MailTaskEventActor",
-                        "description": "Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate)."
+                        "description": "Who did it; null for what SkyNotify did of its own accord (fired, schedule_failed, queued, retried, finished, bounced, a pause by the failure rate)."
                     },
                     "approval_id": {
                         "description": "approval_*: the request.",
@@ -1595,7 +1642,7 @@
                         "description": "The numbers the event tells; null on an event that tells none."
                     },
                     "kind": {
-                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
+                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, scheduled (for scheduled_at), rescheduled (its time, variables or tracking changed; scheduled_at is its time after it), schedule_failed (it could not go out and will not), fired (its time came: its recipients were read), queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
                         "enum": [
                             "approval_submitted",
                             "approval_resubmitted",
@@ -1607,6 +1654,10 @@
                             "approval_rejected",
                             "approval_expired",
                             "created",
+                            "scheduled",
+                            "rescheduled",
+                            "schedule_failed",
+                            "fired",
                             "queued",
                             "paused",
                             "resumed",
@@ -1623,12 +1674,29 @@
                         "type": "string"
                     },
                     "reason": {
-                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.",
+                        "description": "paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; schedule_failed: why, as the send's schedule.error says it; null otherwise.",
                         "enum": [
                             "operator",
                             "failure_rate",
-                            "with_uncertain"
+                            "with_uncertain",
+                            "sender_not_allowed",
+                            "audience_unavailable",
+                            "audience_empty",
+                            "template_unavailable",
+                            "content_invalid",
+                            "content_gone",
+                            "category_unknown",
+                            "account_erased",
+                            "restored",
+                            "too_late",
+                            "keycloak_unavailable",
+                            "preference_unavailable",
+                            "internal_error"
                         ],
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "scheduled and rescheduled: when the send was set to go out; null otherwise.",
                         "type": "string"
                     },
                     "until": {
@@ -1791,6 +1859,17 @@
                     "recipient_counts": {
                         "$ref": "#/components/schemas/handlers.QueueTotals"
                     },
+                    "schedule": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.SendSchedule"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "A scheduled send's schedule, also after it went out; null for a send that went out at once."
+                    },
                     "sent_by": {
                         "type": "string"
                     },
@@ -1936,8 +2015,19 @@
                         "description": "Rows queued to go, and rows written failed at queueing (a suppressed or unsubscribed address, a mail that did not render).",
                         "type": "integer"
                     },
+                    "scheduled_at": {
+                        "description": "When a scheduled send goes out; left out on one queued now.",
+                        "type": "string"
+                    },
                     "source": {
                         "$ref": "#/components/schemas/handlers.NewsSendSource"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "scheduled on a send scheduled for later (scheduled_at asked for); left out on one queued now.",
+                        "enum": [
+                            "scheduled"
+                        ]
                     },
                     "tracking": {
                         "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
@@ -2985,6 +3075,14 @@
                     "failed": {
                         "type": "integer"
                     },
+                    "fire_failed": {
+                        "description": "Scheduled sends that could not go out.",
+                        "type": "integer"
+                    },
+                    "scheduled": {
+                        "description": "Scheduled for later and not gone out yet.",
+                        "type": "integer"
+                    },
                     "sending": {
                         "type": "integer"
                     },
@@ -3012,6 +3110,10 @@
                     "retryable_recipients": {
                         "description": "Failed recipients of the last 7 days a retry of their send's failures would put back now (retryable, over every send).",
                         "type": "integer"
+                    },
+                    "schedules": {
+                        "$ref": "#/components/schemas/handlers.EngineSchedules",
+                        "description": "The scheduled sends that have not gone out yet."
                     },
                     "uncertain_recipients": {
                         "description": "Recipients of the last 7 days whose mail may have gone out: nobody sends them again unless someone retries their send's failures with include_uncertain.",
@@ -3130,17 +3232,76 @@
                 },
                 "type": "object"
             },
+            "handlers.SendSchedule": {
+                "properties": {
+                    "attempts": {
+                        "description": "How many times it was tried.",
+                        "type": "integer"
+                    },
+                    "error": {
+                        "description": "Why the last attempt failed, or why it was given up: sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
+                        "enum": [
+                            "sender_not_allowed",
+                            "audience_unavailable",
+                            "audience_empty",
+                            "template_unavailable",
+                            "content_invalid",
+                            "content_gone",
+                            "category_unknown",
+                            "account_erased",
+                            "restored",
+                            "too_late",
+                            "keycloak_unavailable",
+                            "preference_unavailable",
+                            "internal_error"
+                        ],
+                        "type": "string"
+                    },
+                    "fired_at": {
+                        "description": "When its recipients were queued; null until then.",
+                        "type": "string"
+                    },
+                    "next_attempt_at": {
+                        "description": "When it is tried again after a failed attempt; null otherwise.",
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When it goes out, or was to.",
+                        "type": "string"
+                    },
+                    "state": {
+                        "description": "scheduled (waiting for its time, or for another attempt), firing (its recipients are being queued now), fired (they were queued, at fired_at), fire_failed (it could not go out and will not: error says why) or cancelled.",
+                        "enum": [
+                            "scheduled",
+                            "firing",
+                            "fired",
+                            "fire_failed",
+                            "cancelled"
+                        ],
+                        "type": "string"
+                    },
+                    "template_version_id": {
+                        "description": "The template version it goes out with: the one published when it was scheduled.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.SendStatus": {
                 "enum": [
                     "failed",
                     "sending",
-                    "sent"
+                    "sent",
+                    "scheduled",
+                    "fire_failed"
                 ],
                 "type": "string",
                 "x-enum-varnames": [
                     "SendStatusFailed",
                     "SendStatusSending",
-                    "SendStatusSent"
+                    "SendStatusSent",
+                    "SendStatusScheduled",
+                    "SendStatusFireFailed"
                 ]
             },
             "handlers.SendSummary": {
@@ -4106,6 +4267,10 @@
                         "description": "A word for the submitter, mailed with the decision.",
                         "maxLength": 2000,
                         "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -4216,6 +4381,10 @@
                         ],
                         "type": "string"
                     },
+                    "scheduled_at": {
+                        "description": "Send later, at this time: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now. Leave it out to send at once.",
+                        "type": "string"
+                    },
                     "template_id": {
                         "type": "string"
                     },
@@ -4281,6 +4450,24 @@
                         "description": "A word for the record: why the edit was not taken.",
                         "maxLength": 2000,
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "requests.EditSchedule": {
+                "properties": {
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "description": "The variables as they are to be, whole.",
+                        "type": "object"
+                    },
+                    "scheduled_at": {
+                        "description": "The new time, by the rules of a new schedule.",
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking, as POST /mail_tasks takes it.",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -4675,6 +4862,10 @@
                         ],
                         "type": "string"
                     },
+                    "scheduled_at": {
+                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "type": "string"
+                    },
                     "template_id": {
                         "type": "string"
                     },
@@ -4712,6 +4903,10 @@
                     "preheader": {
                         "description": "The preview text mail clients show beside the subject; empty: the record's summary.",
                         "maxLength": 300,
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "slug": {
@@ -4826,6 +5021,10 @@
                         "type": "string"
                     },
                     "recipient_full_name": {
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "Send later, at this time: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now. Leave it out to send at once.",
                         "type": "string"
                     },
                     "template_id": {
@@ -4976,6 +5175,10 @@
                         "maxItems": 100,
                         "type": "array",
                         "uniqueItems": false
+                    },
+                    "scheduled_at": {
+                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "type": "string"
                     },
                     "team_ids": {
                         "description": "Team mail (ADR-0067 addendum of 2026-11-08): Teams the caller leads, as GET /me/team_audiences lists them, 1..50. Choose exactly one of this, mail_list_id, recipients or form_source_id. No skynotify:lists:read is needed; a picked Sub-team of a picked Team is dropped; each remaining Team is its own send once approved, always duyuru with its own category team:<id>:duyuru (purpose may be omitted or duyuru, category omitted or one of the picked Teams'); a person in two picked Teams gets one mail. A Leader without skynotify:access sends only the free announcement (template free.basic).",
@@ -6550,14 +6753,16 @@
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent)",
+                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not)",
                         "in": "query",
                         "name": "status",
                         "schema": {
                             "enum": [
                                 "failed",
                                 "sending",
-                                "sent"
+                                "sent",
+                                "scheduled",
+                                "fire_failed"
                             ],
                             "type": "string"
                         }
@@ -6811,7 +7016,9 @@
                             "enum": [
                                 "failed",
                                 "sending",
-                                "sent"
+                                "sent",
+                                "scheduled",
+                                "fire_failed"
                             ],
                             "type": "string"
                         }
@@ -7104,7 +7311,9 @@
                             "enum": [
                                 "failed",
                                 "sending",
-                                "sent"
+                                "sent",
+                                "scheduled",
+                                "fire_failed"
                             ],
                             "type": "string"
                         }
@@ -7457,7 +7666,7 @@
         },
         "/mail_tasks/summary": {
             "get": {
-                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand and uncertain recipients. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).",
+                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not).",
                 "operationId": "getMailTaskSummary",
                 "parameters": [
                     {
@@ -7666,7 +7875,7 @@
         },
         "/mail_tasks/{id}/cancel": {
             "post": {
-                "description": "The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.",
+                "description": "The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). A scheduled send that has not gone out, a single mail too, is cancelled whole: it never goes out, and has no recipient to count. Who may pause it may cancel it.",
                 "operationId": "cancelMailTask",
                 "parameters": [
                     {
@@ -7728,7 +7937,7 @@
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk or mail_task.finished"
+                        "description": "mail_task.not_bulk, mail_task.finished; schedule.firing: the scheduled send is going out right now, try again in a moment; schedule.not_scheduled: it could not go out"
                     }
                 },
                 "security": [
@@ -7849,7 +8058,7 @@
         },
         "/mail_tasks/{id}/events": {
             "get": {
-                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
+                "description": "The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), scheduled, rescheduled and schedule_failed (a send scheduled for later), fired (a scheduled send went out), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.",
                 "operationId": "listMailTaskEvents",
                 "parameters": [
                     {
@@ -7992,7 +8201,7 @@
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
+                        "description": "mail_task.not_bulk, mail_task.cancelled, mail_task.finished; for a scheduled send that has not gone out mail_task.not_started, schedule.not_scheduled (it could not go out)"
                     }
                 },
                 "security": [
@@ -8458,7 +8667,7 @@
                                 }
                             }
                         },
-                        "description": "mail_task.not_bulk or mail_task.cancelled"
+                        "description": "mail_task.not_bulk, mail_task.cancelled; for a scheduled send that has not gone out mail_task.not_started, schedule.not_scheduled (it could not go out)"
                     }
                 },
                 "security": [
@@ -8557,6 +8766,107 @@
                     }
                 ],
                 "summary": "Retry a send's failures",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/{id}/schedule": {
+            "patch": {
+                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
+                "operationId": "editMailTaskSchedule",
+                "parameters": [
+                    {
+                        "description": "Task ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.EditSchedule",
+                                "description": "What to change",
+                                "summary": "schedule"
+                            }
+                        }
+                    },
+                    "description": "What to change",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailTaskItem"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.content_invalid (params.error): the template does not render with these variables"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Edit a scheduled send",
                 "tags": [
                     "Mail gönderimleri"
                 ]

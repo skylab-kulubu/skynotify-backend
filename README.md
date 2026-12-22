@@ -224,6 +224,9 @@ flowchart LR
   kurallarını uygular, işçiye verir; işçi satırın kanalının göndericisine
   (SMTP ya da Graph) verir, sonucu yine kira sahibi olarak yazar
   ([`docs/gonderim-motoru.md`](docs/gonderim-motoru.md)).
+- **Zamanlanmış gönderim** satır yazmadan bekler; her süreç 30 saniyede bir
+  zamanı gelene bakar, onu kira ile alan tek süreç alıcıları o an okuyup kuyruğa
+  yazar ([`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md)).
 - **Arka plan işleri** aynı süreçte koşar: içerik süpürmesi, takip ve hesapsız
   alıcı saklaması, NDR okuyucu, kutu süpürmesi. Saklama işleri ve NDR okuyucu
   çok replikada advisory lock ile tek süreçte koşar.
@@ -529,6 +532,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md) | hata gövdesi, API belgesi, ters proxy ve IP, Keycloak rolleri ve Admin REST, `/v1` token audience'ı |
 | [`docs/hesap-silme-ve-tek-posta.md`](docs/hesap-silme-ve-tek-posta.md) | hesap silme ucu, kayıt bırakmayan posta, `Idempotency-Key`, posta eki |
 | [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md) | `MAIL_SENDER`, kanallar ve SMTP hataları, gönderen şeritleri (Graph, XOAUTH2), kuyruk kirası, öncelik, bütçe, kısma, görev işlemleri, olaylar, kişi geçmişi, yeniden deneme |
+| [`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md) | ileri tarihli gönderim: uçlar, tetikleme, yeniden deneme, neden gitmedi, saklama |
 | [`docs/geri-donen-posta.md`](docs/geri-donen-posta.md) | NDR okuyucu, eşleme, bastırma listesi, kişinin kendi ucu |
 | [`docs/amac-riza-ve-cikis.md`](docs/amac-riza-ve-cikis.md) | gönderim amacı ve kategori, tanıtım ve hesapsız alıcı rızası, toplu postada tercih, tek tık çıkış ucu |
 | [`docs/gonderim-kaynaklari.md`](docs/gonderim-kaynaklari.md) | haberden gönderim, ekip postası, Forms kaynağı, serbest duyuruda alıcının adı |

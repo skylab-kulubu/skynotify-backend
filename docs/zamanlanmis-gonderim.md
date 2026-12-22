@@ -5,11 +5,106 @@ gönderim. Gönderim hemen açılır (kimliği, şablon sürümü, değişkenler
 beyanları bellidir) ama kuyruğa satır yazmaz. Zamanı gelince alıcıları **o an**
 okunur ve sıradan bir gönderim gibi kuyruğa girer.
 
-Durumu `mail_tasks.schedule_state`'tedir: `scheduled` (zamanını ya da yeniden
-denemeyi bekliyor), `firing` (bir süreç alıcılarını yazıyor), `fired` (gitti),
-`fire_failed` (gidemedi, artık gitmez; neden `fire_error`'dadır), `cancelled`.
-Hemen giden gönderimde boştur. `mail_task_status()` ilk ikisinde `scheduled`,
-gidemeyende `fire_failed` döner.
+## Uçlar
+
+| Uç | Ne yapar |
+|---|---|
+| `POST /v1/mail_tasks` + `scheduled_at` | listeyi ya da grubu zamanlar |
+| `POST /v1/mail_tasks/single` + `scheduled_at` | tek postayı zamanlar |
+| `PATCH /v1/mail_tasks/{id}/schedule` | bekleyen gönderimin `scheduled_at`, `body_variables` ya da `tracking`'ini değiştirir; verilmeyen alan aynı kalır |
+| `POST /v1/mail_tasks/{id}/cancel` | bekleyen gönderimi iptal eder; ikinci iptal bir şey değiştirmez |
+| `GET /v1/mail_tasks?status=scheduled` (ya da `fire_failed`) | bekleyenleri (gidemeyenleri) listeler; rapor ve CSV de aynı değerleri alır |
+
+- `scheduled_at` RFC 3339'dur ve saat farkını taşır (`2027-01-05T09:00:00+03:00`).
+  En erken 10 dakika, en geç 30 gün sonrası: `400 schedule.too_soon`
+  (`params.earliest`), `400 schedule.too_far` (`params.latest`). Saat
+  veritabanınındır.
+- Yanıt `201 {id, status: "scheduled", scheduled_at, …}`.
+- Gönderim, zamanlandığı andaki yayınlanmış **şablon sürümüyle** gider. Şablon
+  sonra düzenlenirse gidecek posta değişmez.
+- Şablon ve değişkenler zamanlarken denenir: `422 schedule.content_invalid`
+  (`params.error`).
+- Değişiklik zamanına 2 dakika kalana kadar yapılır (`409 schedule.firing_soon`);
+  iptal son ana kadar yapılır. Alıcılar o sırada yazılıyorsa ikisi de
+  `409 schedule.firing` alır. Beklemeyen gönderim `409 schedule.not_scheduled`.
+  Alıcı ve şablon sürümü değişmez: gönderim iptal edilip yenisi yapılır.
+- Bekleyen gönderim duraklatılamaz ve sürdürülemez
+  (`409 mail_task.not_started`); gittikten sonra sıradan gönderimdir.
+- `GET /v1/mail_tasks/{id}` ve liste `schedule` döner: `scheduled_at`, `state`
+  (`scheduled`, `firing`, `fired`, `fire_failed`, `cancelled`), `fired_at`,
+  `attempts`, `error`, `next_attempt_at`, `template_version_id`. Hemen giden
+  gönderimde `null`. Gönderimin `status`'ü gidene kadar `scheduled`, gidemezse
+  `fire_failed`; iptal edilen gönderim `failed` okunur ve `cancelled_at` taşır.
+
+**Kim zamanlar.** Hemen gönderebilen kişi, aynı kitleye. Ayrıca
+`skynotify:mails:write` gerekir (`403 schedule.not_allowed`): zamanlayan,
+gönderimini değiştirip iptal edebilmelidir. Değiştirme ve iptal, görev
+işlemleriyle aynı kurala bağlıdır (kendi gönderimi, ya da doğrudan gönderen).
+
+**Zamanlanamayanlar** `scheduled_at` taşıyınca `409 schedule.not_supported`
+alır ve hiçbir şey göndermez: Mail onayı isteği, onayı ve yeniden gönderimi,
+Forms kaynağına gönderim, haber gönderimi, servis hesabının postası. Onay
+isteyen bir gönderim zamanlanarak onaydan kaçamaz.
+
+## Tetikleme
+
+Her süreç 30 saniyede bir zamanı gelmiş gönderimlere bakar
+(`handlers.ScheduleRunner`). Lider yoktur, hangi sürecin alacağına veritabanı
+karar verir:
+
+1. **Alma.** `FOR UPDATE SKIP LOCKED` ile bir gönderim 5 dakikalık kirayla
+   alınır (`firing`). İki süreç aynı gönderimi aynı anda almaz.
+2. **Denetim.** Gönderen Keycloak'tan okunur: hesabı duruyor ve açık mı, bu
+   kitleye gönderen rolü hâlâ taşıyor mu. Sonra liste, grubun üyeleri ve core'un
+   tercih yanıtları okunur. Çıkışlar ve bastırma listesi satırlar yazılırken
+   uygulanır.
+3. **Yazma.** Bütün kuyruk satırları, `fired` işareti ve olay **tek işlemde**
+   yazılır, ancak gönderim hâlâ bu sürecinse.
+
+Bu yüzden:
+
+- Yarıda ölen süreç hiç satır bırakmaz; kira dolunca başka süreç baştan alır.
+- Yavaş kalıp kirasını yitiren süreç hiçbir şey yazamaz.
+- Yanıtı kaybolan bir commit ikinci kez göndermez: gönderim artık `firing` değildir.
+- Sürecin saati yanlışsa etkisi olmaz: zamanı veritabanı ölçer.
+- Kapanan süreç elindeki gönderimi denemesini saymadan hemen bırakır.
+
+`MAIL_SENDER=paused` tetiklemeyi durdurmaz, satırlar kuyrukta bekler.
+
+## Gidemezse
+
+Keycloak ya da core yanıt vermezse hiçbir şey gönderilmez. 1, 2, 5, sonra 10
+dakikada bir, zamanından 2 saat sonrasına kadar yeniden denenir; bu sürede
+`status` `scheduled`, `schedule.error` son hatadır. Yeniden denemekle
+düzelmeyen nedende hemen vazgeçilir. Vazgeçilen gönderim hiç satır yazmamıştır
+ve kendiliğinden gitmez; istenirse yenisi yapılır.
+
+| `schedule.error` | Anlamı | Yeniden denenir mi |
+|---|---|---|
+| `keycloak_unavailable` | Keycloak yanıt vermedi | evet |
+| `preference_unavailable` | core tercihleri vermedi | evet |
+| `internal_error` | başka bir hata | evet |
+| `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
+| `audience_unavailable` | liste arşivlenmiş ya da grup silinmiş | hayır |
+| `audience_empty` | listede ya da grupta kimse yok | hayır |
+| `template_unavailable` | şablon arşivlenmiş | hayır |
+| `content_invalid`, `content_gone` | posta oluşturulamıyor, içeriği silinmiş | hayır |
+| `category_unknown` | kategorinin ekibi artık yok | hayır |
+| `too_late` | zamanının üzerinden 2 saatten çok geçti, hiçbir süreç deneyemedi | hayır |
+| `account_erased` | silinen hesaba gidecekti ya da onu anıyordu | hayır |
+| `restored` | yedekten geri yüklenmişti | hayır |
+
+Vazgeçilince `mail_task_events`'e `schedule_failed`, motorun son 24 saatine
+`schedule_failures` yazılır ve gönderene `mail.schedule-failed` anahtarlı
+**sistem** şablonuyla posta gider. Şablon yoksa posta gitmez, panel ve log yine
+söyler. Değişkenleri: `TemplateName`, `AudienceName`, `ScheduledAt` (İstanbul
+saati, metin), `Reason` (yukarıdaki kod), `ReasonText` (Türkçe cümle),
+`SendUrl`. Gönderenin hesabı kapalıysa, adresi doğrulanmamışsa ya da Keycloak o
+an yanıt vermiyorsa posta gitmez.
+
+Ölçüler ve özet: [gonderim-motoru.md](gonderim-motoru.md#motorun-durumu-ve-ölçüleri).
+`skynotify_schedules_due`'nun birkaç dakika sıfırdan büyük kalması, hiçbir
+sürecin tetiklemediğini gösterir.
 
 ## Saklama, hesap silme, geri yükleme
 
