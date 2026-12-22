@@ -9,7 +9,7 @@ import (
 
 // The migrations of scheduled sends and of the index that finds the due ones.
 const (
-	beforeMailTaskSchedule = uint(20261222230000)
+	beforeMailTaskSchedule = uint(20261223100000)
 	mailTaskSchedule       = uint(20261223120000)
 	mailTasksScheduleDue   = uint(20261223120100)
 )

@@ -21,8 +21,7 @@ import (
 //   - E's mail went out yesterday and its events are closed (searchApp): its
 //     counts are the retained ones;
 //   - D (none of its mail went out): the relay refused Ali's address;
-//   - the NDR reader has been on for 90 days: it recorded what came back from
-//     30 days before that.
+//   - the NDR reader reads two mailboxes and has every report of 120 days.
 func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args ...any)) {
 	t.Helper()
 	app, store := searchApp(t)
@@ -37,9 +36,10 @@ func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args
 	      FROM mail_queue WHERE task_id = $1 AND recipient_email ~ '^uye[56]@'`, searchSendA)
 	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code)
 	      SELECT id, 'smtp', 'hard', 'failed', '5.1.1', 550 FROM mail_queue WHERE task_id = $1 AND recipient_email LIKE 'ali@%'`, searchSendD)
-	exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, created_at) VALUES
-	      ('bilgi@bildirim.example.org', 'on', 'https://graph.example.com/delta', now(), now() - interval '90 days'),
-	      ('bilgi@bildirim.example.org', 'dry-run', 'https://graph.example.com/delta', now() - interval '91 days', now() - interval '300 days')`)
+	exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since) VALUES
+	      ('hesap@bildirim.example.org', 'on', now(), now() - interval '200 days'),
+	      ('bilgi@bildirim.example.org', 'on', now(), now() - interval '120 days'),
+	      ('bilgi@bildirim.example.org', 'dry-run', now() - interval '91 days', now() - interval '300 days')`)
 	exec(`INSERT INTO mail_task_links (task_id, link_token, url, position, role) VALUES
 	      ($1, decode('0102030405060708', 'hex'), 'https://ornek.example.net/etkinlik', 0, 'content'),
 	      ($1, decode('0102030405060709', 'hex'), 'https://ornek.example.net/', 1, 'system')`, searchSendA)
@@ -160,19 +160,28 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '45 days' WHERE task_id = $1`, searchSendA)
 	unknown("the reader on")
 
-	// A's first mail went out more than 30 days before the reader was on, and D
-	// was made then.
-	exec(`UPDATE mail_bounce_reader_state SET created_at = now() - interval '10 days' WHERE mode = 'on'`)
+	// A's first mail went out before bilgi's reports were read, and D was made
+	// then.
+	exec(`UPDATE mail_bounce_reader_state SET records_since = now() - interval '40 days' WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
 	exec(`UPDATE mail_tasks SET created_at = now() - interval '45 days' WHERE id = $1`, searchSendD)
 	unknown("before the reader", "A", "D")
 
-	// The reader stopped a week ago: what came back since is not known.
-	exec(`UPDATE mail_bounce_reader_state SET last_polled_at = now() - interval '7 days' WHERE mode = 'on'`)
-	unknown("the reader stopped", "A", "B", "C", "D", "E", "F", "G", "N")
+	// bilgi was last read a week ago and its polls have failed since: what came
+	// back since is not known.
+	exec(`UPDATE mail_bounce_reader_state SET last_polled_at = now(), last_error = 'graph: 401 InvalidAuthenticationToken',
+	             last_read_at = now() - interval '7 days' WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
+	unknown("a mailbox not read", "A", "B", "C", "D", "E", "F", "G", "N")
 
-	// The reader was only ever counting, or never read a mailbox to the end.
-	exec(`UPDATE mail_bounce_reader_state SET last_polled_at = now(), delta_link = NULL WHERE mode = 'on'`)
-	unknown("the reader never read", "A", "B", "C", "D", "E", "F", "G", "N")
+	// A send that had ended by then is still known, one whose last mail went out
+	// since is not.
+	exec(`UPDATE mail_bounce_reader_state SET records_since = now() - interval '120 days' WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
+	unknown("a send that ended before", "B", "C", "E", "F", "G", "N")
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '2 days' WHERE task_id = $1 AND recipient_email LIKE 'uye5@%'`, searchSendA)
+	unknown("a send that went on after", "A", "B", "C", "E", "F", "G", "N")
+
+	// A mailbox never read to the end, or a reader that was only ever counting.
+	exec(`UPDATE mail_bounce_reader_state SET last_read_at = NULL, records_since = NULL WHERE mode = 'on' AND mailbox LIKE 'bilgi@%'`)
+	unknown("a mailbox never read", "A", "B", "C", "D", "E", "F", "G", "N")
 	exec(`DELETE FROM mail_bounce_reader_state WHERE mode = 'on'`)
 	unknown("the reader off", "A", "B", "C", "D", "E", "F", "G", "N")
 	if rows := readReport(t, app, "?_end=50"); rows["D"].Refused == nil || *rows["D"].Refused != 1 {

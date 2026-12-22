@@ -3041,27 +3041,31 @@ func (q *Queries) GetBounceReaderDeltaLink(ctx context.Context, arg GetBounceRea
 }
 
 const getBounceReaderRecord = `-- name: GetBounceReaderRecord :one
-SELECT (min(created_at) - interval '30 days')::timestamptz AS records_since,
-       COALESCE(max(last_polled_at), min(created_at))::timestamptz AS last_polled_at
+SELECT max(records_since)::timestamptz AS records_since,
+       min(last_read_at)::timestamptz  AS last_read_at
 FROM mail_bounce_reader_state
 WHERE mode = 'on'
-  AND delta_link IS NOT NULL
+  AND (cardinality($1::text[]) = 0 OR mailbox = ANY ($1::text[]))
 HAVING count(*) > 0
+   AND count(last_read_at) = CASE
+                                 WHEN cardinality($1::text[]) = 0 THEN count(*)
+                                 ELSE cardinality($1::text[]) END
 `
 
 type GetBounceReaderRecordRow struct {
 	RecordsSince time.Time `json:"records_since"`
-	LastPolledAt time.Time `json:"last_polled_at"`
+	LastReadAt   time.Time `json:"last_read_at"`
 }
 
-// Since when the NDR reader records reports (mode on), and when it last polled;
-// no row when it never read a mailbox to the end in that mode. A mailbox keeps
-// a report 30 days and the first poll reads all of it: what came up to 30 days
-// before is recorded too.
-func (q *Queries) GetBounceReaderRecord(ctx context.Context) (GetBounceReaderRecordRow, error) {
-	row := q.db.QueryRow(ctx, getBounceReaderRecord)
+// Since when the NDR reader has recorded every report (mode on) and until
+// when, over mailboxes, the ones it is set to read; an empty array (the reader
+// is off) takes every mailbox it recorded. A send does not say which mailbox
+// its reports come back to, so the mailbox that began last and the one read
+// longest ago decide. No row while any of them was never read to the end.
+func (q *Queries) GetBounceReaderRecord(ctx context.Context, mailboxes []string) (GetBounceReaderRecordRow, error) {
+	row := q.db.QueryRow(ctx, getBounceReaderRecord, mailboxes)
 	var i GetBounceReaderRecordRow
-	err := row.Scan(&i.RecordsSince, &i.LastPolledAt)
+	err := row.Scan(&i.RecordsSince, &i.LastReadAt)
 	return i, err
 }
 
@@ -5786,6 +5790,7 @@ const listBounceReaderStates = `-- name: ListBounceReaderStates :many
 SELECT mailbox,
        mode,
        last_polled_at,
+       last_read_at,
        last_error,
        reports,
        not_dsn,
@@ -5805,6 +5810,7 @@ type ListBounceReaderStatesRow struct {
 	Mailbox        string     `json:"mailbox"`
 	Mode           string     `json:"mode"`
 	LastPolledAt   *time.Time `json:"last_polled_at"`
+	LastReadAt     *time.Time `json:"last_read_at"`
 	LastError      *string    `json:"last_error"`
 	Reports        int64      `json:"reports"`
 	NotDsn         int64      `json:"not_dsn"`
@@ -5832,6 +5838,7 @@ func (q *Queries) ListBounceReaderStates(ctx context.Context) ([]ListBounceReade
 			&i.Mailbox,
 			&i.Mode,
 			&i.LastPolledAt,
+			&i.LastReadAt,
 			&i.LastError,
 			&i.Reports,
 			&i.NotDsn,
@@ -6659,6 +6666,7 @@ SELECT mt.id,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
        mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at,
        mt.scheduled_at,
        mt.schedule_state,
        mt.schedule_due_at,
@@ -6685,6 +6693,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -6768,6 +6777,7 @@ type ListMailTaskSendsRow struct {
 	Kind                    string     `json:"kind"`
 	FirstSentAt             time.Time  `json:"first_sent_at"`
 	ContentSince            time.Time  `json:"content_since"`
+	LastSentAt              time.Time  `json:"last_sent_at"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
 	ScheduleState           *string    `json:"schedule_state"`
 	ScheduleDueAt           *time.Time `json:"schedule_due_at"`
@@ -6796,8 +6806,8 @@ type ListMailTaskSendsRow struct {
 // little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
 // orders, with the same filters and columns. refused is the recipients
 // the relay refused for good while sending (in failed, and in undelivered).
-// first_sent_at is when the send's first mail went out, or when the send was
-// made while none has: whether undelivered and refused are known hangs on it
+// first_sent_at and last_sent_at are when the send's first and last mail went
+// out, or when the send was made while none has: whether undelivered and refused are known hangs on it
 // (bounce.Reader.Known, bounce.RefusalsKnown).
 func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsParams) ([]ListMailTaskSendsRow, error) {
 	rows, err := q.db.Query(ctx, listMailTaskSends,
@@ -6868,6 +6878,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.Kind,
 			&i.FirstSentAt,
 			&i.ContentSince,
+			&i.LastSentAt,
 			&i.ScheduledAt,
 			&i.ScheduleState,
 			&i.ScheduleDueAt,
@@ -7011,6 +7022,7 @@ SELECT mt.id,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
        mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at,
        mt.scheduled_at,
        mt.schedule_state,
        mt.schedule_due_at,
@@ -7037,6 +7049,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -7126,6 +7139,7 @@ type ListMailTaskSendsSortedRow struct {
 	Kind                    string     `json:"kind"`
 	FirstSentAt             time.Time  `json:"first_sent_at"`
 	ContentSince            time.Time  `json:"content_since"`
+	LastSentAt              time.Time  `json:"last_sent_at"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
 	ScheduleState           *string    `json:"schedule_state"`
 	ScheduleDueAt           *time.Time `json:"schedule_due_at"`
@@ -7215,6 +7229,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.Kind,
 			&i.FirstSentAt,
 			&i.ContentSince,
+			&i.LastSentAt,
 			&i.ScheduledAt,
 			&i.ScheduleState,
 			&i.ScheduleDueAt,
@@ -9563,15 +9578,25 @@ func (q *Queries) PublishTemplateDraft(ctx context.Context, arg PublishTemplateD
 const recordBounceReaderPoll = `-- name: RecordBounceReaderPoll :exec
 INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, last_error, reports, not_dsn,
                                       unmatched, hard, soft, delay, other_recipient, duplicate, no_failure,
-                                      unreadable)
+                                      unreadable, last_read_at, records_since)
 VALUES ($1::text, $2::text, $3::text, $4::timestamptz,
         $5::text, $6::bigint, $7::bigint,
         $8::bigint, $9::bigint, $10::bigint, $11::bigint,
         $12::bigint, $13::bigint, $14::bigint,
-        $15::bigint)
+        $15::bigint,
+        CASE WHEN $3::text IS NOT NULL THEN $4::timestamptz END,
+        CASE WHEN $3::text IS NOT NULL THEN $4::timestamptz - interval '30 days' END)
 ON CONFLICT (mailbox, mode) DO UPDATE SET delta_link      = COALESCE(EXCLUDED.delta_link,
                                                                      mail_bounce_reader_state.delta_link),
                                           last_polled_at  = EXCLUDED.last_polled_at,
+                                          last_read_at    = COALESCE(EXCLUDED.last_read_at,
+                                                                     mail_bounce_reader_state.last_read_at),
+                                          records_since   = CASE
+                                                                WHEN EXCLUDED.last_read_at IS NULL
+                                                                    OR EXCLUDED.last_read_at - interval '30 days' <
+                                                                       mail_bounce_reader_state.last_read_at
+                                                                    THEN mail_bounce_reader_state.records_since
+                                                                ELSE EXCLUDED.records_since END,
                                           last_error      = EXCLUDED.last_error,
                                           reports         = mail_bounce_reader_state.reports + EXCLUDED.reports,
                                           not_dsn         = mail_bounce_reader_state.not_dsn + EXCLUDED.not_dsn,
@@ -9607,7 +9632,9 @@ type RecordBounceReaderPollParams struct {
 // Records one poll of a mailbox: its delta link when the poll reached the
 // end (NULL keeps the one before, so a poll that failed half way starts
 // again from there), when, its error (NULL: none) and what the reports it
-// read came to, added to the counts.
+// read came to, added to the counts. Only a poll that reached the end is a
+// read (last_read_at); the first one, and one 30 days or more after the last,
+// records what came in the 30 days before it (records_since).
 func (q *Queries) RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error {
 	_, err := q.db.Exec(ctx, recordBounceReaderPoll,
 		arg.Mailbox,

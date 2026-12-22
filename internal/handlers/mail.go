@@ -59,6 +59,8 @@ type mailHandlerImpl struct {
 	formSourceLimit      int
 	// The domain of SkyNotify's Message-IDs (SMTP_FQDN); "" leaves message_id null.
 	messageIDDomain string
+	// The mailboxes the NDR reader is set to read (SKYNOTIFY_BOUNCE_MAILBOXES); none while it is off.
+	bounceMailboxes []string
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {
