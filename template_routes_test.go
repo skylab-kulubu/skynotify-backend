@@ -622,3 +622,63 @@ func TestContentSensitiveRoutesFollowTheTemplateRoles(t *testing.T) {
 		}
 	}
 }
+
+// A key names one template, archived ones included: creating or renaming
+// another onto it is refused by name, without what the database said.
+func TestATakenTemplateKeyIsRefusedByName(t *testing.T) {
+	app, template := templateRoutesApp(t, "skynotify:access", "skynotify:templates:write", "skynotify:templates:read")
+	write := func(method, path, name, key string) (int, string) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{
+			"name": name, "subject": "SKY LAB", "html_content": "<p>Merhaba</p>", "plain_text_content": "Merhaba",
+			"react_email_content": "kaynak", "key": key,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		response, err := app.Test(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, string(body)
+	}
+	status, body := write(fiber.MethodPost, "/v1/templates", "İlk", "kulup.duyuru")
+	if status != fiber.StatusCreated {
+		t.Fatalf("first template = %d %s", status, body)
+	}
+	var first struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &first); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(state string) {
+		t.Helper()
+		for method, path := range map[string]string{fiber.MethodPost: "/v1/templates", fiber.MethodPatch: "/v1/templates/" + template.ID.String()} {
+			status, body := write(method, path, "İkinci", "kulup.duyuru")
+			var problem struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal([]byte(body), &problem); err != nil {
+				t.Fatal(err)
+			}
+			if status != fiber.StatusConflict || problem.Code != "template.key_taken" {
+				t.Errorf("%s onto a key a %s template has = %d %s, want 409 template.key_taken", method, state, status, body)
+			}
+			if strings.Contains(body, "templates_key") || strings.Contains(body, "duplicate") {
+				t.Errorf("%s tells what the database said: %s", method, body)
+			}
+		}
+	}
+	refused("current")
+	if response, body := call(t, app, fiber.MethodDelete, "/v1/templates/"+first.ID); response.StatusCode >= 300 {
+		t.Fatalf("archive = %d %s", response.StatusCode, body)
+	}
+	refused("archived")
+}

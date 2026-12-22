@@ -271,7 +271,7 @@ type SentContentView struct {
 //	@Param			_end	query		int		false	"End index"
 //	@Success		200		{array}		handlers.SentContentView
 //	@Header			200		{integer}	X-Total-Count		"Number of openings"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
