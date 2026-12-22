@@ -101,7 +101,7 @@ func windowStart(at time.Time, span time.Duration) time.Time {
 //
 // The minute is the relay's message rate: Exchange Online holds a message
 // past it over to the next minutes. Its count is the sliding window estimate
-// (windowRoom), so a list does not send its share at the end of one minute
+// (slidingUsage), so a list does not send its share at the end of one minute
 // and again at the start of the next.
 //
 // The day is the relay's recipient rate over a sliding 24 hours: past it the
@@ -112,35 +112,40 @@ func windowStart(at time.Time, span time.Duration) time.Time {
 // hold, never less.
 func (b RateBudget) bulkRoom(at time.Time, counted []database.MailSendWindow) int {
 	room := math.MaxInt
+	minute, day := b.usage(at, counted)
 	if b.PerMinute > 0 {
-		current := windowStart(at, minuteSpan)
-		previous := current.Add(-minuteSpan)
-		var cur, prev [2]int // taken by lane: [0] bulk, [1] system
-		for _, row := range counted {
-			if time.Duration(row.SpanSeconds)*time.Second != minuteSpan {
-				continue
-			}
-			switch {
-			case row.StartsAt.Equal(current):
-				cur[laneIndex(row)] += row.Taken
-			case row.StartsAt.Equal(previous):
-				prev[laneIndex(row)] += row.Taken
-			}
-		}
-		elapsed := float64(at.Sub(current)) / float64(minuteSpan)
-		room = min(room, windowRoom(b.PerMinute, elapsed, cur[0], cur[1], prev[0], prev[1]))
+		room = min(room, limitRoom(b.PerMinute, minute.bulk, minute.total))
 	}
 	if b.PerDay > 0 {
-		from := dayFrom(at)
-		var day [2]int
-		for _, row := range counted {
-			if time.Duration(row.SpanSeconds)*time.Second == hourSpan && !row.StartsAt.Before(from) {
-				day[laneIndex(row)] += row.Taken
-			}
-		}
-		room = min(room, limitRoom(b.PerDay, float64(day[0]), float64(day[0]+day[1])))
+		room = min(room, limitRoom(b.PerDay, day.bulk, day.total))
 	}
 	return room
+}
+
+// windowUsage is what a window took: the bulk lane, and both lanes.
+type windowUsage struct{ bulk, total float64 }
+
+// usage is what the minute and the day took at the instant at, as the budget
+// counts them (bulkRoom): what the bulk lane is held to and what the engine's
+// state shows are the same numbers.
+func (b RateBudget) usage(at time.Time, counted []database.MailSendWindow) (minute, day windowUsage) {
+	current := windowStart(at, minuteSpan)
+	previous := current.Add(-minuteSpan)
+	from := dayFrom(at)
+	var cur, prev, hours [2]int // taken by lane: [0] bulk, [1] system
+	for _, row := range counted {
+		switch span := time.Duration(row.SpanSeconds) * time.Second; {
+		case span == minuteSpan && row.StartsAt.Equal(current):
+			cur[laneIndex(row)] += row.Taken
+		case span == minuteSpan && row.StartsAt.Equal(previous):
+			prev[laneIndex(row)] += row.Taken
+		case span == hourSpan && !row.StartsAt.Before(from):
+			hours[laneIndex(row)] += row.Taken
+		}
+	}
+	elapsed := float64(at.Sub(current)) / float64(minuteSpan)
+	return slidingUsage(elapsed, cur[0], cur[1], prev[0], prev[1]),
+		windowUsage{bulk: float64(hours[0]), total: float64(hours[0] + hours[1])}
 }
 
 // dayFrom is the start of the first hour the day's budget counts at at: the
@@ -154,16 +159,16 @@ func laneIndex(row database.MailSendWindow) int {
 	return 0
 }
 
-// windowRoom is the room one window of limit leaves the bulk lane, elapsed
-// (0 to 1) of the way through it. What the previous window took counts as
-// much of it as still lies within a span of now (the sliding window
-// estimate): the lanes are held to a limit over any span, not only within
-// each aligned window.
-func windowRoom(limit int, elapsed float64, curBulk, curSystem, prevBulk, prevSystem int) int {
+// slidingUsage is what a window took, elapsed (0 to 1) of the way through it.
+// What the previous window took counts as much of it as still lies within a
+// span of now (the sliding window estimate): the lanes are held to a limit
+// over any span, not only within each aligned window.
+func slidingUsage(elapsed float64, curBulk, curSystem, prevBulk, prevSystem int) windowUsage {
 	weight := 1 - elapsed
-	bulk := float64(prevBulk)*weight + float64(curBulk)
-	total := float64(prevBulk+prevSystem)*weight + float64(curBulk+curSystem)
-	return limitRoom(limit, bulk, total)
+	return windowUsage{
+		bulk:  float64(prevBulk)*weight + float64(curBulk),
+		total: float64(prevBulk+prevSystem)*weight + float64(curBulk+curSystem),
+	}
 }
 
 // limitRoom is the room a limit leaves the bulk lane when the bulk lane took
@@ -256,10 +261,7 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 			}
 			return err
 		}
-		counted, err := q.SendWindowCounts(ctx, database.SendWindowCountsParams{
-			MinuteSince: windowStart(at, minuteSpan).Add(-minuteSpan),
-			HourSince:   dayFrom(at),
-		})
+		counted, err := sendWindows(ctx, q, at)
 		if err != nil {
 			return err
 		}
@@ -322,6 +324,14 @@ func (m *mailerImpl) countSystem(ctx context.Context, logger *zerolog.Logger, n 
 		logger.Warn().Err(err).Int("count", n).
 			Msg("System mail taken without counting it in the send budget: the bulk lane may take more this window")
 	}
+}
+
+// sendWindows are the windows the budget reads at the instant at.
+func sendWindows(ctx context.Context, q *database.Queries, at time.Time) ([]database.MailSendWindow, error) {
+	return q.SendWindowCounts(ctx, database.SendWindowCountsParams{
+		MinuteSince: windowStart(at, minuteSpan).Add(-minuteSpan),
+		HourSince:   dayFrom(at),
+	})
 }
 
 func countSends(ctx context.Context, q *database.Queries, at time.Time, lane Priority, n int) error {

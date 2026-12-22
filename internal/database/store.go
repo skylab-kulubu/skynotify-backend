@@ -103,6 +103,25 @@ func (s *Store) DeleteSuppressionRemovals(ctx context.Context, batchSize int) (i
 	}
 }
 
+// DeleteMailEngineEvents runs DeleteOldMailEngineEvents until a batch comes
+// back short: it deletes every event of the sender engine older than
+// retentionDays, batchSize at a time. It returns how many it deleted.
+func (s *Store) DeleteMailEngineEvents(ctx context.Context, retentionDays, batchSize int) (int64, error) {
+	var deleted int64
+	for {
+		n, err := s.DeleteOldMailEngineEvents(ctx, DeleteOldMailEngineEventsParams{
+			RetentionDays: retentionDays, BatchSize: batchSize,
+		})
+		deleted += n
+		if err != nil || n < int64(batchSize) {
+			return deleted, err
+		}
+		if err := ctx.Err(); err != nil {
+			return deleted, err
+		}
+	}
+}
+
 // IdempotencyKeyRetentionHours is how long a service's Idempotency-Key on
 // POST /mail_tasks/single is kept and answered again: 72 hours, longer than
 // any caller retries one mail (core gives up after 24).

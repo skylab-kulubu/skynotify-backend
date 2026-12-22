@@ -58,6 +58,10 @@ func (*lifecycleMailerStub) Start(context.Context, int) {}
 
 func (m *lifecycleMailerStub) SenderPaused() bool { return m.paused }
 
+func (*lifecycleMailerStub) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
+}
+
 func (*lifecycleMailerStub) TrackingAvailable() bool { return false }
 
 func (*lifecycleMailerStub) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool {

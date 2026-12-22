@@ -202,6 +202,7 @@ func (h *mailApprovalHandlerImpl) toInbox(ctx context.Context, view database.Get
 	case err != nil:
 		skip("failed", err)
 	default:
+		h.inboxMetrics.wrote(inboxFromApproval, result.Channels[ChannelInbox].Queued)
 		logNotification(ctx, result, kind.Lane)
 	}
 }

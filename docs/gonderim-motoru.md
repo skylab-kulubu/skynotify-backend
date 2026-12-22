@@ -520,3 +520,45 @@ okuma kaydı sayfanın kendi okumasıdır.
   gönderimde onaycı düğmeyi bununla görür) ve `retry_rounds`. Reddedilecek
   gönderimde ikisi de 0. `/queue` satırında `last_failure` ve
   `manual_retries`. Göç `20261203120000` (yalnız ekleme).
+
+## Motorun durumu ve ölçüleri
+
+Motorun o anki durumu iki yerden okunur, ikisi de aynı işlevle
+(`internal/mailer/engine.go`, `EngineState`) ve veritabanından: kaç replika
+olursa olsun aynı sayılar görünür. Kişi, adres, gönderim ya da şablon adı
+hiçbirinde yoktur.
+
+**Panel:** `GET /v1/mail_tasks/summary` yanıtındaki `engine`
+(`skynotify:mails:read`):
+
+| Alan | Anlamı |
+|---|---|
+| `lanes.bulk`, `lanes.system` | Şeridin `pending` ve `processing` satırları; `oldest_pending_seconds`, vakti gelmiş en eski satırın kaç saniyedir beklediği (duraklatılmış gönderimin ve sonraki denemesini bekleyen satırın vakti gelmemiştir; vakti gelmiş satır yoksa `null`) |
+| `budget.minute`, `budget.day` | `used` / `limit` iki şeridin, `bulk_used` / `bulk_limit` toplu şeridin payı. Bütçenin kendi hesabıdır; `limit` `0` ise sınır yoktur |
+| `paused_sends` | Duraklatılmış gönderimler: `operator`, `failure_rate` |
+| `uncertain_recipients`, `retryable_recipients` | Son 7 günün belirsiz ve "yeniden dene" ile geri konabilecek toplu alıcıları |
+| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain` |
+
+Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka bir
+şey yok. 90 gün saklanır. Bir gönderimin kendi geçmişi `mail_task_events`'tedir.
+
+**Ölçüler:** `GET /v1/metrics`, Prometheus metni. Yalnız kabın içinden
+(`127.0.0.1`) okunur; ağdan ya da ingress'ten gelen istek 404 alır.
+
+| Ölçü | Tür | Kaynak |
+|---|---|---|
+| `skynotify_sent_total{lane,channel}` | sayaç | süreç |
+| `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
+| `skynotify_throttle_events_total` | sayaç | süreç |
+| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`) | sayaç | süreç |
+| `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
+| `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
+| `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |
+| `skynotify_tasks_paused{reason}`, `skynotify_uncertain_rows`, `skynotify_retryable_rows` | gösterge | veritabanı |
+| `skynotify_engine_state_read` | gösterge | son veritabanı okuması başarılıysa `1` |
+
+`lane` kuyruğun şerididir: `bulk` ya da `system`. Süreç sayaçları süreç
+başlayınca sıfırlanır; birden çok replikada sayaçlar toplanır, göstergeler
+toplanmaz. Göstergeler en çok 15 saniye eskidir. Veritabanı 2 saniyede yanıt
+vermezse göstergeler yazılmaz, `skynotify_engine_state_read` `0` olur, sayaçlar
+yine gelir.

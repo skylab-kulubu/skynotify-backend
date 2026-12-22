@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
 // summaryTimeZone is where the club is. "Sent today" on the home screen has to
@@ -219,10 +220,103 @@ type SendSummary struct {
 	// True while SKYNOTIFY_LIST_CONSENT=on, as tracking-mode says it: the list send form shows the own event statement box.
 	ListConsentAvailable bool `json:"list_consent_available"`
 	// Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503; SKYNOTIFY_THROTTLE_PAUSE): lists, groups and News sends wait, single mail goes. Null when not held.
-	BulkHeldUntil *time.Time     `json:"bulk_held_until"`
-	SendCounts    SendCounts     `json:"send_counts"`
-	DailySent     []DailySent    `json:"daily_sent"`
-	RecentSends   []MailTaskItem `json:"recent_sends"`
+	BulkHeldUntil *time.Time `json:"bulk_held_until"`
+	// The sender engine as it stands: its lanes, the send budget, and what needs someone. kind does not narrow it.
+	Engine      SendEngine     `json:"engine"`
+	SendCounts  SendCounts     `json:"send_counts"`
+	DailySent   []DailySent    `json:"daily_sent"`
+	RecentSends []MailTaskItem `json:"recent_sends"`
+}
+
+// SendEngine is the sender engine as it stands: counts and times only, never a
+// person, an address or a send.
+type SendEngine struct {
+	Lanes  EngineLanes  `json:"lanes"`
+	Budget EngineBudget `json:"budget"`
+	// The paused sends, by why.
+	PausedSends EnginePausedSends `json:"paused_sends"`
+	// Recipients of the last 7 days whose mail may have gone out: nobody sends them again unless someone retries their send's failures with include_uncertain.
+	UncertainRecipients int64 `json:"uncertain_recipients"`
+	// Failed recipients of the last 7 days a retry of their send's failures would put back now (retryable, over every send).
+	RetryableRecipients int64             `json:"retryable_recipients"`
+	Last24Hours         EngineLast24Hours `json:"last_24_hours"`
+}
+
+// EngineLanes are the queue's two lanes: bulk (lists, groups, approved and
+// News sends) and system (single mail a person waits for). Their pending and
+// processing add up to queue_counts.
+type EngineLanes struct {
+	Bulk   EngineLane `json:"bulk"`
+	System EngineLane `json:"system"`
+}
+
+// EngineLane is one lane of the queue.
+type EngineLane struct {
+	// Recipients still to be sent, a paused send's too.
+	Pending    int64 `json:"pending"`
+	Processing int64 `json:"processing"`
+	// For how many seconds the longest waiting recipient has been due; null when none is due (a paused send's are not, nor one waiting for its next attempt).
+	OldestPendingSeconds *int64 `json:"oldest_pending_seconds"`
+}
+
+// EngineBudget is the send budget's two windows: the last minute
+// (SKYNOTIFY_RATE_PER_MINUTE) and the last 24 hours
+// (SKYNOTIFY_DAILY_RECIPIENT_BUDGET).
+type EngineBudget struct {
+	Minute EngineBudgetWindow `json:"minute"`
+	Day    EngineBudgetWindow `json:"day"`
+}
+
+// EngineBudgetWindow is what one window of the send budget took, as the
+// budget counts it, and its limit.
+type EngineBudgetWindow struct {
+	// What both lanes took. May pass limit: the system lane never waits for the budget.
+	Used int `json:"used"`
+	// 0: no limit.
+	Limit int `json:"limit"`
+	// What the bulk lane took.
+	BulkUsed int `json:"bulk_used"`
+	// The bulk lane's share of limit: at it, bulk mail waits. 0: no limit.
+	BulkLimit int `json:"bulk_limit"`
+}
+
+// EnginePausedSends counts the paused sends by why.
+type EnginePausedSends struct {
+	Operator int64 `json:"operator"`
+	// Paused by SkyNotify: too many recipients failed at the relay.
+	FailureRate int64 `json:"failure_rate"`
+}
+
+// EngineLast24Hours counts what the engine lived through in the last 24
+// hours.
+type EngineLast24Hours struct {
+	// Replies of the relay that held the bulk lane (bulk_held_until).
+	Throttles int64 `json:"throttles"`
+	// Sends that paused themselves, their failure rate past the threshold.
+	FailurePauses int64 `json:"failure_pauses"`
+	// Retries of a send's failures someone asked for.
+	RetryRequests int64 `json:"retry_requests"`
+	// Recipients whose mail may have gone out, written so.
+	Uncertain int64 `json:"uncertain"`
+}
+
+func sendEngine(state mailer.EngineState) SendEngine {
+	lane := func(s mailer.LaneState) EngineLane {
+		out := EngineLane{Pending: s.Pending, Processing: s.Processing}
+		if s.OldestDue != nil {
+			seconds := int64(s.OldestDue.Seconds())
+			out.OldestPendingSeconds = &seconds
+		}
+		return out
+	}
+	return SendEngine{
+		Lanes:               EngineLanes{Bulk: lane(state.Bulk), System: lane(state.System)},
+		Budget:              EngineBudget{Minute: EngineBudgetWindow(state.Minute), Day: EngineBudgetWindow(state.Day)},
+		PausedSends:         EnginePausedSends{Operator: state.PausedByOperator, FailureRate: state.PausedByFailureRate},
+		UncertainRecipients: state.Uncertain,
+		RetryableRecipients: state.Retryable,
+		Last24Hours:         EngineLast24Hours(state.Last24Hours),
+	}
 }
 
 // TrackingMode is how SkyNotify tracks a person's send: what the send form needs
@@ -259,7 +353,7 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 // GetSummary godoc
 //
 //	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
+//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand and uncertain recipients. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
@@ -328,6 +422,11 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		return err
 	}
 
+	engine, err := h.mailer.EngineState(c.Context())
+	if err != nil {
+		return err
+	}
+
 	return c.JSON(SendSummary{
 		TimeZone: summaryTimeZone,
 		QueueCounts: QueueCounts{
@@ -342,6 +441,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		PurposeAvailable:     h.mailer.PurposeAvailable(),
 		ListConsentAvailable: h.mailer.ListConsentAvailable(),
 		BulkHeldUntil:        heldUntil,
+		Engine:               sendEngine(engine),
 		SendCounts: SendCounts{
 			Failed:  sendCounts.Failed,
 			Sending: sendCounts.Sending,

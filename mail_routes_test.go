@@ -24,6 +24,10 @@ func (idleMailer) Start(context.Context, int) {}
 
 func (idleMailer) SenderPaused() bool { return false }
 
+func (idleMailer) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
+}
+
 func (idleMailer) TrackingAvailable() bool { return false }
 
 func (idleMailer) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool { return false }
