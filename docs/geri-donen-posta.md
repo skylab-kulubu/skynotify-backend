@@ -29,14 +29,14 @@ reddidir (aşağıda).
   | Değişken | Değer |
   |---|---|
   | `SKYNOTIFY_BOUNCE_READER` | `off` (ya da boş, varsayılan): hiçbir kutu okunmaz, başka değişken okunmaz. `dry-run`: okur, her raporun ne yapacağını sayar (`bounce.Evaluate`: aynı sorgular, geri alınan işlem), ret ve bastırma yazmaz. `on`: kaydeder ve bastırır. Başka değer açılışı durdurur |
-  | `SKYNOTIFY_BOUNCE_MAILBOXES` | `dry-run`/`on` için zorunlu: gönderen kutuları, virgülle ayrılmış yalın adresler (ör. `hesap@bildirim.yildizskylab.com,bilgi@bildirim.yildizskylab.com,skylab@duyuru.yildizskylab.com`); en çok 10 |
+  | `SKYNOTIFY_BOUNCE_MAILBOXES` | `dry-run`/`on` için zorunlu: gönderen kutuları, virgülle ayrılmış yalın adresler (ör. `hesap@bildirim.yildizskylab.com,bilgi@bildirim.yildizskylab.com,skylab@duyuru.yildizskylab.com`); en çok 10. Her gönderen kutusu `SKYNOTIFY_BOUNCE_MAILBOXES`'ta olmalı: listede olmayanın raporu okunmaz, onun gönderimlerinin sayısı yine de biliniyor sayılır |
   | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_KEY`, `GRAPH_CLIENT_CERT` | `dry-run`/`on` için zorunlu; gönderen şeritlerininkiyle aynı değerler |
 
   Okuyucunun kutudaki yeri (delta bağlantısı) ve sayıları
   `mail_bounce_reader_state`'te kutu ve kip başına durur; `dry-run`'ın yeri
   ayrıdır, yani `on`'a geçince Gelen Kutusu baştan okunur ve dry-run'ın
   saydığı raporlar kaydedilir. Yarıda kalan okuma (Graph hatası, 401, 429)
-  delta bağlantısını ilerletmez; sonraki okuma aynı yerden başlar, daha önce
+  delta bağlantısını ve son okuma zamanını (`last_read_at`) ilerletmez; sonraki okuma aynı yerden başlar, daha önce
   kaydedilen rapor `tekrar` sayılır. Okunamayan rapor (bozuk MIME, 10 MB'tan
   büyük) sayılır ve geçilir. Graph'ın bağlantısı Graph'tan başka bir yere
   gidiyorsa okuma durur (token oraya gitmez). Her okuma
@@ -123,11 +123,22 @@ reddidir (aşağıda).
   reddedildi ya da sonradan rapor geldi) ve `refused` (gönderirken
   reddedilenler; `failed` ve `undelivered` içinde de) döner. `undelivered`
   yalnız okuyucu raporları kaydederken bilinir; bilinmiyorsa `0` değil
-  `null`'dır: okuyucu kapalı, `dry-run`'da ya da bir günden uzun süredir
-  durmuşsa, gönderimin ilk postası okuyucunun açılmasından 30 günden daha
-  önceyse (kutu raporu 30 gün tutar, açılan okuyucu hepsini okur) ya da 1
-  yıldan eskiyse (kayıtlar silinir). Duran okuyucu, durmasından bir gün
-  öncesine kadarki gönderimleri bilinmez yapmaz. `refused` okuyucuya bağlı
+  `null`'dır. Karar her kutunun son **başarılı** okumasından çıkar
+  (`last_read_at`; başarısız yoklama yalnız `last_polled_at`'i ilerletir):
+  - Gönderim hangi kutuya rapor döneceğini taşımaz; ayarlı kutuların
+    (`SKYNOTIFY_BOUNCE_MAILBOXES`) en eski okunanı ve kaydı en geç başlayanı
+    belirler. Hiç okunamayan kutu varken sayı bilinmez.
+  - Kayıt ilk başarılı okumadan 30 gün önce başlar (`records_since`; kutu
+    raporu 30 gün tutar, ilk okuma hepsini okur). Daha önceki gönderim
+    `null`'dır. Sonradan eklenen kutu kendi başlangıcını getirir.
+  - Bir günden uzun süredir okunmayan kutu durmuş sayılır (tek tük hata
+    sayıları etkilemez): son postası, son okumadan en az bir gün önce giden
+    gönderimler bilinir, ötekiler `null`'dır. 30 gün dolmadan yeniden okunursa aradaki
+    raporlar da alınır; daha geç okunursa kayıt baştan başlar ve ondan
+    önceki gönderimler `null` olur.
+  - 1 yıldan eski gönderim `null`'dır (kayıtlar silinir).
+
+  `refused` okuyucuya bağlı
   değildir; yalnız 21 Ekim 2026'dan önceki (kayıt o gün başladı) ve 1
   yıldan eski gönderimde `null`'dır. Hiç postası çıkmamış gönderimde
   oluşturulma zamanına bakılır. `GET

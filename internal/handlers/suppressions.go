@@ -421,6 +421,8 @@ type BounceReaderState struct {
 	Mode    string `json:"mode" enums:"dry-run,on"`
 	// null before the first poll that reached Graph.
 	LastPolledAt *time.Time `json:"last_polled_at"`
+	// The last poll that read the mailbox to the end; null before the first. Older than last_polled_at while the polls fail.
+	LastReadAt *time.Time `json:"last_read_at" extensions:"x-nullable"`
 	// The last poll's failure, Graph's status and code (graph: 403
 	// ErrorAccessDenied); null when it read the mailbox to the end.
 	LastError      *string `json:"last_error"`
@@ -473,7 +475,7 @@ func (h *suppressionHandlerImpl) Bounces(c fiber.Ctx) error {
 	}
 	for _, s := range states {
 		summary.Reader = append(summary.Reader, BounceReaderState{
-			Mailbox: s.Mailbox, Mode: s.Mode, LastPolledAt: s.LastPolledAt, LastError: s.LastError,
+			Mailbox: s.Mailbox, Mode: s.Mode, LastPolledAt: s.LastPolledAt, LastReadAt: s.LastReadAt, LastError: s.LastError,
 			Reports: s.Reports, NotDSN: s.NotDsn, Unmatched: s.Unmatched, Hard: s.Hard, Soft: s.Soft, Delay: s.Delay,
 			OtherRecipient: s.OtherRecipient, Duplicate: s.Duplicate, NoFailure: s.NoFailure, Unreadable: s.Unreadable,
 		})
