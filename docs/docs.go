@@ -177,6 +177,11 @@ const docTemplate = `{
                         "x-nullable": true
                     }
                 },
+                "required": [
+                    "can",
+                    "entry",
+                    "team_seat"
+                ],
                 "type": "object"
             },
             "handlers.AccessCan": {
@@ -282,6 +287,33 @@ const docTemplate = `{
                         "type": "boolean"
                     }
                 },
+                "required": [
+                    "approval.decide",
+                    "approval.read_any",
+                    "approval.read_own",
+                    "approval.submit",
+                    "approval.submit_to_list",
+                    "list.read",
+                    "list.write",
+                    "news.prepare",
+                    "news.send",
+                    "send.control_any",
+                    "send.control_own",
+                    "send.read",
+                    "send.read_content_views",
+                    "send.retry_any",
+                    "send.retry_own",
+                    "send.retry_uncertain",
+                    "send.to_list",
+                    "send.to_people",
+                    "suppression.reactivate",
+                    "suppression.read",
+                    "suppression.read_bounces",
+                    "suppression.read_reactivations",
+                    "suppression.remove",
+                    "template.read",
+                    "template.write"
+                ],
                 "type": "object"
             },
             "handlers.AccessTeam": {
@@ -301,6 +333,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "required": [
+                    "code",
+                    "display_name",
+                    "id",
+                    "path"
+                ],
                 "type": "object"
             },
             "handlers.AccessTeamSeat": {
@@ -314,6 +352,9 @@ const docTemplate = `{
                         "uniqueItems": false
                     }
                 },
+                "required": [
+                    "teams"
+                ],
                 "type": "object"
             },
             "handlers.AccountErasureCommand": {
@@ -8626,7 +8667,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "server.unauthorized: no live token, or one not issued for SkyNotify"
+                        "description": "server.unauthorized: no live token, one not issued for SkyNotify, or an account the access gate blocks"
                     },
                     "403": {
                         "content": {
@@ -8646,7 +8687,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "team_mail.leadership_unavailable (Retry-After): the caller has no skynotify:access and core did not say whether they lead a Team"
+                        "description": "team_mail.leadership_unavailable (Retry-After): the caller has no skynotify:access and core did not say whether they lead a Team; server.service_unavailable: the token could not be checked (the realm's keys) or the account access gate could not be read"
                     }
                 },
                 "security": [

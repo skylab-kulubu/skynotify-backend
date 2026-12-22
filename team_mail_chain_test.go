@@ -17,6 +17,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -81,6 +82,17 @@ type chainWorld struct {
 // off (nil), gate in front as production has it.
 func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWorld {
 	t.Helper()
+	return newChainWorldOn(t, teamSend, gate, nil)
+}
+
+// newChainWorldOn is newChainWorld whose sends and approval requests are
+// store's; nil, and nothing is behind them.
+func newChainWorldOn(t *testing.T, teamSend bool, gate accessgate.Reader, store *database.Store) *chainWorld {
+	t.Helper()
+	var mail mailer.Transactional
+	if store != nil {
+		mail = mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn)
+	}
 	w := &chainWorld{t: t, leaders: &chainLeaders{led: map[string][]teams.Team{
 		chainLeader.String():  {{ID: chainTeam, Path: "/UYELER/ARGE/WEBLAB/FRONTEND", Code: "FRONTEND", DisplayName: teams.DisplayName{TR: "Ön Yüz"}}},
 		chainCaptain.String(): {{ID: chainTeam, Path: "/UYELER/ARGE/WEBLAB/FRONTEND", Code: "FRONTEND"}},
@@ -118,8 +130,8 @@ func newChainWorld(t *testing.T, teamSend bool, gate accessgate.Reader) *chainWo
 		team:          handlers.NewTeamMailHandler(leaders, directory),
 		template:      handlers.NewTemplateHandler(nil),
 		list:          handlers.NewListHandler(nil, directory),
-		mail:          handlers.NewMailHandler(nil, nil, directory),
-		approval:      handlers.NewMailApprovalHandler(nil, nil, directory, handlers.MailApprovalOptions{ClientID: "skynotify"}),
+		mail:          handlers.NewMailHandler(store, mail, directory),
+		approval:      handlers.NewMailApprovalHandler(store, mail, directory, handlers.MailApprovalOptions{ClientID: "skynotify"}),
 		notification:  handlers.NewNotificationHandler(nil, nil, nil),
 		suppression:   handlers.NewSuppressionHandler(nil),
 		newsSend:      handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{}),

@@ -74,11 +74,12 @@ ayarları (ör. `GET /v1/news_sends/availability`) cevapta yoktur.
 
 | Yanıt | Ne zaman |
 |---|---|
-| `401 server.unauthorized` | token yok, geçersiz ya da SkyNotify için verilmemiş |
+| `401 server.unauthorized` | token yok, geçersiz ya da SkyNotify için verilmemiş; ya da hesap erişim kapısı kişiyi engelliyor (kapalı ya da silinen hesap, [`account-access-gate.md`](account-access-gate.md)) |
 | `403 auth.person_required` | servis hesabı token'ı, hangi rolü taşırsa taşısın |
 | `503 team_mail.leadership_unavailable` (`Retry-After`) | kişinin `skynotify:access`'i yok ve core ekip yönetip yönetmediğini söylemedi. Bu "yetkin yok" demek değildir: istemci yeniden denemeyi önerir. Ekip postası uçları da aynı yanıtı verir |
+| `503 server.service_unavailable` | token denetlenemedi (Keycloak'ın imza anahtarları okunamıyor) ya da hesap erişim kapısı kaynağından cevap alamadı (`Retry-After: 1`). Kişinin yetkisi hakkında bir şey söylemez |
 
-## Cevap ile denetim neden ayrışmaz
+## Cevap denetime nasıl bağlı
 
 Her değer, işlemi koruyan fonksiyonun kendi cevabıdır; kural ikinci kez
 yazılmaz. Uçların rol kuralları `internal/handlers/access_rules.go`'dadır ve hem
@@ -87,5 +88,16 @@ uç hem bu cevap oradan okur. Kaydın sahibine göre değişen kurallar
 (`middlewares.EntryOf`) için de aynı fonksiyon çağrılır. Roller ham olarak
 dönmez: dönseydi her ekran kuralları yeniden yazardı.
 
-`TestAccessAgreesWithTheRoutes` her kişi türü için cevabı gerçek uçların 403'üyle
-karşılaştırır. `can`'e yeni anahtar ekleyen, testin tablosuna onun ucunu da ekler.
+Testlerin denetlediği:
+
+- `TestAccessAgreesWithTheRoutes`: her kişi türü için, kayıt okunmadan karar
+  verilen her anahtarı onu temsil eden bir uçla karşılaştırır (`false` ise 403).
+- `TestAccessAgreesOnARecord`: kayda göre karar verilen dört anahtarı
+  (`send.control_any`, `send.retry_any`, `send.retry_uncertain`,
+  `approval.read_any`) başkasının gönderimi ve başkasının isteği üzerinde
+  uçlarıyla karşılaştırır.
+
+Anahtar başına bir uç denenir. Aynı işlemin öteki uçlarını (ör. `template.write`
+için arşivleme) test değil, ucun aynı kuralı kullanması bağlar: yeni uç
+`access_rules.go`'daki kuralla korunur. `can`'e yeni anahtar ekleyen, testin
+tablosuna onun ucunu da ekler; eklemezse test düşer.

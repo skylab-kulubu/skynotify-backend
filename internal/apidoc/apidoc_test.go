@@ -150,3 +150,26 @@ func TestBuildServesProblemBodiesAsProblemJSON(t *testing.T) {
 		t.Errorf("200 content = %s (a Problem body is problem+json whatever its status)", got)
 	}
 }
+
+// A property that is another schema and may be null says so in OpenAPI 3.1's
+// terms, its description kept; one not marked stays as it is.
+func TestBuildSaysAReferenceMayBeNull(t *testing.T) {
+	out, err := Build([]byte(`{"components":{"schemas":{"A":{"properties":{
+		"seat":{"$ref":"#/components/schemas/B","description":"Koltuk","x-nullable":true},
+		"can":{"$ref":"#/components/schemas/B"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	properties := object(object(object(object(doc, "components"), "schemas"), "A"), "properties")
+	seat, _ := json.Marshal(properties["seat"])
+	if string(seat) != `{"anyOf":[{"$ref":"#/components/schemas/B"},{"type":"null"}],"description":"Koltuk"}` {
+		t.Errorf("seat = %s", seat)
+	}
+	if can, _ := json.Marshal(properties["can"]); string(can) != `{"$ref":"#/components/schemas/B"}` {
+		t.Errorf("can = %s", can)
+	}
+}

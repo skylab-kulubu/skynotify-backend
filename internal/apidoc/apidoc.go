@@ -40,6 +40,9 @@ func Build(swag []byte, public ...[]byte) ([]byte, error) {
 		problemContent(item)
 	}
 	fixSecuritySchemes(doc)
+	for _, schema := range object(object(doc, "components"), "schemas") {
+		nullableRefs(schema)
+	}
 
 	for i, raw := range public {
 		js, err := yaml.YAMLToJSON(raw)
@@ -170,6 +173,25 @@ func fixSecuritySchemes(doc map[string]any) {
 				}
 			}
 		}
+	}
+}
+
+// nullableRefs says in OpenAPI 3.1's own terms that a property marked
+// x-nullable may be null: anyOf its schema and null. swag has no way to say it
+// of a field that is another schema, and a generated client would take a
+// required one for never null.
+func nullableRefs(schema any) {
+	s, _ := schema.(map[string]any)
+	properties, _ := s["properties"].(map[string]any)
+	for _, property := range properties {
+		p, _ := property.(map[string]any)
+		ref, ok := p["$ref"]
+		if !ok || p["x-nullable"] != true {
+			continue
+		}
+		delete(p, "$ref")
+		delete(p, "x-nullable")
+		p["anyOf"] = []any{map[string]any{"$ref": ref}, map[string]any{"type": "null"}}
 	}
 }
 

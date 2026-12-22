@@ -11,83 +11,84 @@ import (
 // token (e-skylab ADR-0059: the client does not read the access token, it asks
 // the product). Every value comes from the function that guards the action:
 // a route's Rule, DirectSender, retriesEverySend, approvalCaller, and
-// middlewares.EntryOf. No rule is written a second time here.
+// middlewares.EntryOf. No rule is written a second time here. validate:"required"
+// marks what is always present for the API document; nothing validates an answer.
 
 // AccessTeam is a Team the caller's Team mail seat is for.
 type AccessTeam struct {
-	ID          uuid.UUID         `json:"id"`
-	Path        string            `json:"path" example:"/UYELER/ARGE/WEBLAB"`
-	Code        string            `json:"code" example:"WEBLAB"`
-	DisplayName teams.DisplayName `json:"display_name"`
+	ID          uuid.UUID         `json:"id" validate:"required"`
+	Path        string            `json:"path" validate:"required" example:"/UYELER/ARGE/WEBLAB"`
+	Code        string            `json:"code" validate:"required" example:"WEBLAB"`
+	DisplayName teams.DisplayName `json:"display_name" validate:"required"`
 }
 
 // AccessTeamSeat is a Leader's place in SkyNotify without skynotify:access.
 type AccessTeamSeat struct {
 	// The Teams core says they lead, in path order; never empty.
-	Teams []AccessTeam `json:"teams"`
+	Teams []AccessTeam `json:"teams" validate:"required"`
 }
 
 // AccessCan is what the caller may do. Every key is always present.
 type AccessCan struct {
 	// Read the templates, their versions and the notification types.
-	TemplateRead bool `json:"template.read"`
+	TemplateRead bool `json:"template.read" validate:"required"`
 	// Create, edit, publish, archive and restore templates.
-	TemplateWrite bool `json:"template.write"`
+	TemplateWrite bool `json:"template.write" validate:"required"`
 	// Read the mailing lists and their recipients.
-	ListRead bool `json:"list.read"`
+	ListRead bool `json:"list.read" validate:"required"`
 	// Create, rename, archive and restore lists, add and remove recipients.
-	ListWrite bool `json:"list.write"`
+	ListWrite bool `json:"list.write" validate:"required"`
 	// Read every send, its recipients and content, the summary and a person's mail history.
-	SendRead bool `json:"send.read"`
+	SendRead bool `json:"send.read" validate:"required"`
 	// Read who opened a sensitive send's content.
-	SendReadContentViews bool `json:"send.read_content_views"`
+	SendReadContentViews bool `json:"send.read_content_views" validate:"required"`
 	// Send to a mailing list or to Forms respondents without approval.
-	SendToList bool `json:"send.to_list"`
+	SendToList bool `json:"send.to_list" validate:"required"`
 	// Send to named people without approval.
-	SendToPeople bool `json:"send.to_people"`
+	SendToPeople bool `json:"send.to_people" validate:"required"`
 	// Pause, resume and cancel the sends they made themselves.
-	SendControlOwn bool `json:"send.control_own"`
+	SendControlOwn bool `json:"send.control_own" validate:"required"`
 	// Pause, resume and cancel anyone's send.
-	SendControlAny bool `json:"send.control_any"`
+	SendControlAny bool `json:"send.control_any" validate:"required"`
 	// Retry the failures of the sends they made themselves.
-	SendRetryOwn bool `json:"send.retry_own"`
+	SendRetryOwn bool `json:"send.retry_own" validate:"required"`
 	// Retry the failures of anyone's send.
-	SendRetryAny bool `json:"send.retry_any"`
+	SendRetryAny bool `json:"send.retry_any" validate:"required"`
 	// Retry the recipients the mail may already have reached.
-	SendRetryUncertain bool `json:"send.retry_uncertain"`
+	SendRetryUncertain bool `json:"send.retry_uncertain" validate:"required"`
 	// Prepare a News send: preview, test mail, count.
-	NewsPrepare bool `json:"news.prepare"`
+	NewsPrepare bool `json:"news.prepare" validate:"required"`
 	// Send a News record.
-	NewsSend bool `json:"news.send"`
+	NewsSend bool `json:"news.send" validate:"required"`
 	// Follow the approval requests they submitted.
-	ApprovalReadOwn bool `json:"approval.read_own"`
+	ApprovalReadOwn bool `json:"approval.read_own" validate:"required"`
 	// Read everyone's approval requests.
-	ApprovalReadAny bool `json:"approval.read_any"`
+	ApprovalReadAny bool `json:"approval.read_any" validate:"required"`
 	// Submit a send to named people or to Forms respondents for approval.
-	ApprovalSubmit bool `json:"approval.submit"`
+	ApprovalSubmit bool `json:"approval.submit" validate:"required"`
 	// Submit a send to a mailing list for approval.
-	ApprovalSubmitToList bool `json:"approval.submit_to_list"`
+	ApprovalSubmitToList bool `json:"approval.submit_to_list" validate:"required"`
 	// Approve, return and reject requests.
-	ApprovalDecide bool `json:"approval.decide"`
+	ApprovalDecide bool `json:"approval.decide" validate:"required"`
 	// Read the suppression list.
-	SuppressionRead bool `json:"suppression.read"`
+	SuppressionRead bool `json:"suppression.read" validate:"required"`
 	// Read the bounce rate and the repeated soft bounces.
-	SuppressionReadBounces bool `json:"suppression.read_bounces"`
+	SuppressionReadBounces bool `json:"suppression.read_bounces" validate:"required"`
 	// Read the reversed unsubscribes.
-	SuppressionReadReactivations bool `json:"suppression.read_reactivations"`
+	SuppressionReadReactivations bool `json:"suppression.read_reactivations" validate:"required"`
 	// Remove a bounced address from the list.
-	SuppressionRemove bool `json:"suppression.remove"`
+	SuppressionRemove bool `json:"suppression.remove" validate:"required"`
 	// Reverse an unsubscribe at the person's request.
-	SuppressionReactivate bool `json:"suppression.reactivate"`
+	SuppressionReactivate bool `json:"suppression.reactivate" validate:"required"`
 }
 
 // Access is the caller's own access.
 type Access struct {
 	// How they get in: roles (skynotify:access), team_seat (a Leader without it: Team mail only) or none.
-	Entry middlewares.Entry `json:"entry" enums:"roles,team_seat,none"`
-	Can   AccessCan         `json:"can"`
+	Entry middlewares.Entry `json:"entry" validate:"required" enums:"roles,team_seat,none"`
+	Can   AccessCan         `json:"can" validate:"required"`
 	// Set only when entry is team_seat. Null with entry roles says nothing about leading a Team: core is not asked then, GET /me/team_audiences lists those Teams.
-	TeamSeat *AccessTeamSeat `json:"team_seat" extensions:"x-nullable"`
+	TeamSeat *AccessTeamSeat `json:"team_seat" validate:"required" extensions:"x-nullable"`
 }
 
 // AccessHandler serves the caller's own access.
@@ -112,9 +113,9 @@ func NewAccessHandler(leaders middlewares.TeamLeaders) AccessHandler {
 //	@Tags			Yetkilerim
 //	@Produce		json
 //	@Success		200	{object}	handlers.Access
-//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized: no live token, or one not issued for SkyNotify"
+//	@Failure		401	{object}	apperrors.Problem	"server.unauthorized: no live token, one not issued for SkyNotify, or an account the access gate blocks"
 //	@Failure		403	{object}	apperrors.Problem	"auth.person_required: a service's token"
-//	@Failure		503	{object}	apperrors.Problem	"team_mail.leadership_unavailable (Retry-After): the caller has no skynotify:access and core did not say whether they lead a Team"
+//	@Failure		503	{object}	apperrors.Problem	"team_mail.leadership_unavailable (Retry-After): the caller has no skynotify:access and core did not say whether they lead a Team; server.service_unavailable: the token could not be checked (the realm's keys) or the account access gate could not be read"
 //	@ID				getMyAccess
 //	@Security		keycloak
 //	@Router			/me/access [get]

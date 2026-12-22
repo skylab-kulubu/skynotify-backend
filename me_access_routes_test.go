@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/docs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 )
 
@@ -102,9 +103,15 @@ var accessRoutes = map[string][3]string{
 	"suppression.reactivate":         {fiber.MethodPost, "/v1/suppressions/:id/reactivate"},
 }
 
-// The values a handler decides on the record it read, by the very function the
-// answer calls: no route says them without a database.
-var accessByRecord = []string{"send.control_any", "send.retry_any", "send.retry_uncertain", "approval.read_any"}
+// accessByRecord is one route per value a handler decides on the record it
+// read; TestAccessAgreesOnARecord asks them about another person's (:send, a
+// send to a list; :request, a request for approval).
+var accessByRecord = map[string][3]string{
+	"send.control_any":     {fiber.MethodPost, "/v1/mail_tasks/:send/pause"},
+	"send.retry_any":       {fiber.MethodPost, "/v1/mail_tasks/:send/retry-failed"},
+	"send.retry_uncertain": {fiber.MethodPost, "/v1/mail_tasks/:send/retry-failed", `{"include_uncertain":true}`},
+	"approval.read_any":    {fiber.MethodGet, "/v1/mail_approvals/:request"},
+}
 
 type accessAnswer struct {
 	Entry    string          `json:"entry"`
@@ -158,8 +165,8 @@ func TestAccessSaysWhatEachPersonMayDo(t *testing.T) {
 	}
 }
 
-// The answer is the guards': for every person, a value is true exactly when
-// the route it stands for does not refuse them.
+// For every person, a value decided before a record is read is true exactly
+// when the route it stands for does not refuse them.
 func TestAccessAgreesWithTheRoutes(t *testing.T) {
 	w := newChainWorld(t, true, nil)
 	for who, profile := range accessProfiles {
@@ -173,11 +180,65 @@ func TestAccessAgreesWithTheRoutes(t *testing.T) {
 				}
 			}
 			keys := slices.Sorted(maps.Keys(got.Can))
-			known := slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(accessRoutes)), accessByRecord...)))
+			known := slices.Sorted(slices.Values(slices.AppendSeq(slices.Collect(maps.Keys(accessRoutes)), maps.Keys(accessByRecord))))
 			if !slices.Equal(keys, known) {
 				t.Errorf("can has %v\nthe test knows %v", keys, known)
 			}
 		})
+	}
+}
+
+// The values decided on a record, on another person's: true, and the route does
+// it; false, and it refuses them (404 for a request they may not know of).
+func TestAccessAgreesOnARecord(t *testing.T) {
+	records := newApprovalWorld(t)
+	request := records.submit("elif", records.listSend())
+	approved := records.submit("elif", records.listSend())
+	status, answer, failure := records.act("fatih", approved.ID, "approve", nil)
+	if status != fiber.StatusOK || answer.send() == uuid.Nil {
+		t.Fatalf("approve = %d %+v", status, failure)
+	}
+	ids := strings.NewReplacer(":send", answer.send().String(), ":request", request.ID.String())
+
+	w := newChainWorldOn(t, true, nil, records.store)
+	for who, profile := range accessProfiles {
+		t.Run(who, func(t *testing.T) {
+			w.person(who, profile.sub, profile.roles)
+			got := w.access(who)
+			for key, route := range accessByRecord {
+				status, raw := w.call(who, route[0], ids.Replace(route[1]), route[2])
+				refused := status == fiber.StatusForbidden || (key == "approval.read_any" && status == fiber.StatusNotFound)
+				if got.Can[key] && status != fiber.StatusOK || !got.Can[key] && !refused {
+					t.Errorf("%s = %v, but %s %s = %d %s", key, got.Can[key], route[0], route[1], status, raw)
+				}
+			}
+		})
+	}
+}
+
+// The API document says every value is always there, so a generated client's
+// type has none optional; team_seat is there too, and may be null.
+func TestAccessIsRequiredInTheAPIDocument(t *testing.T) {
+	var document struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string                   `json:"required"`
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(docs.OpenAPI, &document); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"handlers.Access", "handlers.AccessCan", "handlers.AccessTeamSeat", "handlers.AccessTeam"} {
+		schema := document.Components.Schemas[name]
+		slices.Sort(schema.Required)
+		if properties := slices.Sorted(maps.Keys(schema.Properties)); len(properties) == 0 || !slices.Equal(schema.Required, properties) {
+			t.Errorf("%s requires %v of %v", name, schema.Required, properties)
+		}
+	}
+	if seat := string(document.Components.Schemas["handlers.Access"].Properties["team_seat"]); !strings.Contains(seat, `"null"`) {
+		t.Errorf("team_seat may not be null: %s", seat)
 	}
 }
 
