@@ -75,7 +75,33 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
   (boşluk ve kontrol karakteri de yok); tutmazsa öğe yazılmaz.
 - Metin düz metindir; istemciler HTML olarak yorumlamaz.
 - Okuma: `GET /v1/notification_types[/{key}]` her türde `inbox` döner (`null`:
-  kutuya gitmez).
+  metni yok). Türün kutuya gidip gitmediğini `default_channels` söyler.
+
+### Operatörün metni
+
+`PATCH /v1/notification_types/{key}`
+([`notifications.md`](notifications.md#operatörün-değişikliği)) metni
+yukarıdaki kurallarla denetler, ama `422` ile: metin
+`sample_variables`'la render edilir.
+
+- `sample_variables`'ta olmayan üst düzey değişken
+  `422 notification_type.unknown_variable` (`params.name`, `params.field`).
+- Söz dizimi, sınır ya da bağlantı hatası
+  `422 notification_type.inbox_variant_invalid` (`params.errors`: `field` ve
+  `code`: `syntax`, `render`, `empty`, `too_long`, `link_not_allowed`).
+- Türün `sample_variables`'ı yoksa yalnız söz dizimi ve bağlantı denetlenir;
+  yanıtta `warnings: ["no_sample"]` vardır.
+- Kutu kanalı kapalıyken verilen metin de denetlenir ve saklanır,
+  kullanılmaz.
+
+### Önizleme
+
+`POST /v1/notification_types/{key}/inbox/preview` (`skynotify:templates:read`),
+gövde `{"inbox"?, "variables"?}`. `inbox` yoksa türün metni, `variables` yoksa
+`sample_variables` kullanılır. Yanıt render edilmiş `{title, summary, link}`;
+render edilmiyorsa `422 notification_type.inbox_variant_invalid` ve
+`params.errors`'ta her alanın hatası (`unknown_variable`'da `name` da). Hiçbir
+şey yazılmaz, gönderilmez.
 
 ## Gönderim (`POST /v1/notifications`)
 

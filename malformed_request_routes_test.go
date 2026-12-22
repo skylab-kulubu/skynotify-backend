@@ -58,24 +58,25 @@ var ownIDAnswers = map[string]string{
 
 // notUUIDs are the path parameters that are no UUID, with a value each route
 // takes.
-var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName"}
+var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName", "revision": "1"}
 
 // bodiless are the writes that read no body.
 var bodiless = map[string]bool{
-	"POST /v1/mail_approvals/:id/accept":                 true,
-	"POST /v1/mail_tasks/:id/cancel":                     true,
-	"POST /v1/mail_tasks/:id/pause":                      true,
-	"POST /v1/mail_tasks/:id/resume":                     true,
-	"POST /v1/mailing_lists/:id/restore":                 true,
-	"POST /v1/me/inbox/:id/archive":                      true,
-	"POST /v1/me/inbox/:id/read":                         true,
-	"POST /v1/me/inbox/:id/seen":                         true,
-	"POST /v1/me/inbox/:id/unread":                       true,
-	"POST /v1/me/inbox/read-all":                         true,
-	"POST /v1/me/inbox/seen-all":                         true,
-	"POST /v1/templates/:id/restore":                     true,
-	"POST /v1/templates/:id/versions/:versionId/discard": true,
-	"POST /v1/templates/:id/versions/:versionId/restore": true,
+	"POST /v1/mail_approvals/:id/accept":                           true,
+	"POST /v1/mail_tasks/:id/cancel":                               true,
+	"POST /v1/mail_tasks/:id/pause":                                true,
+	"POST /v1/mail_tasks/:id/resume":                               true,
+	"POST /v1/mailing_lists/:id/restore":                           true,
+	"POST /v1/me/inbox/:id/archive":                                true,
+	"POST /v1/me/inbox/:id/read":                                   true,
+	"POST /v1/me/inbox/:id/seen":                                   true,
+	"POST /v1/me/inbox/:id/unread":                                 true,
+	"POST /v1/me/inbox/read-all":                                   true,
+	"POST /v1/me/inbox/seen-all":                                   true,
+	"POST /v1/notification_types/:key/revisions/:revision/restore": true,
+	"POST /v1/templates/:id/restore":                               true,
+	"POST /v1/templates/:id/versions/:versionId/discard":           true,
+	"POST /v1/templates/:id/versions/:versionId/restore":           true,
 }
 
 // ownBodyAnswers are the routes that say it with a code of their own.

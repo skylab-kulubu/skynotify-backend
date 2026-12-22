@@ -198,6 +198,23 @@ type renderedInbox struct {
 	link           *string
 }
 
+// inboxFieldProblem is why a rendered title, summary or link cannot be an
+// inbox item's; empty when it can.
+func inboxFieldProblem(part, text string) string {
+	runes := utf8.RuneCountInString(text)
+	switch {
+	case part == "link" && !validLink(text):
+		return "link_not_allowed"
+	case part == "title" && text == "":
+		return "empty"
+	case part == "title" && runes > inboxTitleMax, part == "summary" && runes > inboxSummaryMax:
+		return "too_long"
+	case !utf8.ValidString(text):
+		return "render"
+	}
+	return ""
+}
+
 // render renders the inbox text with the notification's variables. failure
 // names the part that did not render or was out of bounds; it is the class
 // only, never a value.
@@ -206,20 +223,18 @@ func (t inboxTemplates) render(vars map[string]interface{}) (renderedInbox, stri
 		vars = map[string]interface{}{}
 	}
 	out := make(map[string]string, 3)
-	for name, tmpl := range map[string]*textt.Template{"title": t.title, "summary": t.summary, "link": t.link} {
+	for _, part := range []struct {
+		name string
+		tmpl *textt.Template
+	}{{"title", t.title}, {"summary", t.summary}, {"link", t.link}} {
 		var b bytes.Buffer
-		if err := tmpl.Execute(&b, vars); err != nil {
-			return renderedInbox{}, name
+		if err := part.tmpl.Execute(&b, vars); err != nil {
+			return renderedInbox{}, part.name
 		}
-		out[name] = strings.TrimSpace(b.String())
-	}
-	switch {
-	case out["title"] == "" || utf8.RuneCountInString(out["title"]) > inboxTitleMax || !utf8.ValidString(out["title"]):
-		return renderedInbox{}, "title"
-	case utf8.RuneCountInString(out["summary"]) > inboxSummaryMax || !utf8.ValidString(out["summary"]):
-		return renderedInbox{}, "summary"
-	case !validLink(out["link"]):
-		return renderedInbox{}, "link"
+		out[part.name] = strings.TrimSpace(b.String())
+		if inboxFieldProblem(part.name, out[part.name]) != "" {
+			return renderedInbox{}, part.name
+		}
 	}
 	r := renderedInbox{title: out["title"], summary: out["summary"]}
 	if out["link"] != "" {
@@ -533,7 +548,10 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 //	@Router			/me/inbox/seen-all [post]
 func (h *inboxHandlerImpl) SeenAll(c fiber.Ctx) error { return h.markAll(c, false) }
 
-// inboxVariantOf is a stored inbox variant as the API serves it.
-func inboxVariantOf(row database.NotificationVariant) *InboxVariant {
-	return &InboxVariant{Title: row.Title, Summary: row.Summary, Link: row.Link}
+// inboxVariantOf is a type's inbox text as the API serves it.
+func inboxVariantOf(text *database.NotificationTypeInbox) *InboxVariant {
+	if text == nil {
+		return nil
+	}
+	return &InboxVariant{Title: text.Title, Summary: text.Summary, Link: text.Link}
 }

@@ -104,6 +104,7 @@ type Querier interface {
 	// other failed row; pending counts processing too.
 	CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error)
 	CountMailingLists(ctx context.Context, search *string) (int64, error)
+	CountNotificationTypeRevisions(ctx context.Context, type_ string) (int64, error)
 	// A person's test mails of a template in the last minute: a News send's
 	// test (POST /v1/news_sends/test) is a send of club.news to its sender
 	// without a source, at most 3 a minute.
@@ -403,6 +404,7 @@ type Querier interface {
 	GetNewsSendByAudience(ctx context.Context, arg GetNewsSendByAudienceParams) (GetNewsSendByAudienceRow, error)
 	GetNotificationByIdempotencyKey(ctx context.Context, arg GetNotificationByIdempotencyKeyParams) (GetNotificationByIdempotencyKeyRow, error)
 	GetNotificationType(ctx context.Context, key string) (NotificationType, error)
+	GetNotificationTypeRevision(ctx context.Context, arg GetNotificationTypeRevisionParams) (NotificationTypeRevision, error)
 	GetNotificationVariant(ctx context.Context, arg GetNotificationVariantParams) (NotificationVariant, error)
 	GetOwnedMailFormSource(ctx context.Context, arg GetOwnedMailFormSourceParams) (MailFormSource, error)
 	// The bulk rows this process just took, as the bulk preference check reads
@@ -489,6 +491,11 @@ type Querier interface {
 	// the caller already used the key (a concurrent request with it waits here
 	// for the first to commit or roll back).
 	InsertNotification(ctx context.Context, arg InsertNotificationParams) (uuid.UUID, error)
+	// A notification type the Template seed states for the first time; no row when
+	// the key already has one (a concurrent seed of it waits here for the first).
+	InsertNotificationType(ctx context.Context, arg InsertNotificationTypeParams) (int64, error)
+	// A revision already recorded stays as it is.
+	InsertNotificationTypeRevision(ctx context.Context, arg InsertNotificationTypeRevisionParams) error
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error
 	InsertSuppressionRemoval(ctx context.Context, arg InsertSuppressionRemovalParams) error
@@ -583,6 +590,10 @@ type Querier interface {
 	// every send of the record leaves them out ("zaten aldı"). A row written
 	// failed at queueing, or cancelled, has no source_ref: not among them.
 	ListNewsSourceAddresses(ctx context.Context, sourceRef string) ([]string, error)
+	// Who changed the types that are as an operator left them, of one type or,
+	// without a key, of all.
+	ListNotificationTypeOperators(ctx context.Context, key *string) ([]ListNotificationTypeOperatorsRow, error)
+	ListNotificationTypeRevisions(ctx context.Context, arg ListNotificationTypeRevisionsParams) ([]NotificationTypeRevision, error)
 	ListNotificationTypes(ctx context.Context) ([]NotificationType, error)
 	ListNotificationVariants(ctx context.Context) ([]NotificationVariant, error)
 	// An operator's versions of a template numbered after the given one, oldest
@@ -685,6 +696,7 @@ type Querier interface {
 	// ends: the send that checks who already got the record's mail and queues
 	// the rest is the only one doing so (idx_mail_queue_news_once is the net).
 	LockNewsSource(ctx context.Context, sourceRef string) error
+	LockNotificationType(ctx context.Context, key string) (NotificationType, error)
 	LockOwnedMailFormSource(ctx context.Context, arg LockOwnedMailFormSourceParams) (MailFormSource, error)
 	// Serialises the bulk lane's take across processes: under it a process reads
 	// the send windows, takes as many bulk rows as they leave room for and counts
@@ -720,6 +732,9 @@ type Querier interface {
 	// archived. A mark already there keeps its time. Nothing when the item is not
 	// theirs, does not exist or has expired.
 	MarkInboxItem(ctx context.Context, arg MarkInboxItemParams) (InboxItem, error)
+	// The Template seed asks for what an operator already made of the type: from
+	// here on it is the seed's again, with no new revision.
+	MarkNotificationTypeSeeded(ctx context.Context, key string) (NotificationType, error)
 	// The third distinct link in five seconds identifies the whole burst, not
 	// just its last click. Only this classifier version's contemporaneous events
 	// change; newer rules never reinterpret historical events.
@@ -991,15 +1006,14 @@ type Querier interface {
 	UnparkResumedRows(ctx context.Context) (int64, error)
 	UnsubscribeExists(ctx context.Context, id uuid.UUID) (bool, error)
 	UpdateMailingList(ctx context.Context, arg UpdateMailingListParams) (MailingList, error)
+	// A type's next revision, the Template seed's or an operator's; its archive is
+	// left as it is. The type is locked (LockNotificationType).
+	UpdateNotificationType(ctx context.Context, arg UpdateNotificationTypeParams) (NotificationType, error)
 	UpdateRecipient(ctx context.Context, arg UpdateRecipientParams) (Recipient, error)
 	UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) (Template, error)
 	// Writes or refreshes a device. One that was another person's is the
 	// caller's from now on, as a new one.
 	UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error)
-	// A notification type as the Template seed states it
-	// (PUT /v1/notification_types/{key}): written over, its archive left as it
-	// is.
-	UpsertNotificationType(ctx context.Context, arg UpsertNotificationTypeParams) (NotificationType, error)
 	// A notification type's text on a channel other than e-mail (the inbox), as the Template seed states it with the type.
 	UpsertNotificationVariant(ctx context.Context, arg UpsertNotificationVariantParams) (NotificationVariant, error)
 	// The seed writes everything it sends, the subject included. It is the

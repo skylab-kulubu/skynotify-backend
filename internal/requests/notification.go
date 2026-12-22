@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,6 +61,31 @@ type PutNotificationType struct {
 	Lane string `json:"lane" validate:"required,oneof=system bulk" example:"bulk"`
 	// The type's inbox text: required when default_channels holds inbox, refused otherwise.
 	Inbox *InboxVariant `json:"inbox,omitempty"`
+	// One notification's variables as an example: the names an operator's inbox text may use, and what a preview is rendered with. Never a real person's values. Left out, the type has none.
+	SampleVariables map[string]interface{} `json:"sample_variables,omitempty"`
+}
+
+// PatchNotificationType is an operator's change of a notification type.
+type PatchNotificationType struct {
+	// The type's revision the change was made from (GET /notification_types/{key}); another one now answers 409.
+	Revision *int `json:"revision" validate:"required" example:"3"`
+	// The channels the type goes by: email, inbox, at least one; left out, as they are. A required type keeps email.
+	DefaultChannels []string `json:"default_channels,omitempty" validate:"omitempty,min=1,unique,dive,oneof=email inbox" example:"email,inbox"`
+	// The type's inbox text; left out, as it is. It may be given while the channels do not hold inbox: it is kept and not used.
+	Inbox *InboxVariant `json:"inbox,omitempty"`
+	// What only the Template seed writes; named here so that sending one is refused rather than ignored.
+	Category        json.RawMessage `json:"category" swaggerignore:"true"`
+	Required        json.RawMessage `json:"required" swaggerignore:"true"`
+	Lane            json.RawMessage `json:"lane" swaggerignore:"true"`
+	SampleVariables json.RawMessage `json:"sample_variables" swaggerignore:"true"`
+}
+
+// PreviewInbox is an inbox text to render without sending it.
+type PreviewInbox struct {
+	// The text; left out, the type's own.
+	Inbox *InboxVariant `json:"inbox,omitempty"`
+	// The variables to render it with; left out, the type's sample_variables.
+	Variables map[string]interface{} `json:"variables,omitempty"`
 }
 
 // InboxVariant is a notification type's text in the in-app inbox: Go
