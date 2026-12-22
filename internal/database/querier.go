@@ -621,6 +621,28 @@ type Querier interface {
 	// not kept) or the row's own body was (account erasure of what named
 	// someone). No tracking token, unsubscribe link or body is selected.
 	ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error)
+	// What came of each of the sends ids names (GET /mail_tasks/report), in no
+	// order; the send list's own query gives the rest of the row. Each record is
+	// read in one pass over the sends asked for.
+	//
+	// delivered and undelivered: the recipients whose mail went out and never came
+	// back with a hard bounce, and those with one (the send list's undelivered).
+	// Not known (bounces_known) once the bounces of the send's first mail are past
+	// bounce_retention_days: they are deleted, and delivered would grow.
+	//
+	// tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
+	// live events for 90 days after the last mail and the counts without people
+	// after (retained). Not known (tracking_known) when the send was not tracked or
+	// kept no counts; clicked also not (clicks_known) when none of its links has a
+	// role.
+	//
+	// unsubscribed: the recipients whose address left the duyuru stream after
+	// this mail and before any later duyuru mail. The unsubscribe link names no
+	// send, so it is the last mail the address had before leaving; a reversed
+	// unsubscribe no longer counts. Not known (unsubscribes_known) for a send with
+	// no mail in the duyuru stream (GetDailySentCounts' rule), and once the send's
+	// content is cleared, when its recipients' addresses may go too.
+	ListSendReportTotals(ctx context.Context, arg ListSendReportTotalsParams) ([]ListSendReportTotalsRow, error)
 	// The openings of a send's sensitive content, newest first: who, which queue
 	// row, how it was masked (none: as sent). No recipient
 	// (idx_sent_content_views_task).

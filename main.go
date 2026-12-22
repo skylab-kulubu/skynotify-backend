@@ -808,8 +808,10 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// submit it for approval (the handler checks the audience's roles).
 	tasks.Post("/skip-count", auth.RequireAnyPermission("skynotify:mails:write", "skynotify:mails:send", "skynotify:templates:read"), mail.CountSkips)
 	tasks.Get("/", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTasks)
-	// Before /:id, which would otherwise take "summary" for a task id.
+	// Before /:id, which would otherwise take "summary" or "report" for a task
+	// id.
 	tasks.Get("/summary", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSummary)
+	tasks.Get("/report", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSendReport)
 	// A setting, not a send: anyone who may use SkyNotify (skynotify:access).
 	tasks.Get("/tracking-mode", mail.GetTrackingMode)
 	tasks.Get("/:id", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTask)

@@ -1,0 +1,160 @@
+package handlers
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+)
+
+// maxSendReportPage bounds one page of the report.
+const maxSendReportPage = 100
+
+// SendReportItem is one send of the report: what it was and what came of it,
+// counts only. A count is null when SkyNotify no longer knows it, never 0.
+type SendReportItem struct {
+	ID           uuid.UUID    `json:"id"`
+	CreatedAt    time.Time    `json:"created_at"`
+	Kind         string       `json:"kind" enums:"bulk,single,system"`
+	Status       SendStatus   `json:"status"`
+	Purpose      *string      `json:"purpose" enums:"islem,duyuru"`
+	TemplateID   *uuid.UUID   `json:"template_id"`
+	TemplateName *string      `json:"template_name"`
+	TemplateKey  *string      `json:"template_key"`
+	Audience     SendAudience `json:"audience"`
+	// Every recipient, skipped ones included.
+	Recipients int64 `json:"recipients"`
+	// The recipients whose mail went out.
+	Sent int64 `json:"sent"`
+	// sent without the ones that came back with a hard bounce. Null a year after the send, when its bounces are deleted.
+	Delivered *int64 `json:"delivered"`
+	// The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.
+	Undelivered *int64 `json:"undelivered"`
+	// Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send).
+	Tracking *SendReportTracking `json:"tracking"`
+	// The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.
+	Unsubscribed *int64 `json:"unsubscribed"`
+}
+
+// SendReportTracking is a send's opening and click totals, as
+// GET /mail_tasks/{id}/tracking reads them.
+type SendReportTracking struct {
+	// True 90 days after the last mail went out: the counts without people, kept after the events are deleted.
+	Retained               bool  `json:"retained"`
+	TrackedRecipients      int64 `json:"tracked_recipients"`
+	UniqueLikelyHumanOpens int64 `json:"unique_likely_human_opens"`
+	// Recipients who clicked one of the mail's own links; null for a send with links none of which has a role.
+	UniqueClickers *int64 `json:"unique_clickers"`
+}
+
+// GetSendReport godoc
+//
+//	@Summary		Compare sends: what came of each
+//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered a year after the send, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
+//	@Tags			Mail gönderimleri
+//	@Produce		json
+//	@Param			_start		query		int			false	"Start index"
+//	@Param			_end		query		int			false	"End index (at most 100 rows a page)"
+//	@Param			status		query		string		false	"Derived send status"	Enums(failed,sending,sent)
+//	@Param			q			query		string		false	"Text to find (at most 200 characters)"
+//	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
+//	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
+//	@Param			kind		query		[]string	false	"Sends of any of these kinds"	Enums(bulk,single,system)	collectionFormat(csv)
+//	@Param			template_id	query		string		false	"Sends of this template"		format(uuid)
+//	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
+//	@Param			sent_by		query		string		false	"Sends by this sender"
+//	@Param			_sort		query		string		false	"Order"		Enums(created_at,open_rate)	default(created_at)
+//	@Param			_order		query		string		false	"Direction"	Enums(asc,desc)				default(desc)
+//	@Success		200			{array}		handlers.SendReportItem
+//	@Header			200			{integer}	X-Total-Count		"Number of sends matching the filter"
+//	@Failure		400			{object}	apperrors.Problem	"Bad Request"
+//	@Failure		403			{object}	apperrors.Problem	"Forbidden"
+//	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
+//	@ID				getMailTaskReport
+//	@Security		keycloak
+//	@Router			/mail_tasks/report [get]
+func (h *mailHandlerImpl) GetSendReport(c fiber.Ctx) error {
+	query, err := parseSendListQuery(c)
+	if err != nil {
+		return err
+	}
+	limit, offset := getPaginationParams(c)
+	if limit > maxSendReportPage {
+		limit = maxSendReportPage
+	}
+	sends, err := query.read(c.Context(), h.db, limit, offset)
+	if err != nil {
+		return err
+	}
+	items, err := h.sendReport(c.Context(), sends)
+	if err != nil {
+		return err
+	}
+	count, err := h.db.CountMailTaskSends(c.Context(), query.filter)
+	if err != nil {
+		return err
+	}
+	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(count, 10))
+	return c.JSON(items)
+}
+
+// sendReport is what came of each of sends, in their order.
+func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListMailTaskSendsRow) ([]SendReportItem, error) {
+	items := make([]SendReportItem, len(sends))
+	if len(sends) == 0 {
+		return items, nil
+	}
+	ids := make([]uuid.UUID, len(sends))
+	for i, send := range sends {
+		ids[i] = send.ID
+	}
+	rows, err := h.db.ListSendReportTotals(ctx, database.ListSendReportTotalsParams{Ids: ids, BounceRetentionDays: bounce.RetentionDays})
+	if err != nil {
+		return nil, err
+	}
+	totals := make(map[uuid.UUID]database.ListSendReportTotalsRow, len(rows))
+	for _, row := range rows {
+		totals[row.ID] = row
+	}
+	groupNames := h.keycloakGroupNames(ctx, sends)
+	for i, send := range sends {
+		total := totals[send.ID]
+		items[i] = SendReportItem{
+			ID:           send.ID,
+			CreatedAt:    send.CreatedAt,
+			Kind:         send.Kind,
+			Status:       SendStatus(send.Status),
+			Purpose:      send.Purpose,
+			TemplateID:   send.TemplateID,
+			TemplateName: send.TemplateName,
+			TemplateKey:  send.TemplateKey,
+			Audience:     sendAudience(send, groupNames),
+			Recipients:   send.Pending + send.Processing + send.Sent + send.Failed,
+			Sent:         send.Sent,
+			Delivered:    knownCount(total.BouncesKnown, total.Delivered),
+			Undelivered:  knownCount(total.BouncesKnown, total.Undelivered),
+			Unsubscribed: knownCount(total.UnsubscribesKnown, total.Unsubscribed),
+		}
+		if total.TrackingKnown {
+			items[i].Tracking = &SendReportTracking{
+				Retained:               total.Retained,
+				TrackedRecipients:      total.Tracked,
+				UniqueLikelyHumanOpens: total.Opened,
+				UniqueClickers:         knownCount(total.ClicksKnown, total.Clicked),
+			}
+		}
+	}
+	return items, nil
+}
+
+// knownCount is count, or null when it is not known.
+func knownCount(known bool, count int64) *int64 {
+	if !known {
+		return nil
+	}
+	return &count
+}

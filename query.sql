@@ -2281,6 +2281,115 @@ ORDER BY CASE WHEN sqlc.arg(ascending)::boolean THEN page.open_rate END ASC NULL
          CASE WHEN sqlc.arg(ascending)::boolean THEN page.id END,
          page.created_at DESC, page.id DESC;
 
+-- What came of each of the sends ids names (GET /mail_tasks/report), in no
+-- order; the send list's own query gives the rest of the row. Each record is
+-- read in one pass over the sends asked for.
+--
+-- delivered and undelivered: the recipients whose mail went out and never came
+-- back with a hard bounce, and those with one (the send list's undelivered).
+-- Not known (bounces_known) once the bounces of the send's first mail are past
+-- bounce_retention_days: they are deleted, and delivered would grow.
+--
+-- tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
+-- live events for 90 days after the last mail and the counts without people
+-- after (retained). Not known (tracking_known) when the send was not tracked or
+-- kept no counts; clicked also not (clicks_known) when none of its links has a
+-- role.
+--
+-- unsubscribed: the recipients whose address left the duyuru stream after
+-- this mail and before any later duyuru mail. The unsubscribe link names no
+-- send, so it is the last mail the address had before leaving; a reversed
+-- unsubscribe no longer counts. Not known (unsubscribes_known) for a send with
+-- no mail in the duyuru stream (GetDailySentCounts' rule), and once the send's
+-- content is cleared, when its recipients' addresses may go too.
+-- name: ListSendReportTotals :many
+WITH people AS (SELECT q.id,
+                       q.task_id,
+                       q.status,
+                       q.sent_at,
+                       lower(q.recipient_email) AS address,
+                       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL) AS tracked,
+                       (mt.purpose = 'duyuru'
+                           OR (mt.purpose IS NULL AND NOT COALESCE(t.system, false) AND q.priority <= 0)) AS duyuru
+                FROM mail_queue q
+                         JOIN mail_tasks mt ON mt.id = q.task_id
+                         LEFT JOIN templates t ON t.id = mt.template_id
+                WHERE q.task_id = ANY (sqlc.arg(ids)::uuid[])),
+     bounced AS (SELECT DISTINCT b.queue_id
+                 FROM mail_bounces b
+                 WHERE b.queue_id IN (SELECT id FROM people)
+                   AND b.kind = 'hard'
+                   AND b.recipient_matched),
+     counts AS (SELECT p.task_id,
+                       count(*) FILTER (WHERE p.status = 'sent' AND b.queue_id IS NULL) AS delivered,
+                       count(b.queue_id)                AS undelivered,
+                       count(*) FILTER (WHERE p.tracked) AS tracked,
+                       bool_or(p.duyuru)                AS duyuru,
+                       min(p.sent_at)                   AS first_sent_at,
+                       max(p.sent_at)                   AS last_sent_at
+                FROM people p
+                         LEFT JOIN bounced b ON b.queue_id = p.id
+                GROUP BY p.task_id),
+     links AS (SELECT l.task_id, bool_or(l.role IS NOT NULL) AS known
+               FROM mail_task_links l
+               WHERE l.task_id = ANY (sqlc.arg(ids)::uuid[])
+               GROUP BY l.task_id),
+     events AS (SELECT e.task_id,
+                       count(DISTINCT e.queue_id) FILTER (WHERE NOT e.automated_likely) AS opened,
+                       count(DISTINCT e.queue_id) FILTER (WHERE e.kind = 'click' AND l.role = 'content') AS clicked
+                FROM mail_tracking_events e
+                         JOIN people p ON p.id = e.queue_id
+                         LEFT JOIN mail_task_links l ON l.id = e.link_id
+                WHERE p.sent_at > now() - interval '90 days'
+                GROUP BY e.task_id),
+     unsubscribes AS (SELECT p.task_id, count(DISTINCT u.id) AS unsubscribed
+                      FROM people p
+                               JOIN mail_unsubscribes u ON u.address = btrim(p.address)
+                          AND u.stream = 'duyuru'
+                          AND u.created_at >= p.sent_at
+                      WHERE p.duyuru
+                        AND p.status = 'sent'
+                        AND NOT EXISTS (SELECT 1
+                                        FROM mail_queue n
+                                                 JOIN mail_tasks nt ON nt.id = n.task_id
+                                                 LEFT JOIN templates t ON t.id = nt.template_id
+                                        WHERE lower(n.recipient_email) = p.address
+                                          AND n.status = 'sent'
+                                          AND n.sent_at > p.sent_at
+                                          AND n.sent_at <= u.created_at
+                                          AND (nt.purpose = 'duyuru'
+                                            OR (nt.purpose IS NULL AND NOT COALESCE(t.system, false) AND n.priority <= 0)))
+                      GROUP BY p.task_id),
+     sends AS (SELECT mt.id,
+                      mt.tracking_requested,
+                      (mt.content_cleared_at IS NULL AND COALESCE(c.duyuru, false)) AS unsubscribes_known,
+                      COALESCE(c.first_sent_at, mt.created_at)
+                          > now() - make_interval(days => sqlc.arg(bounce_retention_days)::int) AS bounces_known,
+                      mt.tracking_closed_at IS NOT NULL
+                          OR COALESCE(c.last_sent_at, mt.created_at) <= now() - interval '90 days' AS retained,
+                      COALESCE(l.known, true) AS clicks_known
+               FROM mail_tasks mt
+                        LEFT JOIN counts c ON c.task_id = mt.id
+                        LEFT JOIN links l ON l.task_id = mt.id
+               WHERE mt.id = ANY (sqlc.arg(ids)::uuid[]))
+SELECT s.id,
+       s.bounces_known::boolean                        AS bounces_known,
+       COALESCE(c.delivered, 0)::bigint                AS delivered,
+       COALESCE(c.undelivered, 0)::bigint              AS undelivered,
+       (s.tracking_requested AND (NOT s.retained OR tt.task_id IS NOT NULL))::boolean AS tracking_known,
+       s.retained::boolean                             AS retained,
+       (CASE WHEN s.retained THEN COALESCE(tt.tracked_recipients, 0) ELSE COALESCE(c.tracked, 0) END)::bigint AS tracked,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_likely_human_opens, 0) ELSE COALESCE(e.opened, 0) END)::bigint AS opened,
+       s.clicks_known::boolean                         AS clicks_known,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_clickers, 0) ELSE COALESCE(e.clicked, 0) END)::bigint AS clicked,
+       s.unsubscribes_known::boolean                   AS unsubscribes_known,
+       COALESCE(u.unsubscribed, 0)::bigint             AS unsubscribed
+FROM sends s
+         LEFT JOIN counts c ON c.task_id = s.id
+         LEFT JOIN events e ON e.task_id = s.id
+         LEFT JOIN unsubscribes u ON u.task_id = s.id
+         LEFT JOIN mail_task_tracking_totals tt ON tt.task_id = s.id;
+
 -- Sends by the status mail_task_status derives, over every send whose
 -- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 -- numbers CountMailTaskSends gives for each status filter with those kinds.
