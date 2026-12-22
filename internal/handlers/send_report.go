@@ -63,8 +63,8 @@ type SendReportTracking struct {
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
-//	@Param			kind		query		[]string	false	"Sends of any of these kinds"	Enums(bulk,single,system)	collectionFormat(csv)
-//	@Param			template_id	query		string		false	"Sends of this template"		format(uuid)
+//	@Param			kind		query		[]string	false	"Sends of any of these kinds"							Enums(bulk,single,system)	collectionFormat(csv)
+//	@Param			template_id	query		string		false	"Sends of this template"								format(uuid)
 //	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
 //	@Param			sent_by		query		string		false	"Sends by this sender"
 //	@Param			_sort		query		string		false	"Order"		Enums(created_at,open_rate)	default(created_at)
