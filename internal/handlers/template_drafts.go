@@ -245,13 +245,7 @@ func bindBody(c fiber.Ctx, out any) error {
 	err := c.Bind().Body(out)
 	var malformed *fiber.BindError
 	if errors.As(err, &malformed) {
-		field := malformed.Field
-		if field == "" {
-			field = "body"
-		}
-		return apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"errors": []validator.FieldError{{Field: field, Code: "invalid"}},
-		})
+		return MalformedBody(malformed)
 	}
 	return err
 }

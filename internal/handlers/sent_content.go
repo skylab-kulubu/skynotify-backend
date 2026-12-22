@@ -174,11 +174,11 @@ const viewMaskedByNone = "none"
 //	@Router			/mail_tasks/{id}/queue/{itemId}/content [get]
 func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	taskID, err := uuid.Parse(c.Params("id"))
+	taskID, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
-	rowID, err := uuid.Parse(c.Params("itemId"))
+	rowID, err := pathID(c, "itemId")
 	if err != nil {
 		return err
 	}

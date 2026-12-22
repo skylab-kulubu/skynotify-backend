@@ -56,8 +56,8 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"?filter=invalid", "?page=0", "?page_size=101"} {
-		if status, _ := w.call("baska", "GET", base+"/recipients"+query, nil, nil); status != 400 {
-			t.Errorf("%s status %d", query, status)
+		if status, raw := w.call("baska", "GET", base+"/recipients"+query, nil, nil); status != 400 || !bytes.Contains(raw, []byte(`"code":"validation.error"`)) {
+			t.Errorf("%s = %d %s, want 400 validation.error", query, status, raw)
 		}
 	}
 	// 90 days (tracking.EventRetention; since 2026-10-23), no

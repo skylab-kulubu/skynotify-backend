@@ -152,7 +152,7 @@ func recordContentSensitiveChange(ctx context.Context, q *database.Queries, temp
 //	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive [put]
 func (h *templateHandlerImpl) SetContentSensitive(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ type ContentSensitiveEvent struct {
 //	@Security		keycloak
 //	@Router			/templates/{id}/content-sensitive/events [get]
 func (h *templateHandlerImpl) ListContentSensitiveEvents(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}

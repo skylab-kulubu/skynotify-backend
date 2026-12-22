@@ -1472,6 +1472,11 @@ func errorHandler(ctx fiber.Ctx, err error) error {
 		return apperrors.WriteProblem(ctx, appError.Status, appError)
 	}
 
+	var malformed *fiber.BindError
+	if errors.As(err, &malformed) {
+		return apperrors.WriteProblem(ctx, fiber.StatusBadRequest, handlers.MalformedBody(malformed))
+	}
+
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		// An IP address is personal data: the line says what kind of client
 		// asked (clientClass), never its address or its User-Agent.
