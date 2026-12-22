@@ -521,7 +521,11 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 	}
 
 	c.Response().Header.Set("X-Total-Count", strconv.FormatInt(count, 10))
-	return c.JSON(h.mailTaskItems(c.Context(), sends))
+	items, err := h.mailTaskItems(c.Context(), sends)
+	if err != nil {
+		return err
+	}
+	return c.JSON(items)
 }
 
 // GetTask godoc
@@ -567,8 +571,12 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 		return err
 	}
 
+	items, err := h.mailTaskItems(c.Context(), sends)
+	if err != nil {
+		return err
+	}
 	return c.JSON(MailTaskDetail{
-		MailTaskItem:       h.mailTaskItems(c.Context(), sends)[0],
+		MailTaskItem:       items[0],
 		Failures:           failures,
 		Uncertain:          failures.Uncertain,
 		Retryable:          retry.Retryable,

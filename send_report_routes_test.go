@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -16,7 +18,10 @@ import (
 //   - N (a News send, sent 12 hours ago): Üye 2 left an hour ago, after both
 //     mails, so N is the last one they had;
 //   - E's mail went out yesterday and its events are closed (searchApp): its
-//     counts are the retained ones.
+//     counts are the retained ones;
+//   - D (none of its mail went out): the relay refused Ali's address;
+//   - the NDR reader has been on for 90 days: it recorded what came back from
+//     30 days before that.
 func reportApp(t *testing.T) (*fiber.App, func(sql string, args ...any)) {
 	t.Helper()
 	app, store := searchApp(t)
@@ -29,6 +34,11 @@ func reportApp(t *testing.T) (*fiber.App, func(sql string, args ...any)) {
 	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, ndr_id_sha256)
 	      SELECT id, 'dsn', CASE WHEN recipient_email LIKE 'uye5@%' THEN 'hard' ELSE 'soft' END, 'failed', '5.1.1', md5(id::text) || md5(id::text)
 	      FROM mail_queue WHERE task_id = $1 AND recipient_email ~ '^uye[56]@'`, searchSendA)
+	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code)
+	      SELECT id, 'smtp', 'hard', 'failed', '5.1.1', 550 FROM mail_queue WHERE task_id = $1 AND recipient_email LIKE 'ali@%'`, searchSendD)
+	exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, created_at) VALUES
+	      ('bilgi@bildirim.example.org', 'on', 'https://graph.example.com/delta', now(), now() - interval '90 days'),
+	      ('bilgi@bildirim.example.org', 'dry-run', 'https://graph.example.com/delta', now() - interval '91 days', now() - interval '300 days')`)
 	exec(`INSERT INTO mail_task_links (task_id, link_token, url, position, role) VALUES
 	      ($1, decode('0102030405060708', 'hex'), 'https://ornek.example.net/etkinlik', 0, 'content'),
 	      ($1, decode('0102030405060709', 'hex'), 'https://ornek.example.net/', 1, 'system')`, searchSendA)
@@ -72,10 +82,10 @@ func readReport(t *testing.T, app *fiber.App, query string) map[string]handlers.
 func outcome(t *testing.T, item handlers.SendReportItem) string {
 	t.Helper()
 	raw, err := json.Marshal(struct {
-		Recipients, Sent                     int64
-		Delivered, Undelivered, Unsubscribed *int64
-		Tracking                             *handlers.SendReportTracking
-	}{item.Recipients, item.Sent, item.Delivered, item.Undelivered, item.Unsubscribed, item.Tracking})
+		Recipients, Sent                              int64
+		Delivered, Undelivered, Refused, Unsubscribed *int64
+		Tracking                                      *handlers.SendReportTracking
+	}{item.Recipients, item.Sent, item.Delivered, item.Undelivered, item.Refused, item.Unsubscribed, item.Tracking})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +106,16 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 			}
 		}
 	}
+	// The ones none of whose mail went out are asked by when they were made.
+	exec(`UPDATE mail_tasks SET created_at = now() - interval '2 days' WHERE id = ANY ($1::uuid[])`, []string{searchSendD, searchSendF, searchSendG})
 	expect("first year", map[string]string{
-		"A": `{"Recipients":12,"Sent":12,"Delivered":11,"Undelivered":1,"Unsubscribed":1,"Tracking":{"retained":false,"tracked_recipients":12,"unique_likely_human_opens":3,"unique_clickers":1}}`,
+		"A": `{"Recipients":12,"Sent":12,"Delivered":11,"Undelivered":1,"Refused":0,"Unsubscribed":1,"Tracking":{"retained":false,"tracked_recipients":12,"unique_likely_human_opens":3,"unique_clickers":1}}`,
 		// Outside the duyuru stream: Ayşe's leaving is not this mail's.
-		"B": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Unsubscribed":null,"Tracking":{"retained":false,"tracked_recipients":1,"unique_likely_human_opens":1,"unique_clickers":0}}`,
-		"C": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Unsubscribed":null,"Tracking":null}`,
-		"D": `{"Recipients":2,"Sent":0,"Delivered":0,"Undelivered":0,"Unsubscribed":0,"Tracking":null}`,
-		"E": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Unsubscribed":0,"Tracking":{"retained":true,"tracked_recipients":10,"unique_likely_human_opens":5,"unique_clickers":1}}`,
-		"N": `{"Recipients":2,"Sent":2,"Delivered":2,"Undelivered":0,"Unsubscribed":1,"Tracking":null}`,
+		"B": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Refused":0,"Unsubscribed":null,"Tracking":{"retained":false,"tracked_recipients":1,"unique_likely_human_opens":1,"unique_clickers":0}}`,
+		"C": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Refused":0,"Unsubscribed":null,"Tracking":null}`,
+		"D": `{"Recipients":2,"Sent":0,"Delivered":0,"Undelivered":1,"Refused":1,"Unsubscribed":0,"Tracking":null}`,
+		"E": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Refused":0,"Unsubscribed":0,"Tracking":{"retained":true,"tracked_recipients":10,"unique_likely_human_opens":5,"unique_clickers":1}}`,
+		"N": `{"Recipients":2,"Sent":2,"Delivered":2,"Undelivered":0,"Refused":0,"Unsubscribed":1,"Tracking":null}`,
 	})
 
 	// A click count of links none of which has a role is not known.
@@ -119,23 +131,50 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 		t.Errorf("91 days on: %s", outcome(t, rows["A"]))
 	}
 
-	// Sent before SkyNotify recorded bounces: whether any came back is not
-	// known, on the send list too. A send none of whose mail went out has none.
-	exec(`UPDATE mail_queue SET sent_at = '2026-10-20 23:00Z' WHERE task_id = $1 AND recipient_email LIKE 'uye1@%'`, searchSendA)
-	rows := readReport(t, app, "?_end=50")
-	if rows["A"].Delivered != nil || rows["A"].Undelivered != nil {
-		t.Errorf("before bounces were recorded: %s", outcome(t, rows["A"]))
-	}
-	_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?_end=50")
-	var listed []handlers.MailTaskItem
-	if err := json.Unmarshal([]byte(raw), &listed); err != nil {
-		t.Fatal(err)
-	}
-	for _, send := range listed {
-		letter := sendLetter[send.ID.String()]
-		if got, want := send.RecipientCounts.Undelivered, rows[letter].Undelivered; (got == nil) != (want == nil) || got != nil && *got != *want {
-			t.Errorf("%s: the send list's undelivered is not the report's", letter)
+	// The count of what came back is known only while the reader records it, on
+	// the send list too; what the relay refused while sending is known anyway.
+	unknown := func(stage string, letters ...string) {
+		t.Helper()
+		rows := readReport(t, app, "?_end=50")
+		_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?_end=50")
+		var listed []handlers.MailTaskItem
+		if err := json.Unmarshal([]byte(raw), &listed); err != nil {
+			t.Fatal(err)
 		}
+		if len(listed) != len(rows) {
+			t.Fatalf("%s: the list has %d sends, the report %d", stage, len(listed), len(rows))
+		}
+		for _, send := range listed {
+			letter, counts := sendLetter[send.ID.String()], send.RecipientCounts
+			row := rows[letter]
+			known := !slices.Contains(letters, letter)
+			if (row.Delivered != nil) != known || (row.Undelivered != nil) != known || row.Refused == nil {
+				t.Errorf("%s, %s: %s, want known %v and refused", stage, letter, outcome(t, row), known)
+			}
+			if !reflect.DeepEqual(counts.Undelivered, row.Undelivered) || !reflect.DeepEqual(counts.Refused, row.Refused) {
+				t.Errorf("%s, %s: the send list's undelivered or refused is not the report's", stage, letter)
+			}
+		}
+	}
+	unknown("the reader on")
+
+	// A's first mail went out more than 30 days before the reader was on, and D
+	// was made then.
+	exec(`UPDATE mail_bounce_reader_state SET created_at = now() - interval '60 days' WHERE mode = 'on'`)
+	exec(`UPDATE mail_tasks SET created_at = now() - interval '91 days' WHERE id = $1`, searchSendD)
+	unknown("before the reader", "A", "D")
+
+	// The reader stopped a week ago: what came back since is not known.
+	exec(`UPDATE mail_bounce_reader_state SET last_polled_at = now() - interval '7 days' WHERE mode = 'on'`)
+	unknown("the reader stopped", "A", "B", "C", "D", "E", "F", "G", "N")
+
+	// The reader was only ever counting, or never read a mailbox to the end.
+	exec(`UPDATE mail_bounce_reader_state SET last_polled_at = now(), delta_link = NULL WHERE mode = 'on'`)
+	unknown("the reader never read", "A", "B", "C", "D", "E", "F", "G", "N")
+	exec(`DELETE FROM mail_bounce_reader_state WHERE mode = 'on'`)
+	unknown("the reader off", "A", "B", "C", "D", "E", "F", "G", "N")
+	if rows := readReport(t, app, "?_end=50"); *rows["D"].Refused != 1 {
+		t.Errorf("the relay's refusal without the reader: %s", outcome(t, rows["D"]))
 	}
 
 	// Past a year: the bounces and the content are gone, and a count SkyNotify
@@ -143,7 +182,7 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '366 days' WHERE task_id = $1`, searchSendA)
 	exec(`UPDATE mail_tasks SET content_cleared_at = now() WHERE id = $1`, searchSendA)
 	expect("past a year", map[string]string{
-		"A": `{"Recipients":12,"Sent":12,"Delivered":null,"Undelivered":null,"Unsubscribed":null,"Tracking":null}`,
+		"A": `{"Recipients":12,"Sent":12,"Delivered":null,"Undelivered":null,"Refused":null,"Unsubscribed":null,"Tracking":null}`,
 	})
 }
 

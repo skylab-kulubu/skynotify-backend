@@ -2008,9 +2008,11 @@ ORDER BY d.day;
 -- the index, filtered on mail_tasks alone (every other table is asked through
 -- EXISTS), and cut before anything is counted, so the first page costs as
 -- little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
--- orders, with the same filters and columns. first_sent_at is when the send's
--- first mail went out, now when none has: whether undelivered is known hangs on
--- it (bounce.Known).
+-- orders, with the same filters and columns. refused is the recipients
+-- the relay refused for good while sending (in failed, and in undelivered).
+-- first_sent_at is when the send's first mail went out, or when the send was
+-- made while none has: whether undelivered and refused are known hangs on it
+-- (bounce.Reader.Known, bounce.RefusalsKnown).
 -- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
               FROM mail_tasks mt
@@ -2073,6 +2075,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -2090,7 +2093,7 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       (CASE WHEN rc.sent > 0 THEN COALESCE(rc.first_sent_at, mt.created_at) ELSE now() END)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2112,7 +2115,11 @@ FROM page
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -2232,6 +2239,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -2249,7 +2257,7 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       (CASE WHEN rc.sent > 0 THEN COALESCE(rc.first_sent_at, mt.created_at) ELSE now() END)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2271,7 +2279,11 @@ FROM page
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -2293,7 +2305,7 @@ ORDER BY CASE WHEN sqlc.arg(ascending)::boolean THEN page.open_rate END ASC NULL
 --
 -- delivered and undelivered: the recipients whose mail went out and never came
 -- back with a hard bounce, and those with one (the send list's undelivered).
--- Whether they are known is the caller's to say (bounce.Known).
+-- Whether they are known is the caller's to say (bounce.Reader.Known).
 --
 -- tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
 -- live events for 90 days after the last mail and the counts without people
@@ -3413,6 +3425,18 @@ SELECT mailbox,
        unreadable
 FROM mail_bounce_reader_state
 ORDER BY mailbox, mode;
+
+-- Since when the NDR reader records reports (mode on), and when it last polled;
+-- no row when it never read a mailbox to the end in that mode. A mailbox keeps
+-- a report 30 days and the first poll reads all of it: what came up to 30 days
+-- before is recorded too.
+-- name: GetBounceReaderRecord :one
+SELECT (min(created_at) - interval '30 days')::timestamptz AS records_since,
+       COALESCE(max(last_polled_at), min(created_at))::timestamptz AS last_polled_at
+FROM mail_bounce_reader_state
+WHERE mode = 'on'
+  AND delta_link IS NOT NULL
+HAVING count(*) > 0;
 
 -- Of the e-mails sent in the last days days (still sent: a relay's refusal is
 -- failed), how many a report later said did not reach their address (hard),
