@@ -481,6 +481,41 @@ func TestAnInboxTextCannotRunAway(t *testing.T) {
 	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 2, "inbox": text("x", titles, "")})
 }
 
+// The seed's text is held to the same rule, and the shapes the repo's texts
+// are written in all pass it.
+func TestTheSeedsInboxTextCannotRunAwayEither(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	put := func(title, summary, link string) typeAnswer {
+		seed := cancelledSeed()
+		seed["inbox"] = text(title, summary, link)
+		return e.do("Seed", http.MethodPut, cancelled, seed)
+	}
+	for _, c := range []struct{ title, summary, link, part, name string }{
+		{`{{define "a"}}a{{end}}x`, "", "", "title", "define"},
+		{"x", `{{range 1000000000}}{{end}}`, "", "summary", "range"},
+		{"x", `{{range .Items}}{{range $.Items}}{{end}}{{end}}`, "", "summary", "range"},
+		{"x", "", `/{{printf "%1000000000d" 1}}`, "link", "printf"},
+	} {
+		if a := put(c.title, c.summary, c.link); a.status != fiber.StatusBadRequest || a.Problem.Code != "notification_type.inbox_variant_invalid" ||
+			a.Params["part"] != c.part || a.Params["name"] != c.name {
+			t.Errorf("%+v: %d %s", c, a.status, a.raw)
+		}
+	}
+	for _, summary := range []string{
+		"{{range $i, $item := .Items}}{{if $i}}, {{end}}{{$item.Title}}{{end}}",
+		"{{range $i, $s := .Sessions}}{{if $i}}, {{end}}{{$s.Title}}{{end}}",
+		"{{if .StartsAt}}{{.StartsAt}}{{if .Venue}} · {{end}}{{end}}{{.Venue}}",
+		"{{if .CancelReason}}{{.CancelReason}}{{else}}{{.EventStart}}{{end}}",
+		"{{.TeamName}} {{if eq .Action `added`}}{{if eq .Role `leader`}}lider{{else if eq .Role `coordinator`}}koordinatör{{else}}eklendin{{end}}{{else}}çıkarıldın{{end}}",
+		"{{if not .TeamName}}{{.OwnerTeam}}{{end}}",
+	} {
+		if a := put("{{.EventName}}", summary, "https://admin.yildizskylab.com/groups{{if .GroupId}}/{{.GroupId}}{{end}}"); a.status != fiber.StatusOK {
+			t.Errorf("%s: %d %s", summary, a.status, a.raw)
+		}
+	}
+}
+
 // The text a closed inbox keeps is the operator's as much as an open one's.
 func TestTheSeedDoesNotDropAClosedInboxsText(t *testing.T) {
 	w := newNotificationWorld(t)

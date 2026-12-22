@@ -99,7 +99,7 @@ func inboxTextOf(text *requests.InboxVariant) *database.NotificationTypeInbox {
 	return &database.NotificationTypeInbox{Title: text.Title, Summary: text.Summary, Link: text.Link}
 }
 
-// inboxTextFunctions are the functions an operator's inbox text may call. The
+// inboxTextFunctions are the functions an inbox text may call. The
 // others build text (print, html, ...): each step of $x = print $x $x doubles
 // it, long before anything is written.
 var inboxTextFunctions = map[string]bool{
@@ -107,7 +107,7 @@ var inboxTextFunctions = map[string]bool{
 	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
 }
 
-// checkInboxTextActions parses an operator's inbox text and names what it may
+// checkInboxTextActions parses an inbox text and names what it may
 // not use: a template of its own, a function that builds text, and a range
 // that could run for longer than a list of the notification is long, that is
 // over a number or inside another range. Empty when it uses none.

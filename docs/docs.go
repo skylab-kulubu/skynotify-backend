@@ -10412,7 +10412,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
+                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
                     },
                     "403": {
                         "content": {

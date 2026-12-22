@@ -84,7 +84,7 @@ var (
 	)
 	errInboxVariantInvalid = apperrors.New(
 		"notification_type.inbox_variant_invalid",
-		"The inbox text does not parse as a Go text/template, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full (no variable in the scheme or host).",
+		"The inbox text does not parse as a Go text/template, uses what an inbox text may not, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full (no variable in the scheme or host).",
 		fiber.StatusBadRequest,
 	)
 	errExpiresAtPast = apperrors.New(
@@ -193,8 +193,9 @@ func validLink(link string) bool {
 }
 
 // checkInboxVariant is PUT /notification_types/{key}'s rule for the inbox
-// text: there exactly when the channels hold inbox, parsing, its link an
-// in-app path or an https address on the club's domain.
+// text: there exactly when the channels hold inbox, parsing, using nothing an
+// inbox text may not (checkInboxTextActions), its link an in-app path or an
+// https address on the club's domain.
 func checkInboxVariant(channels []string, variant *requests.InboxVariant) error {
 	hasInbox := false
 	for _, channel := range channels {
@@ -210,6 +211,15 @@ func checkInboxVariant(channels []string, variant *requests.InboxVariant) error 
 	}
 	if _, part, err := parseInboxVariant(variant.Title, variant.Summary, variant.Link); err != nil {
 		return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part})
+	}
+	for _, part := range []struct{ name, text string }{{"title", variant.Title}, {"summary", variant.Summary}, {"link", variant.Link}} {
+		refused, err := checkInboxTextActions(part.name, part.text)
+		if err != nil {
+			return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part.name})
+		}
+		if refused != "" {
+			return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part.name, "name": refused})
+		}
 	}
 	if !allowedLinkPrefix(variant.Link) {
 		return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": "link"})

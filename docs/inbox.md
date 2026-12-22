@@ -73,6 +73,9 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
   (`400 notification_type.inbox_variant_invalid`, `params.part`): öğe açık
   yönlendirme olamaz. Render edilen bağlantı aynı kuralla yeniden denetlenir
   (boşluk ve kontrol karakteri de yok); tutmazsa öğe yazılmaz.
+- Metin sonsuz ya da büyüyen bir şey çalıştıramaz: aşağıdaki `not_allowed`
+  kuralı seed için de geçerlidir
+  (`400 notification_type.inbox_variant_invalid`, `params.part`, `params.name`).
 - Metin düz metindir; istemciler HTML olarak yorumlamaz.
 - Okuma: `GET /v1/notification_types[/{key}]` her türde `inbox` döner (`null`:
   metni yok). Türün kutuya gidip gitmediğini `default_channels` söyler.

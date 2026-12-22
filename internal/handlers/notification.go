@@ -758,7 +758,7 @@ func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 //	@Param			force	query		bool							false	"Write even over an operator's change"	default(false)
 //	@Param			body	body		requests.PutNotificationType	true	"The type"
 //	@Success		200		{object}	handlers.NotificationType
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		409		{object}	apperrors.Problem	"notification_type.seed_conflict (params: changed_by_name, changed_at, fields: default_channels, inbox.title, inbox.summary, inbox.link)"
 //	@ID				putNotificationType
