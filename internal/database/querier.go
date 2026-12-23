@@ -285,11 +285,12 @@ type Querier interface {
 	// The Graph delta link the NDR reader's next poll of mailbox starts from in
 	// mode; no row (or a NULL link) reads the inbox from the start.
 	GetBounceReaderDeltaLink(ctx context.Context, arg GetBounceReaderDeltaLinkParams) (*string, error)
-	// Since when the NDR reader records reports (mode on), and when it last polled;
-	// no row when it never read a mailbox to the end in that mode. A mailbox keeps
-	// a report 30 days and the first poll reads all of it: what came up to 30 days
-	// before is recorded too.
-	GetBounceReaderRecord(ctx context.Context) (GetBounceReaderRecordRow, error)
+	// Since when the NDR reader has recorded every report (mode on) and until
+	// when, over mailboxes, the ones it is set to read; an empty array (the reader
+	// is off) takes every mailbox it recorded. A send does not say which mailbox
+	// its reports come back to, so the mailbox that began last and the one read
+	// longest ago decide. No row while any of them was never read to the end.
+	GetBounceReaderRecord(ctx context.Context, mailboxes []string) (GetBounceReaderRecordRow, error)
 	// The claimed e-mail rows among ids whose send a contact consent may hold
 	// back (internal/mailer/consent_gate.go): a duyuru send (a promotional one,
 	// commercial_content_absent false, and any other to an address without an
@@ -592,8 +593,8 @@ type Querier interface {
 	// little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
 	// orders, with the same filters and columns. refused is the recipients
 	// the relay refused for good while sending (in failed, and in undelivered).
-	// first_sent_at is when the send's first mail went out, or when the send was
-	// made while none has: whether undelivered and refused are known hangs on it
+	// first_sent_at and last_sent_at are when the send's first and last mail went
+	// out, or when the send was made while none has: whether undelivered and refused are known hangs on it
 	// (bounce.Reader.Known, bounce.RefusalsKnown).
 	ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsParams) ([]ListMailTaskSendsRow, error)
 	// ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or
@@ -833,7 +834,9 @@ type Querier interface {
 	// Records one poll of a mailbox: its delta link when the poll reached the
 	// end (NULL keeps the one before, so a poll that failed half way starts
 	// again from there), when, its error (NULL: none) and what the reports it
-	// read came to, added to the counts.
+	// read came to, added to the counts. Only a poll that reached the end is a
+	// read (last_read_at); the first one, and one 30 days or more after the last,
+	// records what came in the 30 days before it (records_since).
 	RecordBounceReaderPoll(ctx context.Context, arg RecordBounceReaderPollParams) error
 	// Who downloads a CSV file, written before its first byte is sent
 	// (csv_downloads). row_count is how many rows it has to hold.

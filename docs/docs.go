@@ -443,6 +443,11 @@ const docTemplate = `{
                         "description": "null before the first poll that reached Graph.",
                         "type": "string"
                     },
+                    "last_read_at": {
+                        "description": "The last poll that read the mailbox to the end; null before the first. Older than last_polled_at while the polls fail.",
+                        "type": "string",
+                        "x-nullable": true
+                    },
                     "mailbox": {
                         "description": "The club's sender mailbox.",
                         "example": "hesap@bildirim.yildizskylab.com",
@@ -2297,7 +2302,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "undelivered": {
-                        "description": "The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
+                        "description": "The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -3119,7 +3124,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "delivered": {
-                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
+                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -7224,7 +7229,7 @@ const docTemplate = `{
         },
         "/mail_tasks/report": {
             "get": {
-                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, of a send from more than 30 days before it was turned on and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
                 "operationId": "getMailTaskReport",
                 "parameters": [
                     {
