@@ -103,6 +103,7 @@ func TestTheSummaryAndTheMetricsShowTheEngine(t *testing.T) {
 		`skynotify_budget_limit{window="day"} 9000`,
 		`skynotify_inbox_items_written_total{source="notification"} 0`,
 		`skynotify_inbox_items_written_total{source="approval"} 0`,
+		`skynotify_inbox_items_written_total{source="send"} 0`,
 	} {
 		if !strings.Contains(metrics, want+"\n") {
 			t.Errorf("metrics lack %s:\n%s", want, metrics)

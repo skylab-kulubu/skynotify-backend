@@ -110,7 +110,7 @@ func sendsAtOnce(at *time.Time, endpoint string) error {
 // ScheduleTask godoc
 //
 //	@Summary		Schedule a send to a list or a group
-//	@Description	Writes a send to a mailing list or a Keycloak group that goes out at scheduled_at: POST /mail_tasks with a time, by the same rules (purpose, category, tracking, who may send). Nothing is queued now. At its time the sender's account and role are checked again, and the audience, its preferences, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the send can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person with skynotify:mails:write only.
+//	@Description	Writes a send to a mailing list or a Keycloak group that goes out at scheduled_at: POST /mail_tasks with a time, by the same rules (purpose, category, tracking, who may send). Nothing is queued now. At its time the sender's account and role are checked again, and the audience, its preferences, unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until 2 minutes before it the send can be edited (PATCH /mail_tasks/{id}/schedule), until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person with skynotify:mails:write only. A send to the inbox (channels) writes its items at that time, not now; the edit does not change their text.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -168,6 +168,8 @@ func (h *mailHandlerImpl) ScheduleSingle(c fiber.Ctx) error {
 // is only checked to be there; who is in it is read when it fires.
 func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams) error {
 	switch _, err := h.db.GetMailingListById(c.Context(), *params.MailListID); {
+	case err == nil && params.Inbox != nil:
+		return errInboxNeedsAccounts
 	case err == nil:
 		params.InternalList = true
 	case !isNotFound(err):

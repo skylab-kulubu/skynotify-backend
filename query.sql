@@ -867,7 +867,8 @@ SELECT mt.id,
        mt.paused_at,
        mt.cancelled_at,
        mt.schedule_state,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk,
+       (EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)
+           OR 'inbox' = ANY (mt.channels))::boolean AS bulk,
        EXISTS (SELECT 1
                FROM mail_queue q
                WHERE q.task_id = mt.id
@@ -1988,7 +1989,8 @@ UPDATE mail_tasks mt
 SET body_variables           = '{}',
     content_cleared_at       = now(),
     schedule_recipient_name  = NULL,
-    schedule_recipient_email = NULL
+    schedule_recipient_email = NULL,
+    inbox                    = NULL
 FROM due
 WHERE mt.id = due.id
 RETURNING mt.id, (SELECT count(*) FROM rows WHERE rows.task_id = mt.id) AS rows_cleared;
@@ -2153,6 +2155,7 @@ RETURNING mt.id,
     mt.schedule_recipient_email,
     mt.scheduled_at::timestamptz AS scheduled_at,
     mt.fire_attempts,
+    mt.channels,
     mt.schedule_claimed_at::timestamptz AS claimed_at,
     (statement_timestamp() > mt.scheduled_at + make_interval(secs => sqlc.arg(too_late_seconds)::int))::boolean AS too_late;
 
@@ -2172,7 +2175,9 @@ SELECT mt.id,
        v.html_content,
        v.plain_text_content,
        (t.archived_at IS NOT NULL)::boolean        AS template_archived,
-       (mt.content_cleared_at IS NOT NULL)::boolean AS content_cleared
+       (mt.content_cleared_at IS NOT NULL)::boolean AS content_cleared,
+       mt.channels,
+       mt.inbox
 FROM mail_tasks mt
          JOIN templates t ON t.id = mt.template_id
          JOIN template_versions v ON v.id = mt.template_version_id
@@ -2433,7 +2438,10 @@ SELECT mt.id,
        mt.source_ref,
        mt.source_version,
        mt.source_audience,
-       mt.source_counts
+       mt.source_counts,
+       mt.channels,
+       mt.inbox,
+       mt.inbox_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2618,7 +2626,10 @@ SELECT mt.id,
        mt.source_ref,
        mt.source_version,
        mt.source_audience,
-       mt.source_counts
+       mt.source_counts,
+       mt.channels,
+       mt.inbox,
+       mt.inbox_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -3578,6 +3589,43 @@ WHERE NOT EXISTS (SELECT 1
                     AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING;
 
+-- The items of a send made by hand, one a person, under the send's own type
+-- key; a person whose account is being erased gets none.
+-- name: InsertSendInboxItems :execrows
+INSERT INTO inbox_items (user_id, task_id, notification_type, title, summary, link, expires_at)
+SELECT person, sqlc.arg(task_id)::uuid, sqlc.arg(notification_type)::text, sqlc.arg(title)::text,
+       sqlc.arg(summary)::text, sqlc.narg(link)::text, now() + interval '90 days'
+FROM unnest(sqlc.arg(user_ids)::uuid[]) AS person
+WHERE NOT EXISTS (SELECT 1
+                  FROM account_blocks b
+                  WHERE b.reason = 'erasure'
+                    AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
+ON CONFLICT (task_id, user_id) WHERE task_id IS NOT NULL DO NOTHING;
+
+-- name: SetMailTaskInbox :exec
+UPDATE mail_tasks
+SET channels = sqlc.arg(channels)::text[],
+    inbox    = sqlc.arg(inbox)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- name: SetMailTaskInboxCounts :exec
+UPDATE mail_tasks
+SET inbox_counts = sqlc.arg(inbox_counts)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- name: GetMailTaskInboxCounts :one
+SELECT inbox_counts
+FROM mail_tasks
+WHERE id = sqlc.arg(id);
+
+-- The people an item of any send of a News record is in the inbox of: another
+-- send of the record writes them none. Read under LockNewsSource.
+-- name: ListNewsInboxPeople :many
+SELECT DISTINCT i.user_id
+FROM mail_tasks mt
+         JOIN inbox_items i ON i.task_id = mt.id
+WHERE mt.source_ref = sqlc.arg(source_ref)::text;
+
 -- Lets one writer of a Mail onayı request's inbox items on at a time until the
 -- transaction ends: the one that tells the approvers and the one that takes
 -- their items back once the request is decided. The request's own row lock is
@@ -4377,6 +4425,8 @@ SELECT mt.id,
        mt.source_counts,
        mt.tracking_requested,
        mt.category,
+       mt.channels,
+       mt.inbox,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
        EXISTS (SELECT 1
                FROM mail_queue q

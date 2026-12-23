@@ -14,4 +14,6 @@ type SkipCount struct {
 	BodyVariables map[string]interface{}  `json:"body_variables"`
 	// The purpose the send would go with (as POST /mail_tasks takes it).
 	SendPurpose
+	// The channels the send would go to; only with a Keycloak group may inbox be among them, and the answer then carries inbox.
+	SendChannels
 }

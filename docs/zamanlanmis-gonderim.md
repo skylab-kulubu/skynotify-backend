@@ -54,6 +54,9 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
   `scheduled`, gidemezse `fire_failed`, gitmeden iptal edilirse `cancelled`;
   sonuncusu `cancelled_at` taşır ve başarısız sayılmaz. Gittikten sonra iptal
   edilenin durumunu, her gönderimde olduğu gibi, alıcıları belirler.
+- Kutuya da giden gönderim (`channels`,
+  [`inbox.md`](inbox.md#elle-gönderim-manual_inbox_channel)) öğelerini zamanı
+  gelince, satırlarla aynı işlemde yazar; kutu metni değiştirilemez.
 - Öteki kurallar hemen giden gönderiminkidir: amaç, kategori, takip, ekler.
   Kişinin isteği `Idempotency-Key` alamaz
   (`400 mail_task.idempotency_key_not_allowed`).
@@ -108,7 +111,7 @@ ve kendiliğinden gitmez; istenirse yenisi yapılır.
 | `internal_error` | başka bir hata | evet |
 | `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
 | `audience_unavailable` | liste arşivlenmiş ya da grup silinmiş | hayır |
-| `audience_empty` | listede ya da grupta kimse yok | hayır |
+| `audience_empty` | listede ya da grupta kimse yok; yalnız kutuya giden gönderimde öğe alacak kimse yok | hayır |
 | `template_unavailable` | şablon arşivlenmiş | hayır |
 | `content_invalid`, `content_gone` | posta oluşturulamıyor, içeriği silinmiş | hayır |
 | `category_unknown` | kategorinin ekibi artık yok | hayır |

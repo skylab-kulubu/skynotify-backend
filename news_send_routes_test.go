@@ -111,7 +111,7 @@ func member(sub, email, reason string, categories ...string) news.Person {
 
 const webTeam = "0b000000-0000-4000-8000-0000000000f1"
 
-func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
+func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOptions)) *newsWorld {
 	t.Helper()
 	ctx := context.Background()
 	postgres := testpostgres.StartDatabase(t)
@@ -142,9 +142,12 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	auth := middlewares.NewAuthMiddleware("skynotify", newsUserinfo(t), middlewares.AudienceOff)
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
-	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences,
-		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}))
-	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, m, noGroups{}, handlers.WithNewsSources(cms)))
+	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}
+	for _, change := range with {
+		change(&options)
+	}
+	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences, options))
+	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, m, noGroups{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox)))
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 

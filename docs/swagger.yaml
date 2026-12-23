@@ -1407,6 +1407,16 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channels:
+          description: 'Where the send goes: email, inbox (the people''s in-app inbox),
+            or both.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -1446,6 +1456,21 @@ components:
             ones included.
         id:
           type: string
+        inbox:
+          $ref: '#/components/schemas/mailer.InboxMessage'
+          description: What the send's inbox items say; null without the inbox channel,
+            and once the send's content is cleared.
+          x-nullable: true
+        inbox_counts:
+          $ref: '#/components/schemas/mailer.InboxCounts'
+          description: How many inbox items the send wrote and who of its audience
+            got none, by why; null without the inbox channel, and until a scheduled
+            send goes out. Whether an item was read is not told.
+          x-nullable: true
+        inbox_written:
+          description: How many inbox items the send wrote; 0 without the inbox channel,
+            and until a scheduled send goes out. They stay when the send is cancelled.
+          type: integer
         kind:
           description: 'bulk (a list, a group, a Forms source, an approved send, a
             News send), system (mail a service or SkyNotify sent: a core notification,
@@ -1701,6 +1726,16 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channels:
+          description: 'Where the send goes: email, inbox (the people''s in-app inbox),
+            or both.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -1735,6 +1770,10 @@ components:
           type: string
         id:
           type: string
+        inbox_written:
+          description: How many inbox items the send wrote; 0 without the inbox channel,
+            and until a scheduled send goes out. They stay when the send is cancelled.
+          type: integer
         kind:
           description: 'bulk (a list, a group, a Forms source, an approved send, a
             News send), system (mail a service or SkyNotify sent: a core notification,
@@ -1837,6 +1876,10 @@ components:
           description: 'True while SKYNOTIFY_NEWS_SEND=on: a News record may be previewed,
             tested and sent.'
           type: boolean
+        inbox_available:
+          description: 'True while MANUAL_INBOX_CHANNEL=on: a News send may name inbox
+            among its channels.'
+          type: boolean
         read_more:
           description: 'Where the mail''s "Sitede oku" opens: home (the site''s home
             page) or pages (the record''s own page).'
@@ -1858,6 +1901,12 @@ components:
             went to, by any send of it: a send to this audience leaves out those among
             its people, so at most this many. no_unsubscribe_url is known only when
             sending (0 here).'
+        inbox:
+          description: 'Who the send would write an inbox item to, at most: core''s
+            people, less those an earlier send of the record wrote one to when it
+            is sent. Null unless channels names the inbox.'
+          type: integer
+          x-nullable: true
         source:
           $ref: '#/components/schemas/handlers.NewsSendSource'
       type: object
@@ -1905,6 +1954,10 @@ components:
           type: integer
         id:
           type: string
+        inbox_counts:
+          $ref: '#/components/schemas/mailer.InboxCounts'
+          description: 'The send''s inbox items: how many it wrote, and who of its
+            people got none, by why. Left out without the inbox channel.'
         purpose:
           description: 'The send''s purpose (ADR 0072 decision 2): islem or duyuru,
             as written on the send; null while SkyNotify''s purposes are off (GET
@@ -3252,6 +3305,12 @@ components:
             consent), reserved (an address in a domain reserved for examples and tests),
             render (the mail does not render for them). Every class is present.'
           type: object
+        inbox:
+          $ref: '#/components/schemas/mailer.InboxCounts'
+          description: 'How many inbox items the send would write, and who would get
+            none, by why; null unless its channels name the inbox. A send to the inbox
+            alone has no recipients above: it queues no mail.'
+          x-nullable: true
         no_consent:
           description: The part of classes.preference held for want of a contact consent
             (promotional, or an address without an account with no announcement consent).
@@ -3793,6 +3852,12 @@ components:
       type: object
     handlers.TrackingMode:
       properties:
+        inbox_available:
+          description: 'True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group,
+            and a News send, may name inbox among its channels. False: naming it is
+            refused (400 send.inbox_not_enabled). The send form shows its channels
+            only then.'
+          type: boolean
         list_consent_available:
           description: 'True while SKYNOTIFY_LIST_CONSENT=on: an address without an
             account gets a duyuru only with its announcement consent, whatever the
@@ -3982,6 +4047,40 @@ components:
           - operator
           type: string
       type: object
+    mailer.InboxCounts:
+      properties:
+        skipped:
+          $ref: '#/components/schemas/mailer.InboxSkipped'
+        written:
+          type: integer
+      type: object
+    mailer.InboxMessage:
+      properties:
+        link:
+          description: An in-app path or an https address on the club's domain; null
+            for none.
+          type: string
+          x-nullable: true
+        summary:
+          type: string
+        title:
+          type: string
+      type: object
+    mailer.InboxSkipped:
+      properties:
+        already_received:
+          description: Another send of the same News record wrote them its item.
+          type: integer
+        disabled:
+          description: The account is disabled or being erased.
+          type: integer
+        no_account:
+          description: No account is known for the recipient.
+          type: integer
+        preference:
+          description: The person turned the category off or left the duyuru stream.
+          type: integer
+      type: object
     mailer.Rendered:
       properties:
         html:
@@ -4058,6 +4157,16 @@ components:
       properties:
         audience:
           $ref: '#/components/schemas/requests.NewsSendAudience'
+        channels:
+          description: The channels the send would go to, as POST /news_sends takes
+            them; with inbox among them the answer carries inbox.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         slug:
           maxLength: 200
           type: string
@@ -4107,6 +4216,21 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4118,6 +4242,10 @@ components:
             refused (400 mail_task.commercial_content_not_allowed). With duyuru, true
             is kept; a later version requires it. Ignored with islem.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What the items say; only with inbox among the channels.
+          x-nullable: true
         mail_list_id:
           type: string
         own_event_statement:
@@ -4219,6 +4347,23 @@ components:
         tracking:
           description: Open and click tracking, as POST /mail_tasks takes it.
           type: boolean
+      type: object
+    requests.InboxText:
+      properties:
+        link:
+          description: 'What the item opens: an in-app path (/events/…) or an https
+            address on yildizskylab.com or a subdomain; empty: none, on a News send
+            the mail''s "Devamını oku".'
+          type: string
+        summary:
+          description: 'Plain text, at most 1000 characters, by the title''s rules;
+            empty: none, on a News send the record''s summary.'
+          type: string
+        title:
+          description: Plain text, at most 200 characters, no variables; no e-mail
+            address, mobile number or web address off yildizskylab.com. Required,
+            but on a News send, which takes the record's title.
+          type: string
       type: object
     requests.InboxVariant:
       properties:
@@ -4589,6 +4734,21 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4600,6 +4760,10 @@ components:
             refused (400 mail_task.commercial_content_not_allowed). With duyuru, true
             is kept; a later version requires it. Ignored with islem.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What the items say; only with inbox among the channels.
+          x-nullable: true
         mail_list_id:
           type: string
         own_event_statement:
@@ -4671,6 +4835,13 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: 'Only ["email"], which is what leaving it out means: a send
+            here has no inbox channel, and asking for it is refused with 400.'
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4692,6 +4863,10 @@ components:
             mail_task.erase_after_send_not_allowed). The answer says erase_after_send
             true when the send was queued so.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'Not supported here: refused with 400.'
+          x-nullable: true
         own_event_statement:
           description: 'With duyuru to a list or a Keycloak group, while SkyNotify
             holds a list''s addresses without an account to their announcement consent
@@ -4765,6 +4940,13 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: 'Only ["email"], which is what leaving it out means: a send
+            here has no inbox channel, and asking for it is refused with 400.'
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4778,6 +4960,10 @@ components:
           type: boolean
         form_source_id:
           type: string
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'Not supported here: refused with 400.'
+          x-nullable: true
         own_event_statement:
           description: 'With duyuru to a list or a Keycloak group, while SkyNotify
             holds a list''s addresses without an account to their announcement consent
@@ -4820,6 +5006,21 @@ components:
       properties:
         audience:
           $ref: '#/components/schemas/requests.NewsSendAudience'
+        channels:
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'Required and true: the sender''s statement that the mail''s
             main purpose is not promotion: a short thanks to a sponsor or its logo
@@ -4832,6 +5033,10 @@ components:
           - full
           - summary
           type: string
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What the items say; only with inbox among the channels.
+          x-nullable: true
         preheader:
           description: 'The preview text mail clients show beside the subject; empty:
             the record''s summary.'
@@ -4924,6 +5129,13 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: 'Only ["email"], which is what leaving it out means: a send
+            here has no inbox channel, and asking for it is refused with 400.'
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4945,6 +5157,10 @@ components:
             mail_task.erase_after_send_not_allowed). The answer says erase_after_send
             true when the send was queued so.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'Not supported here: refused with 400.'
+          x-nullable: true
         own_event_statement:
           description: 'With duyuru to a list or a Keycloak group, while SkyNotify
             holds a list''s addresses without an account to their announcement consent
@@ -5114,6 +5330,21 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -5125,6 +5356,10 @@ components:
             refused (400 mail_task.commercial_content_not_allowed). With duyuru, true
             is kept; a later version requires it. Ignored with islem.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What the items say; only with inbox among the channels.
+          x-nullable: true
         mail_list_id:
           description: An internal mailing list or a Keycloak group. Choose exactly
             one of this or recipients.
@@ -5181,6 +5416,13 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: 'Only ["email"], which is what leaving it out means: a send
+            here has no inbox channel, and asking for it is refused with 400.'
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -5197,6 +5439,10 @@ components:
             An immutable snapshot prepared by Forms for this caller. Never with a
             list or browser-supplied recipients. Manual recipients retain max=100.
           type: string
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'Not supported here: refused with 400.'
+          x-nullable: true
         mail_list_id:
           description: |-
             An internal mailing list or a Keycloak group. Choose exactly one of this,
@@ -6608,7 +6854,12 @@ paths:
         purpose_available): while they are on the send is written with purpose and
         category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group
         is always duyuru with core''s category (club:duyuru by default), islem is
-        refused with 400 mail_task.purpose_not_allowed.'
+        refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode
+        inbox_available) says where the send goes: email (the default), inbox or both.
+        With inbox each member of a Keycloak group gets one item in the in-app inbox,
+        inbox.title, summary and link as written: also who has no address or a suppressed
+        one, not who turned the category off, left the duyuru stream or has no active
+        account. Of inbox alone no mail is queued.'
       operationId: createMailTask
       requestBody:
         content:
@@ -6637,7 +6888,10 @@ paths:
             mail_task.purpose_invalid, then the purpose''s own: mail_task.purpose_not_allowed
             (islem to a list or a group), mail_task.category_required, mail_task.category_invalid,
             mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown:
-            core calls the team category no team'
+            core calls the team category no team; while MANUAL_INBOX_CHANNEL is off
+            send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused,
+            send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
+            (an internal list), send.inbox_promotional'
         "422":
           content:
             application/json:
@@ -6645,7 +6899,9 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: 'mail.audience_unavailable: the Keycloak group is unknown or
             gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing
-            was sent (params.endpoint: POST /mail_tasks/scheduled/list)'
+            was sent (params.endpoint: POST /mail_tasks/scheduled/list); send.inbox_no_recipients
+            (params.counts): of a send to the inbox alone nobody would get an item,
+            and nothing was sent'
         "500":
           content:
             application/json:
@@ -6797,7 +7053,10 @@ paths:
         whether the CMS has it published, no longer has it or did not answer (the
         list never reads either). uncertain counts the recipients whose mail may have
         gone out: a bulk send began and its process went away before writing the outcome;
-        they are never sent again on their own. Counts only.'
+        they are never sent again on their own. Counts only. channels says where the
+        send went; inbox is the text of its inbox items (null for none, and once the
+        send''s content is cleared) and inbox_counts how many were written and why
+        others got none. No one''s item, and whether it was read, is shown.'
       operationId: getMailTask
       parameters:
       - description: Task ID
@@ -6849,7 +7108,7 @@ paths:
         read failed); rows being sent finish. A cancelled send stays cancelled (200).
         A scheduled send that has not gone out, a single mail too, is cancelled whole:
         it never goes out, and has no recipient to count. Who may pause it may cancel
-        it.'
+        it. Inbox items the send wrote stay: inbox_written says how many.'
       operationId: cancelMailTask
       parameters:
       - description: Task ID
@@ -7750,7 +8009,8 @@ paths:
             mail_task.category_invalid, mail_task.commercial_statement_required (duyuru,
             SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the
             team category no team. A retry whose purpose differs is not the same request:
-            409 form_source.consumed'
+            409 form_source.consumed; send.inbox_not_enabled, send.inbox_needs_accounts:
+            a Forms source holds addresses only'
         "403":
           content:
             application/json:
@@ -7948,7 +8208,8 @@ paths:
         unsubscribes and suppressions are read: docs/zamanlanmis-gonderim.md. Until
         2 minutes before it the send can be edited (PATCH /mail_tasks/{id}/schedule),
         until it goes out cancelled (POST /mail_tasks/{id}/cancel). A person with
-        skynotify:mails:write only.'
+        skynotify:mails:write only. A send to the inbox (channels) writes its items
+        at that time, not now; the edit does not change their text.'
       operationId: scheduleMailTask
       requestBody:
         content:
@@ -8219,7 +8480,8 @@ paths:
         count is logged with the caller, the source (list, group, people) and the
         numbers, never an address. A count takes at most 20 seconds in all (Keycloak,
         core, the rolled-back queueing); past that it is cancelled and answered as
-        an error.'
+        an error. With inbox among the channels (a Keycloak group) inbox counts its
+        inbox items the same way.'
       operationId: countSkips
       requestBody:
         content:
@@ -8245,7 +8507,8 @@ paths:
           description: 'validation.error: no template_id; not exactly one of mail_list_id
             and recipients (mail_list_id, exactly_one_of); more than 100 people; a
             malformed address. The purpose''s own refusals and mail_task.promotional_account_template,
-            as POST /mail_tasks and POST /mail_tasks/single give them.'
+            as POST /mail_tasks and POST /mail_tasks/single give them. The inbox channel''s
+            refusals, as POST /mail_tasks gives them.'
         "403":
           content:
             application/json:
@@ -8379,7 +8642,7 @@ paths:
         that changes nothing, in the body only. At most 20 test mails an hour per
         person, those of POST /news_sends/test included, whether they reached anyone
         or not. Who sent it, when and to how many addresses is recorded, never the
-        addresses.'
+        addresses. It writes no inbox item.'
       operationId: sendTestMail
       requestBody:
         content:
@@ -8447,9 +8710,10 @@ paths:
   /mail_tasks/tracking-mode:
     get:
       description: 'tracking_available, tracking_always and purpose_available, as
-        the summary says them, and promotional_available, for anyone who may use SkyNotify:
-        someone who only submits a send for approval sees whether it will be tracked
-        and whether it names a purpose. It is a setting of SkyNotify, not of any send.'
+        the summary says them, promotional_available and inbox_available, for anyone
+        who may use SkyNotify: someone who only submits a send for approval sees whether
+        it will be tracked and whether it names a purpose. It is a setting of SkyNotify,
+        not of any send.'
       operationId: getTrackingMode
       responses:
         "200":
@@ -9554,7 +9818,10 @@ paths:
         while its rows being sent finish). Only a direct sender sends: a person with
         both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service
         account never); Mail onayı for the others comes with a later version. Off
-        unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
+        unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among
+        the channels each person core names also gets one inbox item (type news.sent),
+        or only that: the title, summary and link are the record''s unless inbox says
+        otherwise. A person gets one item of a record, whichever send wrote it.'
       operationId: sendNews
       requestBody:
         content:
@@ -9579,7 +9846,9 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: 'validation.error; attachment.not_allowed: a News send takes
             no attachments; news_send.commercial_statement_required; news_send.teams_invalid;
-            news_send.team_unknown; news_send.slug_too_long'
+            news_send.team_unknown; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL
+            is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused,
+            send.inbox_invalid (params.part, params.reason)'
         "403":
           content:
             application/json:
@@ -9631,7 +9900,9 @@ paths:
         send is a send of its own (counts.resend_of names the one it completes), with
         the same source. Two at once make one send. Only a direct sender sends: a
         person with both skynotify:mails:write and skynotify:mails:send. Off unless
-        SKYNOTIFY_NEWS_SEND=on.'
+        SKYNOTIFY_NEWS_SEND=on. It goes to the channels the first send went to, with
+        its inbox text; who has an item of the record gets no second one. While MANUAL_INBOX_CHANNEL
+        is off it writes no item.'
       operationId: resendMissingNews
       parameters:
       - description: The News send (or one of its extra sends), finished or cancelled
@@ -9654,7 +9925,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'Bad Request; news_send.team_unknown: a team of the audience
-            is no team any more'
+            is no team any more; send.inbox_not_enabled: the send went to the inbox
+            alone and MANUAL_INBOX_CHANNEL is off'
         "403":
           content:
             application/json:
@@ -9726,7 +9998,8 @@ paths:
         disabled, unverified, without an address) with countOnly, so no address is
         read and the form may ask often; already_received is how many mailboxes this
         record''s mail already reached by any send of it. The exact number left out
-        is the send''s (counts.already_received of POST /news_sends). Nothing is queued.'
+        is the send''s (counts.already_received of POST /news_sends). Nothing is queued.
+        With inbox among the channels inbox is how many people may get an item.'
       operationId: countNewsSendRecipients
       requestBody:
         content:
@@ -9852,7 +10125,7 @@ paths:
         Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included
         (429 mail_test.rate_limited). Not on the send list and in none of its counts;
         who sent it is recorded, never the address. commercial_content_absent is not
-        asked here.'
+        asked here. It writes no inbox item, whatever channels says.'
       operationId: sendNewsTest
       requestBody:
         content:

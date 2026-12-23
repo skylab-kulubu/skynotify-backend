@@ -155,6 +155,87 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
 - Posta gibi en iyi çaba: öğe yazılamazsa onay işlemi etkilenmez, API yanıtı
   (`notification`) yalnız postayı anlatır.
 
+## Elle gönderim (`MANUAL_INBOX_CHANNEL`)
+
+`off` (varsayılan) ya da `on`; başka değer açılışı durdurur. Açıkken elle
+yapılan bir gönderim postanın yanında, ya da onun yerine, kutuya da yazar.
+Kapalıyken `inbox` isteyen istek `400 send.inbox_not_enabled` alır, ötekiler
+eskisi gibidir (`channels: ["sms"]` bile yok sayılır).
+
+`POST /v1/mail_tasks` (Keycloak grubuna), `POST /v1/mail_tasks/scheduled/list`
+(gruba) ve `POST /v1/news_sends`:
+
+```json
+{
+  "channels": ["email", "inbox"],
+  "inbox": {"title": "Buluşma cuma günü", "summary": "Saat 18.00", "link": "/events/1"}
+}
+```
+
+- `channels`: `email` (yazılmazsa bu), `inbox` ya da ikisi. Yalnız `inbox`
+  ise hiç posta kuyruğa girmez, gönderim "gönderildi" okunur. `template_id`
+  yine zorunludur, ama değişkenlerine bakılmaz.
+- `inbox.title` zorunlu, en çok 200 karakter; `summary` en çok 1000. Haberde
+  yazılmayan alan kayıttan gelir: başlık, özet, "Devamını oku" adresi.
+- Metin herkese aynı, yazıldığı gibi gider: değişken, e-posta adresi, cep
+  telefonu ve kulübün dışında bir web adresi taşıyamaz. `link` türün kutu
+  metnindeki kurala uyar (uygulama içi yol ya da `yildizskylab.com`).
+  `400 send.inbox_invalid`, `params.part` (`title`, `summary`, `link`) ve
+  `params.reason` (`empty`, `too_long`, `variable`, `contact`, `web_address`,
+  `link_not_allowed`, `render`). Kişi adı denetlenemez; yazan sorumludur.
+- Öğe 90 gün kalır.
+
+**Kime.** Postanın kitlesine, hesabıyla:
+
+| Alıcı | Posta | Öğe |
+|---|---|---|
+| hesabı ve adresi olan | gider | yazılır |
+| adresi bastırılmış, ayrılmış ya da hiç yok | gitmez | yazılır |
+| kategoriyi kapatmış ya da duyuru akışından çıkmış | gitmez | yazılmaz (`preference`) |
+| hesabı kapalı ya da siliniyor | gitmez | yazılmaz (`disabled`) |
+| kaydın öğesini başka bir gönderimden almış (haber) | "bir kez" kuralı | yazılmaz (`already_received`) |
+
+Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
+Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
+
+**Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
+taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim
+`400 send.inbox_not_supported`. Ticari içerikli gönderim
+`400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
+hemen yazılır.
+
+**Ne zaman ve kaç kez.** Öğeler kuyruk satırlarıyla aynı işlemde yazılır,
+zamanlanmış gönderimde zamanı gelince. Bir gönderim bir kişiye en çok bir öğe
+yazar (tekil indeks).
+
+- "Başarısızları yeniden dene" yalnız postayı kuyruğa alır.
+- "Eksik kalanlara gönder" ilk gönderimin kanallarına ve metnine uyar, öğesi
+  olana ikincisini yazmaz.
+- Test postası ve haber denemesi öğe yazmaz.
+- İptal, gidecek postayı durdurur; yazılmış öğeler kalır (yanıtta
+  `inbox_written`).
+- Yalnız kutuya giden gönderim kimseye öğe yazamayacaksa yapılmaz:
+  `422 send.inbox_no_recipients` (haberde `news_send.no_recipients`),
+  zamanlanmışta `audience_empty`.
+
+**Sayılar.** `POST /v1/mail_tasks/skip-count` ve `POST /v1/news_sends/count`
+`inbox` döner. `GET /v1/mail_tasks/{id}`: `channels`, `inbox` (metin),
+`inbox_counts` (`written`, `skipped`). Sayılar gönderimde durur, öğeler
+silinince de kalır. Kimin aldığı ve okuduğu hiçbir uçta yoktur. Panel
+kanalı `GET /v1/mail_tasks/tracking-mode` ve
+`GET /v1/news_sends/availability` yanıtındaki `inbox_available` ile gösterir.
+
+**Öğenin türü.** `type` haberde `news.sent`, öteki gönderimde
+`operator.send`. Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
+Template seed), ama öğe türün metnini değil gönderiminkini taşır ve yazılması
+tohuma bağlı değildir: tohumsuz ortamda öğe aynen yazılır ve okunur, yalnız
+panelin tür listesinde görünmez. İstemci tanımadığı türü genel simgeyle
+göstermelidir.
+
+**Kapatınca.** Yeni gönderim kutuyu isteyemez, "eksik kalanlara gönder" öğe
+yazmaz (yalnız kutuya gitmiş gönderimde `400 send.inbox_not_enabled`). Önceden
+zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir.
+
 ## Kişinin kendi uçları
 
 Yalnız kişinin kendi token'ı: yerelde doğrulanmalı (realm'in anahtarlarıyla
@@ -235,8 +316,17 @@ hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı
   [`data-lifecycle.md`](data-lifecycle.md#account-erasure).
 - Öğelerin içeriği hiçbir operatör ucunda görünmez; loglarda kişi, metin ve
   bağlantı yazılmaz.
+- Elle gönderimin kutu metni gönderimde, içeriğiyle aynı süre durur
+  ([`icerik-ve-saklama.md`](icerik-ve-saklama.md)); silinen kişiyi anıyorsa
+  hesap silmede boşalır.
 
 ## Geri dönüş
+
+Elle gönderimin göçleri (`20261223180000`–`20261223180200`) yalnız ekler: eski
+imaj kutuyu okumaya ve yazmaya devam eder. Kutuya da giden gönderim eski
+imajda yalnız postasıyla görünür. Bekleyen zamanlanmış gönderimi eski imaj
+**postayla** gönderir, öğe yazmaz: imajı geri almadan önce kutuya gidenleri
+iptal edin. Down göçü bu öğeleri siler.
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken

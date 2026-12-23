@@ -475,7 +475,10 @@ variable put in a link (a reset, verification or login link).
 SkyNotify is the club's one communication service; the in-app inbox is one of
 its channels ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Contract: [`inbox.md`](inbox.md).
 
-- **What is kept.** One row per person per notification whose type goes to
+- **What is kept.** One row per person per send made by hand to the inbox
+  (the send's own title, summary and link, the same for everyone; the send
+  keeps them in `mail_tasks.inbox` as long as its content, and its numbers in
+  `inbox_counts`), and one per person per notification whose type goes to
   the inbox: the type's inbox text rendered once for the notification (a
   title, a summary, and a link: an in-app path or an https address on
   yildizskylab.com), not a copy of the ticket, certificate or
@@ -778,6 +781,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
+| `mail_tasks.inbox` | the send's inbox text names E or N | NULL (counted in `variables_cleared`); a send still waiting for its time is stopped |
 | `device_registrations` | `user_id` = S | deleted |
 | `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 

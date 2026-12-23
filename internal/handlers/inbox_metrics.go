@@ -7,15 +7,17 @@ import (
 )
 
 // inboxSource is what wrote an inbox item: a notification a service or an
-// operator sent, or Mail onayı telling its approvers and submitter.
+// operator sent, Mail onayı telling its approvers and submitter, or a send
+// made by hand with the inbox among its channels.
 type inboxSource int
 
 const (
 	inboxFromNotification inboxSource = iota
 	inboxFromApproval
+	inboxFromSend
 )
 
-var inboxSources = [...]string{inboxFromNotification: "notification", inboxFromApproval: "approval"}
+var inboxSources = [...]string{inboxFromNotification: "notification", inboxFromApproval: "approval", inboxFromSend: "send"}
 
 // InboxMetrics counts the inbox items this process wrote, for /v1/metrics:
 // counts by source, never a person or a notification's type. Nil counts
@@ -29,6 +31,10 @@ func (m *InboxMetrics) wrote(source inboxSource, n int) {
 		m.written[source].Add(int64(n))
 	}
 }
+
+// WroteSend counts the items a send made by hand wrote
+// (mailer.WithInboxWritten).
+func (m *InboxMetrics) WroteSend(n int) { m.wrote(inboxFromSend, n) }
 
 // Prometheus is the inbox's series on /v1/metrics.
 func (m *InboxMetrics) Prometheus() string {

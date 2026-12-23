@@ -129,6 +129,10 @@ type RecipientInfo struct {
 	// off the row (no List-Unsubscribe): a News send's test mail, whose link
 	// is a sample that changes nothing.
 	UnsubscribeInBodyOnly bool
+	// InboxOnly: no mail can go to the person, only the send's inbox item
+	// (EnqueueWithRecipientsParams.Inbox); so it is of one without an
+	// address, whatever this says.
+	InboxOnly bool
 }
 
 type EnqueueWithRecipientsParams struct {
@@ -163,6 +167,10 @@ type EnqueueWithRecipientsParams struct {
 	// go (mail_queue.source_ref, the record's once-per-mailbox index); nil
 	// for any other send.
 	SourceRef *string
+	// Inbox asks for inbox items beside the mail, or instead of it
+	// (inbox_channel.go); nil for none. Recipients then name the people
+	// without an address too.
+	Inbox *InboxSend
 }
 
 type Mailer interface {
@@ -403,6 +411,8 @@ type mailerImpl struct {
 	// refuseReserved writes a recipient in a reserved domain failed when a
 	// send is queued (WithReservedDomainsRefused); off by default.
 	refuseReserved bool
+	// inboxWritten hears of a send's inbox items (WithInboxWritten).
+	inboxWritten func(n int)
 	// lanes are the sender lanes (WithSendLanes; lanes.go): every lane off
 	// by default. templateKey reads a send's template for a mail's lane;
 	// graphTokens and exchangeTokens are the application's tokens, shared
@@ -725,6 +735,8 @@ type commonMailRow struct {
 	// EraseAfterSend: the send keeps no record of its recipient (core's
 	// account deletion notices), so it goes to an erased person too.
 	EraseAfterSend bool
+	// InboxOnly: RecipientInfo.InboxOnly, or no address.
+	InboxOnly bool
 }
 
 // queue writes sends through q: the pool's queries, or a transaction's, in
@@ -816,6 +828,7 @@ func (m *mailerImpl) pooledWith(ctx context.Context, priority Priority, verdicts
 		return uuid.Nil, err
 	}
 	m.wakeIf(result.queued)
+	m.wroteInbox(result.inbox)
 	return id, nil
 }
 
@@ -893,8 +906,8 @@ func (m *mailerImpl) EnqueueWithRecipients(ctx context.Context, params EnqueueWi
 	case params.Preferences != nil:
 	case params.System:
 		params.Preferences = m.ResolveSystemTracking(ctx, params.Recipients)
-	case params.Tracking && m.TrackingAvailable():
-		params.Preferences = m.ResolveTracking(ctx, params.TemplateID, params.MailListID, params.Recipients)
+	case params.Tracking && !params.Inbox.only() && m.TrackingAvailable():
+		params.Preferences = m.ResolveTracking(ctx, params.TemplateID, params.MailListID, Addressed(params.Recipients))
 	}
 	var verdicts *PreferenceVerdicts
 	if !params.SelfTest {
@@ -904,8 +917,11 @@ func (m *mailerImpl) EnqueueWithRecipients(ctx context.Context, params EnqueueWi
 		}
 	}
 	return m.pooledWith(ctx, PriorityBulk, verdicts, func(q *queue) (uuid.UUID, queueResult, error) {
-		id, queued, err := q.enqueueWithRecipients(ctx, params)
-		return id, queueResult{queued: queued}, err
+		id, result, err := q.enqueueWithRecipients(ctx, params)
+		if err != nil {
+			return uuid.Nil, queueResult{}, err
+		}
+		return id, result, inboxNobody(params.Inbox, result)
 	})
 }
 
@@ -944,6 +960,8 @@ func (q *queue) EnqueueWithRecipients(ctx context.Context, params EnqueueWithRec
 type queueResult struct {
 	queued  bool
 	tracked bool
+	// inbox is what a send with an inbox channel wrote there.
+	inbox *InboxCounts
 }
 
 // A send is queued in two steps (audience.go): it is opened, which writes its
@@ -995,16 +1013,16 @@ func (q *queue) enqueueSingle(ctx context.Context, arg database.CreateSingleMail
 // goes to its own sender alone.
 var ErrSelfTestRecipients = errors.New("mailer: a test mail (SelfTest) goes to exactly one recipient, its sender")
 
-func (q *queue) enqueueWithRecipients(ctx context.Context, params EnqueueWithRecipientsParams) (uuid.UUID, bool, error) {
+func (q *queue) enqueueWithRecipients(ctx context.Context, params EnqueueWithRecipientsParams) (uuid.UUID, queueResult, error) {
 	if params.SelfTest && len(params.Recipients) != 1 {
-		return uuid.Nil, false, ErrSelfTestRecipients
+		return uuid.Nil, queueResult{}, ErrSelfTestRecipients
 	}
 	send, err := q.openToRecipients(ctx, params)
 	if err != nil {
-		return uuid.Nil, false, err
+		return uuid.Nil, queueResult{}, err
 	}
 	result, err := q.queueAudience(ctx, send, params.Recipients, params.Preferences)
-	return send.taskID, result.queued, err
+	return send.taskID, result, err
 }
 
 // mailTemplates holds one template's three parsed parts.

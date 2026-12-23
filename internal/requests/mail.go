@@ -30,6 +30,7 @@ type CreateMailTask struct {
 	// Open and click tracking: each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links. Ignored (and answered false) while SkyNotify's tracking is off and for a System or sensitive template, which are never tracked; a mailing list's address-only recipients are tracked too.
 	Tracking bool `json:"tracking"`
 	SendPurpose
+	SendChannels
 	NoAttachments
 	NoSendTime
 }
@@ -51,6 +52,7 @@ type SendSingleMail struct {
 	EraseAfterSend bool `json:"erase_after_send"`
 	// A service's Mail attachments (ADR 0082): at most 2, PDF or PNG, 2 MB decoded in all; a person's token is refused (400 attachment.service_only). Kept only until the mail is sent or fails for good. Not part of the Idempotency-Key's request digest: a retry with a file drawn again is the same mail.
 	Attachments []MailAttachment `json:"attachments,omitempty"`
+	InboxUnsupported
 	NoSendTime
 }
 
@@ -73,5 +75,6 @@ type SendFormSource struct {
 	BodyVariables map[string]interface{} `json:"body_variables"`
 	Tracking      bool                   `json:"tracking"`
 	SendPurpose
+	InboxUnsupported
 	ScheduleUnsupported
 }

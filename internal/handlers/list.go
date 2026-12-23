@@ -114,9 +114,15 @@ func userSub(u *gocloak.User) *uuid.UUID {
 // groupRecipients are a Keycloak group's members a send goes to: those with
 // an address, by name (their username without one), with their subject.
 func groupRecipients(members []*gocloak.User) []mailer.RecipientInfo {
+	return groupAudience(members, false)
+}
+
+// groupAudience is groupRecipients, and for a send that goes to the inbox too
+// also the members without an address: their account is enough for that.
+func groupAudience(members []*gocloak.User, inbox bool) []mailer.RecipientInfo {
 	recipients := make([]mailer.RecipientInfo, 0, len(members))
 	for _, m := range members {
-		if gocloak.PString(m.Email) == "" {
+		if gocloak.PString(m.Email) == "" && !inbox {
 			continue
 		}
 		name := strings.TrimSpace(gocloak.PString(m.FirstName) + " " + gocloak.PString(m.LastName))

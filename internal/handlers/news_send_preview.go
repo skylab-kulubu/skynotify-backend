@@ -36,6 +36,8 @@ type NewsSendAvailability struct {
 	Available bool `json:"available"`
 	// Where the mail's "Sitede oku" opens: home (the site's home page) or pages (the record's own page).
 	ReadMore string `json:"read_more" enums:"home,pages"`
+	// True while MANUAL_INBOX_CHANNEL=on: a News send may name inbox among its channels.
+	InboxAvailable bool `json:"inbox_available"`
 }
 
 // Availability godoc
@@ -50,7 +52,7 @@ type NewsSendAvailability struct {
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
-	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore})
+	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox})
 }
 
 // newsMail is a News send's mail before any recipient: the record, its
@@ -128,7 +130,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 // Test godoc
 //
 //	@Summary		Send a News send's mail to yourself
-//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included (429 mail_test.rate_limited). Not on the send list and in none of its counts; who sent it is recorded, never the address. commercial_content_absent is not asked here.
+//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included (429 mail_test.rate_limited). Not on the send list and in none of its counts; who sent it is recorded, never the address. commercial_content_absent is not asked here. It writes no inbox item, whatever channels says.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -223,12 +225,14 @@ type NewsSendCount struct {
 	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.
 	AlreadySentTaskID *uuid.UUID     `json:"already_sent_task_id"`
 	Source            NewsSendSource `json:"source"`
+	// Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
+	Inbox *int `json:"inbox" extensions:"x-nullable"`
 }
 
 // Count godoc
 //
 //	@Summary		Count who a News send would reach
-//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued.
+//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. With inbox among the channels inbox is how many people may get an item.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -253,6 +257,10 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	teams := params.Audience.Teams
 	if (params.Audience.Type == news.AudienceTypeMembers) != (len(teams) == 0) {
 		return errNewsTeams
+	}
+	inbox, _, err := asksInbox(h.options.Inbox, requests.SendChannels{Channels: params.Channels})
+	if err != nil {
+		return err
 	}
 	ctx := c.Context()
 	record, _, err := h.load(ctx, params.Slug)
@@ -286,5 +294,8 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 		return err
 	}
 	answer.Counts.AlreadyReceived = len(received)
+	if inbox {
+		answer.Inbox = &answer.Counts.Total
+	}
 	return c.JSON(answer)
 }

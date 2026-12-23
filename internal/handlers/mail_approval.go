@@ -389,6 +389,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	if params.ScheduledAt != nil {
 		return errScheduleNotSupported
 	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -842,6 +845,9 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	}
 	if params.ScheduledAt != nil {
 		return errScheduleNotSupported
+	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
 	}
 	send, err := approvalSendOf(params)
 	if err != nil {

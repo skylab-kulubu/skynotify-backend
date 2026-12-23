@@ -73,7 +73,7 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 // CancelTask godoc
 //
 //	@Summary		Cancel a send
-//	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). A scheduled send that has not gone out, a single mail too, is cancelled whole: it never goes out, and has no recipient to count. Who may pause it may cancel it.
+//	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). A scheduled send that has not gone out, a single mail too, is cancelled whole: it never goes out, and has no recipient to count. Who may pause it may cancel it. Inbox items the send wrote stay: inbox_written says how many.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"

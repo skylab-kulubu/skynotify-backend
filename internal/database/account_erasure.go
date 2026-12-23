@@ -468,7 +468,7 @@ var keepNamesSteps = []erasureStep{
 		              schedule_claimed_by = NULL,
 		              schedule_claimed_at = NULL
 		          WHERE t.schedule_state IN ('scheduled', 'firing')
-		            AND (` + scheduledToPerson + ` OR ` + nameIn("t.body_variables::text") + `)
+		            AND (` + scheduledToPerson + ` OR ` + nameIn("t.body_variables::text") + ` OR ` + nameIn("COALESCE(t.inbox::text, '')") + `)
 		          RETURNING t.id),
 		          counted AS (INSERT INTO mail_engine_events (kind)
 		              SELECT 'schedule_fire_failed' FROM stopped)
@@ -489,6 +489,16 @@ var keepNamesSteps = []erasureStep{
 		             OR ` + scheduledToPerson + `
 		             OR (EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id)
 		                 AND NOT EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND NOT ` + toPerson + `)))`,
+	},
+	{
+		// The text a send wrote to its people's inboxes, when it names the
+		// person; the items themselves go below.
+		name:  "send inbox text",
+		count: AccountErasureVariablesCleared,
+		sql: `UPDATE mail_tasks
+		      SET inbox = NULL
+		      WHERE inbox IS NOT NULL
+		        AND ` + nameIn("inbox::text"),
 	},
 	{
 		name:  "approval variables",

@@ -562,7 +562,7 @@ Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka b
 | `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
 | `skynotify_throttle_events_total` | sayaç | süreç |
 | `skynotify_schedule_fire_failures_total` (vazgeçilen zamanlanmış gönderim) | sayaç | süreç |
-| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`) | sayaç | süreç |
+| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`, `send`) | sayaç | süreç |
 | `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
 | `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
 | `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |

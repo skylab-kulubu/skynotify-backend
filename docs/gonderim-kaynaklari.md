@@ -114,6 +114,10 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
     dek ulaştığı posta kutusu sayısı (bu kitleden atlanacakların üst sınırı;
     kesin sayı gönderimde); bu kitleye gönderim varsa `already_sent_task_id`.
   - `GET /v1/news_sends/availability`: `SKYNOTIFY_NEWS_SEND` açık mı.
+- **Kutu.** `MANUAL_INBOX_CHANNEL` açıkken `channels` ile kaydın başlığı,
+  özeti ve bağlantısı kişinin uygulama içi kutusuna da, ya da yalnız oraya
+  yazılır; bir kayıttan bir kişiye bir öğe
+  ([`inbox.md`](inbox.md#elle-gönderim-manual_inbox_channel)).
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 

@@ -399,7 +399,7 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Produce		json
 //	@Success		201	{object}	handlers.CreatedMailTask	"New task"
 //	@Success		200	{object}	handlers.CreatedMailTask	"Same task for an exact retry"
-//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed"
+//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed; send.inbox_not_enabled, send.inbox_needs_accounts: a Forms source holds addresses only"
 //	@Failure		403	{object}	apperrors.Problem			"Current skynotify:mails:write permission required: skynotify:mails:send opens single mails only, its holder submits the source for approval"
 //	@Failure		404	{object}	apperrors.Problem			"No such source owned by the caller"
 //	@Failure		409	{object}	apperrors.Problem			"Source invalidated, consumed differently or busy"
@@ -416,6 +416,9 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	}
 	if p.ScheduledAt != nil {
 		return errScheduleNotSupported
+	}
+	if err := refuseInbox(h.manualInbox, p.InboxUnsupported, errInboxNeedsAccounts); err != nil {
+		return err
 	}
 	m, ok := h.mailer.(mailer.Transactional)
 	if !ok {

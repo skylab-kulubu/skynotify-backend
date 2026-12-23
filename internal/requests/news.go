@@ -24,6 +24,7 @@ type SendNews struct {
 	CommercialContentAbsent *bool `json:"commercial_content_absent"`
 	// Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).
 	Tracking bool `json:"tracking"`
+	SendChannels
 	NoAttachments
 	ScheduleUnsupported
 }
@@ -33,4 +34,6 @@ type SendNews struct {
 type CountNewsSend struct {
 	Slug     string           `json:"slug" validate:"required,max=200"`
 	Audience NewsSendAudience `json:"audience" validate:"required"`
+	// The channels the send would go to, as POST /news_sends takes them; with inbox among them the answer carries inbox.
+	Channels []string `json:"channels" enums:"email,inbox"`
 }

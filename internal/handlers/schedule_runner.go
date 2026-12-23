@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,7 +184,7 @@ func (r *ScheduleRunner) audience(ctx context.Context, claim *mailer.ScheduleCla
 	if err != nil {
 		return false, nil, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
 	}
-	return false, groupRecipients(users), nil
+	return false, groupAudience(users, slices.Contains(claim.Channels, mailer.ChannelInbox)), nil
 }
 
 // scheduleFailureTexts say a send's fire_error to its sender.
