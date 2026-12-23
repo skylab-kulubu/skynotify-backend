@@ -46,7 +46,8 @@ var (
 	// Retrying failures: their own sends; every send takes retriesEverySend.
 	RetryOwnSends = Rule{mailsWriteRole, MailApproverRole}
 
-	// A News send's preview, test mail and count; sending it takes DirectSender.
+	// A News send's preview, test mail and count; sending it, to its
+	// audience or to who was missing from it, takes DirectSender.
 	PrepareNews = Rule{mailsWriteRole}
 
 	// Deciding the requests of Mail onayı, and putting back recipients the

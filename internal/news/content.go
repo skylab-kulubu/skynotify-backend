@@ -1,6 +1,7 @@
 package news
 
 import (
+	"fmt"
 	"html"
 	"net/url"
 	"regexp"
@@ -207,6 +208,35 @@ func AudienceKey(kind string, teams []string) string {
 	}
 	slices.Sort(sorted)
 	return AudienceTypeTeams + ":" + strings.Join(slices.Compact(sorted), ",")
+}
+
+// resendSuffix ends an extra send's audience key: #ek-<n>, the n-th send of
+// the record to who was missing from an earlier send to that audience.
+var resendSuffix = regexp.MustCompile(`#ek-[0-9]+$`)
+
+// ResendAudienceKey is the audience key of the n-th extra send to the
+// audience of key.
+func ResendAudienceKey(key string, n int) string {
+	return fmt.Sprintf("%s#ek-%d", BaseAudienceKey(key), n)
+}
+
+// BaseAudienceKey is key without an extra send's #ek-<n>.
+func BaseAudienceKey(key string) string {
+	return resendSuffix.ReplaceAllString(key, "")
+}
+
+// ParseAudienceKey reads AudienceKey's text back, an extra send's too; false
+// when it is not one.
+func ParseAudienceKey(key string) (kind string, teams []string, ok bool) {
+	key = BaseAudienceKey(key)
+	if key == AudienceTypeMembers {
+		return AudienceTypeMembers, nil, true
+	}
+	named, isTeams := strings.CutPrefix(key, AudienceTypeTeams+":")
+	if !isTeams || named == "" {
+		return "", nil, false
+	}
+	return AudienceTypeTeams, strings.Split(named, ","), true
 }
 
 // SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail

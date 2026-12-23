@@ -229,8 +229,8 @@ func TestAnApprovedNewsRecordsVersion(t *testing.T) {
 
 	behind := w.approve(token, "k1", approvedSend("kayitlar", 4, "members"))
 	if behind.status != fiber.StatusServiceUnavailable || behind.error.Code != "news_send.record_behind" || behind.retryAfter == "" ||
-		behind.error.Params["version"] != float64(3) || w.cms.reads != 3 {
-		t.Fatalf("behind: %d %s, Retry-After %q, %d reads", behind.status, behind.raw, behind.retryAfter, w.cms.reads)
+		behind.error.Params["version"] != float64(3) || w.cms.asked != 3 {
+		t.Fatalf("behind: %d %s, Retry-After %q, %d reads", behind.status, behind.raw, behind.retryAfter, w.cms.asked)
 	}
 	if s := w.approve(token, "k2", approvedSend("arsivli", 1, "members")); s.status != fiber.StatusConflict || s.error.Code != "news_send.not_published" {
 		t.Fatalf("archived: %d %s", s.status, s.raw)
@@ -241,8 +241,8 @@ func TestAnApprovedNewsRecordsVersion(t *testing.T) {
 
 	// The CMS catches up while the request waits, two versions on.
 	w.cms.mu.Lock()
-	w.cms.reads, w.cms.catchUp = 0, func(f *fakeCMS) {
-		if f.reads == 2 {
+	w.cms.asked, w.cms.catchUp = 0, func(f *fakeCMS) {
+		if f.asked == 2 {
 			record := f.records["kayitlar"]
 			record.Version = 5
 			f.records["kayitlar"] = record
@@ -343,5 +343,25 @@ func TestApprovedNewsSendIsOnceUnderConcurrentRequests(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != 1 || fresh != 1 {
 		t.Fatalf("%d sends, %d first answers, want one of each", n, fresh)
+	}
+}
+
+// Who already got the record at an old address does not get it again at a new
+// one: an approved send queues by the same rule as a person's.
+func TestAnApprovedNewsSendLeavesOutWhoGotTheRecordAtAnOldAddress(t *testing.T) {
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	token := bearer(t, newsService, true, newsServiceRoles...)
+	if s := w.approve(token, "k1", approvedSend("kayitlar", 3, "teams", "/UYELER/ARGE/WEBLAB")); s.status != fiber.StatusCreated {
+		t.Fatalf("the team: %d %s", s.status, s.raw)
+	}
+	if _, err := w.store.Conn.Exec(context.Background(), `UPDATE mail_queue SET status = 'sent', sent_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	w.audiences.mu.Lock()
+	w.audiences.answers["members"].People[0].Email = "ayse.yeni@example.org"
+	w.audiences.mu.Unlock()
+	if s := w.approve(token, "k2", approvedSend("kayitlar", 3, "members")); s.status != fiber.StatusCreated || s.result.Queued != 1 || s.result.Counts.AlreadyReceived != 2 {
+		t.Fatalf("every Member: %d %s", s.status, s.raw)
 	}
 }

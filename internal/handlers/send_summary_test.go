@@ -600,7 +600,7 @@ func TestSendListAndDetailKeepTheFieldsThePanelReads(t *testing.T) {
 	known := map[string]bool{"created_at": true, "status": true, "recipient_counts": true, "template_key": true, "audience": true,
 		"content_access": true, "content_sensitive": true, "content_expires_at": true, "tracking": true,
 		"purpose": true, "category": true, "transactional_statement": true, "commercial_content_absent": true, "own_event_statement": true,
-		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true, "schedule": true,
+		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true, "schedule": true, "source": true,
 		// The detail's failed recipients by class (motor 04) and its retry (motor 05).
 		"failures": true, "uncertain": true, "retryable": true, "retryable_uncertain": true, "retry_rounds": true}
 	for field := range want {
@@ -617,6 +617,9 @@ func TestSendListAndDetailKeepTheFieldsThePanelReads(t *testing.T) {
 		}
 		if schedule, there := row["schedule"]; !there || schedule != nil {
 			t.Errorf("%s: schedule = %#v, want null (it went out at once)", name, schedule)
+		}
+		if source, there := row["source"]; !there || source != nil {
+			t.Errorf("%s: source = %#v, want null (a list send, of no News record)", name, source)
 		}
 		createdAt, err := time.Parse(time.RFC3339Nano, fmt.Sprint(row["created_at"]))
 		if err != nil || !createdAt.Equal(now.Add(-time.Hour)) {

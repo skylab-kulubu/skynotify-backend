@@ -315,7 +315,9 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN manual_retries = 0 OR (manual_retries = 1 AND last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     ELSE source_ref END
 WHERE id = ANY ($1::uuid[])
   AND status = 'processing'
   AND claimed_by = $2::text
@@ -330,6 +332,9 @@ type CancelClaimedRowsParams struct {
 // cancelled), nothing tried. A cancelled row of a News send gives up its
 // source_ref: its recipient never got the record's mail, so a later send of
 // the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
+// Not a row put back by hand after an uncertain failure, nor one put back
+// more than once (only its last failure is known): its first mail may have
+// gone out, so it keeps its source_ref and nobody gets the record twice.
 func (q *Queries) CancelClaimedRows(ctx context.Context, arg CancelClaimedRowsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {
@@ -397,7 +402,9 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN q.manual_retries = 0 OR (q.manual_retries = 1 AND q.last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     ELSE q.source_ref END
 FROM mail_tasks mt
 WHERE mt.id = q.task_id
   AND mt.cancelled_at IS NOT NULL
@@ -409,7 +416,7 @@ WHERE mt.id = q.task_id
 // tried: at the cancel, and on the reaper's turn for a row a retry or an
 // expired lease put back to pending since. task_id NULL sweeps every
 // cancelled send. As CancelClaimedRows, a cancelled row gives up its
-// source_ref.
+// source_ref unless its first mail may have gone out.
 func (q *Queries) CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelPendingRows, taskID)
 	if err != nil {
@@ -1107,6 +1114,7 @@ WHERE NOT mt.test_send
   AND ($6::uuid IS NULL OR mt.template_id = $6::uuid)
   AND ($7::uuid IS NULL OR mt.mail_list_id = $7::uuid)
   AND ($8::text IS NULL OR mt.sent_by = $8::text)
+  AND ($9::text IS NULL OR mt.source_ref = $9::text)
 `
 
 type CountMailTaskSendsParams struct {
@@ -1118,6 +1126,7 @@ type CountMailTaskSendsParams struct {
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
+	SourceRef     *string    `json:"source_ref"`
 }
 
 // The sends ListMailTaskSends lists under the same filters, every page. It
@@ -1134,6 +1143,7 @@ func (q *Queries) CountMailTaskSends(ctx context.Context, arg CountMailTaskSends
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,
+		arg.SourceRef,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -4542,6 +4552,61 @@ func (q *Queries) GetMailingListByIdIncludingArchived(ctx context.Context, id uu
 	return i, err
 }
 
+const getNewsResendSource = `-- name: GetNewsResendSource :one
+SELECT mt.id,
+       mt.body_variables,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_snapshot,
+       mt.source_audience,
+       mt.source_counts,
+       mt.tracking_requested,
+       mt.category,
+       (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
+       EXISTS (SELECT 1
+               FROM mail_queue q
+               WHERE q.task_id = mt.id
+                 AND q.status IN ('pending', 'processing'))::boolean                     AS open
+FROM mail_tasks mt
+WHERE mt.id = $1
+`
+
+type GetNewsResendSourceRow struct {
+	ID                uuid.UUID `json:"id"`
+	BodyVariables     []byte    `json:"body_variables"`
+	SourceRef         *string   `json:"source_ref"`
+	SourceVersion     *int      `json:"source_version"`
+	SourceSnapshot    []byte    `json:"source_snapshot"`
+	SourceAudience    *string   `json:"source_audience"`
+	SourceCounts      []byte    `json:"source_counts"`
+	TrackingRequested bool      `json:"tracking_requested"`
+	Category          *string   `json:"category"`
+	ContentGone       bool      `json:"content_gone"`
+	Open              bool      `json:"open"`
+}
+
+// The News send whose missing recipients are asked for (POST
+// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
+// content is still kept, and whether any of its rows is still to go out.
+func (q *Queries) GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error) {
+	row := q.db.QueryRow(ctx, getNewsResendSource, id)
+	var i GetNewsResendSourceRow
+	err := row.Scan(
+		&i.ID,
+		&i.BodyVariables,
+		&i.SourceRef,
+		&i.SourceVersion,
+		&i.SourceSnapshot,
+		&i.SourceAudience,
+		&i.SourceCounts,
+		&i.TrackingRequested,
+		&i.Category,
+		&i.ContentGone,
+		&i.Open,
+	)
+	return i, err
+}
+
 const getNewsSendApprovalByKey = `-- name: GetNewsSendApprovalByKey :one
 SELECT request_sha256, result
 FROM news_send_approvals
@@ -4767,6 +4832,34 @@ func (q *Queries) GetNotificationVariant(ctx context.Context, arg GetNotificatio
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getOpenNewsResend = `-- name: GetOpenNewsResend :one
+SELECT mt.id
+FROM mail_tasks mt
+WHERE mt.source_ref = $1::text
+  AND starts_with(mt.source_audience, $2::text || '#ek-')
+  AND EXISTS (SELECT 1
+              FROM mail_queue q
+              WHERE q.task_id = mt.id
+                AND q.status IN ('pending', 'processing'))
+ORDER BY mt.created_at DESC
+LIMIT 1
+`
+
+type GetOpenNewsResendParams struct {
+	SourceRef      string `json:"source_ref"`
+	SourceAudience string `json:"source_audience"`
+}
+
+// The extra send of a News record to an audience (source_audience
+// <audience>#ek-<n>) with rows still to go out, if there is one: a second
+// extra waits for it.
+func (q *Queries) GetOpenNewsResend(ctx context.Context, arg GetOpenNewsResendParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getOpenNewsResend, arg.SourceRef, arg.SourceAudience)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getOwnedMailFormSource = `-- name: GetOwnedMailFormSource :one
@@ -6115,6 +6208,27 @@ func (q *Queries) IsJSXSource(ctx context.Context, content string) (bool, error)
 	return is_source, err
 }
 
+const lastNewsResendNumber = `-- name: LastNewsResendNumber :one
+SELECT COALESCE(max(substring(mt.source_audience, '#ek-([0-9]+)$')::int), 0)::int AS last
+FROM mail_tasks mt
+WHERE mt.source_ref = $1::text
+  AND starts_with(mt.source_audience, $2::text || '#ek-')
+`
+
+type LastNewsResendNumberParams struct {
+	SourceRef      string `json:"source_ref"`
+	SourceAudience string `json:"source_audience"`
+}
+
+// The number of the last extra send of a News record to an audience,
+// cancelled ones included; 0 when there is none. Read under LockNewsSource.
+func (q *Queries) LastNewsResendNumber(ctx context.Context, arg LastNewsResendNumberParams) (int, error) {
+	row := q.db.QueryRow(ctx, lastNewsResendNumber, arg.SourceRef, arg.SourceAudience)
+	var last int
+	err := row.Scan(&last)
+	return last, err
+}
+
 const lastTemplateSeedVersion = `-- name: LastTemplateSeedVersion :one
 SELECT id, template_id, seq, subject, requested_subject, main_mode, author_kind, author_sub, author_name, created_at, published_at, base_version_id, is_current, discarded_at, name
 FROM template_version_summaries
@@ -7042,6 +7156,7 @@ WITH page AS (SELECT mt.id
                 AND ($9::uuid IS NULL OR mt.template_id = $9::uuid)
                 AND ($10::uuid IS NULL OR mt.mail_list_id = $10::uuid)
                 AND ($11::text IS NULL OR mt.sent_by = $11::text)
+                AND ($12::text IS NULL OR mt.source_ref = $12::text)
               ORDER BY mt.created_at DESC, mt.id DESC
               LIMIT $1 OFFSET $2)
 SELECT mt.id,
@@ -7097,7 +7212,11 @@ SELECT mt.id,
        mt.template_version_id,
        mt.schedule_revision,
        mt.schedule_recipient_name,
-       mt.schedule_recipient_email
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -7149,6 +7268,7 @@ type ListMailTaskSendsParams struct {
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
+	SourceRef     *string    `json:"source_ref"`
 }
 
 type ListMailTaskSendsRow struct {
@@ -7210,6 +7330,10 @@ type ListMailTaskSendsRow struct {
 	ScheduleRevision        int        `json:"schedule_revision"`
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
+	SourceRef               *string    `json:"source_ref"`
+	SourceVersion           *int       `json:"source_version"`
+	SourceAudience          *string    `json:"source_audience"`
+	SourceCounts            []byte     `json:"source_counts"`
 }
 
 // A send as every screen shows it — the home screen, the send list and a
@@ -7245,6 +7369,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,
+		arg.SourceRef,
 	)
 	if err != nil {
 		return nil, err
@@ -7312,6 +7437,10 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.ScheduleRevision,
 			&i.ScheduleRecipientName,
 			&i.ScheduleRecipientEmail,
+			&i.SourceRef,
+			&i.SourceVersion,
+			&i.SourceAudience,
+			&i.SourceCounts,
 		); err != nil {
 			return nil, err
 		}
@@ -7359,14 +7488,15 @@ WITH matching AS (SELECT mt.id,
   AND ($9::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($9::text[]))
   AND ($10::uuid IS NULL OR mt.template_id = $10::uuid)
   AND ($11::uuid IS NULL OR mt.mail_list_id = $11::uuid)
-  AND ($12::text IS NULL OR mt.sent_by = $12::text)),
+  AND ($12::text IS NULL OR mt.sent_by = $12::text)
+  AND ($13::text IS NULL OR mt.source_ref = $13::text)),
      -- The open rate is read only for sort open_rate, and only for the
      -- matching sends that were tracked (tracking_requested is set on every
      -- tracked send), in one pass each over their rows and their events:
      -- per-send subqueries would cost the planner past jit_above_cost.
      rated_tasks AS (SELECT id
                      FROM matching
-                     WHERE $13::text = 'open_rate'
+                     WHERE $14::text = 'open_rate'
                        AND tracking_requested),
      tracked AS (SELECT q.task_id,
                         count(*) FILTER (WHERE q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL) AS tracked,
@@ -7384,7 +7514,7 @@ WITH matching AS (SELECT mt.id,
      rated AS (SELECT m.id,
                       m.created_at,
                       CASE
-                          WHEN $13::text <> 'open_rate' OR NOT m.tracking_requested THEN NULL
+                          WHEN $14::text <> 'open_rate' OR NOT m.tracking_requested THEN NULL
                           -- As GET /mail_tasks/{id}/tracking reads it: the retained
                           -- totals once tracking closed or 90 days after the last mail.
                           WHEN m.tracking_closed_at IS NOT NULL
@@ -7457,7 +7587,11 @@ SELECT mt.id,
        mt.template_version_id,
        mt.schedule_revision,
        mt.schedule_recipient_name,
-       mt.schedule_recipient_email
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -7514,6 +7648,7 @@ type ListMailTaskSendsSortedParams struct {
 	TemplateID    *uuid.UUID `json:"template_id"`
 	ListID        *uuid.UUID `json:"list_id"`
 	SentBy        *string    `json:"sent_by"`
+	SourceRef     *string    `json:"source_ref"`
 	Sort          string     `json:"sort"`
 }
 
@@ -7576,6 +7711,10 @@ type ListMailTaskSendsSortedRow struct {
 	ScheduleRevision        int        `json:"schedule_revision"`
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
+	SourceRef               *string    `json:"source_ref"`
+	SourceVersion           *int       `json:"source_version"`
+	SourceAudience          *string    `json:"source_audience"`
+	SourceCounts            []byte     `json:"source_counts"`
 }
 
 // ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or
@@ -7599,6 +7738,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 		arg.TemplateID,
 		arg.ListID,
 		arg.SentBy,
+		arg.SourceRef,
 		arg.Sort,
 	)
 	if err != nil {
@@ -7667,6 +7807,10 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.ScheduleRevision,
 			&i.ScheduleRecipientName,
 			&i.ScheduleRecipientEmail,
+			&i.SourceRef,
+			&i.SourceVersion,
+			&i.SourceAudience,
+			&i.SourceCounts,
 		); err != nil {
 			return nil, err
 		}
@@ -7713,16 +7857,32 @@ func (q *Queries) ListMailingListAudience(ctx context.Context, mailListID uuid.U
 }
 
 const listNewsSourceAddresses = `-- name: ListNewsSourceAddresses :many
-SELECT DISTINCT lower(recipient_email)::text AS address
-FROM mail_queue
-WHERE source_ref = $1::text
+SELECT DISTINCT lower(q.recipient_email)::text AS address
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE q.source_ref = $1::text
+  AND NOT (q.status = 'failed'
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+    AND NOT starts_with(COALESCE(q.error, ''), $2::text)
+    AND (q.manual_retries = 0 OR (q.manual_retries = 1
+        AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+        AND NOT starts_with(COALESCE(q.last_failure, ''), $2::text)))
+    AND (mt.cancelled_at IS NOT NULL
+        OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $3::int)))
 `
+
+type ListNewsSourceAddressesParams struct {
+	SourceRef       string `json:"source_ref"`
+	MaybeSentPrefix string `json:"maybe_sent_prefix"`
+	RetryWindowDays int    `json:"retry_window_days"`
+}
 
 // The mailboxes a row of a News record was queued to go to, lower-cased:
 // every send of the record leaves them out ("zaten aldı"). A row written
-// failed at queueing, or cancelled, has no source_ref: not among them.
-func (q *Queries) ListNewsSourceAddresses(ctx context.Context, sourceRef string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listNewsSourceAddresses, sourceRef)
+// failed at queueing, or cancelled, has no source_ref: not among them; nor are
+// the rows ReleaseNewsFailedRows takes it from.
+func (q *Queries) ListNewsSourceAddresses(ctx context.Context, arg ListNewsSourceAddressesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listNewsSourceAddresses, arg.SourceRef, arg.MaybeSentPrefix, arg.RetryWindowDays)
 	if err != nil {
 		return nil, err
 	}
@@ -7734,6 +7894,43 @@ func (q *Queries) ListNewsSourceAddresses(ctx context.Context, sourceRef string)
 			return nil, err
 		}
 		items = append(items, address)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNewsSourcePeople = `-- name: ListNewsSourcePeople :many
+SELECT DISTINCT q.recipient_sub::uuid AS recipient_sub
+FROM mail_queue q
+WHERE q.source_ref = $1::text
+  AND q.recipient_sub IS NOT NULL
+  AND NOT (q.status = 'failed' AND q.manual_retries = 0
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
+  AND NOT (q.status IN ('sent', 'failed')
+    AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))
+`
+
+// The accounts a row of a News record went, may have gone or is still to go
+// to: who changed their address since gets the record no second time. An
+// account whose only row never went and never will (refused for good, its
+// address suppressed, a preference), or went and came back for good (a hard
+// bounce matched to it), is not among them: the mail never reached the old
+// address, and the new one has had none.
+func (q *Queries) ListNewsSourcePeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listNewsSourcePeople, sourceRef)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var recipient_sub uuid.UUID
+		if err := rows.Scan(&recipient_sub); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_sub)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -10827,6 +11024,47 @@ func (q *Queries) ReleaseMailQueueItem(ctx context.Context, arg ReleaseMailQueue
 	return result.RowsAffected(), nil
 }
 
+const releaseNewsFailedRows = `-- name: ReleaseNewsFailedRows :execrows
+UPDATE mail_queue q
+SET source_ref = NULL
+FROM mail_tasks mt
+WHERE mt.id = q.task_id
+  AND q.source_ref = $1::text
+  AND q.status = 'failed'
+  AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+  AND NOT starts_with(COALESCE(q.error, ''), $2::text)
+  AND (q.manual_retries = 0 OR (q.manual_retries = 1
+      AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+      AND NOT starts_with(COALESCE(q.last_failure, ''), $2::text)))
+  AND (mt.cancelled_at IS NOT NULL
+    OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $3::int))
+`
+
+type ReleaseNewsFailedRowsParams struct {
+	SourceRef       string `json:"source_ref"`
+	MaybeSentPrefix string `json:"maybe_sent_prefix"`
+	RetryWindowDays int    `json:"retry_window_days"`
+}
+
+// Takes its source_ref from every row of a News record that failed for a
+// while (transient) and that no retry can put back any more: its send was
+// cancelled, or queued more than retry_window_days ago. The relay, Graph or
+// core said no for now, or was not reached, so its recipient is missing the
+// record as a cancelled row's is (CancelPendingRows). A row whose failure may
+// hide a mail that went out keeps it: maybe_sent_prefix
+// (mailer.SendFailedPrefix), an answer that never came; and so does a row put
+// back by hand whose earlier failure is one of those, uncertain or not known.
+// Run under LockNewsSource before the record is queued again;
+// RequeueFailedRows leaves a row it was taken from, so a retry that read the
+// window just before it closed mails nobody twice.
+func (q *Queries) ReleaseNewsFailedRows(ctx context.Context, arg ReleaseNewsFailedRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseNewsFailedRows, arg.SourceRef, arg.MaybeSentPrefix, arg.RetryWindowDays)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseSchedule = `-- name: ReleaseSchedule :execrows
 UPDATE mail_tasks
 SET schedule_state      = 'scheduled',
@@ -10994,6 +11232,8 @@ WHERE q.task_id = $2
   AND q.subject <> ''
   AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
   AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)))
+  AND (q.source_ref IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.source_ref IS NOT NULL))
 `
 
 type RequeueFailedRowsParams struct {
@@ -11011,7 +11251,9 @@ type RequeueFailedRowsParams struct {
 // address or its body) or whose Mail attachment is (its file is emptied when
 // it fails: it would go without it), nor one to an address suppressed since
 // it failed (SuppressRetryRows writes it so, once a retry put something
-// back). Each starts its automatic attempts afresh, due now or, its send
+// back). Nor a News send's row that gave up its source_ref
+// (ReleaseNewsFailedRows): its recipient gets the record from another send.
+// Each starts its automatic attempts afresh, due now or, its send
 // paused, parked until it is resumed; the claim and the send start of the
 // attempt that failed it go, its error is kept in last_failure.
 func (q *Queries) RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error) {

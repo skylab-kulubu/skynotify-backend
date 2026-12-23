@@ -471,6 +471,8 @@ okuma kaydı sayfanın kendi okumasıdır.
 - Haber gönderiminde iptal edilen satır `source_ref`'ini bırakır: o alıcı
   "zaten aldı" sayılmaz. Aynı haber aynı kitleye yeniden gönderilince yalnız
   almamış olanlara gider (gitmiş ya da gönderilmekte olan satırlar dışlanır).
+  Elle geri alınmış satır, önceki hatası belirsizse (`uncertain`) ya da birden
+  çok geri alındıysa `source_ref`'ini korur: ilk postası gitmiş olabilir.
   İptal edilen gönderimin satırları hâlâ gönderiliyorsa ya da kuyruktaysa
   yeniden gönderim `409 news_send.cancel_finishing` (`params.task_id`) alır;
   iptal bitince açılır. Göç `20261031120000` eski iptal satırlarını temizler,

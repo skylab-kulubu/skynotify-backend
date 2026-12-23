@@ -547,6 +547,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			PausedAt:     send.PausedAt,
 			PausedReason: send.PausedReason,
 			CancelledAt:  send.CancelledAt,
+			Source:       sendSource(send),
 		}
 	}
 	return items, nil

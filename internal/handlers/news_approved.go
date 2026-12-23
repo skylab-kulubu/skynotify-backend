@@ -12,7 +12,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -167,17 +166,11 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 
 	// core is asked before the transaction: SkyNotify never waits for it
 	// holding one.
-	audience, err := h.audiences.Resolve(ctx, news.AudienceRequest{
+	audience, err := h.resolve(ctx, news.AudienceRequest{
 		Type: params.Audience.Type, Teams: params.Audience.Teams, NewsKind: record.Kind, Visibility: record.Audience,
 	})
-	switch {
-	case errors.Is(err, news.ErrTeamUnknown):
-		return result, errNewsTeamUnknown
-	case errors.Is(err, news.ErrVisibilityNotEnabled):
-		return result, errNewsPrivate
-	case err != nil:
-		log.Error().Ctx(ctx).Err(err).Msg("news send: core did not answer the audience")
-		return result, errNewsAudienceUnavailable
+	if err != nil {
+		return result, err
 	}
 	counts := countsOf(audience)
 	recipients, category := newsRecipients(audience.People, record.Kind, &counts)
@@ -219,37 +212,14 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		received, err := q.ListNewsSourceAddresses(ctx, sourceRef)
-		if err != nil {
+		if err := h.queueMissing(ctx, q, newsQueueing{
+			sentBy: key.sentBy, templateID: template.ID, variables: variables, snapshot: snapshot,
+			sourceRef: sourceRef, version: record.Version, audienceKey: audienceKey,
+			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose,
+		}, &counts, &result); err != nil {
 			return err
 		}
-		pending := withoutReceived(recipients, received, &counts)
-		if len(pending) == 0 {
-			return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": counts})
-		}
-		taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
-			SentBy: key.sentBy, TemplateID: template.ID, BodyVariables: variables, Recipients: pending,
-			Tracking: tracking, Preferences: preferences, Purpose: purpose, SourceRef: &sourceRef,
-		})
-		if err != nil {
-			return err
-		}
-		stored, err := json.Marshal(counts)
-		if err != nil {
-			return err
-		}
-		if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
-			ID: taskID, SourceRef: sourceRef, SourceVersion: record.Version, SourceSnapshot: snapshot,
-			SourceAudience: audienceKey, SourceCounts: stored,
-		}); err != nil {
-			return err
-		}
-		rows, err := q.CountMailTaskRows(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		result.CreatedMailTask = createdMailTask(taskID, tracking, purpose)
-		result.Queued, result.Failed, result.Counts = int(rows.Queued), int(rows.Failed), counts
+		result.Counts = counts
 		return key.record(ctx, q, params, result)
 	})
 	return result, err
@@ -401,7 +371,7 @@ func (h *mailHandlerImpl) GetNewsSend(c fiber.Ctx) error {
 		return err
 	}
 	report := NewsSendReport{ID: id, CreatedAt: items[0].CreatedAt, Status: items[0].Status, CancelledAt: items[0].CancelledAt,
-		Source: NewsSendSource{Ref: source.SourceRef, Slug: strings.TrimPrefix(source.SourceRef, "news:"),
+		Source: NewsSendSource{Ref: source.SourceRef, Slug: strings.TrimPrefix(source.SourceRef, newsSourcePrefix),
 			Version: source.SourceVersion, Kind: source.SourceRecordKind},
 		RecipientCounts: items[0].RecipientCounts, Failures: failureCountsOf(classes)}
 	if err := json.Unmarshal(source.SourceCounts, &report.Counts); err != nil {
