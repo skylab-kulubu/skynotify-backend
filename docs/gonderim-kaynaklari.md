@@ -77,6 +77,46 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
     kesin sayı gönderimde); bu kitleye gönderim varsa `already_sent_task_id`.
   - `GET /v1/news_sends/availability`: `SKYNOTIFY_NEWS_SEND` açık mı.
 
+### core'da onaylanan haber (`POST /v1/news_sends/approved`)
+
+Panelde onaylanan haberin postasını core'un servis hesabı gönderir. Mail
+onayına girmez, çünkü onay core'da oldu. Kişinin doğrudan gönderimi
+(`POST /v1/news_sends`) değişmez; iki yol aynı anahtarı (`SKYNOTIFY_NEWS_SEND`),
+aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
+
+- **Yetki.** `skynotify:news:send` rolü ve core'un kendi servis hesabı
+  (`client_id` = `azp` = `core`). Rolü taşısa da kişinin token'ı
+  (`auth.service_account_required`) ve başka servis hesabı 403 alır. Ayrı rol,
+  çünkü `skynotify:mails:write` kişilerde de vardır ve ucu tek başına core'a
+  daraltmaz. Rol Keycloak'ta core'a verilene kadar uç kimseye açık değildir.
+- **İstek.** `POST /v1/news_sends`'in alanları ve: `expected_version` (core'un
+  inscribed'a yayımladığı sürüm), `approved_in` (`core`), `approved_by`,
+  `requested_by` (Keycloak `sub`'ları; sunanın hesabı yoksa `null`),
+  `self_approved`. Kategori istekte yoktur, core'un kitle cevabından gelir.
+- **Tekrar anahtarı.** `Idempotency-Key` başlığı zorunlu
+  (`400 news_send.idempotency_key_required`) ve gönderim durdukça saklanır.
+  Aynı anahtar ilk cevabı döner (`Idempotent-Replayed: true`), kayıt sonradan
+  arşivlenmiş olsa da; başka istekle `422 news_send.idempotency_key_reused`.
+  `expected_version` isteğin parçası sayılmaz.
+- **Sürüm.** Okunan kayıt beklenenden eskiyse 1 ve 2 saniye sonra yeniden
+  okunur; hâlâ eskiyse `503 news_send.record_behind` (`Retry-After: 30`).
+  Daha yeniyse o sürüm gider: `source.version` giden, `expected_version`
+  beklenen sürümdür. Arşivli ya da bilinmeyen kayıt
+  `409 news_send.not_published`.
+- **"Devamını oku"** kaydın `canonicalUrl`'una gider (yalnız `https`); yoksa
+  `SKYNOTIFY_NEWS_READ_MORE` geçerlidir.
+- **Yeniden deneme.** `503` ve `409 news_send.cancel_finishing` aynı anahtarla
+  yeniden denenir; öteki 4xx cevaplar kesindir. `409 news_send.already_sent`
+  bu kitleye daha önce giden gönderimin kimliğini verir (`params.task_id`).
+- **Kayıt.** Onaylayan, sunan, anahtar ve cevap `news_send_approvals`'ta, görevle
+  aynı işlemde yazılır.
+
+**Sonuç: `GET /v1/news_sends/{id}`.** Haber gönderiminin durumu, sayıları,
+kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
+`skynotify:mails:read` her haber gönderimini okur. core'un servis hesabı
+`skynotify:news:send` ile yalnız kendi gönderimlerini okur, ötekiler 404'tür:
+`mails:read` ona herkesin adresini ve postasını da açardı.
+
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta

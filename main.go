@@ -104,8 +104,9 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@name
 //	@scope.skynotify:account:erase		Hesap silme komutu (core-erasure)
 //	@scope.skynotify:tracking:withdraw	Takibin geri alınması (core)
+//	@scope.skynotify:news:send			Onaylı haberin gönderilmesi (core)
 //	@scope.skynotify:mails:send			Forms kitlesinin hazırlanması (forms)
-//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
+//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw and skynotify:news:send core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
 
 //	@contact.name	Enes Genç
 //	@contact.url	https://enesgenc.dev
@@ -739,6 +740,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerNotificationRoutes(api, auth, h.notification)
 	registerSuppressionRoutes(api, auth, h.suppression)
 	registerNewsSendRoutes(api, auth, h.newsSend)
+	registerApprovedNewsRoutes(api, auth, h.newsSend, h.mail)
 }
 
 // registerListRoutes serves the mailing lists: written with

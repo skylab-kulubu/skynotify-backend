@@ -39,11 +39,18 @@ type fakeCMS struct {
 	mu      sync.Mutex
 	records map[string]news.Record
 	down    bool
+	reads   int
+	// catchUp runs before each read, with the lock held.
+	catchUp func(*fakeCMS)
 }
 
 func (f *fakeCMS) Get(_ context.Context, slug string) (news.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.reads++
+	if f.catchUp != nil {
+		f.catchUp(f)
+	}
 	if f.down {
 		return news.Record{}, errors.New("cms did not answer")
 	}
@@ -129,8 +136,10 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	auth := middlewares.NewAuthMiddleware("skynotify", newsUserinfo(t), middlewares.AudienceOff)
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
-	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences,
-		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}))
+	sends := handlers.NewNewsSendHandler(store, m, cms, audiences,
+		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome, RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}})
+	registerNewsSendRoutes(api, auth, sends)
+	registerApprovedNewsRoutes(api, auth, sends, handlers.NewMailHandler(store, m, nil))
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 

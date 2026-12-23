@@ -83,7 +83,7 @@ func Subject(record Record, asked string) string {
 	return record.Title
 }
 
-// ReadMoreURL is where the mail's "Devamını oku" goes.
+// ReadMoreURL is where SKYNOTIFY_NEWS_READ_MORE sends "Devamını oku".
 func ReadMoreURL(mode string, record Record) string {
 	if mode != ReadMorePages {
 		return SiteURL + "/"
@@ -142,6 +142,19 @@ type MailOptions struct {
 	ReadMore string
 	// ImageHosts are the hosts a cover may come from (SKYNOTIFY_NEWS_IMAGE_HOSTS).
 	ImageHosts []string
+	// OwnPage opens "Devamını oku" on the record's canonicalUrl when it has
+	// an https one, whatever ReadMore says (a send approved in core).
+	OwnPage bool
+}
+
+// readMore is where the mail's "Devamını oku" goes.
+func (o MailOptions) readMore(record Record) string {
+	if o.OwnPage {
+		if page := webLink(record.CanonicalURL); strings.HasPrefix(page, "https://") {
+			return page
+		}
+	}
+	return ReadMoreURL(o.ReadMore, record)
 }
 
 // Variables are the club.news template's variables for a send of record
@@ -163,7 +176,7 @@ func Variables(record Record, format, subject, preheader string, options MailOpt
 		"HeroAlt":     record.HeroAlt,
 		"CtaHref":     "",
 		"CtaLabel":    "",
-		"ReadMoreUrl": ReadMoreURL(options.ReadMore, record),
+		"ReadMoreUrl": options.readMore(record),
 		"KindLabel":   KindLabel(record.Kind),
 	}
 	if full {

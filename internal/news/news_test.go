@@ -44,12 +44,13 @@ func TestCMSReadsARecordWithItsDefaults(t *testing.T) {
 	}
 
 	v2 := cmsServer(t, http.StatusOK, `{"slug":"yeni-donem","version":5,"updatedAt":"2026-10-21T10:00:00Z","data":{"title":"Kayıtlar açıldı","body":"<p>x</p>",
-		"kind":"duyuru","audience":"herkes","heroAlt":"Afiş","cta":{"href":"https://forms.example/f","label":"Başvur"}}}`)
+		"kind":"duyuru","audience":"herkes","heroAlt":"Afiş","canonicalUrl":" https://yildizskylab.com/duyurular/yeni-donem ","cta":{"href":"https://forms.example/f","label":"Başvur"}}}`)
 	record, err = v2.Get(context.Background(), "yeni-donem")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Kind != KindAnnouncement || record.HeroAlt != "Afiş" || record.Cta == nil || record.Cta.Label != "Başvur" {
+	if record.Kind != KindAnnouncement || record.HeroAlt != "Afiş" || record.Cta == nil || record.Cta.Label != "Başvur" ||
+		record.CanonicalURL != "https://yildizskylab.com/duyurular/yeni-donem" {
 		t.Fatalf("record = %+v", record)
 	}
 }
@@ -239,6 +240,29 @@ func TestCoverOnlyFromTheClubsHosts(t *testing.T) {
 	} {
 		if got := Variables(Record{Title: "t", Body: "b", HeroImage: link}, FormatFull, "", "", hosts)["HeroUrl"]; got != want {
 			t.Errorf("HeroUrl(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+// OwnPage (a send approved in core) opens the record's canonicalUrl; without
+// an https one, or without OwnPage, the setting's address stays.
+func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
+	page := "https://yildizskylab.com/haberler/a"
+	for name, test := range map[string]struct {
+		canonical string
+		ownPage   bool
+		want      string
+	}{
+		"own page":          {page, true, page},
+		"a person's send":   {page, false, SiteURL + "/"},
+		"no canonical":      {"", true, SiteURL + "/"},
+		"not https":         {"http://yildizskylab.com/haberler/a", true, SiteURL + "/"},
+		"not a web address": {"javascript:alert(1)", true, SiteURL + "/"},
+	} {
+		vars := Variables(Record{Slug: "a", Title: "A", Kind: KindNews, CanonicalURL: test.canonical}, FormatSummary, "", "",
+			MailOptions{ReadMore: ReadMoreHome, OwnPage: test.ownPage})
+		if vars["ReadMoreUrl"] != test.want {
+			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], test.want)
 		}
 	}
 }

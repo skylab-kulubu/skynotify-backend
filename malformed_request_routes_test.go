@@ -120,6 +120,7 @@ func handledRoutes(t *testing.T) (*fiber.App, []handledRoute) {
 	// allRoutes leaves these two off, and off they answer before the body.
 	on := map[string]any{
 		"POST /v1/mail_tasks/skip-count": handlers.NewMailHandler(nil, countingMailer{}, nil).CountSkips,
+		"POST /v1/news_sends/approved":   handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).SendApproved,
 		"POST /v1/news_sends":            handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Send,
 	}
 	var routes []handledRoute

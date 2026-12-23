@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -104,6 +105,9 @@ type NewsSendOptions struct {
 	// ImageHosts are SKYNOTIFY_NEWS_IMAGE_HOSTS: the hosts a record's cover
 	// may come from; a cover from anywhere else is left out.
 	ImageHosts []string
+	// RecordWaits are the waits before a record older than an approved send
+	// expects is read again (POST /v1/news_sends/approved).
+	RecordWaits []time.Duration
 }
 
 func (o NewsSendOptions) mail() news.MailOptions {
@@ -116,6 +120,7 @@ type NewsSendHandler interface {
 	Preview(c fiber.Ctx) error
 	Test(c fiber.Ctx) error
 	Count(c fiber.Ctx) error
+	SendApproved(c fiber.Ctx) error
 }
 
 type newsSendHandlerImpl struct {

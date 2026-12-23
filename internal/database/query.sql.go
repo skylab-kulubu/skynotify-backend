@@ -4542,6 +4542,33 @@ func (q *Queries) GetMailingListByIdIncludingArchived(ctx context.Context, id uu
 	return i, err
 }
 
+const getNewsSendApprovalByKey = `-- name: GetNewsSendApprovalByKey :one
+SELECT request_sha256, result
+FROM news_send_approvals
+WHERE sent_by = $1::text
+  AND idempotency_key = $2::text
+`
+
+type GetNewsSendApprovalByKeyParams struct {
+	SentBy         string `json:"sent_by"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+type GetNewsSendApprovalByKeyRow struct {
+	RequestSha256 string `json:"request_sha256"`
+	Result        []byte `json:"result"`
+}
+
+// A News send approved in core (POST /v1/news_sends/approved; migration
+// 20261223190000): the answer its caller's Idempotency-Key was given, and the
+// request it was used with.
+func (q *Queries) GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendApprovalByKeyParams) (GetNewsSendApprovalByKeyRow, error) {
+	row := q.db.QueryRow(ctx, getNewsSendApprovalByKey, arg.SentBy, arg.IdempotencyKey)
+	var i GetNewsSendApprovalByKeyRow
+	err := row.Scan(&i.RequestSha256, &i.Result)
+	return i, err
+}
+
 const getNewsSendByAudience = `-- name: GetNewsSendByAudience :one
 SELECT mt.id, (mt.cancelled_at IS NOT NULL)::boolean AS cancelled
 FROM mail_tasks mt
@@ -4577,6 +4604,57 @@ func (q *Queries) GetNewsSendByAudience(ctx context.Context, arg GetNewsSendByAu
 	row := q.db.QueryRow(ctx, getNewsSendByAudience, arg.SourceRef, arg.SourceAudience)
 	var i GetNewsSendByAudienceRow
 	err := row.Scan(&i.ID, &i.Cancelled)
+	return i, err
+}
+
+const getNewsSendSource = `-- name: GetNewsSendSource :one
+SELECT mt.sent_by,
+       mt.source_ref::text       AS source_ref,
+       mt.source_version::int    AS source_version,
+       (mt.source_snapshot ->> 'kind')::text AS source_record_kind,
+       mt.source_counts::jsonb   AS source_counts,
+       a.approved_in,
+       a.approved_by,
+       a.requested_by,
+       a.self_approved,
+       a.expected_version
+FROM mail_tasks mt
+         LEFT JOIN news_send_approvals a ON a.task_id = mt.id
+WHERE mt.id = $1
+  AND mt.source_kind = 'news'
+`
+
+type GetNewsSendSourceRow struct {
+	SentBy           string  `json:"sent_by"`
+	SourceRef        string  `json:"source_ref"`
+	SourceVersion    int     `json:"source_version"`
+	SourceRecordKind string  `json:"source_record_kind"`
+	SourceCounts     []byte  `json:"source_counts"`
+	ApprovedIn       *string `json:"approved_in"`
+	ApprovedBy       *string `json:"approved_by"`
+	RequestedBy      *string `json:"requested_by"`
+	SelfApproved     *bool   `json:"self_approved"`
+	ExpectedVersion  *int    `json:"expected_version"`
+}
+
+// A News send's record, its numbers at queueing and, when it was approved in
+// core, by whom (GET /v1/news_sends/{id}); none for a send that is no News
+// send.
+func (q *Queries) GetNewsSendSource(ctx context.Context, id uuid.UUID) (GetNewsSendSourceRow, error) {
+	row := q.db.QueryRow(ctx, getNewsSendSource, id)
+	var i GetNewsSendSourceRow
+	err := row.Scan(
+		&i.SentBy,
+		&i.SourceRef,
+		&i.SourceVersion,
+		&i.SourceRecordKind,
+		&i.SourceCounts,
+		&i.ApprovedIn,
+		&i.ApprovedBy,
+		&i.RequestedBy,
+		&i.SelfApproved,
+		&i.ExpectedVersion,
+	)
 	return i, err
 }
 
@@ -5740,6 +5818,49 @@ func (q *Queries) InsertMailTaskIdempotencyKey(ctx context.Context, arg InsertMa
 	var task_id uuid.UUID
 	err := row.Scan(&task_id)
 	return task_id, err
+}
+
+const insertNewsSendApproval = `-- name: InsertNewsSendApproval :execrows
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by,
+                                 requested_by, self_approved, expected_version, result)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8,
+        $9, $10)
+ON CONFLICT (sent_by, idempotency_key) DO NOTHING
+`
+
+type InsertNewsSendApprovalParams struct {
+	TaskID          uuid.UUID `json:"task_id"`
+	SentBy          string    `json:"sent_by"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	RequestSha256   string    `json:"request_sha256"`
+	ApprovedIn      string    `json:"approved_in"`
+	ApprovedBy      string    `json:"approved_by"`
+	RequestedBy     *string   `json:"requested_by"`
+	SelfApproved    bool      `json:"self_approved"`
+	ExpectedVersion int       `json:"expected_version"`
+	Result          []byte    `json:"result"`
+}
+
+// Written in the transaction that queues the send; no row when another
+// request took the key first.
+func (q *Queries) InsertNewsSendApproval(ctx context.Context, arg InsertNewsSendApprovalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNewsSendApproval,
+		arg.TaskID,
+		arg.SentBy,
+		arg.IdempotencyKey,
+		arg.RequestSha256,
+		arg.ApprovedIn,
+		arg.ApprovedBy,
+		arg.RequestedBy,
+		arg.SelfApproved,
+		arg.ExpectedVersion,
+		arg.Result,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertNotification = `-- name: InsertNotification :one

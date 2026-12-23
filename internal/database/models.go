@@ -748,6 +748,21 @@ type MailingListRecipient struct {
 	RecipientID uuid.UUID `json:"recipient_id"`
 }
 
+// News sends approved in core (POST /v1/news_sends/approved): approver, submitter and core's Idempotency-Key. Account erasure replaces the two people.
+type NewsSendApproval struct {
+	TaskID          uuid.UUID `json:"task_id"`
+	SentBy          string    `json:"sent_by"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	RequestSha256   string    `json:"request_sha256"`
+	ApprovedIn      string    `json:"approved_in"`
+	ApprovedBy      string    `json:"approved_by"`
+	RequestedBy     *string   `json:"requested_by"`
+	SelfApproved    bool      `json:"self_approved"`
+	ExpectedVersion int       `json:"expected_version"`
+	Result          []byte    `json:"result"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 // One accepted POST /v1/notifications: type, caller, Idempotency-Key and a SHA-256 of the request, source, and its answer (counts only).
 type Notification struct {
 	ID             uuid.UUID `json:"id"`

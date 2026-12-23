@@ -2143,6 +2143,36 @@
                 },
                 "type": "object"
             },
+            "handlers.NewsSendApproval": {
+                "properties": {
+                    "approved_by": {
+                        "description": "Keycloak subjects; Silinmiş kullanıcı's (00000000-0000-4000-8000-000000000000) once their account is erased.",
+                        "format": "uuid",
+                        "type": "string"
+                    },
+                    "approved_in": {
+                        "enum": [
+                            "core"
+                        ],
+                        "type": "string"
+                    },
+                    "expected_version": {
+                        "description": "The record version core published; source.version is the one mailed.",
+                        "type": "integer"
+                    },
+                    "requested_by": {
+                        "description": "Null when core did not know who submitted it.",
+                        "format": "uuid",
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "self_approved": {
+                        "description": "The approver approved their own submission.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.NewsSendAvailability": {
                 "properties": {
                     "available": {
@@ -2194,6 +2224,43 @@
                     },
                     "total": {
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.NewsSendReport": {
+                "properties": {
+                    "approval": {
+                        "$ref": "#/components/schemas/handlers.NewsSendApproval",
+                        "description": "Null for a send a person made in SkyNotify (POST /news_sends).",
+                        "x-nullable": true
+                    },
+                    "cancelled_at": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "counts": {
+                        "$ref": "#/components/schemas/handlers.NewsSendCounts",
+                        "description": "Who it was for when it was queued."
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "failures": {
+                        "$ref": "#/components/schemas/handlers.FailureCounts"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "recipient_counts": {
+                        "$ref": "#/components/schemas/handlers.QueueTotals"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/handlers.NewsSendSource"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "The send's derived status, as on GET /mail_tasks/{id}."
                     }
                 },
                 "type": "object"
@@ -5394,6 +5461,86 @@
                 ],
                 "type": "object"
             },
+            "requests.SendApprovedNews": {
+                "properties": {
+                    "approved_by": {
+                        "description": "Who approved it: their Keycloak subject.",
+                        "format": "uuid",
+                        "type": "string"
+                    },
+                    "approved_in": {
+                        "description": "Where the send was approved.",
+                        "enum": [
+                            "core"
+                        ],
+                        "type": "string"
+                    },
+                    "audience": {
+                        "$ref": "#/components/schemas/requests.NewsSendAudience"
+                    },
+                    "commercial_content_absent": {
+                        "description": "Required and true: the sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed.",
+                        "type": "boolean"
+                    },
+                    "expected_version": {
+                        "description": "The record's version in inscribed that core published: a record read older than it is not mailed (503, retry); a newer one is, and source.version says which.",
+                        "example": 3,
+                        "minimum": 1,
+                        "type": "integer"
+                    },
+                    "format": {
+                        "description": "full: the whole body in the mail. summary: the summary and a link to read on.",
+                        "enum": [
+                            "full",
+                            "summary"
+                        ],
+                        "type": "string"
+                    },
+                    "preheader": {
+                        "description": "The preview text mail clients show beside the subject; empty: the record's summary.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "requested_by": {
+                        "description": "Who submitted it: their Keycloak subject; null when their account is gone.",
+                        "format": "uuid",
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "scheduled_at": {
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "type": "string"
+                    },
+                    "self_approved": {
+                        "description": "The approver approved their own submission.",
+                        "type": "boolean"
+                    },
+                    "slug": {
+                        "description": "The record's slug in inscribed's news collection.",
+                        "example": "bahar-donemi-kayitlari",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "The mail's subject; empty: the record's title, a duyuru's after \"Duyuru: \".",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "approved_by",
+                    "approved_in",
+                    "audience",
+                    "expected_version",
+                    "format",
+                    "slug"
+                ],
+                "type": "object"
+            },
             "requests.SendFormSource": {
                 "properties": {
                     "body_variables": {
@@ -5996,12 +6143,13 @@
                 "type": "oauth2"
             },
             "keycloakApp": {
-                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
+                "description": "Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The \"scopes\" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw and skynotify:news:send core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).",
                 "flows": {
                     "clientCredentials": {
                         "scopes": {
                             "skynotify:account:erase": "\t\tHesap silme komutu (core-erasure)",
                             "skynotify:mails:send": "\t\t\tForms kitlesinin hazırlanması (forms)",
+                            "skynotify:news:send": "\t\t\tOnaylı haberin gönderilmesi (core)",
                             "skynotify:tracking:withdraw": "\tTakibin geri alınması (core)"
                         },
                         "tokenUrl": "https://e.yildizskylab.com/realms/e-skylab/protocol/openid-connect/token"
@@ -11776,6 +11924,122 @@
                 ]
             }
         },
+        "/news_sends/approved": {
+            "post": {
+                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; \"Devamını oku\" opens the record's canonicalUrl. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version is a precondition, not part of the request). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
+                "operationId": "sendApprovedNews",
+                "parameters": [
+                    {
+                        "description": "core's key for this send: 1 to 255 visible ASCII characters, the same on every retry; it names the record, its version and audience, never a person",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.SendApprovedNews",
+                                "summary": "send",
+                                "description": "The record, the audience, the mail and its approval"
+                            }
+                        }
+                    },
+                    "description": "The record, the audience, the mail and its approval",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsSendResult"
+                                }
+                            }
+                        },
+                        "description": "Created",
+                        "headers": {
+                            "Idempotent-Replayed": {
+                                "description": "true when the answer is the first answer to this Idempotency-Key",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error; news_send.idempotency_key_required; attachment.not_allowed; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: no skynotify:news:send, or not core's service account; auth.service_account_required: a person's token"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.no_recipients (params: the counts); news_send.idempotency_key_reused"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_enabled; news_send.record_behind (Retry-After); news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+                    },
+                    "x-badges": [
+                        {
+                            "name": "Uygulama izni (yalnız servis hesabı)"
+                        }
+                    ]
+                },
+                "security": [
+                    {
+                        "keycloakApp": [
+                            "skynotify:news:send"
+                        ]
+                    }
+                ],
+                "summary": "Mail a News record that was approved in core",
+                "tags": [
+                    "Servisler arası"
+                ]
+            }
+        },
         "/news_sends/availability": {
             "get": {
                 "description": "available while SKYNOTIFY_NEWS_SEND=on; the send form shows \"Haberden gönder\" only then. A setting of SkyNotify, not of any send.",
@@ -12088,6 +12352,79 @@
                     }
                 ],
                 "summary": "Send a News send's mail to yourself",
+                "tags": [
+                    "Haber gönderimleri"
+                ]
+            }
+        },
+        "/news_sends/{id}": {
+            "get": {
+                "description": "The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made and gets 404 for any other.",
+                "operationId": "getNewsSend",
+                "parameters": [
+                    {
+                        "description": "The send's id (POST /news_sends, POST /news_sends/approved)",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsSendReport"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: unknown, not a News send, or another caller's"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    },
+                    {
+                        "keycloakApp": [
+                            "skynotify:news:send"
+                        ]
+                    }
+                ],
+                "summary": "A News send's result",
                 "tags": [
                     "Haber gönderimleri"
                 ]
