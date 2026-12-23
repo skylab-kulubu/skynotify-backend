@@ -81,6 +81,10 @@ func PlainWithUnsubscribeFooter(body, link string) string {
 		return body
 	}
 	text, label := footerLine(link)
+	return plainWithFooterLine(body, link, text, label)
+}
+
+func plainWithFooterLine(body, link, text, label string) string {
 	line := text + " " + label + " <" + link + ">"
 	body = strings.TrimRight(body, "\r\n")
 	if body == "" {
@@ -99,8 +103,12 @@ func HTMLWithUnsubscribeFooter(body, link string) string {
 		return body
 	}
 	text, label := footerLine(link)
+	return htmlWithFooterLine(body, link, text, label)
+}
+
+func htmlWithFooterLine(body, link, text, label string) string {
 	line := `<p style="margin:24px 0 0;font-size:12px;line-height:18px;color:#6b7280">` +
-		html.EscapeString(text) + ` <a href="` + escaped + `" style="color:#6b7280">` +
+		html.EscapeString(text) + ` <a href="` + html.EscapeString(link) + `" style="color:#6b7280">` +
 		html.EscapeString(label) + `</a></p>`
 	if at := lastBodyClose(body); at >= 0 {
 		return body[:at] + line + body[at:]

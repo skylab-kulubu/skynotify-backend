@@ -471,7 +471,8 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 		}
 		// A required notification type (a ticket, a certificate) may carry
 		// no link at all: the safety net is for what may be unsubscribed from.
-		if !row.HasLink && !row.RequiredNotification {
+		// A test mail has none by rule (test_mail.go), and is still decided.
+		if !row.HasLink && !row.RequiredNotification && !row.TestSend {
 			missing[row.ID] = unsubscribeMissingError
 			continue
 		}

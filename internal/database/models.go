@@ -624,6 +624,8 @@ type MailTask struct {
 	ScheduleRecipientEmail *string `json:"schedule_recipient_email"`
 	// How many times a scheduled send was written, its edits included: what PATCH /mail_tasks/{id}/schedule compares revision with.
 	ScheduleRevision int `json:"schedule_revision"`
+	// A test mail (POST /mail_tasks/test, /news_sends/test): in no list, count, file or report of the sends.
+	TestSend bool `json:"test_send"`
 }
 
 // A send's schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
@@ -681,6 +683,20 @@ type MailTaskTrackingTotal struct {
 	UniqueClickers         int       `json:"unique_clickers"`
 	ClicksByLink           []byte    `json:"clicks_by_link"`
 	RolledUpAt             time.Time `json:"rolled_up_at"`
+}
+
+// Each test mail: who sent it, when, of which template version, to how many addresses. No address. The last hour's are the person's limit. Account erasure replaces the actor.
+type MailTestSend struct {
+	ID                int64      `json:"id"`
+	Kind              string     `json:"kind"`
+	TaskID            *uuid.UUID `json:"task_id"`
+	TemplateID        uuid.UUID  `json:"template_id"`
+	TemplateVersionID *uuid.UUID `json:"template_version_id"`
+	Recipients        int        `json:"recipients"`
+	Queued            int        `json:"queued"`
+	ActorSub          string     `json:"actor_sub"`
+	ActorName         *string    `json:"actor_name"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // One opening or click of a tracked mail: the row, when, the client's class. No IP address, User-Agent or referrer.

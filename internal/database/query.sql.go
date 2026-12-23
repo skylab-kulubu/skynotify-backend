@@ -263,6 +263,7 @@ FROM mail_queue q
 WHERE q.channel = 'email'
   AND q.status = 'sent'
   AND q.sent_at >= now() - make_interval(days => $1::int)
+  AND NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.test_send)
 `
 
 type BounceRateRow struct {
@@ -949,10 +950,18 @@ func (q *Queries) CountMailApprovals(ctx context.Context, arg CountMailApprovals
 }
 
 const countMailQueueByStatus = `-- name: CountMailQueueByStatus :one
-SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending')    AS pending,
-       (SELECT count(*) FROM mail_queue WHERE status = 'processing') AS processing,
-       (SELECT count(*) FROM mail_queue WHERE status = 'sent')       AS sent,
-       (SELECT count(*) FROM mail_queue WHERE status = 'failed')     AS failed
+WITH tests AS (SELECT q.status
+               FROM mail_tasks mt
+                        JOIN mail_queue q ON q.task_id = mt.id
+               WHERE mt.test_send)
+SELECT ((SELECT count(*) FROM mail_queue WHERE status = 'pending')
+    - (SELECT count(*) FROM tests WHERE status = 'pending'))::bigint    AS pending,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'processing')
+           - (SELECT count(*) FROM tests WHERE status = 'processing'))::bigint AS processing,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'sent')
+           - (SELECT count(*) FROM tests WHERE status = 'sent'))::bigint       AS sent,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'failed')
+           - (SELECT count(*) FROM tests WHERE status = 'failed'))::bigint     AS failed
 `
 
 type CountMailQueueByStatusRow struct {
@@ -1071,7 +1080,8 @@ FROM mail_tasks mt
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
-WHERE ($1::text IS NULL OR mail_task_status(mt.id) = $1::text)
+WHERE NOT mt.test_send
+  AND ($1::text IS NULL OR mail_task_status(mt.id) = $1::text)
   AND ($2::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold($2::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold($2::text)) > 0
@@ -1151,8 +1161,9 @@ SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
 FROM (SELECT mail_task_status(mt.id) AS status
       FROM mail_tasks mt
-      WHERE $1::text[] IS NULL
-         OR mail_task_kind(mt.id) = ANY ($1::text[])) s
+      WHERE NOT mt.test_send
+        AND ($1::text[] IS NULL
+          OR mail_task_kind(mt.id) = ANY ($1::text[]))) s
 `
 
 type CountMailTasksByStatusRow struct {
@@ -1269,10 +1280,34 @@ func (q *Queries) CountRecentNewsTests(ctx context.Context, arg CountRecentNewsT
 	return column_1, err
 }
 
+const countRecentTestMails = `-- name: CountRecentTestMails :one
+SELECT count(*)::int                                                                              AS used,
+       COALESCE(GREATEST(ceil(EXTRACT(EPOCH FROM min(created_at) + interval '1 hour' - now())), 1), 1)::int AS retry_after
+FROM mail_test_sends
+WHERE actor_sub = $1::text
+  AND created_at > now() - interval '1 hour'
+`
+
+type CountRecentTestMailsRow struct {
+	Used       int `json:"used"`
+	RetryAfter int `json:"retry_after"`
+}
+
+// How many test mails (mail_test_sends, a News record's too) the person sent
+// in the last hour, and in how many seconds the oldest of them is an hour old.
+func (q *Queries) CountRecentTestMails(ctx context.Context, actorSub string) (CountRecentTestMailsRow, error) {
+	row := q.db.QueryRow(ctx, countRecentTestMails, actorSub)
+	var i CountRecentTestMailsRow
+	err := row.Scan(&i.Used, &i.RetryAfter)
+	return i, err
+}
+
 const countRecipientHistory = `-- name: CountRecipientHistory :one
 SELECT count(*)
 FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
 WHERE lower(q.recipient_email) = lower($1::text)
+  AND NOT mt.test_send
 `
 
 // How many queue rows went to the address (X-Total-Count).
@@ -1907,7 +1942,7 @@ WITH active_source AS (
                $8::boolean, $9::boolean,
                $10::boolean
         FROM active_source
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision, test_send
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -2018,7 +2053,7 @@ WITH active_template AS (
                $9::boolean, $10::boolean,
                $11::boolean, $12::boolean
         FROM active_template
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision, test_send
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -2543,6 +2578,31 @@ func (q *Queries) DeleteOldSuppressionRemovals(ctx context.Context, batchSize in
 	return result.RowsAffected(), nil
 }
 
+const deleteOldTestMails = `-- name: DeleteOldTestMails :execrows
+DELETE
+FROM mail_test_sends
+WHERE id IN (SELECT t.id
+             FROM mail_test_sends t
+             WHERE t.created_at < now() - make_interval(days => $1::int)
+             ORDER BY t.created_at
+             LIMIT $2::int FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldTestMailsParams struct {
+	RetentionDays int `json:"retention_days"`
+	BatchSize     int `json:"batch_size"`
+}
+
+// Deletes up to batch_size of the oldest records of test mails that are older
+// than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+func (q *Queries) DeleteOldTestMails(ctx context.Context, arg DeleteOldTestMailsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldTestMails, arg.RetentionDays, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldUnsubscribeReactivations = `-- name: DeleteOldUnsubscribeReactivations :execrows
 DELETE
 FROM mail_unsubscribe_reactivations
@@ -2715,9 +2775,10 @@ func (q *Queries) EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (i
 }
 
 const findMailQueueItem = `-- name: FindMailQueueItem :one
-SELECT id, task_id
-FROM mail_queue
-WHERE id = $1
+SELECT q.id, q.task_id
+FROM mail_queue q
+WHERE q.id = $1
+  AND NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.test_send)
 `
 
 type FindMailQueueItemRow struct {
@@ -3126,7 +3187,8 @@ SELECT q.id,
        (mt.purpose IS NOT DISTINCT FROM 'duyuru' AND mt.commercial_content_absent IS FALSE)::boolean AS promotional,
        (ml.id IS NOT NULL)::boolean AS to_list,
        (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
-       mt.self_test
+       mt.self_test,
+       mt.test_send
 FROM mail_queue q
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
@@ -3157,6 +3219,7 @@ type GetConsentGateClaimedRowsRow struct {
 	ToList         bool       `json:"to_list"`
 	OwnEvent       bool       `json:"own_event"`
 	SelfTest       bool       `json:"self_test"`
+	TestSend       bool       `json:"test_send"`
 }
 
 // The claimed e-mail rows among ids whose send a contact consent may hold
@@ -3191,6 +3254,7 @@ func (q *Queries) GetConsentGateClaimedRows(ctx context.Context, arg GetConsentG
 			&i.ToList,
 			&i.OwnEvent,
 			&i.SelfTest,
+			&i.TestSend,
 		); err != nil {
 			return nil, err
 		}
@@ -3218,6 +3282,7 @@ WITH today AS (SELECT ($2::timestamptz AT TIME ZONE $1::text)::date AS day),
                        JOIN mail_tasks mt ON mt.id = q.task_id
                        LEFT JOIN templates t ON t.id = mt.template_id
               WHERE q.status = 'sent'
+                AND NOT mt.test_send
                 AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE $1::text)
                 AND ($4::text[] IS NULL
                     OR q.task_id IN (SELECT k.task_id
@@ -3474,7 +3539,8 @@ WITH failed AS (SELECT q.id,
                 FROM mail_queue q
                 WHERE q.status = 'failed'
                   AND q.priority <= 0
-                  AND q.created_at >= now() - make_interval(days => $1::int)),
+                  AND q.created_at >= now() - make_interval(days => $1::int)
+                  AND NOT EXISTS (SELECT 1 FROM mail_tasks t WHERE t.id = q.task_id AND t.test_send)),
      events AS (SELECT kind
                 FROM mail_engine_events
                 WHERE created_at >= now() - interval '24 hours')
@@ -3910,7 +3976,7 @@ func (q *Queries) GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUI
 }
 
 const getMailTaskById = `-- name: GetMailTaskById :one
-SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds, mt.scheduled_at, mt.schedule_state, mt.schedule_due_at, mt.schedule_claimed_by, mt.schedule_claimed_at, mt.fire_attempts, mt.fire_error, mt.fired_at, mt.template_version_id, mt.schedule_recipient_name, mt.schedule_recipient_email, mt.schedule_revision,
+SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds, mt.scheduled_at, mt.schedule_state, mt.schedule_due_at, mt.schedule_claimed_by, mt.schedule_claimed_at, mt.fire_attempts, mt.fire_error, mt.fired_at, mt.template_version_id, mt.schedule_recipient_name, mt.schedule_recipient_email, mt.schedule_revision, mt.test_send,
        t.name  AS template_name,
        ml.name AS mail_list_name
 FROM mail_tasks mt
@@ -3974,6 +4040,7 @@ type GetMailTaskByIdRow struct {
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
 	ScheduleRevision        int        `json:"schedule_revision"`
+	TestSend                bool       `json:"test_send"`
 	TemplateName            *string    `json:"template_name"`
 	MailListName            *string    `json:"mail_list_name"`
 }
@@ -4036,6 +4103,7 @@ func (q *Queries) GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTas
 		&i.ScheduleRecipientName,
 		&i.ScheduleRecipientEmail,
 		&i.ScheduleRevision,
+		&i.TestSend,
 		&i.TemplateName,
 		&i.MailListName,
 	)
@@ -4648,6 +4716,7 @@ SELECT q.id,
        mt.purpose,
        mt.category,
        mt.self_test,
+       mt.test_send,
        (nt.required IS TRUE)::boolean AS required_notification
 FROM mail_queue q
          JOIN mail_tasks mt ON mt.id = q.task_id
@@ -4678,6 +4747,7 @@ type GetPreferenceGateClaimedRowsRow struct {
 	Purpose              *string    `json:"purpose"`
 	Category             *string    `json:"category"`
 	SelfTest             bool       `json:"self_test"`
+	TestSend             bool       `json:"test_send"`
 	RequiredNotification bool       `json:"required_notification"`
 }
 
@@ -4708,6 +4778,7 @@ func (q *Queries) GetPreferenceGateClaimedRows(ctx context.Context, arg GetPrefe
 			&i.Purpose,
 			&i.Category,
 			&i.SelfTest,
+			&i.TestSend,
 			&i.RequiredNotification,
 		); err != nil {
 			return nil, err
@@ -5302,7 +5373,7 @@ func (q *Queries) GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscri
 }
 
 const getUnsubscribedClaimedRows = `-- name: GetUnsubscribedClaimedRows :many
-SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose
+SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose, coalesce(mt.test_send, false)::boolean AS test_send
 FROM mail_queue q
          JOIN mail_unsubscribes u ON u.address = lower(btrim(q.recipient_email)) AND u.stream = 'duyuru'
          LEFT JOIN mail_tasks mt ON mt.id = q.task_id
@@ -5319,10 +5390,11 @@ type GetUnsubscribedClaimedRowsParams struct {
 }
 
 type GetUnsubscribedClaimedRowsRow struct {
-	ID      uuid.UUID `json:"id"`
-	Key     *string   `json:"key"`
-	System  bool      `json:"system"`
-	Purpose *string   `json:"purpose"`
+	ID       uuid.UUID `json:"id"`
+	Key      *string   `json:"key"`
+	System   bool      `json:"system"`
+	Purpose  *string   `json:"purpose"`
+	TestSend bool      `json:"test_send"`
 }
 
 // The e-mail rows among ids, claimed by claimed_by, whose address left the
@@ -5342,6 +5414,7 @@ func (q *Queries) GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubsc
 			&i.Key,
 			&i.System,
 			&i.Purpose,
+			&i.TestSend,
 		); err != nil {
 			return nil, err
 		}
@@ -5543,12 +5616,13 @@ func (q *Queries) InsertMailBounce(ctx context.Context, arg InsertMailBouncePara
 const insertMailTask = `-- name: InsertMailTask :one
 INSERT INTO mail_tasks (sent_by, template_id, mail_list_id, form_source_id, body_variables, content_sensitive_at_send,
                         tracking_requested, purpose, category, transactional_statement, commercial_content_absent,
-                        own_event_statement, self_test)
+                        own_event_statement, self_test, test_send, erase_after_send)
 SELECT $1, $2, $3, $4, $5,
        CASE WHEN template_key_content_locked(templates.key) THEN 'true' ELSE COALESCE(templates.content_sensitive::text, 'unset') END,
        $6::boolean, $7::text, $8::text,
        $9::boolean, $10::boolean,
-       $11::boolean, $12::boolean
+       $11::boolean, $12::boolean, $13::boolean,
+       $14::boolean
 FROM templates
 WHERE templates.id = $2
   AND archived_at IS NULL
@@ -5568,6 +5642,8 @@ type InsertMailTaskParams struct {
 	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
 	OwnEventStatement       *bool      `json:"own_event_statement"`
 	SelfTest                bool       `json:"self_test"`
+	TestSend                bool       `json:"test_send"`
+	EraseAfterSend          bool       `json:"erase_after_send"`
 }
 
 type InsertMailTaskRow struct {
@@ -5598,6 +5674,8 @@ func (q *Queries) InsertMailTask(ctx context.Context, arg InsertMailTaskParams) 
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.SelfTest,
+		arg.TestSend,
+		arg.EraseAfterSend,
 	)
 	var i InsertMailTaskRow
 	err := row.Scan(
@@ -6785,7 +6863,8 @@ func (q *Queries) ListMailTaskLinkTargets(ctx context.Context, taskID uuid.UUID)
 const listMailTaskSends = `-- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
               FROM mail_tasks mt
-              WHERE ($3::uuid IS NULL OR mt.id = $3::uuid)
+              WHERE NOT mt.test_send
+                AND ($3::uuid IS NULL OR mt.id = $3::uuid)
                 AND ($4::text IS NULL OR mail_task_status(mt.id) = $4::text)
                 AND ($5::text IS NULL
                     OR EXISTS (SELECT 1
@@ -7111,7 +7190,8 @@ WITH matching AS (SELECT mt.id,
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
-                  WHERE ($4::uuid IS NULL OR mt.id = $4::uuid)
+                  WHERE NOT mt.test_send
+                    AND ($4::uuid IS NULL OR mt.id = $4::uuid)
                     AND ($5::text IS NULL OR mail_task_status(mt.id) = $5::text)
   AND ($6::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold($6::text)) > 0
@@ -7904,6 +7984,7 @@ FROM mail_queue q
                              WHERE e.queue_id = q.id
                                AND q.sent_at > now() - interval '90 days') ev
 WHERE lower(q.recipient_email) = lower($1::text)
+  AND NOT mt.test_send
 ORDER BY q.created_at DESC, q.id DESC
 LIMIT $3 OFFSET $2
 `
@@ -8169,6 +8250,7 @@ WITH people AS (SELECT q.id,
                                                  LEFT JOIN templates t ON t.id = nt.template_id
                                         WHERE lower(n.recipient_email) = p.address
                                           AND n.status = 'sent'
+                                          AND NOT nt.test_send
                                           AND n.sent_at > p.sent_at
                                           AND n.sent_at <= u.created_at
                                           AND (nt.purpose = 'duyuru'
@@ -9379,6 +9461,17 @@ func (q *Queries) LockTemplateByKey(ctx context.Context, key *string) (Template,
 	return i, err
 }
 
+const lockTestMails = `-- name: LockTestMails :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify test mail ' || $1::text, 0))
+`
+
+// One person's test mails one at a time: the lock lasts as long as the
+// transaction, so the hourly count below holds in every process.
+func (q *Queries) LockTestMails(ctx context.Context, actorSub string) error {
+	_, err := q.db.Exec(ctx, lockTestMails, actorSub)
+	return err
+}
+
 const lockTrackingRecipient = `-- name: LockTrackingRecipient :one
 SELECT q.id, q.task_id, q.sent_at, now()::timestamptz AS at
 FROM mail_queue q JOIN mail_tasks t ON t.id = q.task_id
@@ -10449,6 +10542,38 @@ func (q *Queries) RecordTemplateRowAsVersion(ctx context.Context, arg RecordTemp
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordTestMail = `-- name: RecordTestMail :exec
+INSERT INTO mail_test_sends (kind, task_id, template_id, template_version_id, recipients, queued, actor_sub, actor_name)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8)
+`
+
+type RecordTestMailParams struct {
+	Kind              string     `json:"kind"`
+	TaskID            *uuid.UUID `json:"task_id"`
+	TemplateID        uuid.UUID  `json:"template_id"`
+	TemplateVersionID *uuid.UUID `json:"template_version_id"`
+	Recipients        int        `json:"recipients"`
+	Queued            int        `json:"queued"`
+	ActorSub          string     `json:"actor_sub"`
+	ActorName         *string    `json:"actor_name"`
+}
+
+// Who sent a test mail, in the transaction that queued it: no address.
+func (q *Queries) RecordTestMail(ctx context.Context, arg RecordTestMailParams) error {
+	_, err := q.db.Exec(ctx, recordTestMail,
+		arg.Kind,
+		arg.TaskID,
+		arg.TemplateID,
+		arg.TemplateVersionID,
+		arg.Recipients,
+		arg.Queued,
+		arg.ActorSub,
+		arg.ActorName,
+	)
+	return err
 }
 
 const releaseMailQueueItem = `-- name: ReleaseMailQueueItem :execrows

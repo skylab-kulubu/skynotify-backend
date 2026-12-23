@@ -29,7 +29,7 @@ type SendTime struct {
 // field is read only to refuse it. Left out of the JSON when it is not set: the
 // Idempotency-Key's digest of a mail is what it was before.
 type NoSendTime struct {
-	// Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).
+	// Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
@@ -37,7 +37,7 @@ type NoSendTime struct {
 // only to refuse it: a caller who asked for later must not have the mail go
 // out now.
 type ScheduleUnsupported struct {
-	// Not supported here: any value is refused (409 schedule.not_supported).
+	// Not supported here: any value but null is refused (409 schedule.not_supported).
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 

@@ -287,7 +287,9 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		              UNION ALL
 		              SELECT actor_name FROM recipient_history_views WHERE actor_sub = @subject
 		              UNION ALL
-		              SELECT actor_name FROM csv_downloads WHERE actor_sub = @subject),
+		              SELECT actor_name FROM csv_downloads WHERE actor_sub = @subject
+		              UNION ALL
+		              SELECT actor_name FROM mail_test_sends WHERE actor_sub = @subject),
 		     full_names AS (SELECT DISTINCT lower(btrim(regexp_replace(name, '\s+', ' ', 'g'))) AS name
 		                    FROM held
 		                    WHERE name IS NOT NULL)
@@ -791,6 +793,13 @@ var dropNamesSteps = []erasureStep{
 		name:  "CSV downloads",
 		count: AccountErasureActorColumnsReplaced,
 		sql: `UPDATE csv_downloads
+		      SET actor_sub = @deleted_sub, actor_name = @deleted_name
+		      WHERE actor_sub = @subject`,
+	},
+	{
+		name:  "test mails",
+		count: AccountErasureActorColumnsReplaced,
+		sql: `UPDATE mail_test_sends
 		      SET actor_sub = @deleted_sub, actor_name = @deleted_name
 		      WHERE actor_sub = @subject`,
 	},
