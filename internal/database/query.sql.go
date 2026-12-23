@@ -7742,13 +7742,17 @@ FROM mail_queue q
 WHERE q.source_ref = $1::text
   AND NOT (q.status = 'failed'
     AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
-    AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+    AND NOT starts_with(COALESCE(q.error, ''), $2::text)
+    AND (q.manual_retries = 0 OR (q.manual_retries = 1
+        AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+        AND NOT starts_with(COALESCE(q.last_failure, ''), $2::text)))
     AND (mt.cancelled_at IS NOT NULL
-        OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $2::int)))
+        OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $3::int)))
 `
 
 type ListNewsSourceAddressesParams struct {
 	SourceRef       string `json:"source_ref"`
+	MaybeSentPrefix string `json:"maybe_sent_prefix"`
 	RetryWindowDays int    `json:"retry_window_days"`
 }
 
@@ -7757,7 +7761,7 @@ type ListNewsSourceAddressesParams struct {
 // failed at queueing, or cancelled, has no source_ref: not among them; nor are
 // the rows ReleaseNewsFailedRows takes it from.
 func (q *Queries) ListNewsSourceAddresses(ctx context.Context, arg ListNewsSourceAddressesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listNewsSourceAddresses, arg.SourceRef, arg.RetryWindowDays)
+	rows, err := q.db.Query(ctx, listNewsSourceAddresses, arg.SourceRef, arg.MaybeSentPrefix, arg.RetryWindowDays)
 	if err != nil {
 		return nil, err
 	}
@@ -10907,27 +10911,33 @@ WHERE mt.id = q.task_id
   AND q.source_ref = $1::text
   AND q.status = 'failed'
   AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
-  AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+  AND NOT starts_with(COALESCE(q.error, ''), $2::text)
+  AND (q.manual_retries = 0 OR (q.manual_retries = 1
+      AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+      AND NOT starts_with(COALESCE(q.last_failure, ''), $2::text)))
   AND (mt.cancelled_at IS NOT NULL
-    OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $2::int))
+    OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $3::int))
 `
 
 type ReleaseNewsFailedRowsParams struct {
 	SourceRef       string `json:"source_ref"`
+	MaybeSentPrefix string `json:"maybe_sent_prefix"`
 	RetryWindowDays int    `json:"retry_window_days"`
 }
 
 // Takes its source_ref from every row of a News record that failed for a
 // while (transient) and that no retry can put back any more: its send was
-// cancelled, or queued more than retry_window_days ago. Nothing went out, so
-// its recipient is missing the record as a cancelled row's is
-// (CancelPendingRows), under the same rule: a row put back by hand keeps it
-// when an earlier failure may have sent the mail or is not known. Run under
-// LockNewsSource before the record is queued again; RequeueFailedRows leaves
-// such a row, so a retry that read the window just before it closed mails
-// nobody twice.
+// cancelled, or queued more than retry_window_days ago. The relay, Graph or
+// core said no for now, or was not reached, so its recipient is missing the
+// record as a cancelled row's is (CancelPendingRows). A row whose failure may
+// hide a mail that went out keeps it: maybe_sent_prefix
+// (mailer.SendFailedPrefix), an answer that never came; and so does a row put
+// back by hand whose earlier failure is one of those, uncertain or not known.
+// Run under LockNewsSource before the record is queued again;
+// RequeueFailedRows leaves a row it was taken from, so a retry that read the
+// window just before it closed mails nobody twice.
 func (q *Queries) ReleaseNewsFailedRows(ctx context.Context, arg ReleaseNewsFailedRowsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, releaseNewsFailedRows, arg.SourceRef, arg.RetryWindowDays)
+	result, err := q.db.Exec(ctx, releaseNewsFailedRows, arg.SourceRef, arg.MaybeSentPrefix, arg.RetryWindowDays)
 	if err != nil {
 		return 0, err
 	}

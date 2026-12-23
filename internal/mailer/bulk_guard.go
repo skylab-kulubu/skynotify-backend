@@ -119,7 +119,7 @@ func throttled(err error) bool {
 	if errors.As(err, &graph) {
 		return graph.status == 429 || graph.status == 503
 	}
-	return strings.HasPrefix(err.Error(), "send failed: ") && throttleText.MatchString(err.Error())
+	return strings.HasPrefix(err.Error(), SendFailedPrefix) && throttleText.MatchString(err.Error())
 }
 
 // holdBulkLane holds every process's bulk lane for delay from now, or keeps
