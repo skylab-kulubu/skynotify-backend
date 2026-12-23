@@ -272,6 +272,10 @@
                         "description": "Submit a send to a mailing list for approval.",
                         "type": "boolean"
                     },
+                    "csv_download.read": {
+                        "description": "Read who downloaded a CSV file.",
+                        "type": "boolean"
+                    },
                     "list.read": {
                         "description": "Read the mailing lists and their recipients.",
                         "type": "boolean"
@@ -359,6 +363,7 @@
                     "approval.read_own",
                     "approval.submit",
                     "approval.submit_to_list",
+                    "csv_download.read",
                     "list.read",
                     "list.write",
                     "news.prepare",
@@ -581,6 +586,110 @@
                     "soft": {
                         "example": 2,
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.CSVDownloadActor": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "sub": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.CSVDownloadFilters": {
+                "properties": {
+                    "before": {
+                        "description": "sends: created before this instant (the first one after the to that was asked for).",
+                        "type": "string"
+                    },
+                    "from": {
+                        "description": "sends: created at or after this instant.",
+                        "type": "string"
+                    },
+                    "kind": {
+                        "description": "sends: the kinds of send.",
+                        "items": {
+                            "enum": [
+                                "bulk",
+                                "single",
+                                "system"
+                            ],
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "list_id": {
+                        "description": "sends: the list or the Keycloak group.",
+                        "type": "string"
+                    },
+                    "q": {
+                        "description": "true when a text was searched for. The text can be a person and was not kept.",
+                        "type": "boolean"
+                    },
+                    "reason": {
+                        "description": "suppressions: why the address is on the list.",
+                        "enum": [
+                            "bounce",
+                            "unsubscribed"
+                        ],
+                        "type": "string"
+                    },
+                    "sent_by": {
+                        "description": "sends: true when one sender's sends were asked for. Whose was not kept.",
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "description": "sends: the derived status.",
+                        "enum": [
+                            "failed",
+                            "sending",
+                            "sent"
+                        ],
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "description": "sends: the template.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.CSVDownloadRecord": {
+                "properties": {
+                    "actor": {
+                        "$ref": "#/components/schemas/handlers.CSVDownloadActor"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "filters": {
+                        "$ref": "#/components/schemas/handlers.CSVDownloadFilters"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "description": "recipients (one send's people, GET /mail_tasks/{id}/recipients.csv), sends (GET /mail_tasks.csv) or suppressions (GET /suppressions.csv).",
+                        "enum": [
+                            "recipients",
+                            "sends",
+                            "suppressions"
+                        ],
+                        "type": "string"
+                    },
+                    "row_count": {
+                        "description": "How many rows the file had to hold when it was asked for; the reader may have stopped before its end.",
+                        "type": "integer"
+                    },
+                    "task_id": {
+                        "description": "The send whose recipients were downloaded; null for the other kinds.",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -5970,6 +6079,130 @@
                 "summary": "Erase a person's data (core's account erasure command)",
                 "tags": [
                     "Servisler arası"
+                ]
+            }
+        },
+        "/csv_downloads": {
+            "get": {
+                "description": "Every download of a send's recipients, the send list or the suppression list as CSV, newest first: who, when, which file, how many rows and what narrowed it. Holds no recipient's name or address: of a search text or a sender only that one was given. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "operationId": "listCSVDownloads",
+                "parameters": [
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Only this file",
+                        "in": "query",
+                        "name": "kind",
+                        "schema": {
+                            "enum": [
+                                "recipients",
+                                "sends",
+                                "suppressions"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Only the downloads of this send's recipients",
+                        "in": "query",
+                        "name": "task_id",
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Downloaded on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B)",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Downloaded on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.CSVDownloadRecord"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of downloads matching the filter",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "A filter is not valid"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "List who downloaded a CSV file",
+                "tags": [
+                    "Mail gönderimleri"
                 ]
             }
         },

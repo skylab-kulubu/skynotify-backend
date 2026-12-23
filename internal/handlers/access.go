@@ -42,6 +42,8 @@ type AccessCan struct {
 	SendRead bool `json:"send.read" validate:"required"`
 	// Read who opened a sensitive send's content.
 	SendReadContentViews bool `json:"send.read_content_views" validate:"required"`
+	// Read who downloaded a CSV file.
+	CSVDownloadRead bool `json:"csv_download.read" validate:"required"`
 	// Send to a mailing list or to Forms respondents without approval.
 	SendToList bool `json:"send.to_list" validate:"required"`
 	// Send to named people without approval, and send a test mail (POST /mail_tasks/test).
@@ -150,6 +152,7 @@ func accessCan(c fiber.Ctx, entry middlewares.Entry, caller approvalCaller) Acce
 		ListWrite:                    WriteLists.allows(c),
 		SendRead:                     ReadSends.allows(c),
 		SendReadContentViews:         ReadContentViews.allows(c),
+		CSVDownloadRead:              ReadCSVDownloads.allows(c),
 		SendToList:                   SendToLists.allows(c),
 		SendToPeople:                 SendToPeople.allows(c),
 		SendControlOwn:               ControlOwnSends.allows(c),

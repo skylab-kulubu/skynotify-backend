@@ -104,6 +104,7 @@ type Querier interface {
 	CountAllTemplatesIncludingArchived(ctx context.Context, search *string) (int64, error)
 	CountArchivedMailingLists(ctx context.Context, search *string) (int64, error)
 	CountArchivedTemplates(ctx context.Context, search *string) (int64, error)
+	CountCSVDownloads(ctx context.Context, arg CountCSVDownloadsParams) (int64, error)
 	// A person's unseen and unread items, archived and expired ones left out.
 	CountInboxItems(ctx context.Context, userID uuid.UUID) (CountInboxItemsRow, error)
 	CountMailApprovals(ctx context.Context, arg CountMailApprovalsParams) (int64, error)
@@ -580,6 +581,8 @@ type Querier interface {
 	LastTemplateSeedVersion(ctx context.Context, templateID uuid.UUID) (TemplateVersionSummary, error)
 	// Every mailbox and mode the NDR reader has polled, without the delta link.
 	ListBounceReaderStates(ctx context.Context) ([]ListBounceReaderStatesRow, error)
+	// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
+	ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error)
 	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
 	// A page of one person's inbox, newest first: the items after the cursor
 	// (created_at, id), archived ones as archived says (exclude, include, only),

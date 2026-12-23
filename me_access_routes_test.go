@@ -54,8 +54,8 @@ var accessProfiles = map[string]struct {
 		"suppression.read_reactivations", "suppression.remove", "suppression.reactivate"}},
 	// Reads everything, writes nothing.
 	"dk": {chainStaff, dkRoles, "roles", []string{
-		"template.read", "list.read", "send.read", "send.read_content_views", "approval.read_own", "approval.read_any",
-		"suppression.read", "suppression.read_bounces", "suppression.read_reactivations"}},
+		"template.read", "list.read", "send.read", "send.read_content_views", "csv_download.read", "approval.read_own",
+		"approval.read_any", "suppression.read", "suppression.read_bounces", "suppression.read_reactivations"}},
 	"leader":             {chainCaptain, leaderRoles, "roles", []string{"template.read", "approval.read_own", "approval.submit"}},
 	"team seat, no role": {chainLeader, nil, "team_seat", []string{"approval.read_own"}},
 	// Without skynotify:access another role is worth nothing.
@@ -85,6 +85,7 @@ var accessRoutes = map[string][3]string{
 	"list.write":              {fiber.MethodPost, "/v1/mailing_lists", "{}"},
 	"send.read":               {fiber.MethodGet, "/v1/mail_tasks"},
 	"send.read_content_views": {fiber.MethodGet, "/v1/mail_tasks/:id/content-views"},
+	"csv_download.read":       {fiber.MethodGet, "/v1/csv_downloads"},
 	"send.to_list":            {fiber.MethodPost, "/v1/mail_tasks", "{}"},
 	"send.to_people":          {fiber.MethodPost, "/v1/mail_tasks/single", "{}"},
 	"send.control_own":        {fiber.MethodPost, "/v1/mail_tasks/:id/pause"},
