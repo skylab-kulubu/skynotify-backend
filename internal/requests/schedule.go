@@ -47,8 +47,10 @@ type ScheduleUnsupported struct {
 type EditSchedule struct {
 	// The new time, by the rules of a new schedule.
 	ScheduledAt *time.Time `json:"scheduled_at"`
-	// The variables as they are to be, whole.
+	// The variables as they are to be, whole: every one the template's subject and HTML use, one left empty as "" (400 schedule.variables_missing).
 	BodyVariables map[string]interface{} `json:"body_variables"`
 	// Open and click tracking, as POST /mail_tasks takes it.
 	Tracking *bool `json:"tracking"`
+	// The schedule.revision you read the send at. The edit is refused when the send was edited since (409 schedule.changed); left out, it is not compared.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }

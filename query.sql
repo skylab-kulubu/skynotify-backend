@@ -2072,18 +2072,21 @@ SELECT mt.id,
        mt.scheduled_at,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email,
+       mt.schedule_revision,
        COALESCE(EXTRACT(EPOCH FROM mt.scheduled_at - statement_timestamp()), 0)::float8 AS seconds_left
 FROM mail_tasks mt
 WHERE mt.id = sqlc.arg(id)
     FOR UPDATE OF mt;
 
 -- An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
+-- Each edit is a revision, which a later one may name as what it was made from.
 -- name: SetMailTaskSchedule :execrows
 UPDATE mail_tasks
 SET scheduled_at       = sqlc.arg(at)::timestamptz,
     schedule_due_at    = sqlc.arg(at)::timestamptz,
     body_variables     = sqlc.arg(body_variables),
-    tracking_requested = sqlc.arg(tracking_requested)::boolean
+    tracking_requested = sqlc.arg(tracking_requested)::boolean,
+    schedule_revision  = schedule_revision + 1
 WHERE id = sqlc.arg(id)
   AND schedule_state = 'scheduled';
 
@@ -2400,6 +2403,7 @@ SELECT mt.id,
        mt.fire_error,
        mt.fired_at,
        mt.template_version_id,
+       mt.schedule_revision,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email
 FROM page
@@ -2578,6 +2582,7 @@ SELECT mt.id,
        mt.fire_error,
        mt.fired_at,
        mt.template_version_id,
+       mt.schedule_revision,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email
 FROM page
@@ -2783,7 +2788,8 @@ SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'sending')     AS sending,
        count(*) FILTER (WHERE s.status = 'sent')        AS sent,
        count(*) FILTER (WHERE s.status = 'scheduled')   AS scheduled,
-       count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed
+       count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed,
+       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
 FROM (SELECT mail_task_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE sqlc.narg(kinds)::text[] IS NULL

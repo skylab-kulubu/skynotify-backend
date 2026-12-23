@@ -103,6 +103,11 @@ var (
 	// nobody would be there to see it fail.
 	ErrScheduleContent = apperrors.New("schedule.content_invalid",
 		"The template does not render with these variables. params.error is the renderer's message.", http.StatusUnprocessableEntity)
+	// ErrScheduleVariables refuses a scheduled send that lacks a variable its
+	// template uses: nobody would be there to see it go out with a gap.
+	ErrScheduleVariables = apperrors.New("schedule.variables_missing",
+		"The template uses variables body_variables does not have, or a Required variable is empty: params.missing names them. Send a field left empty as \"\".",
+		http.StatusBadRequest)
 	// ErrScheduleLost says this process's claim of a send is over: another
 	// process took it after the lease ran out, or it was given up on, and
 	// nothing was written.
@@ -120,11 +125,17 @@ func CheckScheduleTime(now, at time.Time) error {
 	return nil
 }
 
-// CheckContent parses a mail and reads its variables as a send does and, when
-// its one recipient is known, renders it for them: ErrScheduleContent for a
-// mail that fails. A mail that renders for one member of a list may still fail
-// for another, which is that recipient's failed row.
-func CheckContent(subject, plainText, html string, variables []byte, recipient *RecipientInfo) error {
+// sampleRecipient is who a list's mail is rendered for before anyone on the
+// list is known.
+var sampleRecipient = RecipientInfo{FullName: "Elif Kaya", Email: "elif.kaya@example.com"}
+
+// CheckContent holds a mail that goes out later to what it needs, as a send
+// reads and renders it: every variable its subject and HTML use, a value for
+// each of required (ErrScheduleVariables), and a render, for its one recipient
+// or, for a list (recipient nil), for a sample one (ErrScheduleContent). A mail
+// that renders for one member of a list may still fail for another, which is
+// that recipient's failed row.
+func CheckContent(subject, plainText, html string, variables []byte, required []string, recipient *RecipientInfo) error {
 	refused := func(err error) error {
 		return ErrScheduleContent.WithParams(map[string]interface{}{"error": err.Error()})
 	}
@@ -136,13 +147,29 @@ func CheckContent(subject, plainText, html string, variables []byte, recipient *
 	if err := json.Unmarshal(variables, &vars); err != nil {
 		return refused(fmt.Errorf("invalid json variables: %w", err))
 	}
+	missing, err := missingVariables(subject, html, vars, required)
+	if err != nil {
+		return refused(err)
+	}
+	if len(missing) > 0 {
+		return ErrScheduleVariables.WithParams(map[string]interface{}{"missing": missing})
+	}
 	if recipient == nil {
-		return nil
+		recipient = &sampleRecipient
 	}
 	if _, err := parsed.render(vars, *recipient); err != nil {
 		return refused(err)
 	}
 	return nil
+}
+
+// RequiredNames are the template's Required variables, both sets.
+func RequiredNames(template database.Template) []string {
+	names := make([]string, 0, len(template.ContractRequiredVariables)+len(template.OperatorRequiredVariables))
+	for _, variable := range template.ContractRequiredVariables {
+		names = append(names, variable.Name)
+	}
+	return append(names, template.OperatorRequiredVariables...)
 }
 
 // ScheduleParams is a send to go out at At.
@@ -194,7 +221,7 @@ func (m *mailerImpl) Schedule(ctx context.Context, params ScheduleParams) (Sched
 		if err != nil {
 			return err
 		}
-		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, params.Recipient); err != nil {
+		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
 			return err
 		}
 		send, err := m.queueOf(q, PriorityBulk, nil).openScheduled(ctx, params)
@@ -351,7 +378,7 @@ func scheduleFailureOf(err error) *ScheduleFailure {
 		return &ScheduleFailure{Code: FirePreferenceUnavailable, Err: err}
 	case errors.Is(err, ErrPreferenceCategoryUnknown):
 		return &ScheduleFailure{Code: FireCategoryUnknown, Final: true, Err: err}
-	case errors.Is(err, ErrScheduleContent):
+	case errors.Is(err, ErrScheduleContent), errors.Is(err, ErrScheduleVariables):
 		return &ScheduleFailure{Code: FireContentInvalid, Final: true, Err: err}
 	}
 	return &ScheduleFailure{Code: FireInternalError, Err: err}
@@ -441,7 +468,7 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		if len(audience) == 0 {
 			return &ScheduleFailure{Code: FireAudienceEmpty, Final: true}
 		}
-		if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, claim.Recipient); err != nil {
+		if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, nil, claim.Recipient); err != nil {
 			return err
 		}
 		kind := q.tracking.trackingOf(tracked, false)

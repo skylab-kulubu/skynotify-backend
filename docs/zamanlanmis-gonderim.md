@@ -13,7 +13,7 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 | `POST /v1/mail_tasks/scheduled/single` | tek postayı zamanlar: `POST /v1/mail_tasks/single` gövdesi + `scheduled_at` |
 | `PATCH /v1/mail_tasks/{id}/schedule` | bekleyen gönderimin `scheduled_at`, `body_variables` ya da `tracking`'ini değiştirir; verilmeyen alan aynı kalır |
 | `POST /v1/mail_tasks/{id}/cancel` | bekleyen gönderimi iptal eder; ikinci iptal bir şey değiştirmez |
-| `GET /v1/mail_tasks?status=scheduled` (ya da `fire_failed`) | bekleyenleri (gidemeyenleri) listeler; rapor ve CSV de aynı değerleri alır |
+| `GET /v1/mail_tasks?status=scheduled` (ya da `fire_failed`, `cancelled`) | bekleyenleri (gidemeyenleri, iptal edilenleri) listeler; rapor ve CSV de aynı değerleri alır |
 
 - Hemen gönderen iki uç (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`)
   `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
@@ -27,19 +27,32 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 - Yanıt `201 {id, status: "scheduled", scheduled_at, …}`.
 - Gönderim, zamanlandığı andaki yayınlanmış **şablon sürümüyle** gider. Şablon
   sonra düzenlenirse gidecek posta değişmez.
-- Şablon ve değişkenler zamanlarken denenir: `422 schedule.content_invalid`
-  (`params.error`).
+- Şablon ve değişkenler zamanlarken ve değiştirirken denenir, listede örnek bir
+  alıcıyla: `422 schedule.content_invalid` (`params.error`). Konunun ve HTML'in
+  kullandığı her değişken `body_variables`'ta olmalıdır; boş bırakılan `""`
+  olarak gönderilir. Eksik ya da `null` olan, bir de boş bırakılmış Zorunlu
+  değişken `400 schedule.variables_missing` alır (`params.missing`, adları).
+  `Email`, `FullName` ve `UnsubscribeUrl` sayılmaz: onları posta doldurur.
 - Değişiklik zamanına 2 dakika kalana kadar yapılır (`409 schedule.firing_soon`);
   iptal son ana kadar yapılır. Alıcılar o sırada yazılıyorsa ikisi de
   `409 schedule.firing` alır. Beklemeyen gönderim `409 schedule.not_scheduled`.
   Alıcı ve şablon sürümü değişmez: gönderim iptal edilip yenisi yapılır.
+- Değiştirirken `body_variables` bütündür, eskisinin yerine geçer: okunan
+  nesne, değişen alanlarıyla geri gönderilir. Gönderim hassassa değişkenleri
+  `null` okunur, o zaman her alan yeniden yazılır.
+- `schedule.revision` her değişiklikte bir artar. İstek okuduğu değeri
+  `revision` ile gönderirse, arada başkası değiştirdiğinde hiçbir şey değişmez:
+  `409 schedule.changed` (`params.revision`, şimdiki). Gönderilmezse bakılmaz,
+  son yazan kalır.
 - Bekleyen gönderim duraklatılamaz ve sürdürülemez
   (`409 mail_task.not_started`); gittikten sonra sıradan gönderimdir.
 - `GET /v1/mail_tasks/{id}` ve liste `schedule` döner: `scheduled_at`, `state`
   (`scheduled`, `firing`, `fired`, `fire_failed`, `cancelled`), `fired_at`,
-  `attempts`, `error`, `next_attempt_at`, `template_version_id`. Hemen giden
-  gönderimde `null`. Gönderimin `status`'ü gidene kadar `scheduled`, gidemezse
-  `fire_failed`; iptal edilen gönderim `failed` okunur ve `cancelled_at` taşır.
+  `attempts`, `error`, `next_attempt_at`, `template_version_id`, `revision`.
+  Hemen giden gönderimde `null`. Gönderimin `status`'ü gidene kadar
+  `scheduled`, gidemezse `fire_failed`, gitmeden iptal edilirse `cancelled`;
+  sonuncusu `cancelled_at` taşır ve başarısız sayılmaz. Gittikten sonra iptal
+  edilenin durumunu, her gönderimde olduğu gibi, alıcıları belirler.
 - Öteki kurallar hemen giden gönderiminkidir: amaç, kategori, takip, ekler.
   Kişinin isteği `Idempotency-Key` alamaz
   (`400 mail_task.idempotency_key_not_allowed`).
@@ -135,8 +148,9 @@ vermediğini gösterir.
 
 ## Göç ve geri dönüş
 
-`20261223120000` (sütunlar, yalnız ekleme) ve `20261223120100` (zamanı gelenleri
-bulan kısmi indeks, `CONCURRENTLY`).
+`20261223120000` (sütunlar, yalnız ekleme), `20261223120100` (zamanı gelenleri
+bulan kısmi indeks, `CONCURRENTLY`) ve `20261223120200` (`schedule_revision`
+sütunu ve `mail_task_status()`'ün `cancelled` değeri).
 
 **İmajı geri almadan önce** paneldeki Zamanla düğmesini kapatın, sonra bekleyen
 tek postaları iptal edin (`GET /v1/mail_tasks?status=scheduled&kind=single`).

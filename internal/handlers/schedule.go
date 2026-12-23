@@ -50,6 +50,9 @@ var (
 	errScheduleFiring = apperrors.New("schedule.firing",
 		"The send is going out right now. Try again in a moment.",
 		fiber.StatusConflict)
+	errScheduleChanged = apperrors.New("schedule.changed",
+		"The send was edited since the revision you sent: nothing was changed. Read it again (params.revision is the current one).",
+		fiber.StatusConflict)
 )
 
 // The states of a scheduled send (mail_tasks.schedule_state).
@@ -76,6 +79,8 @@ type SendSchedule struct {
 	NextAttemptAt *time.Time `json:"next_attempt_at"`
 	// The template version it goes out with: the one published when it was scheduled.
 	TemplateVersionID *uuid.UUID `json:"template_version_id"`
+	// Counts its edits, from 1. Send it back with an edit (PATCH /mail_tasks/{id}/schedule), which is then refused if someone else edited the send meanwhile.
+	Revision int `json:"revision"`
 }
 
 func sendSchedule(send database.ListMailTaskSendsRow) *SendSchedule {
@@ -85,6 +90,7 @@ func sendSchedule(send database.ListMailTaskSendsRow) *SendSchedule {
 	schedule := &SendSchedule{
 		ScheduledAt: *send.ScheduledAt, State: *send.ScheduleState, FiredAt: send.FiredAt,
 		Attempts: send.FireAttempts, Error: send.FireError, TemplateVersionID: send.TemplateVersionID,
+		Revision: send.ScheduleRevision,
 	}
 	if schedule.State == scheduleStateScheduled && send.FireError != nil {
 		schedule.NextAttemptAt = send.ScheduleDueAt
@@ -110,7 +116,7 @@ func sendsAtOnce(at *time.Time, endpoint string) error {
 //	@Produce		json
 //	@Param			task	body		requests.ScheduleMailTask	true	"The send and its time"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /mail_tasks"
+//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty; otherwise as POST /mail_tasks"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found: no such template, or the template or the list is archived"
 //	@Failure		409		{object}	apperrors.Problem	"schedule.not_supported: a service's token does not schedule"
 //	@Failure		422		{object}	apperrors.Problem	"schedule.content_invalid (params.error): the template does not render with these variables; mail.audience_unavailable: neither a list nor a Keycloak group"
@@ -138,7 +144,7 @@ func (h *mailHandlerImpl) ScheduleTask(c fiber.Ctx) error {
 //	@Produce		json
 //	@Param			mail	body		requests.ScheduleSingleMail	true	"The mail and its time"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
+//	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty; mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
 //	@Failure		403		{object}	apperrors.Problem	"schedule.not_allowed: the caller may send this mail, but could not change or cancel it once scheduled (skynotify:mails:write)"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found: no such template, or it is archived"
 //	@Failure		409		{object}	apperrors.Problem	"schedule.not_supported: a service's token does not schedule"
@@ -206,17 +212,17 @@ func scheduleAsker(c fiber.Ctx) error {
 // EditSchedule godoc
 //
 //	@Summary		Edit a scheduled send
-//	@Description	Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).
+//	@Description	Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string					true	"Task ID"
 //	@Param			schedule	body		requests.EditSchedule	true	"What to change"
 //	@Success		200			{object}	handlers.MailTaskItem
-//	@Failure		400			{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest)"
+//	@Failure		400			{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		409			{object}	apperrors.Problem	"schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now"
+//	@Failure		409			{object}	apperrors.Problem	"schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one)"
 //	@Failure		422			{object}	apperrors.Problem	"schedule.content_invalid (params.error): the template does not render with these variables"
 //	@ID				editMailTaskSchedule
 //	@Security		keycloak
@@ -264,6 +270,9 @@ func (h *mailHandlerImpl) EditSchedule(c fiber.Ctx) error {
 		if send.SecondsLeft <= scheduleEditMargin.Seconds() {
 			return errScheduleFiringSoon
 		}
+		if params.Revision != nil && *params.Revision != send.ScheduleRevision {
+			return errScheduleChanged.WithParams(map[string]interface{}{"revision": send.ScheduleRevision})
+		}
 		edit := database.SetMailTaskScheduleParams{ID: id, At: *send.ScheduledAt, BodyVariables: send.BodyVariables, TrackingRequested: send.TrackingRequested}
 		if params.Tracking != nil {
 			edit.TrackingRequested = tracking
@@ -303,8 +312,8 @@ func (h *mailHandlerImpl) EditSchedule(c fiber.Ctx) error {
 	return h.answerSend(c, id)
 }
 
-// checkScheduledContent renders a scheduled send's pinned template version
-// with new variables, as it was when it was scheduled.
+// checkScheduledContent holds a scheduled send's pinned template version with
+// new variables to what it was held to when it was scheduled.
 func checkScheduledContent(ctx context.Context, q *database.Queries, send database.LockMailTaskScheduleRow, variables []byte) error {
 	if send.TemplateID == nil || send.TemplateVersionID == nil {
 		return errScheduleNotScheduled
@@ -313,11 +322,15 @@ func checkScheduledContent(ctx context.Context, q *database.Queries, send databa
 	if err != nil {
 		return err
 	}
+	template, err := q.GetTemplateByIdIncludingArchived(ctx, *send.TemplateID)
+	if err != nil {
+		return err
+	}
 	var recipient *mailer.RecipientInfo
 	if send.MailListID == nil {
 		recipient = &mailer.RecipientInfo{FullName: deref(send.ScheduleRecipientName), Email: deref(send.ScheduleRecipientEmail)}
 	}
-	return mailer.CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, variables, recipient)
+	return mailer.CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, variables, mailer.RequiredNames(template), recipient)
 }
 
 // answerSend answers with a send as the send list shows it.

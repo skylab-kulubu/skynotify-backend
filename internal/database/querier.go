@@ -1060,6 +1060,7 @@ type Querier interface {
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	// An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
+	// Each edit is a revision, which a later one may name as what it was made from.
 	SetMailTaskSchedule(ctx context.Context, arg SetMailTaskScheduleParams) (int64, error)
 	SetNotificationResult(ctx context.Context, arg SetNotificationResultParams) error
 	// Writes an operator's label for a variable of a template in use, replacing

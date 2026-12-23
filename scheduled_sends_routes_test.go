@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -164,10 +165,11 @@ func at(d time.Duration) string {
 }
 
 type scheduledSend struct {
-	ID          uuid.UUID  `json:"id"`
-	Status      string     `json:"status"`
-	ScheduledAt *time.Time `json:"scheduled_at"`
-	CancelledAt *time.Time `json:"cancelled_at"`
+	ID          uuid.UUID       `json:"id"`
+	Status      string          `json:"status"`
+	ScheduledAt *time.Time      `json:"scheduled_at"`
+	CancelledAt *time.Time      `json:"cancelled_at"`
+	Variables   json.RawMessage `json:"body_variables"`
 	Audience    struct {
 		RecipientEmail *string `json:"recipient_email"`
 	} `json:"audience"`
@@ -178,6 +180,7 @@ type scheduledSend struct {
 		Attempts      int        `json:"attempts"`
 		Error         *string    `json:"error"`
 		NextAttemptAt *time.Time `json:"next_attempt_at"`
+		Revision      int        `json:"revision"`
 	} `json:"schedule"`
 }
 
@@ -814,6 +817,26 @@ func TestSchedulingRefusals(t *testing.T) {
 	if params := w.refused("yusuf", http.MethodPost, scheduleSinglePath, with(single, with(later, map[string]any{"template_id": broken.ID})), 422, "schedule.content_invalid"); params["error"] == nil {
 		t.Errorf("content_invalid params %v", params)
 	}
+	// So is a list's mail that would fail for everyone on it.
+	w.refused("yusuf", http.MethodPost, scheduleListPath, with(list, with(later, map[string]any{"template_id": broken.ID})), 422, "schedule.content_invalid")
+	// A variable the template uses is there, empty or not, a Required one not
+	// empty: nobody would see the mail go out without it.
+	letter := w.seedTemplate("club.letter", "Mektup", "{{.Konu}}", "<p>{{.Metin}}</p>{{if .Not}}<p>{{.Not}}</p>{{end}}", "x", `[{"name": "Konu", "reason": "Konusuz posta gitmez."}]`)
+	for _, tc := range []struct {
+		variables map[string]any
+		missing   []any
+	}{
+		{map[string]any{}, []any{"Konu", "Metin", "Not"}},
+		{map[string]any{"Konu": "Duyuru", "Metin": nil, "Not": ""}, []any{"Metin"}},
+		{map[string]any{"Konu": "", "Metin": "", "Not": ""}, []any{"Konu"}},
+	} {
+		send := with(later, map[string]any{"template_id": letter.ID, "body_variables": tc.variables})
+		for path, body := range map[string]map[string]any{scheduleListPath: with(list, send), scheduleSinglePath: with(single, send)} {
+			if params := w.refused("yusuf", http.MethodPost, path, body, 400, "schedule.variables_missing"); !reflect.DeepEqual(params["missing"], tc.missing) {
+				t.Errorf("%s with %v misses %v, want %v", path, tc.variables, params["missing"], tc.missing)
+			}
+		}
+	}
 
 	// The routes that send at once refuse a time, whatever else the body says,
 	// and name the one that takes it. An image from before scheduling, which
@@ -882,6 +905,99 @@ func TestSchedulingRefusals(t *testing.T) {
 	}
 }
 
+// An edit replaces the variables whole, so whoever edits reads them as they
+// are, an object, and sends back every one the template uses.
+func TestAnEditOfAScheduledSendKeepsItsVariables(t *testing.T) {
+	w := newScheduleWorld(t)
+	edit := func(task uuid.UUID) string { return "/v1/mail_tasks/" + task.String() + "/schedule" }
+	variables := func(send scheduledSend) map[string]any {
+		t.Helper()
+		var got map[string]any
+		if err := json.Unmarshal(send.Variables, &got); err != nil || got == nil {
+			t.Fatalf("body_variables is %s, want an object", send.Variables)
+		}
+		return got
+	}
+	task := w.scheduleList(nil)
+	want := w.listSend()["body_variables"].(map[string]any)
+	if got := variables(w.read(task)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the send reads %v, want %v", got, want)
+	}
+	var listed []scheduledSend
+	if w.call("yusuf", http.MethodGet, "/v1/mail_tasks?status=scheduled", nil, &listed); len(listed) != 1 || !reflect.DeepEqual(variables(listed[0]), want) {
+		t.Errorf("the list reads %+v", listed)
+	}
+
+	// Only the subject, and nothing: refused, and the send is as it was.
+	for _, tc := range []struct {
+		body    map[string]any
+		missing []any
+	}{
+		{map[string]any{"Subject": "Yeni konu"}, []any{"BodyHtml", "Heading"}},
+		{map[string]any{}, []any{"BodyHtml", "Heading", "Subject"}},
+		{with(want, map[string]any{"BodyHtml": nil}), []any{"BodyHtml"}},
+	} {
+		params := w.refused("yusuf", http.MethodPatch, edit(task), map[string]any{"scheduled_at": at(3 * time.Hour), "body_variables": tc.body}, 400, "schedule.variables_missing")
+		if !reflect.DeepEqual(params["missing"], tc.missing) {
+			t.Errorf("an edit to %v misses %v, want %v", tc.body, params["missing"], tc.missing)
+		}
+	}
+	w.refused("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": with(want, map[string]any{"Subject": map[string]any{}, "Heading": "a", "BodyHtml": 1})}, 422, "schedule.content_invalid")
+	if send := w.read(task); send.Schedule.Revision != 1 || time.Until(send.Schedule.ScheduledAt) > time.Hour || !reflect.DeepEqual(variables(send), want) {
+		t.Errorf("after refused edits the send reads %+v %s", send.Schedule, send.Variables)
+	}
+	changed := with(want, map[string]any{"Subject": "Yeni konu"})
+	var send scheduledSend
+	if status, raw := w.call("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": changed}, &send); status != fiber.StatusOK || !reflect.DeepEqual(variables(send), changed) {
+		t.Errorf("the edit = %d %s", status, raw)
+	}
+
+	// The values of a sensitive send are not listed: a reader sees none.
+	sensitive := w.scheduleSingle("ayse@example.com")
+	w.exec(`UPDATE templates SET content_sensitive = true WHERE id = $1`, w.freeBasic.ID)
+	if send := w.read(sensitive); string(send.Variables) != "null" {
+		t.Errorf("a sensitive send's body_variables is %s, want null", send.Variables)
+	}
+}
+
+// Two people with the same send open: the second to save changed what they did
+// not see, and is told so. One who names no revision writes over it.
+func TestAnEditOfASendSomeoneElseEditedIsRefused(t *testing.T) {
+	w := newScheduleWorld(t)
+	task := w.scheduleList(nil)
+	path := "/v1/mail_tasks/" + task.String() + "/schedule"
+	variables := w.listSend()["body_variables"].(map[string]any)
+	edit := func(subject string, revision any) map[string]any {
+		body := map[string]any{"body_variables": with(variables, map[string]any{"Subject": subject})}
+		if revision != nil {
+			body["revision"] = revision
+		}
+		return body
+	}
+	saved := func(body map[string]any, want int) {
+		t.Helper()
+		var send scheduledSend
+		if status, raw := w.call("yusuf", http.MethodPatch, path, body, &send); status != fiber.StatusOK || send.Schedule.Revision != want {
+			t.Fatalf("the edit = %d %s, want revision %d", status, raw, want)
+		}
+	}
+	if send := w.read(task); send.Schedule.Revision != 1 {
+		t.Fatalf("a new send is at revision %d", send.Schedule.Revision)
+	}
+	saved(edit("Birinci", 1), 2)
+	if params := w.refused("yusuf", http.MethodPatch, path, edit("İkinci", 1), 409, "schedule.changed"); params["revision"] != float64(2) {
+		t.Errorf("schedule.changed params %v, want revision 2", params)
+	}
+	w.refused("yusuf", http.MethodPatch, path, map[string]any{"revision": 0, "scheduled_at": at(time.Hour)}, 400, "validation.error")
+	if send := w.read(task); send.Schedule.Revision != 2 || !strings.Contains(string(send.Variables), "Birinci") {
+		t.Errorf("after a refused edit the send reads %+v %s", send.Schedule, send.Variables)
+	}
+	saved(edit("İkinci", 2), 3)
+	saved(edit("Sonuncu", nil), 4)
+	// Nothing to change is no edit.
+	saved(map[string]any{"revision": 4}, 4)
+}
+
 func TestAScheduledSendIsEditedAndCancelledUntilItGoesOut(t *testing.T) {
 	w := newScheduleWorld(t)
 	edit := func(task uuid.UUID) string { return "/v1/mail_tasks/" + task.String() + "/schedule" }
@@ -920,7 +1036,8 @@ func TestAScheduledSendIsEditedAndCancelledUntilItGoesOut(t *testing.T) {
 		w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/"+task.String()+"/pause", nil, 409, "mail_task.not_started")
 		w.refused("baska", http.MethodPost, cancel(task), nil, 403, "server.forbidden")
 		var cancelled scheduledSend
-		if status, raw := w.call("yusuf", http.MethodPost, cancel(task), nil, &cancelled); status != fiber.StatusOK || cancelled.CancelledAt == nil || cancelled.Schedule.State != "cancelled" {
+		if status, raw := w.call("yusuf", http.MethodPost, cancel(task), nil, &cancelled); status != fiber.StatusOK || cancelled.CancelledAt == nil ||
+			cancelled.Schedule.State != "cancelled" || cancelled.Status != "cancelled" {
 			t.Fatalf("the cancel = %d %s", status, raw)
 		}
 		if status, raw := w.call("yusuf", http.MethodPost, cancel(task), nil, nil); status != fiber.StatusOK {
@@ -931,6 +1048,21 @@ func TestAScheduledSendIsEditedAndCancelledUntilItGoesOut(t *testing.T) {
 			t.Error("a cancelled send went out")
 		}
 		w.refused("yusuf", http.MethodPatch, edit(task), map[string]any{"scheduled_at": at(time.Hour)}, 409, "schedule.not_scheduled")
+	}
+
+	// Nothing went wrong with them: they are no failed sends, in the summary
+	// or in the list.
+	var summary struct {
+		SendCounts map[string]int `json:"send_counts"`
+	}
+	if status, raw := w.call("yusuf", http.MethodGet, "/v1/mail_tasks/summary", nil, &summary); status != fiber.StatusOK || summary.SendCounts["cancelled"] != 2 || summary.SendCounts["failed"] != 0 {
+		t.Errorf("the summary = %d %s, want 2 cancelled sends and none failed", status, raw)
+	}
+	for status, want := range map[string]int{"cancelled": 2, "failed": 0} {
+		var found []scheduledSend
+		if code, raw := w.call("yusuf", http.MethodGet, "/v1/mail_tasks?status="+status, nil, &found); code != fiber.StatusOK || len(found) != want {
+			t.Errorf("the %s sends = %d %s, want %d", status, code, raw, want)
+		}
 	}
 
 	// While it goes out it is neither.

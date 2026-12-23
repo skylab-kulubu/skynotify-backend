@@ -268,7 +268,7 @@ func TestTheStatusOfAScheduledSend(t *testing.T) {
 		{"waiting for another attempt", "scheduled", time.Hour, nil, "scheduled"},
 		{"going out now", "firing", time.Second, nil, "scheduled"},
 		{"given up", "fire_failed", 3 * time.Hour, nil, "fire_failed"},
-		{"cancelled", "cancelled", 0, nil, "failed"},
+		{"cancelled", "cancelled", 0, nil, "cancelled"},
 		{"just gone out, no row yet", "fired", time.Second, nil, "sending"},
 		{"gone out to nobody", "fired", time.Hour, nil, "failed"},
 		{"gone out, waiting for its turn", "fired", time.Hour, []string{"sent", "pending"}, "sending"},

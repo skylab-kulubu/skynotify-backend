@@ -58,6 +58,9 @@ const (
 	// SendStatusFireFailed: a scheduled send that could not go out and will
 	// not: it reached nobody (SendSchedule.Error says why).
 	SendStatusFireFailed SendStatus = "fire_failed"
+	// SendStatusCancelled: a scheduled send cancelled before its time: it
+	// reached nobody. One cancelled after it went out reads by its recipients.
+	SendStatusCancelled SendStatus = "cancelled"
 )
 
 const (
@@ -95,12 +98,12 @@ func parseSendStatusFilter(raw string) (*string, error) {
 	switch status {
 	case "":
 		return nil, nil
-	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed:
+	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed, SendStatusCancelled:
 		value := string(status)
 		return &value, nil
 	default:
 		return nil, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"status": "must be one of failed, sending, sent, scheduled, fire_failed",
+			"status": "must be one of failed, sending, sent, scheduled, fire_failed, cancelled",
 		})
 	}
 }
@@ -169,6 +172,8 @@ type SendCounts struct {
 	Scheduled int64 `json:"scheduled"`
 	// Scheduled sends that could not go out.
 	FireFailed int64 `json:"fire_failed"`
+	// Scheduled sends cancelled before their time.
+	Cancelled int64 `json:"cancelled"`
 }
 
 // DailySent is the mail sent on one calendar day in the summary's time zone.
@@ -383,7 +388,7 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 // GetSummary godoc
 //
 //	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not).
+//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not), cancelled (one cancelled before its time).
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
@@ -483,6 +488,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 			Sent:       sendCounts.Sent,
 			Scheduled:  sendCounts.Scheduled,
 			FireFailed: sendCounts.FireFailed,
+			Cancelled:  sendCounts.Cancelled,
 		},
 		DailySent:   dailySent,
 		RecentSends: recentSends,

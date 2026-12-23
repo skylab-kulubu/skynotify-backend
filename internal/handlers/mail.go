@@ -471,18 +471,19 @@ func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail
 // values of a sensitive send (a code or a link for Keycloak's mails) are read
 // one recipient's mail at a time, each opening recorded.
 type MailTaskItem struct {
-	ID              uuid.UUID    `json:"id"`
-	SentBy          string       `json:"sent_by"`
-	TemplateID      *uuid.UUID   `json:"template_id"`
-	MailListID      *uuid.UUID   `json:"mail_list_id"`
-	BodyVariables   []byte       `json:"body_variables"`
-	CreatedAt       time.Time    `json:"created_at"`
-	TemplateName    *string      `json:"template_name"`
-	MailListName    *string      `json:"mail_list_name"`
-	TemplateKey     *string      `json:"template_key"`
-	Status          SendStatus   `json:"status"`
-	RecipientCounts QueueTotals  `json:"recipient_counts"`
-	Audience        SendAudience `json:"audience"`
+	ID         uuid.UUID  `json:"id"`
+	SentBy     string     `json:"sent_by"`
+	TemplateID *uuid.UUID `json:"template_id"`
+	MailListID *uuid.UUID `json:"mail_list_id"`
+	// The send's variables, an object; null when they are not listed: the send is sensitive, or its content is gone.
+	BodyVariables   json.RawMessage `json:"body_variables" swaggertype:"object" extensions:"x-nullable"`
+	CreatedAt       time.Time       `json:"created_at"`
+	TemplateName    *string         `json:"template_name"`
+	MailListName    *string         `json:"mail_list_name"`
+	TemplateKey     *string         `json:"template_key"`
+	Status          SendStatus      `json:"status"`
+	RecipientCounts QueueTotals     `json:"recipient_counts"`
+	Audience        SendAudience    `json:"audience"`
 	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.
 	Kind string `json:"kind" enums:"bulk,single,system"`
 	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.
@@ -527,7 +528,7 @@ type SendPurposeFields struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index"
-//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not)"	Enums(failed,sending,sent,scheduled,fire_failed)
+//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)"

@@ -1119,7 +1119,8 @@ SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'sending')     AS sending,
        count(*) FILTER (WHERE s.status = 'sent')        AS sent,
        count(*) FILTER (WHERE s.status = 'scheduled')   AS scheduled,
-       count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed
+       count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed,
+       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
 FROM (SELECT mail_task_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE $1::text[] IS NULL
@@ -1132,6 +1133,7 @@ type CountMailTasksByStatusRow struct {
 	Sent       int64 `json:"sent"`
 	Scheduled  int64 `json:"scheduled"`
 	FireFailed int64 `json:"fire_failed"`
+	Cancelled  int64 `json:"cancelled"`
 }
 
 // Sends by the status mail_task_status derives, over every send whose
@@ -1146,6 +1148,7 @@ func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (C
 		&i.Sent,
 		&i.Scheduled,
 		&i.FireFailed,
+		&i.Cancelled,
 	)
 	return i, err
 }
@@ -1863,7 +1866,7 @@ WITH active_source AS (
                $8::boolean, $9::boolean,
                $10::boolean
         FROM active_source
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -1974,7 +1977,7 @@ WITH active_template AS (
                $9::boolean, $10::boolean,
                $11::boolean, $12::boolean
         FROM active_template
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email, schedule_revision
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -3866,7 +3869,7 @@ func (q *Queries) GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUI
 }
 
 const getMailTaskById = `-- name: GetMailTaskById :one
-SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds, mt.scheduled_at, mt.schedule_state, mt.schedule_due_at, mt.schedule_claimed_by, mt.schedule_claimed_at, mt.fire_attempts, mt.fire_error, mt.fired_at, mt.template_version_id, mt.schedule_recipient_name, mt.schedule_recipient_email,
+SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds, mt.scheduled_at, mt.schedule_state, mt.schedule_due_at, mt.schedule_claimed_by, mt.schedule_claimed_at, mt.fire_attempts, mt.fire_error, mt.fired_at, mt.template_version_id, mt.schedule_recipient_name, mt.schedule_recipient_email, mt.schedule_revision,
        t.name  AS template_name,
        ml.name AS mail_list_name
 FROM mail_tasks mt
@@ -3929,6 +3932,7 @@ type GetMailTaskByIdRow struct {
 	TemplateVersionID       *uuid.UUID `json:"template_version_id"`
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
+	ScheduleRevision        int        `json:"schedule_revision"`
 	TemplateName            *string    `json:"template_name"`
 	MailListName            *string    `json:"mail_list_name"`
 }
@@ -3990,6 +3994,7 @@ func (q *Queries) GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTas
 		&i.TemplateVersionID,
 		&i.ScheduleRecipientName,
 		&i.ScheduleRecipientEmail,
+		&i.ScheduleRevision,
 		&i.TemplateName,
 		&i.MailListName,
 	)
@@ -6677,6 +6682,7 @@ SELECT mt.id,
        mt.fire_error,
        mt.fired_at,
        mt.template_version_id,
+       mt.schedule_revision,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email
 FROM page
@@ -6788,6 +6794,7 @@ type ListMailTaskSendsRow struct {
 	FireError               *string    `json:"fire_error"`
 	FiredAt                 *time.Time `json:"fired_at"`
 	TemplateVersionID       *uuid.UUID `json:"template_version_id"`
+	ScheduleRevision        int        `json:"schedule_revision"`
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
 }
@@ -6889,6 +6896,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.FireError,
 			&i.FiredAt,
 			&i.TemplateVersionID,
+			&i.ScheduleRevision,
 			&i.ScheduleRecipientName,
 			&i.ScheduleRecipientEmail,
 		); err != nil {
@@ -7033,6 +7041,7 @@ SELECT mt.id,
        mt.fire_error,
        mt.fired_at,
        mt.template_version_id,
+       mt.schedule_revision,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email
 FROM page
@@ -7150,6 +7159,7 @@ type ListMailTaskSendsSortedRow struct {
 	FireError               *string    `json:"fire_error"`
 	FiredAt                 *time.Time `json:"fired_at"`
 	TemplateVersionID       *uuid.UUID `json:"template_version_id"`
+	ScheduleRevision        int        `json:"schedule_revision"`
 	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
 }
@@ -7240,6 +7250,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.FireError,
 			&i.FiredAt,
 			&i.TemplateVersionID,
+			&i.ScheduleRevision,
 			&i.ScheduleRecipientName,
 			&i.ScheduleRecipientEmail,
 		); err != nil {
@@ -8866,6 +8877,7 @@ SELECT mt.id,
        mt.scheduled_at,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email,
+       mt.schedule_revision,
        COALESCE(EXTRACT(EPOCH FROM mt.scheduled_at - statement_timestamp()), 0)::float8 AS seconds_left
 FROM mail_tasks mt
 WHERE mt.id = $1
@@ -8886,6 +8898,7 @@ type LockMailTaskScheduleRow struct {
 	ScheduledAt            *time.Time `json:"scheduled_at"`
 	ScheduleRecipientName  *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail *string    `json:"schedule_recipient_email"`
+	ScheduleRevision       int        `json:"schedule_revision"`
 	SecondsLeft            float64    `json:"seconds_left"`
 }
 
@@ -8910,6 +8923,7 @@ func (q *Queries) LockMailTaskSchedule(ctx context.Context, id uuid.UUID) (LockM
 		&i.ScheduledAt,
 		&i.ScheduleRecipientName,
 		&i.ScheduleRecipientEmail,
+		&i.ScheduleRevision,
 		&i.SecondsLeft,
 	)
 	return i, err
@@ -11098,7 +11112,8 @@ UPDATE mail_tasks
 SET scheduled_at       = $1::timestamptz,
     schedule_due_at    = $1::timestamptz,
     body_variables     = $2,
-    tracking_requested = $3::boolean
+    tracking_requested = $3::boolean,
+    schedule_revision  = schedule_revision + 1
 WHERE id = $4
   AND schedule_state = 'scheduled'
 `
@@ -11111,6 +11126,7 @@ type SetMailTaskScheduleParams struct {
 }
 
 // An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
+// Each edit is a revision, which a later one may name as what it was made from.
 func (q *Queries) SetMailTaskSchedule(ctx context.Context, arg SetMailTaskScheduleParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setMailTaskSchedule,
 		arg.At,

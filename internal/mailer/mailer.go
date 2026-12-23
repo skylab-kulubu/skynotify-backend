@@ -1057,6 +1057,8 @@ func parseMailTemplates(subject, plainText, html string) (mailTemplates, error) 
 	if err != nil {
 		return mailTemplates{}, &ParseError{Part: PartHTML, Err: err}
 	}
+	printMissingAsNothing(subjectTemplate)
+	printMissingAsNothing(textTemplate)
 	return mailTemplates{subject: subjectTemplate, text: textTemplate, html: htmlTemplate, names: nameFieldsOf(subject, html)}, nil
 }
 
