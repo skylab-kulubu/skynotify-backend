@@ -162,7 +162,7 @@ func (r *ScheduleRunner) checkSender(ctx context.Context, claim *mailer.Schedule
 }
 
 // audience is who the send goes to now: an internal list (its people are read
-// as they are queued), or a Keycloak group's members.
+// as they are queued), or a Keycloak group's members a send goes to.
 func (r *ScheduleRunner) audience(ctx context.Context, claim *mailer.ScheduleClaim) (internalList bool, members []mailer.RecipientInfo, err error) {
 	if claim.Recipient != nil {
 		return false, nil, nil
@@ -183,6 +183,11 @@ func (r *ScheduleRunner) audience(ctx context.Context, claim *mailer.ScheduleCla
 	if err != nil {
 		return false, nil, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
 	}
+	// Nobody reads an answer when it fires: the log says how many are left out.
+	if skipped := groupSkipped(users); *skipped != (GroupSkipped{}) {
+		log.Info().Ctx(ctx).Str("event", "group_skipped").Str("task_id", claim.ID.String()).Int("disabled", skipped.Disabled).
+			Int("no_email", skipped.NoEmail).Int("unverified", skipped.Unverified).Msg("a scheduled group send leaves members out")
+	}
 	return false, groupRecipients(users), nil
 }
 
@@ -190,7 +195,7 @@ func (r *ScheduleRunner) audience(ctx context.Context, claim *mailer.ScheduleCla
 var scheduleFailureTexts = map[string]string{
 	mailer.FireSenderNotAllowed:      "Bu kitleye gönderim yetkin artık yok.",
 	mailer.FireAudienceUnavailable:   "Alıcı listesi arşivlenmiş ya da grup silinmiş.",
-	mailer.FireAudienceEmpty:         "Listede ya da grupta kimse yok.",
+	mailer.FireAudienceEmpty:         "Listede ya da grupta posta gönderilebilecek kimse yok.",
 	mailer.FireTemplateUnavailable:   "Şablon arşivlenmiş.",
 	mailer.FireContentInvalid:        "Posta bu içerikle oluşturulamadı.",
 	mailer.FireContentGone:           "Gönderimin içeriği silinmiş.",

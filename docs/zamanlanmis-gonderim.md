@@ -108,7 +108,7 @@ ve kendiliğinden gitmez; istenirse yenisi yapılır.
 | `internal_error` | başka bir hata | evet |
 | `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
 | `audience_unavailable` | liste arşivlenmiş ya da grup silinmiş | hayır |
-| `audience_empty` | listede ya da grupta kimse yok | hayır |
+| `audience_empty` | listede ya da grupta posta gönderilebilecek kimse yok ([atlanan üyeler](gonderim-motoru.md#grubun-atlanan-üyeleri)) | hayır |
 | `template_unavailable` | şablon arşivlenmiş | hayır |
 | `content_invalid`, `content_gone` | posta oluşturulamıyor, içeriği silinmiş | hayır |
 | `category_unknown` | kategorinin ekibi artık yok | hayır |
