@@ -598,7 +598,7 @@ func TestSendListAndDetailKeepTheFieldsThePanelReads(t *testing.T) {
 	}
 	// Only additions besides them: the panel ignores what it does not know.
 	known := map[string]bool{"created_at": true, "status": true, "recipient_counts": true, "template_key": true, "audience": true,
-		"content_access": true, "content_sensitive": true, "content_expires_at": true, "tracking": true,
+		"content_access": true, "content_sensitive": true, "content_expires_at": true, "tracking": true, "tracking_skip_reason": true,
 		"purpose": true, "category": true, "transactional_statement": true, "commercial_content_absent": true, "own_event_statement": true,
 		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true, "schedule": true, "source": true,
 		"channels": true, "inbox_written": true, "inbox": true, "inbox_counts": true,
@@ -618,6 +618,9 @@ func TestSendListAndDetailKeepTheFieldsThePanelReads(t *testing.T) {
 		}
 		if schedule, there := row["schedule"]; !there || schedule != nil {
 			t.Errorf("%s: schedule = %#v, want null (it went out at once)", name, schedule)
+		}
+		if reason, there := row["tracking_skip_reason"]; !there || reason != nil {
+			t.Errorf("%s: tracking_skip_reason = %#v, want null (it keeps its record)", name, reason)
 		}
 		if source, there := row["source"]; !there || source != nil {
 			t.Errorf("%s: source = %#v, want null (a list send, of no News record)", name, source)

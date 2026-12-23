@@ -121,10 +121,10 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 		duyuru, statement := mailer.PurposeDuyuru, true
 		purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
 	}
-	tracking := (inbox == nil || !inbox.Only) && operatorTracking(ctx, h.mailer, source.TrackingRequested, template.ID, nil)
+	tracking := (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, source.TrackingRequested)
 	var preferences *mailer.TrackingPreferences
 	if tracking && len(recipients) > 0 {
-		preferences = h.mailer.ResolveTracking(ctx, template.ID, nil, mailer.Addressed(recipients))
+		preferences = h.mailer.ResolveTracking(ctx, mailer.Addressed(recipients))
 	}
 
 	result := NewsSendResult{Source: NewsSendSource{Ref: *source.SourceRef, Slug: record.Slug, Version: *source.SourceVersion, Kind: record.Kind}}

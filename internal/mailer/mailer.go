@@ -188,11 +188,6 @@ type Mailer interface {
 	// TrackingAvailable says SKYNOTIFY_TRACKING=on: a send may ask for open
 	// and click tracking. Off, the request is ignored.
 	TrackingAvailable() bool
-	// TrackingApplies says a send of templateID to mailListID (nil: to one
-	// person) that asks for tracking gets it: the flag is on and the
-	// template is neither a System template nor sensitive. Its answer is
-	// what a send's tracking says.
-	TrackingApplies(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID) bool
 	// SystemTrackingAvailable says SKYNOTIFY_TRACKING_SYSTEM is on with
 	// SKYNOTIFY_TRACKING: the mail services send (EnqueueSystemSingle,
 	// EnqueueWithRecipientsParams.System) is tracked without asking.
@@ -237,10 +232,8 @@ type Mailer interface {
 	EnqueueSystemSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, bool, error)
 	// EnqueueTrackedSingle queues a mail a person sends one person and asks
 	// tracking for (POST /mail_tasks/single with tracking, or any with
-	// SKYNOTIFY_TRACKING_OPERATOR on): an operator's mail, so in the bulk lane,
-	// where tracking is planned. The system lane
-	// is never tracked as asked (only a service's mail is, by
-	// EnqueueSystemSingle). preferences is what ResolveTracking said about the
+	// SKYNOTIFY_TRACKING_OPERATOR on): an operator's mail, so in the bulk lane.
+	// preferences is what ResolveTracking said about the
 	// recipient; nil, and it asks itself before the transaction begins
 	// (finds their account by address, asks core).
 	EnqueueTrackedSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, error)
@@ -294,16 +287,15 @@ type Transactional interface {
 	// Queue writes sends through q, a transaction's queries, in the lane
 	// priority.
 	Queue(q *database.Queries, priority Priority) Queue
-	// ResolveTracking asks core whom of recipients a send of templateID to
-	// mailListID may track. Call it before the transaction a Queue writes
-	// in and pass the answer as EnqueueWithRecipientsParams.Preferences:
+	// ResolveTracking asks core whom of recipients a send may track. Call it
+	// before the transaction a Queue writes in and pass the answer as EnqueueWithRecipientsParams.Preferences:
 	// SkyNotify never waits for core holding a transaction.
-	ResolveTracking(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID, recipients []RecipientInfo) *TrackingPreferences
+	ResolveTracking(ctx context.Context, recipients []RecipientInfo) *TrackingPreferences
 	// ResolvePeopleTracking is ResolveTracking for people a send names one
 	// by one: their accounts are first found in Keycloak by address. Call it
 	// before the transaction too, and pass the answer to
 	// Queue.EnqueueTrackedSingle.
-	ResolvePeopleTracking(ctx context.Context, templateID uuid.UUID, recipients []RecipientInfo) *TrackingPreferences
+	ResolvePeopleTracking(ctx context.Context, recipients []RecipientInfo) *TrackingPreferences
 	// ResolveSystemTracking asks Keycloak (for those known only by address)
 	// and core whom of the recipients of a service's mail it may track, all
 	// within 2 seconds; nil when SKYNOTIFY_TRACKING_SYSTEM is off. Call it
@@ -877,8 +869,13 @@ func (m *mailerImpl) listVerdicts(ctx context.Context, arg database.CreateMailTa
 }
 
 func (m *mailerImpl) EnqueueSingle(ctx context.Context, arg database.CreateSingleMailTaskParams) (uuid.UUID, error) {
+	// Keycloak and core are asked before the transaction begins.
+	var preferences *TrackingPreferences
+	if arg.TrackingRequested {
+		preferences = m.ResolvePeopleTracking(ctx, []RecipientInfo{{FullName: arg.RecipientFullName, Email: arg.RecipientEmail}})
+	}
 	return m.pooled(ctx, PrioritySystem, func(q *queue) (uuid.UUID, queueResult, error) {
-		return q.enqueueSingle(ctx, arg, nil, false)
+		return q.enqueueSingle(ctx, arg, preferences, false)
 	})
 }
 
@@ -902,8 +899,8 @@ func (m *mailerImpl) EnqueueSystemSingle(ctx context.Context, arg database.Creat
 
 func (m *mailerImpl) EnqueueTrackedSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, error) {
 	// Keycloak and core are asked before the transaction begins.
-	if preferences == nil && arg.TrackingRequested && arg.TemplateID != nil {
-		preferences = m.ResolvePeopleTracking(ctx, *arg.TemplateID, []RecipientInfo{{FullName: arg.RecipientFullName, Email: arg.RecipientEmail}})
+	if preferences == nil && arg.TrackingRequested {
+		preferences = m.ResolvePeopleTracking(ctx, []RecipientInfo{{FullName: arg.RecipientFullName, Email: arg.RecipientEmail}})
 	}
 	verdicts, err := m.ResolvePreferences(ctx, SendPurpose{Purpose: arg.Purpose, Category: arg.Category},
 		[]RecipientInfo{{FullName: arg.RecipientFullName, Email: arg.RecipientEmail}})
@@ -922,7 +919,7 @@ func (m *mailerImpl) EnqueueWithRecipients(ctx context.Context, params EnqueueWi
 	case params.System:
 		params.Preferences = m.ResolveSystemTracking(ctx, params.Recipients)
 	case params.Tracking && !params.Inbox.only() && m.TrackingAvailable():
-		params.Preferences = m.ResolveTracking(ctx, params.TemplateID, params.MailListID, Addressed(params.Recipients))
+		params.Preferences = m.ResolveTracking(ctx, Addressed(params.Recipients))
 	}
 	var verdicts *PreferenceVerdicts
 	if !params.SelfTest {

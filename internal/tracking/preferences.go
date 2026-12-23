@@ -40,6 +40,11 @@ const (
 	SkipNotAllowed = "not_allowed"
 )
 
+// SkipEraseAfterSend is why a whole send is never tracked, not one of its
+// rows: it keeps no record of its recipient (mail_tasks.erase_after_send), so
+// there is nothing to record an opening on.
+const SkipEraseAfterSend = "erase_after_send"
+
 // SkipReasonOf is the skip reason of core's reason for not allowing someone.
 func SkipReasonOf(coreReason string) string {
 	switch coreReason {

@@ -17,6 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
 type MailHandler interface {
@@ -124,7 +125,7 @@ func (h *mailHandlerImpl) resolveTemplate(c fiber.Ctx, params requests.SendSingl
 // CreatedMailTask is a send just queued.
 type CreatedMailTask struct {
 	ID uuid.UUID `json:"id"`
-	// Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available), or when its template is a System template or sensitive — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked and whatever its template. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).
+	// Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, or when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available) — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked. Its template does not matter: a System or sensitive one gets the pixel, its links not counted. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).
 	Tracking bool `json:"tracking"`
 	// The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).
 	Purpose *string `json:"purpose" enums:"islem,duyuru"`
@@ -132,6 +133,8 @@ type CreatedMailTask struct {
 	Category *string `json:"category"`
 	// true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.
 	EraseAfterSend bool `json:"erase_after_send,omitempty"`
+	// Why a send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, its recipient's row is erased once sent, so there is nothing to record an opening on. Left out on every other send.
+	TrackingSkipReason *string `json:"tracking_skip_reason,omitempty" enums:"erase_after_send"`
 	// How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
 	Attachments int `json:"attachments,omitempty"`
 	// scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.
@@ -151,23 +154,27 @@ func createdMailTask(id uuid.UUID, tracking bool, purpose mailer.SendPurpose) Cr
 var errEraseAfterSendNotAllowed = apperrors.New("mail_task.erase_after_send_not_allowed",
 	"Only a service's mail may keep no record of its recipient (erase_after_send).", fiber.StatusBadRequest)
 
-// operatorTracking is whether a person's send (an operator's mail) of
-// templateID to mailListID (nil: to people) is tracked: every one while
-// SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR, Yusuf
-// 2026-10-21: no box, no opting out per send), whatever it asked and
-// whatever its template; otherwise only one that asked, when its template
-// may be tracked.
-func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, templateID uuid.UUID, mailListID *uuid.UUID) bool {
-	if m.OperatorTrackingAlways() {
-		return true
+// operatorTracking is whether a person's send (an operator's mail) is
+// tracked, whatever its template: every one while SkyNotify tracks every
+// person's send (SKYNOTIFY_TRACKING_OPERATOR: no box, no opting out per
+// send), otherwise one that asked, while tracking is on.
+func operatorTracking(m mailer.Mailer, asked bool) bool {
+	return m.OperatorTrackingAlways() || (asked && m.TrackingAvailable())
+}
+
+// trackingSkipReason is why a send is never tracked; nil for one that may be.
+func trackingSkipReason(eraseAfterSend bool) *string {
+	if !eraseAfterSend {
+		return nil
 	}
-	return asked && m.TrackingApplies(ctx, templateID, mailListID)
+	reason := tracking.SkipEraseAfterSend
+	return &reason
 }
 
 // CreateTask godoc
 //
 //	@Summary		Create a new mail task
-//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account or an unverified address are left out of every channel, one without an address of the mail alone; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode inbox_available) says where the send goes: email (the default), inbox or both. With inbox each member of a Keycloak group gets one item in the in-app inbox, inbox.title, summary and link as written: also who has no address or a suppressed one, not who turned the category off, left the duyuru stream or has no active account. Of inbox alone no mail is queued.
+//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account or an unverified address are left out of every channel, one without an address of the mail alone; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off the field is ignored and the answer says tracking false; a System or sensitive template is tracked with the pixel only, none of its links rewritten. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode inbox_available) says where the send goes: email (the default), inbox or both. With inbox each member of a Keycloak group gets one item in the in-app inbox, inbox.title, summary and link as written: also who has no address or a suppressed one, not who turned the category off, left the duyuru stream or has no active account. Of inbox alone no mail is queued.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -220,7 +227,7 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		return CreatedMailTask{}, err
 	}
 	purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
-	tracking := (inbox == nil || !inbox.Only) && operatorTracking(c.Context(), h.mailer, params.Tracking, params.TemplateID, &params.MailListID)
+	tracking := (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, params.Tracking)
 	if _, err := h.db.GetTemplateById(c.Context(), params.TemplateID); err != nil {
 		return CreatedMailTask{}, err
 	}
@@ -321,7 +328,7 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 // SendSingle godoc
 //
 //	@Summary		Send a single email
-//	@Description	Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off, or for a System or sensitive template). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README "Posta eki"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.
+//	@Description	Send a single email to a specific recipient using a template. A person's send may ask for open and click tracking: it then goes in the bulk lane, and the answer says whether it got it (never while SkyNotify's tracking is off; a System or sensitive template is tracked with the pixel only, none of its links rewritten). While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored: every person's send is tracked, in the bulk lane, of any template, with the pixel and a click address on the links every recipient would get alike — written in the template or in the send's variables, never made from the recipient (.Email, .FullName), though it goes to one person (none at all in a sensitive mail). The recipient's account is found in Keycloak by address before the send is queued (exact primary e-mail, enabled, verified; none is tracked without an account), and core decides for it. A service's token (account and transaction mail) does not ask: its mail stays in the system lane, and while SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) it is tracked the same way, with the pixel and a click address only on the links the template writes out as they are (never on a link a variable fills, such as a reset or verification link; none at all in a sensitive mail); the answer says tracking true when its recipient is tracked. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): a person's send may be islem (with transactional_statement true; bilgi@; tracked as any person's send, in the bulk lane then, else the system lane) or duyuru with a category (the bulk lane, duyuru@); without a purpose, duyuru, club:duyuru, tracked or not. A service's token is always islem; its fields are ignored. A service's mail with erase_after_send keeps no record of its recipient: never tracked, in the system lane, its row erased when its outcome is written (recipient Silinmiş kullanıcı, no address, no content, no variables); the answer says erase_after_send true. A service may send an Idempotency-Key (optional; a person's token may not): the same key from the same service answers the first answer again (Idempotent-Replayed: true) and queues nothing, for 72 hours; a different request with it is 422. Without it a retry queues the mail again. A service's mail may carry Mail attachments (ADR 0082; README "Posta eki"): at most 2, application/pdf or image/png, 2 MB decoded in all, standard base64; the file name is reduced to [A-Za-z0-9._-], at most 100 characters, with the type's extension. The files go with the e-mail (SMTP multipart/mixed; Graph fileAttachment) and are kept only until the row's outcome is written; the queue then shows their name, type and size. They are not part of the Idempotency-Key's digest: a retry with a file drawn again answers the first answer and writes no file. The answer's attachments says how many went with the mail.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -443,6 +450,7 @@ func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail
 		if params.EraseAfterSend {
 			created = createdMailTask(taskID, false, purpose)
 			created.EraseAfterSend = true
+			created.TrackingSkipReason = trackingSkipReason(true)
 		}
 		created.Attachments = stored
 		return created
@@ -518,7 +526,7 @@ func (h *mailHandlerImpl) personsMail(ctx context.Context, templateID uuid.UUID,
 	if err := refuseAccountPromotional(ctx, h.db, templateID, purpose); err != nil {
 		return mailer.SendPurpose{}, false, err
 	}
-	return purposeOrDefault(purposesOn, purpose, duyuruByDefault), operatorTracking(ctx, h.mailer, tracking, templateID, nil), nil
+	return purposeOrDefault(purposesOn, purpose, duyuruByDefault), operatorTracking(h.mailer, tracking), nil
 }
 
 // MailTaskItem is a send as the send list, a send's own page and the home
@@ -550,8 +558,10 @@ type MailTaskItem struct {
 	ContentSensitive bool `json:"content_sensitive"`
 	// When the content sweep empties the send's content; null unless content_access is available or masked.
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
-	// Whether the send is tracked: it asked for open and click tracking, SkyNotify's tracking was on when it was queued and its template may be tracked (not System, not sensitive); or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).
+	// Whether the send is tracked: it asked for open and click tracking, and SkyNotify's tracking was on when it was queued; or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).
 	Tracking bool `json:"tracking"`
+	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion), so there is nothing to record an opening on. Null for every other send, tracked or not.
+	TrackingSkipReason *string `json:"tracking_skip_reason" enums:"erase_after_send" extensions:"x-nullable"`
 	SendPurposeFields
 	// While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.
 	PausedAt *time.Time `json:"paused_at"`

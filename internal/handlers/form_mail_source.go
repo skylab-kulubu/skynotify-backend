@@ -210,7 +210,7 @@ func formSourceRecipientInfos(rows []database.MailFormSourceRecipient) []mailer.
 // (the transaction then refuses it, or tracks no one), or — direct, a send
 // that consumes the source — it is consumed already: the send is a retry,
 // answered with the send it made, and no one is asked again.
-func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transactional, sourceID uuid.UUID, owner string, templateID uuid.UUID, direct bool) *mailer.TrackingPreferences {
+func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transactional, sourceID uuid.UUID, owner string, direct bool) *mailer.TrackingPreferences {
 	if !m.OperatorTrackingAlways() {
 		return nil
 	}
@@ -222,7 +222,7 @@ func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transa
 	if err != nil {
 		return nil
 	}
-	return m.ResolvePeopleTracking(ctx, templateID, formSourceRecipientInfos(rows))
+	return m.ResolvePeopleTracking(ctx, formSourceRecipientInfos(rows))
 }
 
 // formSourcePreferences is what core says, while the bulk preference check
@@ -453,7 +453,7 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 		return err
 	}
 	tracked := m.OperatorTrackingAlways()
-	preferences := formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, p.TemplateID, true)
+	preferences := formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, true)
 	verdicts, err := formSourcePreferences(c.Context(), h.db, m, p.FormSourceID, owner, purpose, true)
 	if err != nil {
 		return err

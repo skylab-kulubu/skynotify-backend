@@ -471,9 +471,10 @@ off).
 
 The mail kept (`body_html`) never holds the pixel or a click address: they
 are put in as the mail goes to the relay, so the content panel shows the
-mail as rendered and looking at it is never an opening. A person's single
-mail that does not ask, System templates and sensitive templates are never
-tracked as asked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default) the
+mail as rendered and looking at it is never an opening. A System or
+sensitive template a person sends tracked as asked gets the pixel only, none of
+its links rewritten; a mail that keeps no record of its recipient
+(`erase_after_send`) is never tracked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default) the
 mail services send — account and transaction mail, Forms
 confirmations, core's notifications, SkyNotify's approval notices — is tracked
 too, with the same tables, retention and withdrawal: the pixel always, a

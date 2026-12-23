@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
@@ -58,8 +57,9 @@ const (
 	// trackNone: not at all.
 	trackNone trackingKind = iota
 	// trackRequested: a person's send that asked for it (the compose form's
-	// box), with SKYNOTIFY_TRACKING on: the bulk lane, a template that is
-	// neither System nor sensitive, the links every recipient has.
+	// box), with SKYNOTIFY_TRACKING on: whatever its lane and template; the
+	// pixel always, a click on the links every recipient has, none at all in
+	// the mail of a System or sensitive template.
 	trackRequested
 	// trackSystem: a service's mail, with SKYNOTIFY_TRACKING_SYSTEM on:
 	// whatever its lane and template; the pixel always,
@@ -68,9 +68,9 @@ const (
 	trackSystem
 	// trackOperator: a person's send, with SKYNOTIFY_TRACKING_OPERATOR on
 	// (the panel's mail is always tracked; the callers
-	// then ask for every one): whatever its template, in the bulk lane only;
-	// the pixel always, a click on the links the send gives every recipient
-	// alike (linksSendLevel), none at all in a sensitive mail.
+	// then ask for every one): whatever its lane and template; the pixel
+	// always, a click on the links the send gives every recipient alike
+	// (linksSendLevel), none at all in a sensitive mail.
 	trackOperator
 )
 
@@ -96,42 +96,6 @@ func (c Tracking) trackingOf(requested, system bool) trackingKind {
 // core together to say whom it may track: someone is waiting for a login
 // code. Past it the mail is tracked all the same and goes out.
 const systemTrackingBudget = 2 * time.Second
-
-// TrackingApplies reports whether a send of templateID to mailListID that
-// asks for tracking gets it: tracking is on and the template is neither a
-// System template nor sensitive (GetTemplateTrackingExclusion). For a send
-// to people (mailListID nil) a template that says nothing of its content
-// counts as sensitive, as it does for single mail everywhere. It says false
-// when that cannot be read. The send's transaction decides again
-// (GetMailTaskTrackingExclusion) and, should the template have changed in
-// between, says not tracked. With SKYNOTIFY_TRACKING_OPERATOR on every
-// template is tracked (a sensitive one with the pixel only): true.
-func (m *mailerImpl) TrackingApplies(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID) bool {
-	if m.OperatorTrackingAlways() {
-		return true
-	}
-	if !m.TrackingAvailable() || m.db == nil {
-		return false
-	}
-	trackable, err := m.templateTrackable(ctx, templateID, mailListID)
-	return err == nil && trackable
-}
-
-// templateTrackable reads whether a send of templateID to mailListID may be
-// tracked at all; a template that is not there may not.
-func (m *mailerImpl) templateTrackable(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID) (bool, error) {
-	exclusion, err := m.db.GetTemplateTrackingExclusion(ctx, database.GetTemplateTrackingExclusionParams{
-		TemplateID: templateID,
-		Bulk:       mailListID != nil,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return !exclusion.SystemTemplate && !exclusion.ContentSensitive, nil
-}
 
 // preferencesBudget is all the time a send gives core to say whom it may
 // track; past it everyone in the send is tracked and the send goes on.
@@ -173,15 +137,12 @@ func (p *TrackingPreferences) accountOf(address string) (*uuid.UUID, bool) {
 }
 
 // ResolveTracking asks core, within preferencesBudget and outside any
-// transaction, whom of recipients — a list's or a group's — a send of
-// templateID to mailListID may track. A recipient known only by address is
-// not looked up and is tracked. No one is asked when tracking is off or
-// the template is never tracked (System or sensitive, unless
-// SKYNOTIFY_TRACKING_OPERATOR tracks every template; the send's transaction
-// decides that again, and its answer stands). Core failing is an answer
-// too: the send tracks everyone and goes out.
-func (m *mailerImpl) ResolveTracking(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID, recipients []RecipientInfo) *TrackingPreferences {
-	return m.resolveTracking(ctx, templateID, mailListID, recipients, false)
+// transaction, whom of recipients — a list's or a group's — a send may
+// track, whatever its template. A recipient known only by address is not
+// looked up and is tracked. No one is asked when tracking is off. Core failing
+// is an answer too: the send tracks everyone and goes out.
+func (m *mailerImpl) ResolveTracking(ctx context.Context, recipients []RecipientInfo) *TrackingPreferences {
+	return m.resolveTracking(ctx, recipients, false)
 }
 
 // ResolvePeopleTracking is ResolveTracking for a send to people named one
@@ -191,15 +152,14 @@ func (m *mailerImpl) ResolveTracking(ctx context.Context, templateID uuid.UUID, 
 // then core is asked
 // about everyone with an account. Keycloak failing is an answer too: whom it
 // leaves unknown is tracked without an account, and the send goes out.
-func (m *mailerImpl) ResolvePeopleTracking(ctx context.Context, templateID uuid.UUID, recipients []RecipientInfo) *TrackingPreferences {
-	return m.resolveTracking(ctx, templateID, nil, recipients, true)
+func (m *mailerImpl) ResolvePeopleTracking(ctx context.Context, recipients []RecipientInfo) *TrackingPreferences {
+	return m.resolveTracking(ctx, recipients, true)
 }
 
 // ResolveSystemTracking is ResolveTracking for a service's mail
-// (SKYNOTIFY_TRACKING_SYSTEM): no template is left out, a
-// recipient known only by address is looked up in Keycloak as for people
-// named one by one, and Keycloak and core together get systemTrackingBudget.
-// Nil when system tracking is off. Call it before the send's transaction.
+// (SKYNOTIFY_TRACKING_SYSTEM): a recipient known only by address is looked up
+// in Keycloak as for people named one by one, and Keycloak and core together
+// get systemTrackingBudget. Nil when system tracking is off. Call it before the send's transaction.
 func (m *mailerImpl) ResolveSystemTracking(ctx context.Context, recipients []RecipientInfo) *TrackingPreferences {
 	if !m.SystemTrackingAvailable() {
 		return nil
@@ -213,18 +173,12 @@ func (m *mailerImpl) ResolveSystemTracking(ctx context.Context, recipients []Rec
 	return m.askTracking(ask, subs, addresses)
 }
 
-func (m *mailerImpl) resolveTracking(ctx context.Context, templateID uuid.UUID, mailListID *uuid.UUID, recipients []RecipientInfo, lookUp bool) *TrackingPreferences {
+func (m *mailerImpl) resolveTracking(ctx context.Context, recipients []RecipientInfo, lookUp bool) *TrackingPreferences {
 	if !m.TrackingAvailable() {
 		return nil
 	}
 	subs, addresses := trackingSubjects(recipients, lookUp)
 	if len(subs) == 0 && len(addresses) == 0 {
-		return &TrackingPreferences{}
-	}
-	if m.OperatorTrackingAlways() {
-		return m.askTracking(ctx, subs, addresses)
-	}
-	if trackable, err := m.templateTrackable(ctx, templateID, mailListID); err == nil && !trackable {
 		return &TrackingPreferences{}
 	}
 	return m.askTracking(ctx, subs, addresses)
@@ -359,11 +313,11 @@ const (
 // row's token or why it has none (design note 07 §4.1), and says which links
 // a click is counted on:
 //
-//   - a send that asked (trackRequested): a mail in the system lane, or a
-//     send of a System template or of one whose content is sensitive
-//     (mail_task_content_sensitive), is not tracked at all,
-//     tracking_requested false and no row reasons, as TrackingApplies told
-//     the caller; otherwise the links every recipient has (linksCommon);
+//   - a send that asked (trackRequested): tracked in any lane and of any
+//     template. A System template, or one whose content is sensitive
+//     (mail_task_content_sensitive), gets the pixel and no click address at
+//     all (linksNone): a one-time link never goes through a redirect. Any
+//     other gets one on the links every recipient has (linksCommon);
 //   - a service's mail (trackSystem): tracked in any lane and of any
 //     template. Sensitive content (a code, a one-time link) gets the pixel
 //     and no click address at all (linksNone): its links carry a
@@ -371,13 +325,9 @@ const (
 //     Any other gets one only on the links its template writes out as they
 //     are (linksLiteral);
 //   - a person's send with SKYNOTIFY_TRACKING_OPERATOR on (trackOperator):
-//     of any template, the pixel only when it is sensitive, otherwise a click
-//     on the links every recipient gets alike (linksSendLevel); in the bulk
-//     lane only: in the system lane it is not tracked at all, as a send that
-//     asked is not.
-//     So a tracked mail in the system lane is always one the system sends
-//     (a service's, or SkyNotify's own approval notice), which the person
-//     report reads with the role only (GetTrackingRecipients);
+//     in any lane and of any template, the pixel only when it is sensitive,
+//     otherwise a click on the links every recipient gets alike
+//     (linksSendLevel);
 //   - every recipient is tracked (ADR-0074) but
 //     one core said no for before the transaction (preferences): an
 //     inactive account, or everyone while core's brake is on; core's no
@@ -388,36 +338,23 @@ const (
 //     recipients changed since, core down or too slow): tracked. Core is
 //     never asked here.
 func (q *queue) planTracking(ctx context.Context, taskID uuid.UUID, items []database.CreateMailQueueItemsParams, preferences *TrackingPreferences, kind trackingKind) (linkRule, error) {
-	rule := linksCommon
-	switch kind {
-	case trackNone:
+	if kind == trackNone {
 		return linksNone, nil
-	case trackOperator, trackSystem:
-		if kind == trackOperator && q.priority == PrioritySystem {
-			return linksNone, q.q.ClearMailTaskTracking(ctx, taskID)
-		}
-		exclusion, err := q.q.GetMailTaskTrackingExclusion(ctx, taskID)
-		if err != nil {
-			return linksNone, err
-		}
+	}
+	exclusion, err := q.q.GetMailTaskClickExclusion(ctx, taskID)
+	if err != nil {
+		return linksNone, err
+	}
+	var rule linkRule
+	switch {
+	case exclusion.ContentSensitive, kind == trackRequested && exclusion.SystemTemplate:
+		rule = linksNone
+	case kind == trackSystem:
 		rule = linksLiteral
-		if kind == trackOperator {
-			rule = linksSendLevel
-		}
-		if exclusion.ContentSensitive {
-			rule = linksNone
-		}
+	case kind == trackOperator:
+		rule = linksSendLevel
 	default:
-		if q.priority == PrioritySystem {
-			return linksNone, q.q.ClearMailTaskTracking(ctx, taskID)
-		}
-		exclusion, err := q.q.GetMailTaskTrackingExclusion(ctx, taskID)
-		if err != nil {
-			return linksNone, err
-		}
-		if exclusion.SystemTemplate || exclusion.ContentSensitive {
-			return linksNone, q.q.ClearMailTaskTracking(ctx, taskID)
-		}
+		rule = linksCommon
 	}
 
 	var decisions map[uuid.UUID]tracking.Decision

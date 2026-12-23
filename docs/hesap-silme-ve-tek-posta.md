@@ -44,7 +44,9 @@ gövdesinde `erase_after_send: true` taşırlar:
   durur, çünkü yeniden deneme onu gönderir.
 - İş tetikleyicidedir (migration `20261031230000`), mailer'ın kendi
   sorgularında değil: sonucu yazan her yol ondan geçer.
-- Yanıt `erase_after_send: true` der; eski imaj alanı hiç yazmaz.
+- Yanıt `erase_after_send: true` ve takip edilmeme nedenini,
+  `tracking_skip_reason: "erase_after_send"`, der; nedeni gönderim listesi, gönderimin
+  kendisi ve takip raporu da taşır.
 
 ### Tek postada tekrar anahtarı (`Idempotency-Key`)
 

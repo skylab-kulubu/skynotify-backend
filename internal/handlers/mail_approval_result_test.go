@@ -27,7 +27,7 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 		return out
 	}
 	system := send(40, 20, 5)
-	system.task.SystemLane = true
+	system.task.SystemMail = true
 	gone := send(1, 0, 0)
 	gone.report = nil
 	// A send whose links could not be told from the theme's: no click sum.
