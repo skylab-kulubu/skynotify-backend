@@ -51,8 +51,8 @@ type singleKey struct {
 }
 
 // singleIdempotency reads the request's Idempotency-Key: nil without one. A
-// person's token may not send one: its send is a person's, and SkyNotify keeps
-// no person's key.
+// person's token may not send one here: a person's send with a key is a
+// draft's (SendDraft).
 func singleIdempotency(c fiber.Ctx, service bool, sentBy string, params requests.SendSingleMail) (*singleKey, error) {
 	key := c.Get(IdempotencyKeyHeader)
 	if key == "" {

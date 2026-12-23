@@ -866,6 +866,16 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// And who sent a test mail.
 	api.Get("/mail_test_sends", auth.RequireAnyPermission(handlers.ReadTestMails...), mail.ListTestMails)
 
+	// A person's own drafts of sends: the handler answers for the caller's
+	// alone. Reading and deleting them takes no role beyond skynotify:access;
+	// sending one to a list takes SendToLists (the handler).
+	drafts := api.Group("/mail_task_drafts")
+	drafts.Get("/", mail.ListDrafts)
+	drafts.Get("/:id", mail.GetDraft)
+	drafts.Put("/:id", auth.RequireAnyPermission(handlers.WriteDrafts...), mail.SaveDraft)
+	drafts.Delete("/:id", mail.DeleteDraft)
+	drafts.Post("/:id/send", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendDraft)
+
 	// A person's mail history by address (B2): every reader is recorded.
 	recipients := api.Group("/recipients")
 	recipients.Get("/history", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetRecipientHistory)
@@ -900,8 +910,8 @@ const engineEventRetentionDays = 90
 // viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
-// single mails older than 72 hours, the sender engine's events older than 90
-// days, and the attachment records (name, type, size) of the sends it emptied.
+// single mails older than 72 hours, the drafts of sends nobody has written for
+// 30 days, the sender engine's events older than 90 days, and the attachment records (name, type, size) of the sends it emptied.
 // It logs counts only.
 func clearMailContent(ctx context.Context, db *database.Store, retentionDays, viewRetentionDays int, interval time.Duration) {
 	log.Info().Int("retention_days", retentionDays).Int("view_retention_days", viewRetentionDays).
@@ -980,6 +990,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if keys > 0 {
 			log.Info().Int64("keys", keys).Msg("deleted the Idempotency-Keys of single mails past 72 hours")
+		}
+		drafts, err := db.DeleteSendDrafts(ctx, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("send draft sweep failed")
+		}
+		if drafts > 0 {
+			log.Info().Int64("drafts", drafts).Msg("deleted the drafts of sends nobody has written for 30 days")
 		}
 		events, err := db.DeleteMailEngineEvents(ctx, engineEventRetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {

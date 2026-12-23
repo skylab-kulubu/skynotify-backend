@@ -763,6 +763,69 @@ func (q *Queries) CloseRestoredSchedules(ctx context.Context, before time.Time) 
 	return waiting, err
 }
 
+const compareMailTaskDraft = `-- name: CompareMailTaskDraft :one
+SELECT revision,
+       (template_id IS NOT DISTINCT FROM $1
+           AND mail_list_id IS NOT DISTINCT FROM $2
+           AND recipients = $3
+           AND body_variables = $4
+           AND tracking = $5
+           AND purpose IS NOT DISTINCT FROM $6
+           AND category IS NOT DISTINCT FROM $7
+           AND transactional_statement IS NOT DISTINCT FROM $8
+           AND commercial_content_absent IS NOT DISTINCT FROM $9
+           AND own_event_statement IS NOT DISTINCT FROM $10
+           AND scheduled_at IS NOT DISTINCT FROM $11)::boolean AS same
+FROM mail_task_drafts
+WHERE id = $12
+  AND owner_sub = $13
+FOR UPDATE
+`
+
+type CompareMailTaskDraftParams struct {
+	TemplateID              *uuid.UUID `json:"template_id"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	Recipients              []byte     `json:"recipients"`
+	BodyVariables           []byte     `json:"body_variables"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	ID                      uuid.UUID  `json:"id"`
+	OwnerSub                string     `json:"owner_sub"`
+}
+
+type CompareMailTaskDraftRow struct {
+	Revision int  `json:"revision"`
+	Same     bool `json:"same"`
+}
+
+// A draft's revision, and whether it already says this: the write was made and
+// its answer lost. Locked, so that what the caller reads next is this one.
+func (q *Queries) CompareMailTaskDraft(ctx context.Context, arg CompareMailTaskDraftParams) (CompareMailTaskDraftRow, error) {
+	row := q.db.QueryRow(ctx, compareMailTaskDraft,
+		arg.TemplateID,
+		arg.MailListID,
+		arg.Recipients,
+		arg.BodyVariables,
+		arg.Tracking,
+		arg.Purpose,
+		arg.Category,
+		arg.TransactionalStatement,
+		arg.CommercialContentAbsent,
+		arg.OwnEventStatement,
+		arg.ScheduledAt,
+		arg.ID,
+		arg.OwnerSub,
+	)
+	var i CompareMailTaskDraftRow
+	err := row.Scan(&i.Revision, &i.Same)
+	return i, err
+}
+
 const consumeMailFormSource = `-- name: ConsumeMailFormSource :one
 UPDATE mail_form_sources
 SET consumed_at=$1, consumed_approval_id=$2, consumed_task_id=$3, consume_request_hash=$4
@@ -1021,6 +1084,19 @@ func (q *Queries) CountMailQueueItemsByTaskId(ctx context.Context, arg CountMail
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countMailTaskDrafts = `-- name: CountMailTaskDrafts :one
+SELECT count(*)::int
+FROM mail_task_drafts
+WHERE owner_sub = $1
+`
+
+func (q *Queries) CountMailTaskDrafts(ctx context.Context, ownerSub string) (int, error) {
+	row := q.db.QueryRow(ctx, countMailTaskDrafts, ownerSub)
+	var column_1 int
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countMailTaskFailureClasses = `-- name: CountMailTaskFailureClasses :many
@@ -2037,6 +2113,54 @@ func (q *Queries) CreateMailTask(ctx context.Context, arg CreateMailTaskParams) 
 	return i, err
 }
 
+const createMailTaskDraft = `-- name: CreateMailTaskDraft :execrows
+INSERT INTO mail_task_drafts (id, owner_sub, template_id, mail_list_id, recipients, body_variables, tracking, purpose, category,
+                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10, $11,
+        $12, $13)
+ON CONFLICT (id) DO NOTHING
+`
+
+type CreateMailTaskDraftParams struct {
+	ID                      uuid.UUID  `json:"id"`
+	OwnerSub                string     `json:"owner_sub"`
+	TemplateID              *uuid.UUID `json:"template_id"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	Recipients              []byte     `json:"recipients"`
+	BodyVariables           []byte     `json:"body_variables"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+}
+
+// No row when the id is taken, by whomever.
+func (q *Queries) CreateMailTaskDraft(ctx context.Context, arg CreateMailTaskDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createMailTaskDraft,
+		arg.ID,
+		arg.OwnerSub,
+		arg.TemplateID,
+		arg.MailListID,
+		arg.Recipients,
+		arg.BodyVariables,
+		arg.Tracking,
+		arg.Purpose,
+		arg.Category,
+		arg.TransactionalStatement,
+		arg.CommercialContentAbsent,
+		arg.OwnEventStatement,
+		arg.ScheduledAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 type CreateMailTaskLinksParams struct {
 	TaskID      uuid.UUID `json:"task_id"`
 	LinkToken   []byte    `json:"link_token"`
@@ -2423,6 +2547,26 @@ func (q *Queries) DeleteExpiredMailFormSources(ctx context.Context, arg DeleteEx
 	return result.RowsAffected(), nil
 }
 
+const deleteMailTaskDraft = `-- name: DeleteMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = $1
+  AND owner_sub = $2
+`
+
+type DeleteMailTaskDraftParams struct {
+	ID       uuid.UUID `json:"id"`
+	OwnerSub string    `json:"owner_sub"`
+}
+
+func (q *Queries) DeleteMailTaskDraft(ctx context.Context, arg DeleteMailTaskDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMailTaskDraft, arg.ID, arg.OwnerSub)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNotificationVariant = `-- name: DeleteNotificationVariant :exec
 DELETE FROM notification_variants
 WHERE type = $1::text
@@ -2507,6 +2651,54 @@ type DeleteOldMailEngineEventsParams struct {
 // Deletes up to batch_size of the engine's events older than retention_days.
 func (q *Queries) DeleteOldMailEngineEvents(ctx context.Context, arg DeleteOldMailEngineEventsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldMailEngineEvents, arg.RetentionDays, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldMailTaskDraftSends = `-- name: DeleteOldMailTaskDraftSends :execrows
+DELETE
+FROM mail_task_draft_sends
+WHERE draft_id IN (SELECT s.draft_id
+                   FROM mail_task_draft_sends s
+                   WHERE s.created_at < now() - make_interval(hours => $1::int)
+                   ORDER BY s.created_at
+                   LIMIT $2::int FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldMailTaskDraftSendsParams struct {
+	RetentionHours int `json:"retention_hours"`
+	BatchSize      int `json:"batch_size"`
+}
+
+func (q *Queries) DeleteOldMailTaskDraftSends(ctx context.Context, arg DeleteOldMailTaskDraftSendsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldMailTaskDraftSends, arg.RetentionHours, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldMailTaskDrafts = `-- name: DeleteOldMailTaskDrafts :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id IN (SELECT d.id
+             FROM mail_task_drafts d
+             WHERE d.updated_at < now() - make_interval(days => $1::int)
+             ORDER BY d.updated_at
+             LIMIT $2::int FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldMailTaskDraftsParams struct {
+	RetentionDays int `json:"retention_days"`
+	BatchSize     int `json:"batch_size"`
+}
+
+// Deletes up to batch_size of the drafts nobody has written for
+// retention_days, the oldest first.
+func (q *Queries) DeleteOldMailTaskDrafts(ctx context.Context, arg DeleteOldMailTaskDraftsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldMailTaskDrafts, arg.RetentionDays, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
@@ -2823,6 +3015,35 @@ func (q *Queries) FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMail
 	row := q.db.QueryRow(ctx, findMailQueueItem, id)
 	var i FindMailQueueItemRow
 	err := row.Scan(&i.ID, &i.TaskID)
+	return i, err
+}
+
+const findMailTaskDraftSend = `-- name: FindMailTaskDraftSend :one
+SELECT draft_id, idempotency_key, result
+FROM mail_task_draft_sends
+WHERE owner_sub = $1
+  AND (draft_id = $2 OR idempotency_key = $3::text)
+ORDER BY (draft_id = $2) DESC
+LIMIT 1
+`
+
+type FindMailTaskDraftSendParams struct {
+	OwnerSub       string    `json:"owner_sub"`
+	DraftID        uuid.UUID `json:"draft_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+}
+
+type FindMailTaskDraftSendRow struct {
+	DraftID        uuid.UUID `json:"draft_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	Result         []byte    `json:"result"`
+}
+
+// The send of the draft, or else the one the key was used for.
+func (q *Queries) FindMailTaskDraftSend(ctx context.Context, arg FindMailTaskDraftSendParams) (FindMailTaskDraftSendRow, error) {
+	row := q.db.QueryRow(ctx, findMailTaskDraftSend, arg.OwnerSub, arg.DraftID, arg.IdempotencyKey)
+	var i FindMailTaskDraftSendRow
+	err := row.Scan(&i.DraftID, &i.IdempotencyKey, &i.Result)
 	return i, err
 }
 
@@ -4181,6 +4402,58 @@ func (q *Queries) GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMail
 		&i.ScheduleState,
 		&i.Bulk,
 		&i.Unfinished,
+	)
+	return i, err
+}
+
+const getMailTaskDraft = `-- name: GetMailTaskDraft :one
+SELECT d.id, d.owner_sub, d.template_id, d.mail_list_id, d.recipients, d.body_variables, d.tracking, d.purpose, d.category, d.transactional_statement, d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at, t.name AS template_name, l.name AS mail_list_name,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.id = $1
+  AND d.owner_sub = $2
+`
+
+type GetMailTaskDraftParams struct {
+	ID       uuid.UUID `json:"id"`
+	OwnerSub string    `json:"owner_sub"`
+}
+
+type GetMailTaskDraftRow struct {
+	MailTaskDraft MailTaskDraft `json:"mail_task_draft"`
+	TemplateName  *string       `json:"template_name"`
+	MailListName  *string       `json:"mail_list_name"`
+	Subject       string        `json:"subject"`
+}
+
+// subject is the text its author wrote in the Subject variable, cut at 200
+// characters: empty when there is none.
+func (q *Queries) GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftParams) (GetMailTaskDraftRow, error) {
+	row := q.db.QueryRow(ctx, getMailTaskDraft, arg.ID, arg.OwnerSub)
+	var i GetMailTaskDraftRow
+	err := row.Scan(
+		&i.MailTaskDraft.ID,
+		&i.MailTaskDraft.OwnerSub,
+		&i.MailTaskDraft.TemplateID,
+		&i.MailTaskDraft.MailListID,
+		&i.MailTaskDraft.Recipients,
+		&i.MailTaskDraft.BodyVariables,
+		&i.MailTaskDraft.Tracking,
+		&i.MailTaskDraft.Purpose,
+		&i.MailTaskDraft.Category,
+		&i.MailTaskDraft.TransactionalStatement,
+		&i.MailTaskDraft.CommercialContentAbsent,
+		&i.MailTaskDraft.OwnEventStatement,
+		&i.MailTaskDraft.ScheduledAt,
+		&i.MailTaskDraft.Revision,
+		&i.MailTaskDraft.CreatedAt,
+		&i.MailTaskDraft.UpdatedAt,
+		&i.TemplateName,
+		&i.MailListName,
+		&i.Subject,
 	)
 	return i, err
 }
@@ -6907,6 +7180,79 @@ func (q *Queries) ListMailQueueItemTrackingEvents(ctx context.Context, queueID u
 	return items, nil
 }
 
+const listMailTaskDrafts = `-- name: ListMailTaskDrafts :many
+SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
+       jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.owner_sub = $1
+ORDER BY d.updated_at DESC, d.id DESC
+`
+
+type ListMailTaskDraftsRow struct {
+	ID                      uuid.UUID  `json:"id"`
+	TemplateID              *uuid.UUID `json:"template_id"`
+	TemplateName            *string    `json:"template_name"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	MailListName            *string    `json:"mail_list_name"`
+	RecipientCount          int        `json:"recipient_count"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Revision                int        `json:"revision"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
+	Subject                 string     `json:"subject"`
+}
+
+// A person's drafts, last written first, without their people and, but for the
+// subject (GetMailTaskDraft's), their variables.
+func (q *Queries) ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]ListMailTaskDraftsRow, error) {
+	rows, err := q.db.Query(ctx, listMailTaskDrafts, ownerSub)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailTaskDraftsRow
+	for rows.Next() {
+		var i ListMailTaskDraftsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TemplateID,
+			&i.TemplateName,
+			&i.MailListID,
+			&i.MailListName,
+			&i.RecipientCount,
+			&i.Tracking,
+			&i.Purpose,
+			&i.Category,
+			&i.TransactionalStatement,
+			&i.CommercialContentAbsent,
+			&i.OwnEventStatement,
+			&i.ScheduledAt,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Subject,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMailTaskEvents = `-- name: ListMailTaskEvents :many
 SELECT id, kind, reason, actor_sub, actor_name, count, created_at, last_at, scheduled_at
 FROM mail_task_events
@@ -9513,6 +9859,20 @@ func (q *Queries) LockMailFormSource(ctx context.Context, id uuid.UUID) (MailFor
 	return i, err
 }
 
+const lockMailTaskDrafts = `-- name: LockMailTaskDrafts :exec
+
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify send draft ' || $1::text, 0))
+`
+
+// The drafts of a send (docs/gonderim-taslagi.md). Every query names the owner:
+// another's draft is one that is not there.
+// One writer of a person's new drafts at a time, so the limit holds in every
+// process.
+func (q *Queries) LockMailTaskDrafts(ctx context.Context, ownerSub string) error {
+	_, err := q.db.Exec(ctx, lockMailTaskDrafts, ownerSub)
+	return err
+}
+
 const lockMailTaskSchedule = `-- name: LockMailTaskSchedule :one
 SELECT mt.id,
        mt.sent_by,
@@ -10490,6 +10850,28 @@ func (q *Queries) RecordMailEngineEvent(ctx context.Context, kind string) error 
 	return err
 }
 
+const recordMailTaskDraftSend = `-- name: RecordMailTaskDraftSend :exec
+INSERT INTO mail_task_draft_sends (draft_id, owner_sub, idempotency_key, result)
+VALUES ($1, $2, $3, $4)
+`
+
+type RecordMailTaskDraftSendParams struct {
+	DraftID        uuid.UUID `json:"draft_id"`
+	OwnerSub       string    `json:"owner_sub"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	Result         []byte    `json:"result"`
+}
+
+func (q *Queries) RecordMailTaskDraftSend(ctx context.Context, arg RecordMailTaskDraftSendParams) error {
+	_, err := q.db.Exec(ctx, recordMailTaskDraftSend,
+		arg.DraftID,
+		arg.OwnerSub,
+		arg.IdempotencyKey,
+		arg.Result,
+	)
+	return err
+}
+
 const recordMailTaskEvent = `-- name: RecordMailTaskEvent :exec
 INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count, scheduled_at)
 VALUES ($1, $2::text, $3::text, $4::text,
@@ -11084,6 +11466,67 @@ type RemoveRecipientFromMailingListByIDParams struct {
 func (q *Queries) RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error {
 	_, err := q.db.Exec(ctx, removeRecipientFromMailingListByID, arg.MailListID, arg.RecipientID)
 	return err
+}
+
+const replaceMailTaskDraft = `-- name: ReplaceMailTaskDraft :execrows
+UPDATE mail_task_drafts
+SET template_id               = $1,
+    mail_list_id              = $2,
+    recipients                = $3,
+    body_variables            = $4,
+    tracking                  = $5,
+    purpose                   = $6,
+    category                  = $7,
+    transactional_statement   = $8,
+    commercial_content_absent = $9,
+    own_event_statement       = $10,
+    scheduled_at              = $11,
+    revision                  = revision + 1,
+    updated_at                = now()
+WHERE id = $12
+  AND owner_sub = $13
+  AND revision = $14
+`
+
+type ReplaceMailTaskDraftParams struct {
+	TemplateID              *uuid.UUID `json:"template_id"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	Recipients              []byte     `json:"recipients"`
+	BodyVariables           []byte     `json:"body_variables"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	ID                      uuid.UUID  `json:"id"`
+	OwnerSub                string     `json:"owner_sub"`
+	Revision                int        `json:"revision"`
+}
+
+// Replaces a draft as it was at revision; no row when it has moved on.
+func (q *Queries) ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceMailTaskDraft,
+		arg.TemplateID,
+		arg.MailListID,
+		arg.Recipients,
+		arg.BodyVariables,
+		arg.Tracking,
+		arg.Purpose,
+		arg.Category,
+		arg.TransactionalStatement,
+		arg.CommercialContentAbsent,
+		arg.OwnEventStatement,
+		arg.ScheduledAt,
+		arg.ID,
+		arg.OwnerSub,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requeueFailedRows = `-- name: RequeueFailedRows :execrows
@@ -12357,6 +12800,30 @@ type SuppressRetryRowsParams struct {
 // suppression's, as queueing writes it; last_failure keeps the one before.
 func (q *Queries) SuppressRetryRows(ctx context.Context, arg SuppressRetryRowsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, suppressRetryRows, arg.TaskID, arg.MaxManualRetries)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const takeMailTaskDraft = `-- name: TakeMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = $1
+  AND owner_sub = $2
+  AND revision = $3
+`
+
+type TakeMailTaskDraftParams struct {
+	ID       uuid.UUID `json:"id"`
+	OwnerSub string    `json:"owner_sub"`
+	Revision int       `json:"revision"`
+}
+
+// Takes a draft out as it was at revision, in the transaction that queues its
+// send: no row when another request sent, changed or deleted it first.
+func (q *Queries) TakeMailTaskDraft(ctx context.Context, arg TakeMailTaskDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeMailTaskDraft, arg.ID, arg.OwnerSub, arg.Revision)
 	if err != nil {
 		return 0, err
 	}
