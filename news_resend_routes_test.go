@@ -82,14 +82,14 @@ func (w *newsWorld) cancels(id uuid.UUID) {
 	}
 }
 
-// rowsThatMayReach counts the record's rows that went, may have gone or will
-// go to a person, by address in any case.
+// rowsThatMayReach counts the record's rows that went, may have gone, will go
+// or can still be put back to go to a person, by address in any case.
 func (w *newsWorld) rowsThatMayReach(email string) int {
 	w.t.Helper()
 	return w.count(`
 		SELECT count(*) FROM mail_queue q JOIN mail_tasks t ON t.id = q.task_id
 		WHERE t.source_ref = 'news:kayitlar' AND lower(q.recipient_email) = lower($1)
-		  AND (q.status <> 'failed' OR q.failure_class IN ('uncertain', 'transient'))`, email)
+		  AND (q.status <> 'failed' OR q.failure_class = 'uncertain' OR (q.failure_class = 'transient' AND q.source_ref IS NOT NULL))`, email)
 }
 
 func (w *newsWorld) nobodyTwice() {
@@ -97,7 +97,8 @@ func (w *newsWorld) nobodyTwice() {
 	if n := w.count(`
 		SELECT count(*) FROM (
 		    SELECT q.recipient_sub FROM mail_queue q JOIN mail_tasks t ON t.id = q.task_id
-		    WHERE t.source_ref IS NOT NULL AND (q.status <> 'failed' OR q.failure_class IN ('uncertain', 'transient'))
+		    WHERE t.source_ref IS NOT NULL
+		      AND (q.status <> 'failed' OR q.failure_class = 'uncertain' OR (q.failure_class = 'transient' AND q.source_ref IS NOT NULL))
 		    GROUP BY t.source_ref, q.recipient_sub HAVING count(*) > 1) twice`); n != 0 {
 		w.t.Fatalf("%d people get the record twice", n)
 	}
@@ -444,11 +445,17 @@ func TestResendMissingObeysUnsubscribesAndSuppressions(t *testing.T) {
 			t.Errorf("%s: %d rows written failed, want 1", email, n)
 		}
 	}
-	// Asked again, they are again not mailed.
+	// Asked again, they are again not mailed, and no empty extra send is left.
 	w.finish(extra.result.ID)
-	again := w.resend(token, first.ID)
-	if again.status != fiber.StatusCreated || again.result.Queued != 0 || again.result.Failed != 2 {
-		t.Fatalf("again: %d %s", again.status, again.raw)
+	sends := w.count(`SELECT count(*) FROM mail_tasks`)
+	for range 2 {
+		again := w.resend(token, first.ID)
+		if again.status != fiber.StatusUnprocessableEntity || again.error.Code != "news_send.no_recipients" || again.error.Params["failed"] != float64(2) {
+			t.Fatalf("again: %d %s", again.status, again.raw)
+		}
+	}
+	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != sends {
+		t.Fatalf("extra sends to nobody wrote %d sends", n-sends)
 	}
 	for _, email := range []string{left.Email, bounced.Email} {
 		if n := w.rowsThatMayReach(email); n != 0 {
@@ -486,6 +493,91 @@ func TestResendMissingKnowsThePersonBehindAChangedAddress(t *testing.T) {
 		t.Fatal("the extra send did not go to Mehmet's new address")
 	}
 	w.nobodyTwice()
+}
+
+// Who a cancelled send, or one past its retry window, failed for a while is
+// missing the record: no retry puts them back, so an extra send reaches them,
+// once. An uncertain failure never is.
+func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
+	for name, over := range map[string]func(w *newsWorld, id uuid.UUID){
+		"cancelled": func(w *newsWorld, id uuid.UUID) { w.cancels(id) },
+		"retry window passed": func(w *newsWorld, id uuid.UUID) {
+			w.exec(`UPDATE mail_tasks SET created_at = now() - interval '7 days 1 minute' WHERE id = $1`, id)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, token := resendWorld(t)
+			w.joins(newMember("51"))
+			s := w.post(token, newsSend("kayitlar", "members"))
+			if s.status != fiber.StatusCreated || s.result.Queued != 4 {
+				t.Fatalf("first send: %d %s", s.status, s.raw)
+			}
+			first := s.result
+			w.fails(first.ID, "mehmet@example.org", "uncertain: lease_expired", "uncertain")
+			w.fails(first.ID, "zeynep@example.org", "smtp_deferred: 421 4.3.2", "transient")
+			// Put back once after an uncertain failure, then failed for a while.
+			w.fails(first.ID, "yeni51@example.org", "smtp_deferred: 421 4.3.2", "transient")
+			w.exec(`UPDATE mail_queue SET manual_retries = 1, last_failure = 'uncertain: lease_expired' WHERE task_id = $1 AND recipient_email = 'yeni51@example.org'`, first.ID)
+			w.finish(first.ID)
+			if nobody := w.resend(token, first.ID); nobody.status != fiber.StatusUnprocessableEntity {
+				t.Fatalf("while they can be retried: %d %s", nobody.status, nobody.raw)
+			}
+			over(w, first.ID)
+
+			extra := w.resend(token, first.ID)
+			if extra.status != fiber.StatusCreated || extra.result.Queued != 1 || extra.result.Counts.AlreadyReceived != 3 {
+				t.Fatalf("resend: %d %s", extra.status, extra.raw)
+			}
+			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'zeynep@example.org' AND status = 'pending'`, extra.result.ID); n != 1 {
+				t.Fatal("the extra send did not go to Zeynep")
+			}
+
+			// No retry of the first send puts her row back, not even one whose
+			// checks were made just before the window closed.
+			overseer := bearer(t, yk, false, append([]string{"skynotify:mails:approve"}, announcerRoles...)...)
+			if s := w.postTo("/v1/mail_tasks/"+first.ID.String()+"/retry-failed", overseer, map[string]any{"include_uncertain": true}); s.status != fiber.StatusConflict {
+				t.Fatalf("retry of the first send: %d %s", s.status, s.raw)
+			}
+			if _, err := w.store.RequeueFailedRows(context.Background(), database.RequeueFailedRowsParams{TaskID: first.ID, MaxManualRetries: 3}); err != nil {
+				t.Fatal(err)
+			}
+			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'zeynep@example.org' AND status = 'failed'`, first.ID); n != 1 {
+				t.Fatal("a late retry put back a row whose recipient has the extra send")
+			}
+			w.finish(extra.result.ID)
+			if nobody := w.resend(token, first.ID); nobody.status != fiber.StatusUnprocessableEntity {
+				t.Fatalf("asked again: %d %s", nobody.status, nobody.raw)
+			}
+			w.nobodyTwice()
+		})
+	}
+}
+
+// The mail of an address that came back for good (a hard bounce matched to
+// it) never reached the person: at their new address they get it. An
+// unmatched or soft bounce says nothing of the kind.
+func TestResendMissingReachesTheNewAddressAfterAHardBounce(t *testing.T) {
+	w, token := resendWorld(t)
+	first := w.sent(token)
+	w.finish(first.ID)
+	for email, bounce := range map[string][2]any{"mehmet@example.org": {"hard", true}, "ayse@example.org": {"hard", false}, "zeynep@example.org": {"soft", true}} {
+		w.exec(`
+			INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code, recipient_matched, ndr_id_sha256, received_at)
+			SELECT id, 'dsn', $3::text, 'failed', '5.1.10', 550, $4::boolean, encode(sha256(id::text::bytea), 'hex'), now() FROM mail_queue WHERE task_id = $1 AND recipient_email = $2`, first.ID, email, bounce[0], bounce[1])
+	}
+	w.audience("members", func(people []news.Person) []news.Person {
+		for i := range people {
+			people[i].Email = "yeni." + people[i].Email
+		}
+		return people
+	})
+	extra := w.resend(token, first.ID)
+	if extra.status != fiber.StatusCreated || extra.result.Queued != 1 || extra.result.Counts.AlreadyReceived != 2 {
+		t.Fatalf("resend: %d %s", extra.status, extra.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'yeni.mehmet@example.org'`, extra.result.ID); n != 1 {
+		t.Fatal("the extra send did not go to Mehmet's new address")
+	}
 }
 
 // A cancelled send's cancelled recipients get an extra send, who got the
@@ -596,12 +688,18 @@ func TestANewsSendShowsItsVersionAndTheRecordsVersionNow(t *testing.T) {
 		}
 		return send.Source
 	}
+	state := func(s *handlers.SendSource) string {
+		if s.CurrentState == nil {
+			return ""
+		}
+		return *s.CurrentState
+	}
 	set := func(change func()) {
 		w.cms.mu.Lock()
 		defer w.cms.mu.Unlock()
 		change()
 	}
-	if s := page(first.ID); s.Kind != "news" || s.Ref != "news:kayitlar" || s.Slug != "kayitlar" || s.Version != 3 || s.CurrentVersion == nil || *s.CurrentVersion != 3 ||
+	if s := page(first.ID); s.Kind != "news" || s.Ref != "news:kayitlar" || s.Slug != "kayitlar" || s.Version != 3 || s.CurrentVersion == nil || *s.CurrentVersion != 3 || state(s) != "published" ||
 		s.AudienceType != "members" || len(s.Teams) != 0 || s.ResendOf != nil {
 		t.Fatalf("source = %+v", s)
 	}
@@ -614,12 +712,12 @@ func TestANewsSendShowsItsVersionAndTheRecordsVersionNow(t *testing.T) {
 		t.Fatalf("the extra send's source = %+v", s)
 	}
 	set(func() { w.cms.down = true })
-	if s := page(first.ID); s.Version != 3 || s.CurrentVersion != nil {
+	if s := page(first.ID); s.Version != 3 || s.CurrentVersion != nil || state(s) != "unavailable" {
 		t.Fatalf("CMS down: %+v", s)
 	}
 	set(func() { w.cms.down, w.cms.hangs = false, true })
 	began := time.Now()
-	if s := page(first.ID); s.CurrentVersion != nil {
+	if s := page(first.ID); s.CurrentVersion != nil || state(s) != "unavailable" {
 		t.Fatalf("CMS silent: %+v", s)
 	}
 	if took := time.Since(began); took > 10*time.Second {
@@ -629,7 +727,7 @@ func TestANewsSendShowsItsVersionAndTheRecordsVersionNow(t *testing.T) {
 		w.cms.hangs = false
 		w.cms.records = map[string]news.Record{}
 	})
-	if s := page(first.ID); s.CurrentVersion != nil {
+	if s := page(first.ID); s.CurrentVersion != nil || state(s) != "not_published" {
 		t.Fatalf("the record gone: %+v", s)
 	}
 
@@ -641,7 +739,7 @@ func TestANewsSendShowsItsVersionAndTheRecordsVersionNow(t *testing.T) {
 			t.Fatalf("%s: %d, %d sends, total %s; want the send and its extra one", query, status, len(sends), header.Get("X-Total-Count"))
 		}
 		for _, send := range sends {
-			if send.Source == nil || send.Source.Version != 3 || send.Source.CurrentVersion != nil || (send.ID == extra.result.ID) != (send.Source.ResendOf != nil) {
+			if send.Source == nil || send.Source.Version != 3 || send.Source.CurrentVersion != nil || send.Source.CurrentState != nil || (send.ID == extra.result.ID) != (send.Source.ResendOf != nil) {
 				t.Errorf("%s: %s source = %+v", query, send.ID, send.Source)
 			}
 		}

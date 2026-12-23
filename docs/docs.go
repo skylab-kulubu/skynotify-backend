@@ -3576,8 +3576,18 @@ const docTemplate = `{
                         ],
                         "type": "string"
                     },
+                    "current_state": {
+                        "description": "What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.",
+                        "enum": [
+                            "published",
+                            "not_published",
+                            "unavailable"
+                        ],
+                        "type": "string",
+                        "x-nullable": true
+                    },
                     "current_version": {
-                        "description": "The record's version now, on GET /mail_tasks/{id} only: null when the CMS did not answer within 2 seconds or no longer has the record, and always null in a list, which never reads the CMS.",
+                        "description": "The record's version now, on GET /mail_tasks/{id} only: null unless current_state is published.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -8889,7 +8899,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read; the list never reads it). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read), and current_state, whether the CMS has it published, no longer has it or did not answer (the list never reads either). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "operationId": "getMailTask",
                 "parameters": [
                     {
@@ -12262,7 +12272,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.no_recipients (params: the counts): nobody is missing"
+                        "description": "news_send.no_recipients (params: the counts, and failed, how many missing recipients were held back at queueing): nobody is missing, or none of them can be mailed; no send is made"
                     },
                     "503": {
                         "content": {

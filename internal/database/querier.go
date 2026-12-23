@@ -679,13 +679,15 @@ type Querier interface {
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
 	// The mailboxes a row of a News record was queued to go to, lower-cased:
 	// every send of the record leaves them out ("zaten aldı"). A row written
-	// failed at queueing, or cancelled, has no source_ref: not among them.
-	ListNewsSourceAddresses(ctx context.Context, sourceRef string) ([]string, error)
+	// failed at queueing, or cancelled, has no source_ref: not among them; nor are
+	// the rows ReleaseNewsFailedRows takes it from.
+	ListNewsSourceAddresses(ctx context.Context, arg ListNewsSourceAddressesParams) ([]string, error)
 	// The accounts a row of a News record went, may have gone or is still to go
 	// to: who changed their address since gets the record no second time. An
 	// account whose only row never went and never will (refused for good, its
-	// address suppressed, a preference) is not among them: the mail never reached
-	// the old address, and the new one has had none.
+	// address suppressed, a preference), or went and came back for good (a hard
+	// bounce matched to it), is not among them: the mail never reached the old
+	// address, and the new one has had none.
 	ListNewsSourcePeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)
 	// Who changed the types that are as an operator left them, of one type or,
 	// without a key, of all.
@@ -1014,6 +1016,16 @@ type Querier interface {
 	// shutdown before the relay took the connection (a dialError): nothing went
 	// out, so its send start goes too.
 	ReleaseMailQueueItem(ctx context.Context, arg ReleaseMailQueueItemParams) (int64, error)
+	// Takes its source_ref from every row of a News record that failed for a
+	// while (transient) and that no retry can put back any more: its send was
+	// cancelled, or queued more than retry_window_days ago. Nothing went out, so
+	// its recipient is missing the record as a cancelled row's is
+	// (CancelPendingRows), under the same rule: a row put back by hand keeps it
+	// when an earlier failure may have sent the mail or is not known. Run under
+	// LockNewsSource before the record is queued again; RequeueFailedRows leaves
+	// such a row, so a retry that read the window just before it closed mails
+	// nobody twice.
+	ReleaseNewsFailedRows(ctx context.Context, arg ReleaseNewsFailedRowsParams) (int64, error)
 	// Gives back a send this process claimed and stopped firing because it is
 	// shutting down: due at once, the attempt not counted, so another process
 	// takes it without waiting out the lease.
@@ -1034,7 +1046,9 @@ type Querier interface {
 	// address or its body) or whose Mail attachment is (its file is emptied when
 	// it fails: it would go without it), nor one to an address suppressed since
 	// it failed (SuppressRetryRows writes it so, once a retry put something
-	// back). Each starts its automatic attempts afresh, due now or, its send
+	// back). Nor a News send's row that gave up its source_ref
+	// (ReleaseNewsFailedRows): its recipient gets the record from another send.
+	// Each starts its automatic attempts afresh, due now or, its send
 	// paused, parked until it is resumed; the claim and the send start of the
 	// attempt that failed it go, its error is kept in last_failure.
 	RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error)

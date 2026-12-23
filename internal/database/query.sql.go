@@ -7736,16 +7736,28 @@ func (q *Queries) ListMailingListAudience(ctx context.Context, mailListID uuid.U
 }
 
 const listNewsSourceAddresses = `-- name: ListNewsSourceAddresses :many
-SELECT DISTINCT lower(recipient_email)::text AS address
-FROM mail_queue
-WHERE source_ref = $1::text
+SELECT DISTINCT lower(q.recipient_email)::text AS address
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE q.source_ref = $1::text
+  AND NOT (q.status = 'failed'
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+    AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+    AND (mt.cancelled_at IS NOT NULL
+        OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $2::int)))
 `
+
+type ListNewsSourceAddressesParams struct {
+	SourceRef       string `json:"source_ref"`
+	RetryWindowDays int    `json:"retry_window_days"`
+}
 
 // The mailboxes a row of a News record was queued to go to, lower-cased:
 // every send of the record leaves them out ("zaten aldı"). A row written
-// failed at queueing, or cancelled, has no source_ref: not among them.
-func (q *Queries) ListNewsSourceAddresses(ctx context.Context, sourceRef string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listNewsSourceAddresses, sourceRef)
+// failed at queueing, or cancelled, has no source_ref: not among them; nor are
+// the rows ReleaseNewsFailedRows takes it from.
+func (q *Queries) ListNewsSourceAddresses(ctx context.Context, arg ListNewsSourceAddressesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listNewsSourceAddresses, arg.SourceRef, arg.RetryWindowDays)
 	if err != nil {
 		return nil, err
 	}
@@ -7765,19 +7777,22 @@ func (q *Queries) ListNewsSourceAddresses(ctx context.Context, sourceRef string)
 }
 
 const listNewsSourcePeople = `-- name: ListNewsSourcePeople :many
-SELECT DISTINCT recipient_sub::uuid AS recipient_sub
-FROM mail_queue
-WHERE source_ref = $1::text
-  AND recipient_sub IS NOT NULL
-  AND NOT (status = 'failed' AND manual_retries = 0
-    AND COALESCE(failure_class, mail_failure_class(error)) IN ('permanent', 'suppressed', 'preference'))
+SELECT DISTINCT q.recipient_sub::uuid AS recipient_sub
+FROM mail_queue q
+WHERE q.source_ref = $1::text
+  AND q.recipient_sub IS NOT NULL
+  AND NOT (q.status = 'failed' AND q.manual_retries = 0
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
+  AND NOT (q.status IN ('sent', 'failed')
+    AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))
 `
 
 // The accounts a row of a News record went, may have gone or is still to go
 // to: who changed their address since gets the record no second time. An
 // account whose only row never went and never will (refused for good, its
-// address suppressed, a preference) is not among them: the mail never reached
-// the old address, and the new one has had none.
+// address suppressed, a preference), or went and came back for good (a hard
+// bounce matched to it), is not among them: the mail never reached the old
+// address, and the new one has had none.
 func (q *Queries) ListNewsSourcePeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listNewsSourcePeople, sourceRef)
 	if err != nil {
@@ -10884,6 +10899,41 @@ func (q *Queries) ReleaseMailQueueItem(ctx context.Context, arg ReleaseMailQueue
 	return result.RowsAffected(), nil
 }
 
+const releaseNewsFailedRows = `-- name: ReleaseNewsFailedRows :execrows
+UPDATE mail_queue q
+SET source_ref = NULL
+FROM mail_tasks mt
+WHERE mt.id = q.task_id
+  AND q.source_ref = $1::text
+  AND q.status = 'failed'
+  AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+  AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+  AND (mt.cancelled_at IS NOT NULL
+    OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $2::int))
+`
+
+type ReleaseNewsFailedRowsParams struct {
+	SourceRef       string `json:"source_ref"`
+	RetryWindowDays int    `json:"retry_window_days"`
+}
+
+// Takes its source_ref from every row of a News record that failed for a
+// while (transient) and that no retry can put back any more: its send was
+// cancelled, or queued more than retry_window_days ago. Nothing went out, so
+// its recipient is missing the record as a cancelled row's is
+// (CancelPendingRows), under the same rule: a row put back by hand keeps it
+// when an earlier failure may have sent the mail or is not known. Run under
+// LockNewsSource before the record is queued again; RequeueFailedRows leaves
+// such a row, so a retry that read the window just before it closed mails
+// nobody twice.
+func (q *Queries) ReleaseNewsFailedRows(ctx context.Context, arg ReleaseNewsFailedRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseNewsFailedRows, arg.SourceRef, arg.RetryWindowDays)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseSchedule = `-- name: ReleaseSchedule :execrows
 UPDATE mail_tasks
 SET schedule_state      = 'scheduled',
@@ -11051,6 +11101,8 @@ WHERE q.task_id = $2
   AND q.subject <> ''
   AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
   AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)))
+  AND (q.source_ref IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.source_ref IS NOT NULL))
 `
 
 type RequeueFailedRowsParams struct {
@@ -11068,7 +11120,9 @@ type RequeueFailedRowsParams struct {
 // address or its body) or whose Mail attachment is (its file is emptied when
 // it fails: it would go without it), nor one to an address suppressed since
 // it failed (SuppressRetryRows writes it so, once a retry put something
-// back). Each starts its automatic attempts afresh, due now or, its send
+// back). Nor a News send's row that gave up its source_ref
+// (ReleaseNewsFailedRows): its recipient gets the record from another send.
+// Each starts its automatic attempts afresh, due now or, its send
 // paused, parked until it is resumed; the claim and the send start of the
 // attempt that failed it go, its error is kept in last_failure.
 func (q *Queries) RequeueFailedRows(ctx context.Context, arg RequeueFailedRowsParams) (int64, error) {

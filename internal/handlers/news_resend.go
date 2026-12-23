@@ -41,7 +41,7 @@ var (
 //	@Failure		403	{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record"
-//	@Failure		422	{object}	apperrors.Problem	"news_send.no_recipients (params: the counts): nobody is missing"
+//	@Failure		422	{object}	apperrors.Problem	"news_send.no_recipients (params: the counts, and failed, how many missing recipients were held back at queueing): nobody is missing, or none of them can be mailed; no send is made"
 //	@Failure		503	{object}	apperrors.Problem	"news_send.not_enabled; news_send.audience_unavailable: nothing was queued"
 //	@ID				resendMissingNews
 //	@Security		keycloak

@@ -20,7 +20,7 @@ const newsSourcePrefix = "news:"
 const currentVersionBudget = 2 * time.Second
 
 // WithNewsSources sets where a News send's page reads the record's version
-// now (source.current_version); nil reads none.
+// now (source.current_version, current_state); nil reads none.
 func WithNewsSources(sources NewsSources) MailHandlerOption {
 	return func(h *mailHandlerImpl) { h.newsSources = sources }
 }
@@ -34,8 +34,10 @@ type SendSource struct {
 	Slug string `json:"slug"`
 	// The record's version the mail was made of.
 	Version int `json:"version"`
-	// The record's version now, on GET /mail_tasks/{id} only: null when the CMS did not answer within 2 seconds or no longer has the record, and always null in a list, which never reads the CMS.
+	// The record's version now, on GET /mail_tasks/{id} only: null unless current_state is published.
 	CurrentVersion *int `json:"current_version" extensions:"x-nullable"`
+	// What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.
+	CurrentState *string `json:"current_state" enums:"published,not_published,unavailable" extensions:"x-nullable"`
 	// Who it was sent to: every Member, or the teams named.
 	AudienceType string `json:"audience_type" enums:"members,teams"`
 	// The teams' Group paths; empty for members.
@@ -62,22 +64,33 @@ func sendSource(send database.ListMailTaskSendsRow) *SendSource {
 	return source
 }
 
-// currentVersion is the record's version in the CMS now, nil when it cannot
-// be read: a send's page never waits long for the CMS nor fails with it.
-func (h *mailHandlerImpl) currentVersion(ctx context.Context, slug string) *int {
+// What the CMS says of a send's record now (SendSource.CurrentState).
+const (
+	RecordPublished    = "published"
+	RecordNotPublished = "not_published"
+	RecordUnavailable  = "unavailable"
+)
+
+// readCurrent fills in the record as the CMS has it now: a send's page never
+// waits long for the CMS nor fails with it.
+func (h *mailHandlerImpl) readCurrent(ctx context.Context, source *SendSource) {
+	state := RecordUnavailable
+	source.CurrentState = &state
 	if h.newsSources == nil {
-		return nil
+		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, currentVersionBudget)
 	defer cancel()
-	record, err := h.newsSources.Get(ctx, slug)
-	if err != nil {
-		if !errors.Is(err, news.ErrNotFound) {
-			log.Warn().Ctx(ctx).Err(err).Msg("send page: the CMS did not answer the record's version")
-		}
-		return nil
+	record, err := h.newsSources.Get(ctx, source.Slug)
+	switch {
+	case errors.Is(err, news.ErrNotFound):
+		state = RecordNotPublished
+	case err != nil:
+		log.Warn().Ctx(ctx).Err(err).Msg("send page: the CMS did not answer the record's version")
+	default:
+		state = RecordPublished
+		source.CurrentVersion = &record.Version
 	}
-	return &record.Version
 }
 
 // validSourceRef says raw is a News send's source_ref: news:<slug>.

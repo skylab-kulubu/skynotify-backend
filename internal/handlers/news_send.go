@@ -333,7 +333,10 @@ type newsQueueing struct {
 // no other send of the record reads or writes its rows meanwhile
 // (idx_mail_queue_news_once is the net).
 func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Queries, send newsQueueing, counts *NewsSendCounts, result *NewsSendResult) error {
-	received, err := q.ListNewsSourceAddresses(ctx, send.sourceRef)
+	if _, err := q.ReleaseNewsFailedRows(ctx, database.ReleaseNewsFailedRowsParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays}); err != nil {
+		return err
+	}
+	received, err := q.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays})
 	if err != nil {
 		return err
 	}
@@ -365,6 +368,11 @@ func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Quer
 	rows, err := q.CountMailTaskRows(ctx, taskID)
 	if err != nil {
 		return err
+	}
+	if counts.ResendOf != nil && rows.Queued == 0 {
+		// Everyone missing was held back at queueing: the extra send is not
+		// made, or each try would leave an empty one behind.
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts, "failed": rows.Failed})
 	}
 	result.CreatedMailTask = createdMailTask(taskID, send.tracking, send.purpose)
 	result.Queued, result.Failed = int(rows.Queued), int(rows.Failed)

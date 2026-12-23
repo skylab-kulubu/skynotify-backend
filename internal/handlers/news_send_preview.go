@@ -281,7 +281,7 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 		return errNewsAudienceUnavailable
 	}
 	answer.Counts = countsOf(news.Audience{Counts: counts, Skipped: skipped})
-	received, err := h.db.ListNewsSourceAddresses(ctx, sourceRef)
+	received, err := h.db.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: sourceRef, RetryWindowDays: retryWindowDays})
 	if err != nil {
 		return err
 	}
