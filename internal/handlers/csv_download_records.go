@@ -66,7 +66,7 @@ type CSVDownloadRecord struct {
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start	query		int		false	"Start index"
-//	@Param			_end	query		int		false	"End index"
+//	@Param			_end	query		int		false	"End index (at most 100 rows a page: a longer range is not refused, it is cut to 100)"
 //	@Param			kind	query		string	false	"Only this file"								Enums(recipients,sends,suppressions)
 //	@Param			task_id	query		string	false	"Only the downloads of this send's recipients"	format(uuid)
 //	@Param			from	query		string	false	"Downloaded on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B)"
@@ -86,6 +86,9 @@ func (h *mailHandlerImpl) ListCSVDownloads(c fiber.Ctx) error {
 		return err
 	}
 	limit, offset := getPaginationParams(c)
+	if limit > maxSendPage {
+		limit = maxSendPage
+	}
 	rows, err := h.db.ListCSVDownloads(c.Context(), database.ListCSVDownloadsParams{
 		Kind: filter.Kind, TaskID: filter.TaskID, CreatedFrom: filter.CreatedFrom, CreatedBefore: filter.CreatedBefore,
 		RowLimit: limit, RowOffset: offset,

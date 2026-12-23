@@ -11,7 +11,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// maxSendPage bounds one page of the send list and of its report.
+// maxSendPage bounds one page of the send list, of its report and of the CSV
+// download records.
 const maxSendPage = 100
 
 // SendReportItem is one send of the report: what it was and what came of it,

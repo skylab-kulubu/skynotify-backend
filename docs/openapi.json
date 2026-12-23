@@ -7265,7 +7265,7 @@
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "End index (at most 100 rows a page: a longer range is not refused, it is cut to 100)",
                         "in": "query",
                         "name": "_end",
                         "schema": {

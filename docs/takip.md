@@ -468,8 +468,9 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   gönderim, hangi süzgeç (arama metni ve gönderen yazılmaz, yalnız verildiği);
   kayıt yazılamazsa dosya verilmez. Kayıt
   `SENT_CONTENT_VIEWS_RETENTION_DAYS` saklanır. `GET /v1/csv_downloads` kayıtları
-  yeniden eskiye listeler (`kind`, `task_id`, `from`, `to`, `_start`, `_end`);
-  yalnız `skynotify:audit:read` okur, `skynotify:mails:read` yetmez.
+  yeniden eskiye listeler (`kind`, `task_id`, `from`, `to`, `_start`, `_end`;
+  bir sayfa en çok 100 satır, uzun aralık 100'e kısalır); yalnız
+  `skynotify:audit:read` okur, `skynotify:mails:read` yetmez.
   Bir kişi aynı anda bir dosya indirir, süreç aynı anda en çok iki dosya
   gönderir; aşılınca `429 csv.download_limit` ve `Retry-After`. 10 dakikada
   bitmeyen dosya kesilir. Adı alınamayan Keycloak grubu "Adı alınamadı" yazılır.

@@ -388,4 +388,12 @@ func TestCSVDownloadsAreListedForTheAuditRole(t *testing.T) {
 	if records, _ := list(""); *records[0].Actor.Sub == erased || *records[0].Actor.Name != database.DeletedUserName {
 		t.Errorf("an erased account: %+v", records[0].Actor)
 	}
+
+	// A page holds at most 100 records: a longer range is cut, not refused.
+	exec(`INSERT INTO csv_downloads (kind, row_count, actor_sub) SELECT 'sends', 1, 'okur' FROM generate_series(1, 101)`)
+	for query, want := range map[string]int{"?_end=101": 100, "?_end=100000": 100, "?_start=100&_end=100000": 5} {
+		if records, total := list(query); len(records) != want || total != "105" {
+			t.Errorf("%s: %d of %s, want %d of 105", query, len(records), total, want)
+		}
+	}
 }
