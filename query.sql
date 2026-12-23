@@ -1567,7 +1567,7 @@ FROM retried;
 -- (template_key_content_locked) whatever the template says, else the
 -- template's content_sensitive ('unset' for NULL). It never changes after:
 -- mail_task_content_sensitive() reads it first (20261020120000).
--- name: CreateMailTask :many
+-- name: CreateMailTask :one
 WITH active_source AS (
     SELECT t.id AS template_id, ml.id AS mail_list_id,
            CASE WHEN template_key_content_locked(t.key) THEN 'true' ELSE COALESCE(t.content_sensitive::text, 'unset') END AS content_sensitive
@@ -1592,13 +1592,17 @@ SELECT it.id               AS task_id,
        t.name              AS template_name,
        t.subject           AS template_subject,
        t.html_content,
-       t.plain_text_content,
-       r.full_name         AS recipient_full_name,
-       r.email             AS recipient_email
+       t.plain_text_content
 FROM inserted_task it
-         JOIN templates t ON it.template_id = t.id
-         JOIN mailing_list_recipients mlr ON it.mail_list_id = mlr.mail_list_id
-         JOIN recipients r ON mlr.recipient_id = r.id;
+         JOIN templates t ON it.template_id = t.id;
+
+-- Everyone on an internal list, as a send to it reads them when it queues
+-- its rows.
+-- name: ListMailingListAudience :many
+SELECT r.full_name, r.email
+FROM mailing_list_recipients mlr
+         JOIN recipients r ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1;
 
 -- A send's rows. Every row queued here is an e-mail: the channel is left to
 -- its default ('email'); a channel that queues its own rows names it.

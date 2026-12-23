@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,16 +63,13 @@ func TestTemplateAndMailingListLifecyclePreservesMailHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	taskRows, err := db.CreateMailTask(ctx, CreateMailTaskParams{
+	created, err := db.CreateMailTask(ctx, CreateMailTaskParams{
 		SentBy: "operator", TemplateID: &template.ID, MailListID: &list.ID, BodyVariables: []byte(`{}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(taskRows) != 1 {
-		t.Fatalf("created mail task rows = %d, want 1", len(taskRows))
-	}
-	taskID := taskRows[0].TaskID
+	taskID := created.TaskID
 	if _, err := db.CreateMailQueueItems(ctx, []CreateMailQueueItemsParams{{
 		TaskID: taskID, RecipientFullName: "Ada Lovelace", RecipientEmail: "ada@example.com",
 		Subject: "Merhaba Ada", Body: "Merhaba Ada",
@@ -191,10 +189,10 @@ func TestInactiveTemplateAndMailingListCannotCreateNewMailTask(t *testing.T) {
 	if _, err := db.ArchiveTemplate(ctx, ArchiveTemplateParams{ID: template.ID, ArchivedBy: &actor}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := db.CreateMailTask(ctx, CreateMailTaskParams{
+	if task, err := db.CreateMailTask(ctx, CreateMailTaskParams{
 		SentBy: "operator", TemplateID: &template.ID, MailListID: &list.ID, BodyVariables: []byte(`{}`),
-	}); err != nil || len(rows) != 0 {
-		t.Fatalf("mail task created with archived template: rows=%+v err=%v", rows, err)
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("mail task created with archived template: task=%+v err=%v", task, err)
 	}
 
 	if _, err := db.RestoreTemplate(ctx, template.ID); err != nil {
@@ -203,10 +201,10 @@ func TestInactiveTemplateAndMailingListCannotCreateNewMailTask(t *testing.T) {
 	if _, err := db.ArchiveMailingList(ctx, ArchiveMailingListParams{ID: list.ID, ArchivedBy: &actor}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := db.CreateMailTask(ctx, CreateMailTaskParams{
+	if task, err := db.CreateMailTask(ctx, CreateMailTaskParams{
 		SentBy: "operator", TemplateID: &template.ID, MailListID: &list.ID, BodyVariables: []byte(`{}`),
-	}); err != nil || len(rows) != 0 {
-		t.Fatalf("mail task created with archived list: rows=%+v err=%v", rows, err)
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("mail task created with archived list: task=%+v err=%v", task, err)
 	}
 	if count, err := db.CountMailTasks(ctx); err != nil || count != 0 {
 		t.Fatalf("inactive source left empty mail tasks: count=%d err=%v", count, err)
