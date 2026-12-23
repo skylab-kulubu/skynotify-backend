@@ -17,6 +17,7 @@ uygulanır. Parametresi yoktur, başkasının yetkisi sorulamaz. Yanıt
     "template.read": true, "template.write": false,
     "list.read": false, "list.write": false,
     "send.read": false, "send.read_content_views": false,
+    "csv_download.read": false,
     "send.to_list": false, "send.to_people": false,
     "send.control_own": false, "send.control_any": false,
     "send.retry_own": false, "send.retry_any": false, "send.retry_uncertain": false,
@@ -54,6 +55,7 @@ Anahtarların hepsi her zaman gelir.
 | `list.read`, `list.write` | listeleri ve alıcılarını okumak; yazmak |
 | `send.read` | gönderimleri, alıcılarını, içeriği, özeti ve kişi geçmişini okumak |
 | `send.read_content_views` | hassas içeriği kimin açtığını okumak |
+| `csv_download.read` | CSV dosyasını kimin indirdiğini okumak |
 | `send.to_list`, `send.to_people` | listeye ve Forms kitlesine, kişilere onaysız göndermek |
 | `send.control_own`, `send.control_any` | duraklatmak, sürdürmek, iptal etmek: kendi gönderimini, herkesinkini |
 | `send.retry_own`, `send.retry_any` | başarısızları yeniden denemek: kendi gönderiminde, herkesinkinde |

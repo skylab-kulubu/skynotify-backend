@@ -847,6 +847,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// Who opened a sensitive mail: the audit role alone (handlers.AuditReadRole),
 	// not the role that opens the content, mails:read.
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.ReadContentViews...), mail.ListContentViews)
+	// Who downloaded a CSV file: the audit role alone too.
+	api.Get("/csv_downloads", auth.RequireAnyPermission(handlers.ReadCSVDownloads...), mail.ListCSVDownloads)
 
 	// A person's mail history by address (B2): every reader is recorded.
 	recipients := api.Group("/recipients")

@@ -33,6 +33,8 @@ var (
 	ReadSends = Rule{MailsReadRole}
 	// Who opened a sensitive send's content.
 	ReadContentViews = Rule{AuditReadRole}
+	// Who downloaded a CSV file.
+	ReadCSVDownloads = Rule{AuditReadRole}
 	// A direct send to a list or to Forms respondents, and to named people.
 	SendToLists  = Rule{mailsWriteRole}
 	SendToPeople = Rule{mailsSendRole, mailsWriteRole}
