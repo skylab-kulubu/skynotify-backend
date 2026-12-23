@@ -539,7 +539,7 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id} [get]
 func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -658,7 +658,7 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/queue [get]
 func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}

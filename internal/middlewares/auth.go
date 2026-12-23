@@ -18,6 +18,10 @@ type AuthMiddleware interface {
 	// AuthenticatePerson is the person's own routes' check (/v1/me): a
 	// person's token issued for SkyNotify, no role (see its doc).
 	AuthenticatePerson(c fiber.Ctx) error
+	// AuthenticatePersonWithRoles is AuthenticatePerson for the route that
+	// answers what the person may do (/v1/me/access): their roles are kept
+	// too, as /v1's guards read them (see its doc).
+	AuthenticatePersonWithRoles(c fiber.Ctx) error
 	// AuthenticateTeamSender is Team mail's routes' check: Authenticate for
 	// a token with skynotify:access, a person's own token without it (see its
 	// doc). RequireAccessOrTeamLeader follows it.
@@ -200,13 +204,45 @@ var errPersonRequired = apperrors.New(
 // set) gets 403 auth.person_required. The sub is kept ("user_id"), and the
 // person's own addresses (PersonAddresses); roles are not read.
 func (a *authMiddlewareImpl) AuthenticatePerson(c fiber.Ctx) error {
+	claims, err := a.personClaims(c)
+	if err != nil {
+		return err
+	}
+	c.Locals("user_id", claims.Subject)
+	c.Locals(acceptedTokenIdentityKey, identityOf(claims))
+	c.Locals(personAddressesKey, ownAddresses(claims))
+	return c.Next()
+}
+
+// AuthenticatePersonWithRoles authenticates as AuthenticatePerson does and
+// keeps the caller as /v1 does (setCaller), so the functions that guard /v1
+// read the same caller here. A token without skynotify:access goes on with no
+// role at all, whatever else it carries: that is what those roles are worth on
+// /v1 and on Team mail's routes (authenticateRoleless).
+func (a *authMiddlewareImpl) AuthenticatePersonWithRoles(c fiber.Ctx) error {
+	claims, err := a.personClaims(c)
+	if err != nil {
+		return err
+	}
+	roles := claims.ClientRoles(a.clientID)
+	if !slices.Contains(roles, AccessRole) {
+		roles = []string{}
+	}
+	setCaller(c, claims, roles)
+	return c.Next()
+}
+
+// personClaims is the check both person authentications share: a verified
+// token of the realm, issued for SkyNotify (401), a person's own (403
+// auth.person_required).
+func (a *authMiddlewareImpl) personClaims(c fiber.Ctx) (oidc.Claims, error) {
 	authHeader := c.Get("Authorization")
 	if !strings.HasPrefix(authHeader, "Bearer ") || len(authHeader) == len("Bearer ") {
-		return apperrors.ErrUnauthorized
+		return oidc.Claims{}, apperrors.ErrUnauthorized
 	}
 	claims, err := a.verify(c, authHeader[len("Bearer "):])
 	if err != nil {
-		return err
+		return oidc.Claims{}, err
 	}
 	if !claims.HasAudience(a.clientID) {
 		a.logger.Warn().Ctx(c.Context()).
@@ -214,15 +250,12 @@ func (a *authMiddlewareImpl) AuthenticatePerson(c fiber.Ctx) error {
 			Str("azp", nonEmpty(claims.AuthorizedParty)).
 			Msg("a person route's token aud does not name SkyNotify")
 		c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
-		return apperrors.ErrUnauthorized
+		return oidc.Claims{}, apperrors.ErrUnauthorized
 	}
 	if claims.ClientID != "" {
-		return errPersonRequired
+		return oidc.Claims{}, errPersonRequired
 	}
-	c.Locals("user_id", claims.Subject)
-	c.Locals(acceptedTokenIdentityKey, identityOf(claims))
-	c.Locals(personAddressesKey, ownAddresses(claims))
-	return c.Next()
+	return claims, nil
 }
 
 const personAddressesKey = "person_addresses"
@@ -290,6 +323,12 @@ func displayName(claims oidc.Claims) string {
 	return strings.TrimSpace(claims.String("preferred_username"))
 }
 
+// HoldsAny says roles hold any one of anyOf: the test RequireAnyPermission
+// guards a route with, and GET /v1/me/access answers with.
+func HoldsAny(roles []string, anyOf ...string) bool {
+	return slices.ContainsFunc(anyOf, func(role string) bool { return slices.Contains(roles, role) })
+}
+
 func (a *authMiddlewareImpl) RequireAnyPermission(permissions ...string) func(c fiber.Ctx) error {
 	return func(c fiber.Ctx) error {
 		roles, ok := c.Locals("roles").([]string)
@@ -299,15 +338,10 @@ func (a *authMiddlewareImpl) RequireAnyPermission(permissions ...string) func(c 
 			return apperrors.ErrForbidden
 		}
 
-		for _, p := range permissions {
-			for _, role := range roles {
-				if role == p {
-					return c.Next()
-				}
-			}
+		if !HoldsAny(roles, permissions...) {
+			return apperrors.ErrForbidden
 		}
-
-		return apperrors.ErrForbidden
+		return c.Next()
 	}
 }
 

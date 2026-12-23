@@ -53,6 +53,14 @@ var (
 		"A reason of 10 to 500 printable characters is required.", fiber.StatusBadRequest)
 	errReasonHasAddress = apperrors.New("suppression.reason_has_address",
 		"The reason must not contain an address.", fiber.StatusBadRequest)
+	errSuppressionQueryTooLong = apperrors.New("suppression.query_too_long",
+		"q is longer than an address can be (254 bytes).", fiber.StatusBadRequest)
+	errSuppressionReasonInvalid = apperrors.New("suppression.reason_invalid",
+		"reason must be bounce or unsubscribed.", fiber.StatusBadRequest)
+	errSuppressionIDInvalid = apperrors.New("suppression.id_invalid",
+		"The id is not a suppression id (a UUID).", fiber.StatusBadRequest)
+	errBounceDaysInvalid = apperrors.New("suppression.days_invalid",
+		"days must be a whole number from 1 to 90.", fiber.StatusBadRequest)
 )
 
 // maxSuppressionsPage bounds one page of the list.
@@ -128,7 +136,7 @@ type Suppression struct {
 //	@Param			_end	query		int		false	"End index (at most 100 rows a page)"
 //	@Success		200		{array}		handlers.Suppression
 //	@Header			200		{integer}	X-Total-Count		"Number of rows matching reason and q"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"suppression.query_too_long (q past 254 bytes) or suppression.reason_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				listSuppressions
@@ -138,7 +146,7 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 	var search *string
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		if len(q) > maxSuppressionSearch {
-			return fiber.NewError(fiber.StatusBadRequest, "q is too long")
+			return errSuppressionQueryTooLong
 		}
 		search = &q
 	}
@@ -148,7 +156,7 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 	case SuppressionReasonBounce, SuppressionReasonUnsubscribed:
 		reason = &r
 	default:
-		return fiber.NewError(fiber.StatusBadRequest, "reason must be bounce or unsubscribed")
+		return errSuppressionReasonInvalid
 	}
 	limit, offset := getPaginationParams(c)
 	if limit > maxSuppressionsPage {
@@ -183,7 +191,7 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 //	@Tags			Bastırma listesi
 //	@Param			id	path	string	true	"Suppression ID"
 //	@Success		204	"No Content"
-//	@Failure		400	{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400	{object}	apperrors.Problem	"suppression.id_invalid: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"suppression.use_reactivate: an unsubscribe, not a bounce"
@@ -194,7 +202,7 @@ func (h *suppressionHandlerImpl) List(c fiber.Ctx) error {
 func (h *suppressionHandlerImpl) Delete(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "id is not a suppression id")
+		return errSuppressionIDInvalid
 	}
 	actor, _ := c.Locals("user_id").(string)
 	if actor == "" {
@@ -243,7 +251,7 @@ type ReactivateRequest struct {
 //	@Param			id		path	string						true	"Suppression ID (an unsubscribed row)"
 //	@Param			body	body	handlers.ReactivateRequest	true	"Why"
 //	@Success		204		"No Content"
-//	@Failure		400		{object}	apperrors.Problem	"suppression.reason_required, suppression.reason_has_address, or a malformed id"
+//	@Failure		400		{object}	apperrors.Problem	"suppression.id_invalid (the id is not a UUID), suppression.reason_required or suppression.reason_has_address"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"suppression.use_delete: a bounce, not an unsubscribe"
@@ -254,7 +262,7 @@ type ReactivateRequest struct {
 func (h *suppressionHandlerImpl) Reactivate(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "id is not a suppression id")
+		return errSuppressionIDInvalid
 	}
 	actor, _ := c.Locals("user_id").(string)
 	if actor == "" {
@@ -428,7 +436,7 @@ type BounceReaderState struct {
 //	@Produce		json
 //	@Param			days	query		int	false	"The window, in days (1 to 90)"
 //	@Success		200		{object}	handlers.BounceSummary
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"suppression.days_invalid: days is not a whole number from 1 to 90"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				listBounces
@@ -439,7 +447,7 @@ func (h *suppressionHandlerImpl) Bounces(c fiber.Ctx) error {
 	if raw := c.Query("days"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > maxBounceDays {
-			return fiber.NewError(fiber.StatusBadRequest, "days must be 1 to 90")
+			return errBounceDaysInvalid
 		}
 		days = n
 	}
@@ -499,7 +507,7 @@ type SoftBounceAddress struct {
 //	@Param			_end	query		int		false	"End index (at most 100 rows a page)"
 //	@Success		200		{array}		handlers.SoftBounceAddress
 //	@Header			200		{integer}	X-Total-Count		"Number of addresses matching q"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"suppression.query_too_long: q past 254 bytes"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				listSoftBounces
@@ -509,7 +517,7 @@ func (h *suppressionHandlerImpl) SoftBounces(c fiber.Ctx) error {
 	var search *string
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		if len(q) > maxSuppressionSearch {
-			return fiber.NewError(fiber.StatusBadRequest, "q is too long")
+			return errSuppressionQueryTooLong
 		}
 		search = &q
 	}

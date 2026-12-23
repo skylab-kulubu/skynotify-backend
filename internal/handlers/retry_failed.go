@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"github.com/gofiber/fiber/v3"
-	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -106,7 +105,7 @@ type RetryLeft struct {
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/retry-failed [post]
 func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -120,7 +119,7 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 	if caller.sub == "" {
 		return apperrors.ErrForbidden
 	}
-	everySend := caller.has(MailApproverRole) || DirectSender(c)
+	everySend := retriesEverySend(c)
 	callerName := localText(c, "user_name")
 	ctx := c.Context()
 
@@ -135,7 +134,7 @@ func (h *mailHandlerImpl) RetryFailed(c fiber.Ctx) error {
 		if !everySend && task.SentBy != caller.sub {
 			return apperrors.ErrForbidden
 		}
-		if params.IncludeUncertain && !caller.has(MailApproverRole) {
+		if params.IncludeUncertain && !DecideApprovals.Allows(caller.roles) {
 			return errMailTaskRetryUncertainForbidden
 		}
 		switch {

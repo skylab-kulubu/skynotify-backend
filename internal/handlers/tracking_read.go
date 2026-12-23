@@ -13,6 +13,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
+	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
 const trackingReadBudget = 2 * time.Second
@@ -160,6 +161,7 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 //	@Produce		json
 //	@Param			id	path		string	true	"Mail task ID"
 //	@Success		200	{object}	handlers.TrackingSummary
+//	@Failure		400	{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem
 //	@Failure		404	{object}	apperrors.Problem
 //	@ID				getMailTaskTracking
@@ -255,6 +257,7 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 //	@Param			page		query		int		false	"Page (1–1000000)"
 //	@Param			page_size	query		int		false	"Rows per page (1–100, default 25)"
 //	@Success		200			{object}	handlers.TrackingRecipientPage
+//	@Failure		400			{object}	apperrors.Problem	"request.malformed: the id is not a UUID; validation.error: filter, page or page_size"
 //	@Failure		403			{object}	apperrors.Problem
 //	@Failure		404			{object}	apperrors.Problem
 //	@Failure		410			{object}	apperrors.Problem
@@ -283,7 +286,9 @@ func (h *mailHandlerImpl) GetTrackingRecipients(c fiber.Ctx) error {
 	switch filter {
 	case "", "opened", "not_opened", "clicked", "automated_only":
 	default:
-		return fiber.ErrBadRequest
+		return apperrors.ErrValidation.WithParams(map[string]interface{}{
+			"errors": []validator.FieldError{{Field: "filter", Code: "invalid"}},
+		})
 	}
 	page, err := boundedQueryInt(c, "page", 1, 1000000)
 	if err != nil {

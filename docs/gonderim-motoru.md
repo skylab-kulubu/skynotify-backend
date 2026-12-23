@@ -166,7 +166,8 @@ metni adresi tekrarlayabildiği için yazılmaz.
 
 **JSON gövde.** Graph'ın JSON postasında tek gövde vardır: HTML'i olan posta
 HTML gider (düz metin alternatifini Exchange kendisi üretir), olmayan düz
-metin. Takip pikseli ve bağlantıları SMTP'deki gibi yerleştirilir. HTML
+metin. Tek istisna sorun bildirimi yanıtıdır (`app.problem-answered`): HTML'li
+isteği 4.000.000 baytı aşarsa yanıtın tamamı düz metin olarak gider. Takip pikseli ve bağlantıları SMTP'deki gibi yerleştirilir. HTML
 JSON'da kaçırılmaz (`<` olduğu gibi). Exchange `from`'un görünen adını
 kutunun dizindeki adıyla ezebilir: kutuların `DisplayName`'i
 `SKYNOTIFY_FROM_*` adlarıyla aynı tutulur.
