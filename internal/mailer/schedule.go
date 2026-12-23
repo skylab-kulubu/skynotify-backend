@@ -106,7 +106,7 @@ var (
 	// ErrScheduleVariables refuses a scheduled send that lacks a variable its
 	// template uses: nobody would be there to see it go out with a gap.
 	ErrScheduleVariables = apperrors.New("schedule.variables_missing",
-		"The template uses variables body_variables does not have, or a Required variable is empty: params.missing names them. Send a field left empty as \"\".",
+		"The template uses variables body_variables does not have, or a Required one of them is empty: params.missing names them. Send a field left empty as \"\".",
 		http.StatusBadRequest)
 	// ErrScheduleLost says this process's claim of a send is over: another
 	// process took it after the lease ran out, or it was given up on, and
@@ -131,7 +131,7 @@ var sampleRecipient = RecipientInfo{FullName: "Elif Kaya", Email: "elif.kaya@exa
 
 // CheckContent holds a mail that goes out later to what it needs, as a send
 // reads and renders it: every variable its subject and HTML use, a value for
-// each of required (ErrScheduleVariables), and a render, for its one recipient
+// each of them that is required (ErrScheduleVariables), and a render, for its one recipient
 // or, for a list (recipient nil), for a sample one (ErrScheduleContent). A mail
 // that renders for one member of a list may still fail for another, which is
 // that recipient's failed row.

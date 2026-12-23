@@ -30,8 +30,9 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 - Şablon ve değişkenler zamanlarken ve değiştirirken denenir, listede örnek bir
   alıcıyla: `422 schedule.content_invalid` (`params.error`). Konunun ve HTML'in
   kullandığı her değişken `body_variables`'ta olmalıdır; boş bırakılan `""`
-  olarak gönderilir. Eksik ya da `null` olan, bir de boş bırakılmış Zorunlu
-  değişken `400 schedule.variables_missing` alır (`params.missing`, adları).
+  olarak gönderilir. Bunlardan eksik, `null` ya da Zorunlu olup boş bırakılan
+  `400 schedule.variables_missing` alır (`params.missing`, adları). Gönderimin
+  şablon sürümünde geçmeyen, sonradan eklenmiş Zorunlu değişkene bakılmaz.
   `Email`, `FullName` ve `UnsubscribeUrl` sayılmaz: onları posta doldurur.
 - Değişiklik zamanına 2 dakika kalana kadar yapılır (`409 schedule.firing_soon`);
   iptal son ana kadar yapılır. Alıcılar o sırada yazılıyorsa ikisi de

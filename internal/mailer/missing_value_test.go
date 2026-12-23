@@ -56,7 +56,7 @@ func TestCheckContent(t *testing.T) {
 		"nothing at all":                 {subject, "", html, `{}`, nil, "schedule.variables_missing", []string{"Baslik", "Konu", "Not"}},
 		"null for the variables":         {subject, "", html, `null`, nil, "schedule.variables_missing", []string{"Baslik", "Konu", "Not"}},
 		"a Required one left empty":      {subject, "", html, `{"Konu": " ", "Baslik": "b", "Not": ""}`, []string{"Konu"}, "schedule.variables_missing", []string{"Konu"}},
-		"a Required one it does not use": {`x`, "", `<p>x</p>`, `{}`, []string{"Baslik"}, "schedule.variables_missing", []string{"Baslik"}},
+		"a Required one it does not use": {subject, "", html, `{"Konu": "a", "Baslik": "b", "Not": ""}`, []string{"Sonradan"}, "", nil},
 		"variables it does not use":      {`x`, "", `<p>x</p>`, `{"Eski": null}`, nil, "", nil},
 		"a field of a text":              {`{{.Konu.Yok}}`, "", `<p>x</p>`, `{"Konu": "a"}`, nil, "schedule.content_invalid", nil},
 		"a template that does not parse": {`{{.Konu`, "", `<p>x</p>`, `{"Konu": "a"}`, nil, "schedule.content_invalid", nil},
