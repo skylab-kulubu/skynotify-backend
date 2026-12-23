@@ -355,7 +355,7 @@
                         "type": "boolean"
                     },
                     "send.to_people": {
-                        "description": "Send to named people without approval.",
+                        "description": "Send to named people without approval, and send a test mail (POST /mail_tasks/test).",
                         "type": "boolean"
                     },
                     "suppression.reactivate": {
@@ -4099,6 +4099,58 @@
                 },
                 "type": "object"
             },
+            "handlers.TestMail": {
+                "properties": {
+                    "queued": {
+                        "description": "How many of the addresses it goes to.",
+                        "type": "integer"
+                    },
+                    "recipients": {
+                        "description": "What became of each address, in the order of the request's recipients; the address itself is not repeated.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.TestMailRecipient"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "remaining": {
+                        "description": "How many more test mails you may send this hour, those of News records included.",
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "queued",
+                    "recipients",
+                    "remaining"
+                ],
+                "type": "object"
+            },
+            "handlers.TestMailRecipient": {
+                "properties": {
+                    "queued": {
+                        "description": "Whether the test goes to the address.",
+                        "type": "boolean"
+                    },
+                    "skip_reason": {
+                        "description": "Why not; null when it does. duplicate: named before in the same request. reserved_domain: a domain reserved for examples and tests. suppressed: the address is on the suppression list. unsubscribed: it left the duyuru stream. opted_out, inactive, ambiguous: core's answer about the account it belongs to. no_consent: a promotional mail, and the address gave no consent to those.",
+                        "enum": [
+                            "duplicate",
+                            "reserved_domain",
+                            "suppressed",
+                            "unsubscribed",
+                            "opted_out",
+                            "inactive",
+                            "ambiguous",
+                            "no_consent"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "queued"
+                ],
+                "type": "object"
+            },
             "handlers.TrackingAggregate": {
                 "properties": {
                     "automated_only_recipients": {
@@ -4494,7 +4546,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     }
                 },
@@ -4607,7 +4659,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5278,7 +5330,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5321,7 +5373,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "slug": {
@@ -5439,7 +5491,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5459,6 +5511,65 @@
                 },
                 "required": [
                     "recipient_email"
+                ],
+                "type": "object"
+            },
+            "requests.SendTestMail": {
+                "properties": {
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send: club:duyuru, club:haber, team:<Keycloak group id>:duyuru or team:<id>:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).",
+                        "example": "club:duyuru",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "The sender's statement that the mail's main purpose is not promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "type": "boolean"
+                    },
+                    "own_event_statement": {
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipients": {
+                        "description": "The addresses the test goes to, at most 5. One named twice gets it once.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 5,
+                        "minItems": 1,
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "sample_recipient": {
+                        "$ref": "#/components/schemas/requests.TestMailSample",
+                        "description": "The recipient of the send the mail is rendered for: their name and address fill FullName and Email. Nothing is sent to them. Left out, you are, with your token's name and address."
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_version_id": {
+                        "description": "The template's version to send, a draft too; left out, the one published now. A discarded one is refused (404 mail_test.version_unavailable).",
+                        "type": "string"
+                    },
+                    "transactional_statement": {
+                        "description": "With islem, required and true: the sender's statement that the mail is about the recipient's own application or transaction (a changed place or time, a missing document, a result). Ignored with duyuru.",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "recipients",
+                    "template_id"
                 ],
                 "type": "object"
             },
@@ -5592,7 +5703,7 @@
                         "uniqueItems": false
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "team_ids": {
@@ -5619,6 +5730,17 @@
                 "required": [
                     "template_id"
                 ],
+                "type": "object"
+            },
+            "requests.TestMailSample": {
+                "properties": {
+                    "email": {
+                        "type": "string"
+                    },
+                    "full_name": {
+                        "type": "string"
+                    }
+                },
                 "type": "object"
             },
             "requests.UpdateMailingList": {
@@ -8361,6 +8483,106 @@
                     }
                 ],
                 "summary": "Summarise mail sends",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/test": {
+            "post": {
+                "description": "Sends the mail one recipient of a send not made yet would get to at most 5 addresses, to look at it in a real mailbox: the template (its published version, or template_version_id) with body_variables, rendered for sample_recipient, in the purpose's stream, with \"[TEST]\" before its subject. It is no send: it is not on the send list, in none of its counts, files and reports, never tracked, and its address and content are erased once it is sent or has failed. An address that is suppressed or left the duyuru stream gets none, whatever the template; core's preferences (SKYNOTIFY_BULK_PREFERENCE) and the consent to promotional mail hold it as they hold the send's, and an address without an account needs no announcement consent. recipients says what became of each address by its place in the request. The unsubscribe link, where the send's mail would have one, is a sample (the preferences page) that changes nothing, in the body only. At most 20 test mails an hour per person, those of POST /news_sends/test included, whether they reached anyone or not. Who sent it, when and to how many addresses is recorded, never the addresses.",
+                "operationId": "sendTestMail",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.SendTestMail",
+                                "description": "The send, the recipient to render it for and the addresses to send it to",
+                                "summary": "test"
+                            }
+                        }
+                    },
+                    "description": "The send, the recipient to render it for and the addresses to send it to",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.TestMail"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error: no template_id; no recipients, more than 5, or a malformed address. The purpose's own refusals, mail_task.promotional_account_template and mail_task.category_unknown, as POST /mail_tasks/single gives them."
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: neither skynotify:mails:send nor skynotify:mails:write; mail_test.people_only: a service's token"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.not_found: no such template, or it is archived; mail_test.version_unavailable"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_test.content_invalid: the mail does not render (params.error)"
+                    },
+                    "429": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_test.rate_limited (Retry-After, params.limit)"
+                    },
+                    "503": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task.preference_unavailable (Retry-After 30): core did not say whom the mail may go to; nothing was sent"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Send a test of a send",
                 "tags": [
                     "Mail gönderimleri"
                 ]
@@ -11491,7 +11713,7 @@
         },
         "/news_sends/test": {
             "post": {
-                "description": "Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with \"[Deneme]\"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's \"already received\". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.",
+                "description": "Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with \"[Deneme]\"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's \"already received\". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included (429 mail_test.rate_limited). Not on the send list and in none of its counts; who sent it is recorded, never the address. commercial_content_absent is not asked here.",
                 "operationId": "sendNewsTest",
                 "requestBody": {
                     "content": {
@@ -11565,7 +11787,7 @@
                                 }
                             }
                         },
-                        "description": "news_send.test_rate_limited"
+                        "description": "news_send.test_rate_limited; mail_test.rate_limited"
                     },
                     "503": {
                         "content": {

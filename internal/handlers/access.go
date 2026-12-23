@@ -44,7 +44,7 @@ type AccessCan struct {
 	SendReadContentViews bool `json:"send.read_content_views" validate:"required"`
 	// Send to a mailing list or to Forms respondents without approval.
 	SendToList bool `json:"send.to_list" validate:"required"`
-	// Send to named people without approval.
+	// Send to named people without approval, and send a test mail (POST /mail_tasks/test).
 	SendToPeople bool `json:"send.to_people" validate:"required"`
 	// Pause, resume and cancel the sends they made themselves.
 	SendControlOwn bool `json:"send.control_own" validate:"required"`

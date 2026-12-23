@@ -89,7 +89,8 @@ func (m *mailerImpl) skipUnsubscribed(ctx context.Context, q *database.Queries, 
 	skip := map[uuid.UUID]bool{}
 	var skipIDs []uuid.UUID
 	for _, row := range found {
-		if LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, priority[row.ID]) == LaneDuyuru {
+		// A test mail is held whatever its stream (test_mail.go).
+		if row.TestSend || LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, priority[row.ID]) == LaneDuyuru {
 			skip[row.ID] = true
 			skipIDs = append(skipIDs, row.ID)
 		}

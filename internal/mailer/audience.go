@@ -117,6 +117,7 @@ func (q *queue) openToRecipients(ctx context.Context, params EnqueueWithRecipien
 		CommercialContentAbsent: params.Purpose.CommercialContentAbsent,
 		OwnEventStatement:       params.Purpose.OwnEventStatement,
 		SelfTest:                params.SelfTest,
+		TestSend:                params.SelfTest,
 	})
 	if err != nil {
 		return openedSend{}, err

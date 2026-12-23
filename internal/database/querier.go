@@ -138,6 +138,9 @@ type Querier interface {
 	// test (POST /v1/news_sends/test) is a send of club.news to its sender
 	// without a source, at most 3 a minute.
 	CountRecentNewsTests(ctx context.Context, arg CountRecentNewsTestsParams) (int, error)
+	// How many test mails (mail_test_sends, a News record's too) the person sent
+	// in the last hour, and in how many seconds the oldest of them is an hour old.
+	CountRecentTestMails(ctx context.Context, actorSub string) (CountRecentTestMailsRow, error)
 	// How many queue rows went to the address (X-Total-Count).
 	CountRecipientHistory(ctx context.Context, email string) (int64, error)
 	CountRecipients(ctx context.Context) (int64, error)
@@ -279,6 +282,9 @@ type Querier interface {
 	// three years after they were written, as the records of a reversed
 	// unsubscribe are: the content sweep's step.
 	DeleteOldSuppressionRemovals(ctx context.Context, batchSize int) (int64, error)
+	// Deletes up to batch_size of the oldest records of test mails that are older
+	// than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+	DeleteOldTestMails(ctx context.Context, arg DeleteOldTestMailsParams) (int64, error)
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
 	// three years after they were written: the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
@@ -828,6 +834,9 @@ type Querier interface {
 	// the seed's upsert can judge the template before it writes: every other
 	// writer of the template waits until it has. No row: the key is new.
 	LockTemplateByKey(ctx context.Context, key *string) (Template, error)
+	// One person's test mails one at a time: the lock lasts as long as the
+	// transaction, so the hourly count below holds in every process.
+	LockTestMails(ctx context.Context, actorSub string) error
 	// All writers lock the recipient before observing its event counts. Separate
 	// statements after the lock take a fresh READ COMMITTED snapshot, so two
 	// replicas cannot both pass the per-recipient caps on a stale snapshot.
@@ -969,6 +978,8 @@ type Querier interface {
 	//
 	// Affects one row when a version was recorded and none when not.
 	RecordTemplateRowAsVersion(ctx context.Context, arg RecordTemplateRowAsVersionParams) (int64, error)
+	// Who sent a test mail, in the transaction that queued it: no address.
+	RecordTestMail(ctx context.Context, arg RecordTestMailParams) error
 	// Gives back a row this process took and never began to send: at shutdown,
 	// a row the dispatcher handed to the workers' channel that no worker took.
 	// It is pending again at once, with its attempts and due time as they were,

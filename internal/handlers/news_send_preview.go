@@ -128,7 +128,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 // Test godoc
 //
 //	@Summary		Send a News send's mail to yourself
-//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.
+//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included (429 mail_test.rate_limited). Not on the send list and in none of its counts; who sent it is recorded, never the address. commercial_content_absent is not asked here.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -138,7 +138,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:mails:write"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
-//	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited"
+//	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited; mail_test.rate_limited"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
 //	@ID				sendNewsTest
 //	@Security		keycloak
@@ -177,8 +177,8 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 	ctx := c.Context()
 	var taskID uuid.UUID
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
-		// One person's tests one at a time, so the count holds.
-		if err := q.LockNewsSource(ctx, "test:"+sentBy); err != nil {
+		// One person's tests one at a time, so the counts hold.
+		if _, err := mailer.AllowTestMail(ctx, q, sentBy); err != nil {
 			return err
 		}
 		recent, err := q.CountRecentNewsTests(ctx, database.CountRecentNewsTestsParams{SentBy: sentBy, TemplateID: mail.template.ID})
@@ -196,7 +196,17 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 			// check leaves it be (abonelik-cikisi 09).
 			SelfTest: true,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		rows, err := q.CountMailTaskRows(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return q.RecordTestMail(ctx, database.RecordTestMailParams{
+			Kind: mailer.TestKindNews, TaskID: &taskID, TemplateID: mail.template.ID, TemplateVersionID: mail.template.PublishedVersionID,
+			Recipients: 1, Queued: int(rows.Queued), ActorSub: sentBy, ActorName: localText(c, "user_name"),
+		})
 	})
 	if err != nil {
 		return err

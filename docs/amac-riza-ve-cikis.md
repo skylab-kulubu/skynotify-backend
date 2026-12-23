@@ -134,7 +134,7 @@ izni olan kişiye gider:
   olan alıcı bu kurala girmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
-  (`self_test`) de girmez. Gönderen liste ya da grup postasının listenin
+  (`self_test`) ile [test postası](test-postasi.md) de girmez. Gönderen liste ya da grup postasının listenin
   kendi etkinliği ya da çalışmasıyla ilgili olduğunu beyan ettiyse
   (`own_event_statement: true`) rıza aranmaz: posta
   bütün liste alıcılarına, yine duyuru akışında ve çıkış bağlantısıyla
@@ -258,7 +258,9 @@ bağlantısız duyuru satırı da böyle düşer: bayrak kuyruk boşken açılı
 Zorunlu bildirim türünün satırı (bilet, sertifika) bağlantı taşıyamaz, bu
 kurala girmez. Gönderenin yalnız kendi doğrulanmış adresine giden deneme postası
 (`mail_tasks.self_test`; haberden gönderimin deneme postası, List-Unsubscribe
-taşımaz) ne sorulur ne bu kurala girer: kimseye ulaşmaz. Toplu
+taşımaz) ne sorulur ne bu kurala girer: kimseye ulaşmaz. [Test
+postası](test-postasi.md) (`mail_tasks.test_send`) sorulur ama bağlantı
+aranmaz: List-Unsubscribe'ı hiç yoktur. Toplu
 şeritli isteğe bağlı bildirim türünde e-postası gidecek alıcının
 `unsubscribe_url`'i yoksa `400 notification.unsubscribe_url_required`.
 

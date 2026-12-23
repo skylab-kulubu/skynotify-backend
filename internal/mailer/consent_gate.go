@@ -256,14 +256,16 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		return nil, fmt.Errorf("read the sends contact consents apply to: %w", err)
 	}
 	var promotional, announcements []gatedRow
+	tests := map[uuid.UUID]bool{}
 	for _, row := range found {
+		tests[row.ID] = row.TestSend
 		gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.consentCache.now()}
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
 		switch m.consentNeedOf(consentFacts{
 			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, purpose: row.Purpose,
-			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, selfTest: row.SelfTest, priority: Priority(row.Priority),
+			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
 		}) {
 		case consentPromotional:
 			promotional = append(promotional, gated)
@@ -281,6 +283,13 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 	}
 	if err := m.writeWaiting(ctx, q, logger, v.waiting); err != nil {
 		return nil, err
+	}
+	// A test mail carries no one's own link: its sample link is in its body
+	// (test_mail.go).
+	for id := range v.links {
+		if tests[id] {
+			delete(v.links, id)
+		}
 	}
 	if len(v.links) > 0 {
 		linkIDs := make([]uuid.UUID, 0, len(v.links))
@@ -336,7 +345,8 @@ type consentFacts struct {
 	// ownEvent: a list's or a group's send stated to be about the list's
 	// own event or work.
 	ownEvent bool
-	selfTest bool
+	// test: a test mail, to its own sender or to addresses they picked.
+	test     bool
 	priority Priority
 }
 
@@ -353,11 +363,11 @@ func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
 	// the row knows no account for. A list's or a group's mail stated
 	// to be about the list's own event or work goes without the consent
 	// (the query counts the statement on no other send), in the duyuru
-	// stream still; a test mail goes to its own
-	// sender alone. A send without a purpose to no list (queued before
-	// purposes) is not read at all.
+	// stream still; a test mail goes to its own sender or to addresses they
+	// picked (test_mail.go). A send without a purpose to no list (queued
+	// before purposes) is not read at all.
 	case m.consents.ListConsent && (f.toList || isDuyuruPurpose(f.purpose)) && !f.hasAccount &&
-		!f.ownEvent && !f.selfTest &&
+		!f.ownEvent && !f.test &&
 		LaneOf(m.lanes.purposeOf(f.purpose), f.key, f.system, f.priority) == LaneDuyuru:
 		return consentAnnouncement
 	}
