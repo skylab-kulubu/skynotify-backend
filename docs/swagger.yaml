@@ -1305,10 +1305,10 @@ components:
         audience:
           $ref: '#/components/schemas/handlers.SendAudience'
         body_variables:
-          items:
-            type: integer
-          type: array
-          uniqueItems: false
+          description: 'The send''s variables, an object; null when they are not listed:
+            the send is sensitive, or its content is gone.'
+          type: object
+          x-nullable: true
         cancelled_at:
           description: 'When the send was cancelled (POST /mail_tasks/{id}/cancel):
             its pending recipients were skipped; null otherwise.'
@@ -1594,10 +1594,10 @@ components:
         audience:
           $ref: '#/components/schemas/handlers.SendAudience'
         body_variables:
-          items:
-            type: integer
-          type: array
-          uniqueItems: false
+          description: 'The send''s variables, an object; null when they are not listed:
+            the send is sensitive, or its content is gone.'
+          type: object
+          x-nullable: true
         cancelled_at:
           description: 'When the send was cancelled (POST /mail_tasks/{id}/cancel):
             its pending recipients were skipped; null otherwise.'
@@ -2753,6 +2753,9 @@ components:
       type: object
     handlers.SendCounts:
       properties:
+        cancelled:
+          description: Scheduled sends cancelled before their time.
+          type: integer
         failed:
           type: integer
         fire_failed:
@@ -2908,6 +2911,11 @@ components:
         next_attempt_at:
           description: When it is tried again after a failed attempt; null otherwise.
           type: string
+        revision:
+          description: Counts its edits, from 1. Send it back with an edit (PATCH
+            /mail_tasks/{id}/schedule), which is then refused if someone else edited
+            the send meanwhile.
+          type: integer
         scheduled_at:
           description: When it goes out, or was to.
           type: string
@@ -2935,6 +2943,7 @@ components:
       - sent
       - scheduled
       - fire_failed
+      - cancelled
       type: string
       x-enum-varnames:
       - SendStatusFailed
@@ -2942,6 +2951,7 @@ components:
       - SendStatusSent
       - SendStatusScheduled
       - SendStatusFireFailed
+      - SendStatusCancelled
     handlers.SendSummary:
       properties:
         bulk_held_until:
@@ -3983,8 +3993,15 @@ components:
       properties:
         body_variables:
           additionalProperties: {}
-          description: The variables as they are to be, whole.
+          description: 'The variables as they are to be, whole: every one the template''s
+            subject and HTML use, one left empty as "" (400 schedule.variables_missing).'
           type: object
+        revision:
+          description: The schedule.revision you read the send at. The edit is refused
+            when the send was edited since (409 schedule.changed); left out, it is
+            not compared.
+          minimum: 1
+          type: integer
         scheduled_at:
           description: The new time, by the rules of a new schedule.
           type: string
@@ -6158,7 +6175,8 @@ paths:
           the send), sending (none failed and some pending or processing, or none
           queued yet within that minute), sent (none failed or queued, some sent),
           scheduled (scheduled for later and not gone out yet), fire_failed (scheduled,
-          could not go out and will not)'
+          could not go out and will not), cancelled (scheduled, cancelled before its
+          time)'
         in: query
         name: status
         schema:
@@ -6168,6 +6186,7 @@ paths:
           - sent
           - scheduled
           - fire_failed
+          - cancelled
           type: string
       - description: Text to find (at most 200 characters)
         in: query
@@ -6370,6 +6389,7 @@ paths:
           - sent
           - scheduled
           - fire_failed
+          - cancelled
           type: string
       - description: Text to find (at most 200 characters)
         in: query
@@ -7172,8 +7192,11 @@ paths:
         is still waiting for its time, up to 2 minutes before it. A field left out
         stays as it is. The recipients and the template version do not change: cancel
         the send and make another. Whoever changes it, the send stays its sender''s.
-        The send''s own sender with skynotify:mails:write, or a direct sender (a person
-        with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).'
+        revision, the schedule.revision you read, refuses the edit when someone else
+        edited the send since; left out, the last edit stands. body_variables replaces
+        them all, so it must have every variable the template''s subject and HTML
+        use. The send''s own sender with skynotify:mails:write, or a direct sender
+        (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).'
       operationId: editMailTaskSchedule
       parameters:
       - description: Task ID
@@ -7204,7 +7227,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'request.id_invalid: the id is not a UUID; schedule.too_soon
-            (params.earliest), schedule.too_far (params.latest)'
+            (params.earliest), schedule.too_far (params.latest); schedule.variables_missing
+            (params.missing, the variables'' names): body_variables lacks one the
+            template uses, or a Required one is empty'
         "403":
           content:
             application/json:
@@ -7224,7 +7249,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon:
-            less than 2 minutes are left; schedule.firing: it is going out now'
+            less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed:
+            it was edited since revision (params.revision, the current one)'
         "422":
           content:
             application/json:
@@ -7494,6 +7520,7 @@ paths:
           - sent
           - scheduled
           - fire_failed
+          - cancelled
           type: string
       - description: Text to find (at most 200 characters)
         in: query
@@ -7628,8 +7655,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: schedule.too_soon (params.earliest), schedule.too_far (params.latest);
-            otherwise as POST /mail_tasks
+          description: 'schedule.too_soon (params.earliest), schedule.too_far (params.latest);
+            schedule.variables_missing (params.missing, the variables'' names): body_variables
+            lacks one the template uses, or a Required one is empty; otherwise as
+            POST /mail_tasks'
         "404":
           content:
             application/json:
@@ -7695,9 +7724,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: schedule.too_soon (params.earliest), schedule.too_far (params.latest);
-            mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed;
-            otherwise as a person's POST /mail_tasks/single
+          description: 'schedule.too_soon (params.earliest), schedule.too_far (params.latest);
+            schedule.variables_missing (params.missing, the variables'' names): body_variables
+            lacks one the template uses, or a Required one is empty; mail_task.idempotency_key_not_allowed;
+            attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise
+            as a person''s POST /mail_tasks/single'
         "403":
           content:
             application/json:
@@ -7957,7 +7988,7 @@ paths:
         (none failed and some pending or processing, or none queued yet within that
         minute), sent (none failed or queued, some sent), scheduled (a send scheduled
         for later that has not gone out), fire_failed (one that could not go out and
-        will not).'
+        will not), cancelled (one cancelled before its time).'
       operationId: getMailTaskSummary
       parameters:
       - description: Days in the daily series, ending today in Europe/Istanbul (1-90)

@@ -7,11 +7,13 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migrations of scheduled sends and of the index that finds the due ones.
+// The migrations of scheduled sends, of the index that finds the due ones, and
+// of their revision and their cancelled status.
 const (
 	beforeMailTaskSchedule = uint(20261223100000)
 	mailTaskSchedule       = uint(20261223120000)
 	mailTasksScheduleDue   = uint(20261223120100)
+	mailTaskRevision       = uint(20261223120200)
 )
 
 // Up leaves the sends there are as they read before, refuses a schedule that
@@ -124,5 +126,45 @@ func TestMailTaskSchedule(t *testing.T) {
 	}
 	if mailTaskSchedule >= mailTasksScheduleDue {
 		t.Error("the index comes before its columns")
+	}
+
+	// A send cancelled before its time failed, until it has a status of its
+	// own; the sends there are start at revision 1, and so do those the image
+	// of before writes.
+	if err := exec(`INSERT INTO mail_tasks (sent_by, body_variables, scheduled_at, schedule_state, cancelled_at) VALUES ('cancelled', '{}', now() + interval '1 day', 'cancelled', now())`); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		t.Helper()
+		var status string
+		if err := database.Pool.QueryRow(ctx, `SELECT mail_task_status(id) FROM mail_tasks WHERE sent_by = 'cancelled'`).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+	if got := status(); got != "failed" {
+		t.Errorf("before the status a cancelled send reads %s", got)
+	}
+	if err := runner.Migrate(mailTaskRevision); err != nil {
+		t.Fatalf("up to the revision: %v", err)
+	}
+	if got := status(); got != "cancelled" {
+		t.Errorf("a cancelled send reads %s", got)
+	}
+	if err := exec(oldImage); err != nil {
+		t.Fatalf("the image of before cannot write a send: %v", err)
+	}
+	var others int
+	if err := database.Pool.QueryRow(ctx, `SELECT count(*) FROM mail_tasks WHERE schedule_revision <> 1`).Scan(&others); err != nil || others != 0 {
+		t.Errorf("%d sends are at another revision than 1 (%v)", others, err)
+	}
+	if err := runner.Steps(-1); err != nil {
+		t.Fatalf("down from the revision: %v", err)
+	}
+	if got := status(); got != "failed" {
+		t.Errorf("after down a cancelled send reads %s", got)
+	}
+	if err := database.Pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'mail_tasks' AND column_name = 'schedule_revision'`).Scan(&others); err != nil || others != 0 {
+		t.Errorf("after down the revision is still there (%v)", err)
 	}
 }

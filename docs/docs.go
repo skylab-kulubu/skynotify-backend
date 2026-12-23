@@ -1613,11 +1613,9 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.SendAudience"
                     },
                     "body_variables": {
-                        "items": {
-                            "type": "integer"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
+                        "description": "The send's variables, an object; null when they are not listed: the send is sensitive, or its content is gone.",
+                        "type": "object",
+                        "x-nullable": true
                     },
                     "cancelled_at": {
                         "description": "When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.",
@@ -1900,11 +1898,9 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.SendAudience"
                     },
                     "body_variables": {
-                        "items": {
-                            "type": "integer"
-                        },
-                        "type": "array",
-                        "uniqueItems": false
+                        "description": "The send's variables, an object; null when they are not listed: the send is sensitive, or its content is gone.",
+                        "type": "object",
+                        "x-nullable": true
                     },
                     "cancelled_at": {
                         "description": "When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.",
@@ -3228,6 +3224,10 @@ const docTemplate = `{
             },
             "handlers.SendCounts": {
                 "properties": {
+                    "cancelled": {
+                        "description": "Scheduled sends cancelled before their time.",
+                        "type": "integer"
+                    },
                     "failed": {
                         "type": "integer"
                     },
@@ -3405,6 +3405,10 @@ const docTemplate = `{
                         "description": "When it is tried again after a failed attempt; null otherwise.",
                         "type": "string"
                     },
+                    "revision": {
+                        "description": "Counts its edits, from 1. Send it back with an edit (PATCH /mail_tasks/{id}/schedule), which is then refused if someone else edited the send meanwhile.",
+                        "type": "integer"
+                    },
                     "scheduled_at": {
                         "description": "When it goes out, or was to.",
                         "type": "string"
@@ -3433,7 +3437,8 @@ const docTemplate = `{
                     "sending",
                     "sent",
                     "scheduled",
-                    "fire_failed"
+                    "fire_failed",
+                    "cancelled"
                 ],
                 "type": "string",
                 "x-enum-varnames": [
@@ -3441,7 +3446,8 @@ const docTemplate = `{
                     "SendStatusSending",
                     "SendStatusSent",
                     "SendStatusScheduled",
-                    "SendStatusFireFailed"
+                    "SendStatusFireFailed",
+                    "SendStatusCancelled"
                 ]
             },
             "handlers.SendSummary": {
@@ -4650,8 +4656,13 @@ const docTemplate = `{
                 "properties": {
                     "body_variables": {
                         "additionalProperties": {},
-                        "description": "The variables as they are to be, whole.",
+                        "description": "The variables as they are to be, whole: every one the template's subject and HTML use, one left empty as \"\" (400 schedule.variables_missing).",
                         "type": "object"
+                    },
+                    "revision": {
+                        "description": "The schedule.revision you read the send at. The edit is refused when the send was edited since (409 schedule.changed); left out, it is not compared.",
+                        "minimum": 1,
+                        "type": "integer"
                     },
                     "scheduled_at": {
                         "description": "The new time, by the rules of a new schedule.",
@@ -7149,7 +7160,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not)",
+                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
                         "in": "query",
                         "name": "status",
                         "schema": {
@@ -7158,7 +7169,8 @@ const docTemplate = `{
                                 "sending",
                                 "sent",
                                 "scheduled",
-                                "fire_failed"
+                                "fire_failed",
+                                "cancelled"
                             ],
                             "type": "string"
                         }
@@ -7414,7 +7426,8 @@ const docTemplate = `{
                                 "sending",
                                 "sent",
                                 "scheduled",
-                                "fire_failed"
+                                "fire_failed",
+                                "cancelled"
                             ],
                             "type": "string"
                         }
@@ -7709,7 +7722,8 @@ const docTemplate = `{
                                 "sending",
                                 "sent",
                                 "scheduled",
-                                "fire_failed"
+                                "fire_failed",
+                                "cancelled"
                             ],
                             "type": "string"
                         }
@@ -7908,7 +7922,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /mail_tasks"
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty; otherwise as POST /mail_tasks"
                     },
                     "404": {
                         "content": {
@@ -7998,7 +8012,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty; mail_task.idempotency_key_not_allowed; attachment.service_only; mail_task.erase_after_send_not_allowed; otherwise as a person's POST /mail_tasks/single"
                     },
                     "403": {
                         "content": {
@@ -8252,7 +8266,7 @@ const docTemplate = `{
         },
         "/mail_tasks/summary": {
             "get": {
-                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not).",
+                "description": "Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not), cancelled (one cancelled before its time).",
                 "operationId": "getMailTaskSummary",
                 "parameters": [
                     {
@@ -9459,7 +9473,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/schedule": {
             "patch": {
-                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
+                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
                 "operationId": "editMailTaskSchedule",
                 "parameters": [
                     {
@@ -9504,7 +9518,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest)"
+                        "description": "request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
                     },
                     "403": {
                         "content": {
@@ -9534,7 +9548,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now"
+                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one)"
                     },
                     "422": {
                         "content": {
