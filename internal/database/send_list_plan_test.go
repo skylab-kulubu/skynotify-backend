@@ -82,7 +82,7 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 		{"_sort=open_rate", listMailTaskSendsSorted, sorted("open_rate"), false, ""},
 		{"_sort=open_rate, generic plan", listMailTaskSendsSorted, sorted("open_rate"), true, ""},
 		{"_order=asc", listMailTaskSendsSorted, append(sorted("")[:2:2], append([]any{true}, sorted("")[3:]...)...), false, ""},
-		// A person's mail history (B2): read down the address index, the
+		// A person's mail history: read down the address index, the
 		// page and the count alike, never by reading every queue row.
 		{"recipient history page", listRecipientHistory, []any{"Kisi49999@ornek.example.net", int32(20), int32(0)}, false, "idx_mail_queue_recipient_address"},
 		{"recipient history page, generic plan", listRecipientHistory, []any{"kisi49999@ornek.example.net", int32(20), int32(0)}, true, "idx_mail_queue_recipient_address"},

@@ -21,13 +21,13 @@ import (
 
 // SuppressionsManageRole lets an operator read the suppression list and
 // remove an address from it (Keycloak client role on skynotify, given to a
-// group: hub ticket skynotify-bounce-isleme 06).
+// group).
 const SuppressionsManageRole = "skynotify:suppressions:manage"
 
 // UnsubscribesReactivateRole lets an operator reverse an address's own
 // unsubscribe, only when the person asks or after a mistake, with a reason
-// that is recorded (Keycloak client role on skynotify, given to a group: hub
-// ticket abonelik-cikisi 10; ADR 0072 decision 7). It also reads the
+// that is recorded (Keycloak client role on skynotify, given to a group;
+// ADR 0072 decision 7). It also reads the
 // reversals.
 const UnsubscribesReactivateRole = "skynotify:unsubscribes:reactivate"
 

@@ -2,7 +2,7 @@ package requests
 
 import "github.com/google/uuid"
 
-// NewsSendAudience is who a News send goes to (SPEC §5.8): every Member, or
+// NewsSendAudience is who a News send goes to: every Member, or
 // the members of some teams and their followers. core resolves it.
 type NewsSendAudience struct {
 	// members: every Member (category club:<kind>). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).

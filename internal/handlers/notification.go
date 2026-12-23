@@ -23,8 +23,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
-// NotificationsSendRole lets a service send POST /v1/notifications (hub
-// ticket iletisim-servisi 04 gives it to core's service account).
+// NotificationsSendRole lets a service send POST /v1/notifications;
+// core's service account holds it.
 const NotificationsSendRole = "skynotify:notifications:send"
 
 // IdempotencyKeyHeader names the header every POST /v1/notifications carries.
@@ -261,10 +261,10 @@ func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (maile
 	return info, "", nil
 }
 
-// channelAllowed is the rule (hub ticket iletisim-servisi 03): a required
+// channelAllowed is the rule: a required
 // type goes on its channels whatever the person allows; an optional one only
 // on those core says the person allows. The inbox does not look at
-// preferences (ticket 05, S4): it is written for an optional type too.
+// preferences: it is written for an optional type too.
 func channelAllowed(required bool, allowed *[]string, channel string) bool {
 	if required || channel == ChannelInbox {
 		return true
@@ -402,10 +402,9 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			}
 		}
 	}
-	// An unsubscribe link only on mail one may unsubscribe from (bounce
-	// ticket 11): an optional type in the bulk lane, never account or system
+	// An unsubscribe link only on mail one may unsubscribe from: an optional type in the bulk lane, never account or system
 	// mail.
-	// While every duyuru mail must carry its way out (abonelik-cikisi 09),
+	// While every duyuru mail must carry its way out,
 	// a recipient of such a type the e-mail may go to needs its link: the
 	// dispatcher would never send its mail.
 	if h.mailer.PreferenceAvailable() && !kind.Required && kind.Lane == "bulk" && slices.Contains(kind.DefaultChannels, ChannelEmail) {

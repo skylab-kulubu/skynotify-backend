@@ -18,8 +18,7 @@ import (
 )
 
 // Mail onayı (ADR-0031, CONTEXT.md): a send a User without send permission
-// submits, held in SkyNotify until an approver decides it. The rules are
-// Yusuf's (ticket 18):
+// submits, held in SkyNotify until an approver decides it. The rules:
 //
 //   - an approver holds MailApproverRole, a client role apart from sending;
 //   - a request undecided seven days after it was last submitted expires, its
@@ -31,21 +30,21 @@ import (
 //     declines it and may resubmit. Every edit is recorded and told to the
 //     submitter; an approval without one sends the request as submitted.
 //
-// A request goes to a mailing list or to 1..100 people (Yusuf, 2026-09-24);
+// A request goes to a mailing list or to 1..100 people;
 // the approver decides it once, and each person gets a send of their own.
 //
-// Submitting takes reading what is submitted (Yusuf, 2026-09-24): the
+// Submitting takes reading what is submitted: the
 // template, and the list when it goes to one. No role of its own is needed:
 // the one thing that makes a send need approval is that its author lacks send
 // permission, which is exactly who the ADR is for.
 const (
-	// MailApproverRole is the client role of an approver (ticket 18, decision 1).
+	// MailApproverRole is the client role of an approver.
 	MailApproverRole = "skynotify:mails:approve"
-	// What submitting a request takes, besides skynotify:access (ticket 21 /
-	// Yusuf's decision, 2026-09-24: submitting needs reading what is submitted).
+	// What submitting a request takes, besides skynotify:access:
+	// reading what is submitted.
 	templatesReadRole = "skynotify:templates:read"
 	listsReadRole     = "skynotify:lists:read"
-	// How long a submission waits for a decision (ticket 18, decision 2).
+	// How long a submission waits for a decision.
 	mailApprovalDeadline = 7 * 24 * time.Hour
 	// All the time a notification gives Keycloak to name the approvers, or a
 	// group's name and size, however many calls that takes.

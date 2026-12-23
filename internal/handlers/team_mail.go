@@ -20,8 +20,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 )
 
-// Team mail (ADR-0067 addendum of 2026-11-08; hub tickets ekip-postasi 03
-// and 04): a Leader mails their own Team, or Sub-teams below it, through
+// Team mail (ADR-0067 addendum of 2026-11-08): a Leader mails their own Team, or Sub-teams below it, through
 // Mail onayı, YK approving. The rules:
 //
 //   - core says which Teams a person leads (teams.Reader); SkyNotify reads

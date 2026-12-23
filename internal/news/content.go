@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The two ways a record is mailed (SPEC §5.7 madde 5).
+// The two ways a record is mailed.
 const (
 	// FormatFull: the whole body in the mail.
 	FormatFull = "full"
@@ -40,7 +40,7 @@ var (
 )
 
 // BodyHTML is a record's body as HTML: as it is when it holds markup (the
-// schema's second version, SPEC §5.3), else the plain text of a record from
+// schema's second version), else the plain text of a record from
 // before it turned into paragraphs, as the conversion to paragraphs writes them: a
 // blank line parts paragraphs, a line break is <br>, &, < and > escaped. The
 // mailer narrows it to its allowlist when it renders (safeHTML).
@@ -73,7 +73,7 @@ func KindLabel(kind string) string {
 }
 
 // Subject is the mail's subject: the one asked for, else the record's
-// title, a duyuru's after "Duyuru: " (SPEC §5.7 madde 6).
+// title, a duyuru's after "Duyuru: ".
 func Subject(record Record, asked string) string {
 	if asked = strings.TrimSpace(asked); asked != "" {
 		return asked
@@ -159,8 +159,8 @@ func (o MailOptions) readMore(record Record) string {
 	return ReadMoreURL(o.ReadMore, record)
 }
 
-// Variables are the club.news template's variables for a send of record
-// (SPEC §5.7 madde 3): the same for every recipient. Each recipient's own
+// Variables are the club.news template's variables for a send of record.
+// They are the same for every recipient. Each recipient's own
 // AudienceReason, CategoryLabel and UnsubscribeUrl come from core.
 func Variables(record Record, format, subject, preheader string, options MailOptions) map[string]any {
 	full := format == FormatFull
@@ -240,8 +240,8 @@ func ParseAudienceKey(key string) (kind string, teams []string, ok bool) {
 	return AudienceTypeTeams, strings.Split(named, ","), true
 }
 
-// SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail
-// (SPEC §5.7 madde 7): the Account center's preferences page, which changes
+// SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail:
+// the Account center's preferences page, which changes
 // nothing when visited. A real send's link is core's, each recipient's own.
 const SampleUnsubscribeURL = "https://my.yildizskylab.com/communication-preferences"
 

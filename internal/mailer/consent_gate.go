@@ -31,7 +31,7 @@ import (
 //     an approved send; a list's queued before purposes too), to an address
 //     that is no account's (core's recipients:resolve), goes only to an
 //     address in core's event_invitations audience on a text that covers
-//     announcements (not davet-v1, core #289 review B6), and not to one due
+//     announcements (not davet-v1), and not to one due
 //     its renewal question. The switch keeps its name from its first scope,
 //     the list. A Keycloak group's members and a News send's recipients are
 //     accounts, and a row that knows its recipient's account is not held.
@@ -43,8 +43,7 @@ import (
 // The check is made where the dispatcher takes the bulk rows, in the same
 // transaction and before the send budget counts them, every turn: a consent
 // withdrawn after the send was queued holds the mail too. Core is never
-// asked inside that transaction or under the budget's lock (abonelik-cikisi
-// 09): the gate reads what core said from a cache (consentCacheTTL), and
+// asked inside that transaction or under the budget's lock: the gate reads what core said from a cache (consentCacheTTL), and
 // what it does not know yet is fetched after the transaction, in the
 // background (at most consentRoundTimeout), while the dispatcher goes on.
 //
@@ -79,7 +78,7 @@ const (
 const clubAnnouncements = "club:duyuru"
 
 const (
-	// consentRoundTimeout bounds one fetch from core (abonelik-cikisi 09: a
+	// consentRoundTimeout bounds one fetch from core (a
 	// turn waits at most 5 seconds).
 	consentRoundTimeout = 5 * time.Second
 	// consentCacheTTL is how long an answer is used: a consent withdrawn

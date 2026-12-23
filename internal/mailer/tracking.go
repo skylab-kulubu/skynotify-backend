@@ -13,8 +13,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking in the mailer (design note 07 §4.1, §4.4). When a send that asked for it is queued, each
-// row gets a token or why it has none, and the links every recipient has are
+// Open and click tracking in the mailer. When a send that asked for
+// it is queued, each row gets a token or why it has none, and the links every recipient has are
 // registered; when a tracked row goes out, its mail gets the pixel and its
 // click addresses on the way to the relay. The mail kept (body_html) is never
 // touched: the content panel shows it without a pixel, so looking at a
@@ -345,7 +345,7 @@ const (
 	// body an operator wrote in free.basic, an address typed once for all —
 	// but never one that changes with the recipient (.Email, .FullName,
 	// .UnsubscribeUrl, in whole or in part). A person's send with
-	// SKYNOTIFY_TRACKING_OPERATOR on (orchestrator, 2026-10-21, as Mailchimp,
+	// SKYNOTIFY_TRACKING_OPERATOR on (as Mailchimp,
 	// HubSpot and Dynamics count every link of a campaign's body but the
 	// ones marked). It is read by rendering the mail again for two made-up
 	// recipients (operatorProbes): a link both renders and every real
@@ -356,7 +356,7 @@ const (
 
 // planTracking decides, in the send's transaction, for a send that asked for
 // tracking or a service's mail tracked by the system (kind), each queued
-// row's token or why it has none (design note 07 §4.1), and says which links
+// row's token or why it has none, and says which links
 // a click is counted on:
 //
 //   - a send that asked (trackRequested): a mail in the system lane, or a
@@ -367,7 +367,7 @@ const (
 //   - a service's mail (trackSystem): tracked in any lane and of any
 //     template. Sensitive content (a code, a one-time link) gets the pixel
 //     and no click address at all (linksNone): its links carry a
-//     credential, and retention empties a sensitive send's links (D7).
+//     credential, and retention empties a sensitive send's links.
 //     Any other gets one only on the links its template writes out as they
 //     are (linksLiteral);
 //   - a person's send with SKYNOTIFY_TRACKING_OPERATOR on (trackOperator):

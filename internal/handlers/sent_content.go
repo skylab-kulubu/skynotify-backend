@@ -13,13 +13,13 @@ import (
 
 // MailsReadRole reads every send: its content, its recipients, their
 // statuses and its tracking, person by person included. Nothing is masked
-// from it, a login code or a one-time link included (Yusuf, 2026-11-24;
-// ADR-0074 addendum 2026-11-24 item 3).
+// from it, a login code or a one-time link included (ADR-0074
+// addendum 2026-11-24).
 const MailsReadRole = "skynotify:mails:read"
 
 // DefaultContentRetentionDays is how long a send's content is kept when
 // MAIL_CONTENT_RETENTION_DAYS does not say: a year, what production is set
-// to (it replaces Yusuf's 2026-10-12 "the longest allowed"). Sensitive content is kept as long.
+// to. Sensitive content is kept as long.
 const DefaultContentRetentionDays = 365
 
 // ContentAccess is whether a send's content is shown, and if not, why. Whoever
@@ -30,10 +30,9 @@ type ContentAccess string
 const (
 	ContentAvailable ContentAccess = "available"
 	// ContentMasked is a sensitive send's content as the content sweep kept
-	// it until masking stopped (Yusuf, 2026-10-13: "kod/bağlantı maskeli, gerisi
-	// açık"): every code, one-time link and IP address replaced by ••••••. The
+	// it until masking stopped: every code, one-time link and IP address replaced by ••••••. The
 	// raw value was not kept, so it stays masked. A send since is kept as sent
-	// (Yusuf, 2026-11-24: nothing is masked).
+	// (nothing is masked).
 	ContentMasked ContentAccess = "masked"
 	// ContentPending, ContentSensitive and ContentRestricted are what an
 	// older backend answered: a sensitive send not masked yet, a sensitive
@@ -107,7 +106,7 @@ type sendContent struct {
 
 // contentAccess says whether a send's content is still kept, and if so
 // whether as sent or masked. Who may ask is the route's (MailsReadRole):
-// there is no rule by sender, kind or sensitivity (Yusuf, 2026-11-24).
+// there is no rule by sender, kind or sensitivity.
 // sensitive is mail_task_content_sensitive(), which counts the locked keys.
 func (h *mailHandlerImpl) contentAccess(send sendContent) (ContentAccess, *time.Time) {
 	expires := send.since.Add(h.retention())
@@ -161,7 +160,7 @@ const viewMaskedByNone = "none"
 // GetQueueItemContent godoc
 //
 //	@Summary		Get one recipient's mail as kept
-//	@Description	The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent (Yusuf, 2026-11-24). access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.
+//	@Description	The subject, plain text and HTML a recipient of the send was sent, as SkyNotify keeps it, for anyone with skynotify:mails:read: whoever sent it, whatever its kind, sensitive or not. Nothing is masked: a login code, a one-time link and an IP address are shown as sent. access says whether and how they are shown: available — as sent; masked — a sensitive send whose content the content sweep masked by an older release (every code, one-time link and IP address replaced with ••••••; masked_variables, masked_by): the raw mail was not kept, so it stays so; expired — past MAIL_CONTENT_RETENTION_DAYS (365 by default) and no longer kept; not_kept — a sensitive send whose content was emptied (before sensitive content was kept, 2026-10-13, or because it could not be masked for certain), which does not come back; unavailable — holds nothing (Account erasure emptied it, or it never rendered). pending and restricted are no longer answered. The fields are null unless access is available or masked. Each opening of a sensitive send's mail (its template carries a code or a one-time link, or said so when it was sent, or it is a single mail whose template does not say otherwise), as sent or masked, is recorded in sent_content_views (GET /mail_tasks/{id}/content-views). The HTML may reach the network (images, a tracking pixel): show it sandboxed, with remote content blocked by default. Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id		path		string	true	"Task ID"
@@ -235,8 +234,8 @@ func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 // AuditReadRole reads who opened a sensitive mail's content: the record every
 // opening writes (sent_content_views). It is a role of its own: the role that
 // opens the content, skynotify:mails:read, does not give it, so a reader who
-// is not an auditor (ADMIN, YK) does not read the record (Yusuf, 2026-11-22:
-// DK alone; Microsoft Purview's Audit Reader, NIST SP 800-53 AU-9(4)). The
+// is not an auditor (ADMIN, YK) does not read the record
+// (DK alone, as Microsoft Purview's Audit Reader, NIST SP 800-53 AU-9(4)). The
 // split is by role, not by person: DK holds both, and so reads the record of
 // its own openings too.
 const AuditReadRole = "skynotify:audit:read"
@@ -324,8 +323,7 @@ func (h *mailHandlerImpl) ListContentViews(c fiber.Ctx) error {
 const ViewRetentionEnv = "SENT_CONTENT_VIEWS_RETENTION_DAYS"
 
 // DefaultViewRetentionDays is how long a record of who opened a sensitive mail
-// is kept when SENT_CONTENT_VIEWS_RETENTION_DAYS does not say: two years (Yusuf,
-// 2026-10-14).
+// is kept when SENT_CONTENT_VIEWS_RETENTION_DAYS does not say: two years.
 const DefaultViewRetentionDays = 730
 
 // ViewRetentionDaysFromEnv reads SENT_CONTENT_VIEWS_RETENTION_DAYS, a whole

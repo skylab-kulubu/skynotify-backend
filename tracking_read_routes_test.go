@@ -96,7 +96,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		t.Error("expired existence revealed before recipient authorization")
 	}
 	// Every send keeps its counts now; those of fewer than
-	// 10 tracked people go to anyone with mails:read too (K6).
+	// 10 tracked people go to anyone with mails:read too.
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_tracking_totals SET tracked_recipients=3 WHERE task_id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}

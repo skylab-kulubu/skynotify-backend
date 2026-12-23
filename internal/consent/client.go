@@ -31,7 +31,7 @@ const (
 	PurposeEventInvitations = "event_invitations"
 	// TextInvitationsOnly is the event_invitations text that named future
 	// event invitations alone: a grant given on it does not cover
-	// announcements (core #289 review B6).
+	// announcements.
 	TextInvitationsOnly = "davet-v1"
 )
 

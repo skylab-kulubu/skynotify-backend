@@ -8,7 +8,7 @@ import (
 )
 
 // The migrations that stop a cancelled News send from holding the record
-// back (review duyuru-haber B3): its cancelled rows give up their source_ref,
+// back: its cancelled rows give up their source_ref,
 // and one send per record and audience counts only the sends not cancelled.
 const (
 	cancelledNewsRows      = uint(20261031120000)

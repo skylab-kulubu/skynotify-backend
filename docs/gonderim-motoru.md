@@ -521,7 +521,7 @@ okuma kaydı sayfanın kendi okumasıdır.
 - Eski imaj (yayın sırasında start-first) duraklatılmış gönderimin park
   edilmemiş satırlarını almaya devam edebilir; yeni imaj açılınca durur.
 
-**Başarısızları yeniden dene (motor 05).** `POST /v1/mail_tasks/{id}/retry-failed`
+**Başarısızları yeniden dene.** `POST /v1/mail_tasks/{id}/retry-failed`
 `{"include_uncertain": false}` (gövde isteğe bağlı). Ayrıntı:
 [`docs/delivery-failures.md`](delivery-failures.md#retrying-a-sends-failures).
 
@@ -529,7 +529,7 @@ okuma kaydı sayfanın kendi okumasıdır.
   `pending`'e döner: 5 otomatik deneme baştan (`attempts = 0`), hata
   `last_failure`'da kalır. `include_uncertain` belirsiz (`uncertain`)
   satırları da döndürür; posta iki kez gidebilir, yalnız
-  `skynotify:mails:approve` (MK5), ötekine `403 mail_task.retry_uncertain_forbidden`.
+  `skynotify:mails:approve`, ötekine `403 mail_task.retry_uncertain_forbidden`.
 - Kalıcı ret, bastırılmış, tercih/çıkış, ayrılmış alan adı, render ve iptal
   hiçbir parametreyle dönmez. Satır başına en çok 3 elle deneme
   (`manual_retries`); 4.'sü `left.exhausted`. Posta eki taşıyan satır dönmez

@@ -18,7 +18,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// A send's events (skymail-yeni-tasarim B3): GET /v1/mail_tasks/{id}/events,
+// A send's events: GET /v1/mail_tasks/{id}/events,
 // as production registers it.
 
 const (

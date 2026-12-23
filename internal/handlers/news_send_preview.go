@@ -16,8 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// NewsTestsPerMinute bounds a person's test mails (hub ticket duyuru-haber
-// 07): at most this many in a minute.
+// NewsTestsPerMinute bounds a person's test mails: at most this many in a minute.
 const NewsTestsPerMinute = 3
 
 // newsTestPrefix opens a test mail's subject.
@@ -195,7 +194,7 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 			SentBy: sentBy, TemplateID: mail.template.ID, BodyVariables: variables,
 			Recipients: []mailer.RecipientInfo{recipient}, Purpose: purpose,
 			// To the caller's own verified address alone: the bulk preference
-			// check leaves it be (abonelik-cikisi 09).
+			// check leaves it be.
 			SelfTest: true,
 		})
 		if err != nil {

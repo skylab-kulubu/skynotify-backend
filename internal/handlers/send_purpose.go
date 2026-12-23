@@ -102,8 +102,7 @@ func isDuyuru(p mailer.SendPurpose) bool {
 // SKYNOTIFY_LIST_CONSENT: a duyuru send to a list or a group then keeps its
 // own event statement. commercialRequired is SKYNOTIFY_BULK_PREFERENCE: a
 // duyuru send that names its purpose must then state whether its main
-// purpose is promotion (commercial_content_absent; abonelik-cikisi 03 and
-// 09); a body that names no purpose (an older client) still gets its
+// purpose is promotion (commercial_content_absent); a body that names no purpose (an older client) still gets its
 // default. Tracking is the
 // tracking rules' (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR), whatever the
 // purpose.

@@ -17,7 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// Retrying a send's failures (motor 05): POST /v1/mail_tasks/{id}/retry-failed,
+// Retrying a send's failures: POST /v1/mail_tasks/{id}/retry-failed,
 // as production registers it.
 
 const (
@@ -363,7 +363,7 @@ func TestRetryLeavesTheUncertainRowsUnlessTheApproverAsks(t *testing.T) {
 	if got := retry(t, sender, retryClasses, `{"include_uncertain": true}`); got.Status != fiber.StatusForbidden || got.Code != "mail_task.retry_uncertain_forbidden" {
 		t.Fatalf("the sender asking for the uncertain rows: %+v, want 403 mail_task.retry_uncertain_forbidden", got)
 	}
-	// Nor may a direct sender (YK: mails:write and mails:send): MK5 is the approver's.
+	// Nor may a direct sender (YK: mails:write and mails:send): the uncertain ones are the approver's.
 	announcer := retryApp(store, retryOther, "skynotify:access", "skynotify:mails:write", handlers.MailsSendRole)
 	if got := retry(t, announcer, retryClasses, `{"include_uncertain": true}`); got.Status != fiber.StatusForbidden || got.Code != "mail_task.retry_uncertain_forbidden" {
 		t.Fatalf("a direct sender asking for the uncertain rows: %+v, want 403", got)

@@ -1502,7 +1502,7 @@ func TestTwoApproversAtOnceSendOnce(t *testing.T) {
 
 // Deciding takes the approver's role. A submitter sees their own requests;
 // an approver and whoever reads every send (skynotify:mails:read: DK, ADMIN,
-// /ROLLER/SKYNOTIFY-MAILS-READ; Yusuf, 2026-12-06) see all, the reader
+// /ROLLER/SKYNOTIFY-MAILS-READ) see all, the reader
 // deciding and answering none; a member who is neither sees none but their
 // own.
 func TestWhoMaySeeAndDecideARequest(t *testing.T) {
@@ -1849,8 +1849,8 @@ func TestAReturnedRequestGetsSevenDaysOfItsOwn(t *testing.T) {
 	}
 }
 
-// An approver may decide a request they submitted themselves (Yusuf,
-// 2026-09-23). The history names them as both submitter and decider, so a
+// An approver may decide a request they submitted themselves.
+// The history names them as both submitter and decider, so a
 // self-approval shows as one, and they are told of their own submission like
 // any approver.
 func TestAnApproverMayDecideTheirOwnRequest(t *testing.T) {

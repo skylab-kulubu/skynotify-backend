@@ -15,7 +15,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// A send's events (hub ticket skymail-yeni-tasarim B3): GET
+// A send's events: GET
 // /mail_tasks/{id}/events, the send's life on one line. Who created it, the
 // Mail onayı request it came from, when it was queued and to how many,
 // every pause, resume and cancel and who did it, the mailer's retries by the

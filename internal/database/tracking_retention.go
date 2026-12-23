@@ -12,8 +12,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (design note 07 §4.7; docs/data-lifecycle.md, open
-// and click tracking).
+// Open and click tracking's withdrawal and retention (docs/data-lifecycle.md,
+// open and click tracking).
 //
 // Lock order. A writer of an opening or a click locks the recipient's queue
 // row (LockTrackingRecipient), then inserts the event, whose foreign key
@@ -113,7 +113,7 @@ type TrackingRetentionCounts struct {
 	EventsDeleted int64 `json:"events_deleted"`
 	// Links a year old: url emptied, expired.
 	LinksExpired int64 `json:"links_expired"`
-	// Links of a send masked or sensitive since it went out (D7): url
+	// Links of a send masked or sensitive since it went out: url
 	// emptied, erased.
 	LinksErased int64 `json:"links_erased"`
 	// Sends all of whose mail is past EventRetention: tracking_closed_at.
@@ -176,8 +176,8 @@ const trackingRetentionDueSQL = `
 	                   WHERE mode = $1 AND status IN ('ok', 'partial', 'refused_large', 'would_refuse_large')
 	                     AND started_at > now() - interval '23 hours')`
 
-// RunTrackingRetention runs the retention rules once (design note 07 §4.7;
-// 90 days since 2026-10-23), holding the advisory lock, and
+// RunTrackingRetention runs the retention rules once (90 days since
+// 2026-10-23), holding the advisory lock, and
 // writes its receipt.
 //
 // For each send with something due, in one transaction of its own, after
@@ -191,7 +191,7 @@ const trackingRetentionDueSQL = `
 //     tracking_disabled_at set): their links still redirect by the link's
 //     own token, and nothing ties them to the recipient any more;
 //  3. its links a year old are emptied (expired), and every link of a send
-//     masked or sensitive now (D7) is emptied (erased);
+//     masked or sensitive now is emptied (erased);
 //  4. those recipients' events are deleted: nothing ties an opening or a
 //     click to a person any more, and nothing can tie it back;
 //  5. a send none of whose mail is still to go out or within EventRetention
@@ -440,7 +440,7 @@ var trackingRetentionRules = []struct {
 		count: func(c *TrackingRetentionCounts, n int64) { c.LinksExpired += n },
 	},
 	{
-		// 3. D7: a send masked, or whose content is sensitive now (its
+		// 3. A send masked, or whose content is sensitive now (its
 		// template was made so after it went out; a sensitive send is never
 		// tracked to begin with): its links may carry what masking hides.
 		sql: `UPDATE mail_task_links l SET url = NULL, label = NULL, url_cleared_reason = 'erased'

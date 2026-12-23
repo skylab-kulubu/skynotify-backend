@@ -1131,8 +1131,8 @@ WHERE mt.id = q.task_id
   AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
   AND q.status = 'pending';
 
--- What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
--- motor 05) needs to know about the send, its row locked: two retries of one
+-- What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed)
+-- needs to know about the send, its row locked: two retries of one
 -- send run one after the other, and the second finds the rows the first put
 -- back pending. A cancel or the content sweep waits for it, or it for them.
 -- window_passed: queued more than window_days ago (a scheduled send, when it
@@ -1151,7 +1151,7 @@ WHERE mt.id = sqlc.arg(id)
 
 -- Puts a send's failed bulk rows worth another try back to pending: the
 -- transient ones, and the uncertain ones when asked (the mail may have gone
--- out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
+-- out). Never a row refused for good, suppressed, said no to,
 -- reserved, unrendered or cancelled. Not a row put back max_manual_retries
 -- times already, nor one whose mail is gone (Account erasure emptied its
 -- address or its body) or whose Mail attachment is (its file is emptied when
