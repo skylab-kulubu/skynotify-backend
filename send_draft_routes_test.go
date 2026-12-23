@@ -67,6 +67,7 @@ type draftResponse struct {
 	Tasks   []scheduledSend   `json:"tasks"`
 	ID      uuid.UUID         `json:"id"`
 	Rev     int               `json:"revision"`
+	Subject *string           `json:"subject"`
 	People  []map[string]any  `json:"recipients"`
 	Vars    map[string]string `json:"body_variables"`
 	Updated time.Time         `json:"updated_at"`
@@ -145,8 +146,9 @@ func TestADraftIsItsOwnersAlone(t *testing.T) {
 	}
 	mine := w.ask(owner, http.MethodGet, "", "", nil)
 	if mine.status != fiber.StatusOK || mine.header.Get("X-Total-Count") != "1" || mine.header.Get("Cache-Control") != "no-store" ||
-		!strings.Contains(mine.raw, `"recipient_count":2`) || strings.Contains(mine.raw, ayseKaya.Email) || strings.Contains(mine.raw, "GECEKODU") {
-		t.Errorf("my drafts = %d %s, want the one, without its people and text", mine.status, mine.raw)
+		!strings.Contains(mine.raw, `"recipient_count":2`) || !strings.Contains(mine.raw, `"subject":"GECEKODU başvuruları açıldı"`) ||
+		strings.Contains(mine.raw, ayseKaya.Email) || strings.Contains(mine.raw, "body_variables") || strings.Contains(mine.raw, "BodyHtml") {
+		t.Errorf("my drafts = %d %s, want the one by its subject, without its people and text", mine.status, mine.raw)
 	}
 
 	if theirs := w.ask(other, http.MethodGet, "", "", nil); theirs.raw != "[]" {
@@ -178,6 +180,90 @@ func TestADraftIsItsOwnersAlone(t *testing.T) {
 	}
 	if raw, _ := io.ReadAll(response.Body); response.StatusCode != fiber.StatusForbidden || !strings.Contains(string(raw), "mail_task_draft.person_required") {
 		t.Errorf("a service's list = %d %s", response.StatusCode, raw)
+	}
+}
+
+func TestADraftsSubject(t *testing.T) {
+	w := newDraftWorld(t)
+	me := draftPerson{uuid.NewString(), canSubmit}
+	for name, tc := range map[string]struct {
+		variables map[string]any
+		want      string
+	}{
+		"a text":                {map[string]any{"Subject": " \tBahar şenliği\n"}, "Bahar şenliği"},
+		"200 characters of 201": {map[string]any{"Subject": strings.Repeat("ş", 201)}, strings.Repeat("ş", 200)},
+		"spaces":                {map[string]any{"Subject": "  "}, ""},
+		"a number":              {map[string]any{"Subject": 5}, ""},
+		"null":                  {map[string]any{"Subject": nil}, ""},
+		"an object":             {map[string]any{"Subject": map[string]any{"a": "b"}}, ""},
+		"none":                  {map[string]any{"Heading": "Başlık"}, ""},
+	} {
+		path := "/" + uuid.NewString()
+		w.want("PUT "+name, w.ask(me, http.MethodPut, path, "", map[string]any{"body_variables": tc.variables}), 201, "")
+		var list []struct {
+			Subject *string `json:"subject"`
+		}
+		raw := w.ask(me, http.MethodGet, "", "", nil).raw
+		if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list) != 1 {
+			t.Fatalf("%s: my drafts = %s: %v", name, raw, err)
+		}
+		if got := list[0].Subject; (got == nil) != (tc.want == "") || (got != nil && *got != tc.want) {
+			t.Errorf("%s: subject in %s, want %q", name, raw, tc.want)
+		}
+		w.want("DELETE "+name, w.ask(me, http.MethodDelete, path, "", nil), 204, "")
+	}
+}
+
+// The answer to a write is that write: a tab whose answer named the next one's
+// revision would overwrite it unseen.
+func TestAWriteAnswersItself(t *testing.T) {
+	w := newDraftWorld(t)
+	me := draftPerson{uuid.NewString(), canSubmit}
+	at := func(revision int, subject string) map[string]any {
+		return map[string]any{"revision": revision, "template_id": w.freeBasic.ID, "body_variables": map[string]any{"Subject": subject}}
+	}
+	path := w.save(me, at(0, "ilk"))
+
+	// The same write twice: the second finds the draft as it says already.
+	for _, name := range []string{"a write", "the same write again"} {
+		// Whoever reads the draft with its template's name waits for this lock.
+		hold, err := w.store.Conn.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hold.Exec(t.Context(), `LOCK TABLE templates IN ACCESS EXCLUSIVE MODE`); err != nil {
+			t.Fatal(err)
+		}
+		answer := make(chan draftResponse, 1)
+		go func() { answer <- w.ask(me, http.MethodPut, path, "", at(1, "benim")) }()
+		for deadline := time.Now().Add(20 * time.Second); w.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: nobody waits for the templates", name)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// Another tab writes now, if it can.
+		tab, err := w.store.Conn.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tab.Exec(t.Context(), `SET LOCAL lock_timeout = '200ms'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tab.Exec(t.Context(), `UPDATE mail_task_drafts SET revision = revision + 1 WHERE id = $1::uuid`, path[1:]); err == nil {
+			err = tab.Commit(t.Context())
+		} else {
+			err = tab.Rollback(t.Context())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hold.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-answer; got.status != fiber.StatusOK || got.Rev != 2 || got.Vars["Subject"] != "benim" {
+			t.Errorf("%s = %d %s, want its own revision, 2", name, got.status, got.raw)
+		}
 	}
 }
 
@@ -327,6 +413,11 @@ func TestADraftIsSentOnce(t *testing.T) {
 		w.want("a new draft at its id", w.ask(me, http.MethodPut, path, "", map[string]any{}), 409, "mail_task_draft.sent")
 		next := w.save(me, with(w.listSend(), duyuruFields))
 		w.want("the key for another draft", w.send(me, next, "a", 1), 422, "mail_task_draft.idempotency_key_reused")
+
+		// Another person's draft at the id of one that was sent sends nothing.
+		another := draftPerson{uuid.NewString(), canSend}
+		w.want("another's new draft at its id", w.ask(another, http.MethodPut, path, "", with(w.listSend(), duyuruFields)), 201, "")
+		w.want("sending it", w.send(another, path, "a", 1), 404, "server.not_found")
 		if n := w.sends() - before; n != 1 {
 			t.Errorf("%d sends, want 1", n)
 		}

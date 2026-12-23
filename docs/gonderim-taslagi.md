@@ -21,11 +21,14 @@ Hepsi `/v1/mail_task_drafts` altında, yanıtlar `Cache-Control: no-store`.
 
 | Uç | |
 |---|---|
-| `GET /` | kişinin taslakları, son yazılan üstte; kişileri ve değişkenleri olmadan (`recipient_count` var). En çok 50 olduğu için sayfa yok |
+| `GET /` | kişinin taslakları, son yazılan üstte; kişileri ve değişkenleri olmadan (`recipient_count` ve `subject` var). En çok 50 olduğu için sayfa yok |
 | `GET /{id}` | taslağın tamamı |
 | `PUT /{id}` | yeni taslak (`201`) ya da var olanın yerine geçen yazma (`200`) |
 | `DELETE /{id}` | taslağı siler (`204`) |
 | `POST /{id}/send` | taslağı gönderir ya da zamanlar (`201`) |
+
+`subject`, `Subject` değişkeninin metnidir (serbest duyurunun konusu): baştaki ve
+sondaki boşluklar atılır, en çok 200 karakter; boşsa ya da metin değilse `null`.
 
 ### Yazma
 
@@ -48,6 +51,7 @@ Hepsi `/v1/mail_task_drafts` altında, yanıtlar `Cache-Control: no-store`.
 
 - Kimliği istemci seçer (rastgele UUID). Yeni taslak `revision` `0` ile yazılır;
   sonraki her yazma okuduğu `revision`'ı gönderir ve yanıtta bir fazlasını alır.
+  Yanıt o yazmanın kendisidir; hemen ardından yazan başka sekmeninki dönmez.
 - Taslak bütün olarak yazılır: verilmeyen alan boşalır. Her alan boş olabilir;
   yalnız biçim denetlenir. Kitle ya bir liste veya gruptur (`mail_list_id`) ya da
   1–100 kişi (`recipients`), ikisi birden olmaz.
@@ -86,6 +90,8 @@ Hepsi `/v1/mail_task_drafts` altında, yanıtlar `Cache-Control: no-store`.
   (`Idempotent-Replayed: true`), hiçbir şey göndermez. Başka anahtar
   `409 mail_task_draft.sent` alır (`params.task_ids`). Anahtar başka taslakta
   kullanılamaz (`422 mail_task_draft.idempotency_key_reused`).
+- Kimlik başkasının son 72 saatte gönderdiği bir taslağınsa gönderim `404` alır,
+  hiçbir şey gitmez; taslak yeni bir kimlikle yazılıp gönderilir.
 - Taslak yarım olabileceği için şablonun kullandığı bir değişken eksikse hemen
   gönderim de reddedilir (`400 schedule.variables_missing`, `params.missing`).
 - Yalnız onaya sunabilen kişi taslağın içeriğini `POST /v1/mail_approvals` ile

@@ -785,6 +785,7 @@ SELECT revision,
 FROM mail_task_drafts
 WHERE id = $14
   AND owner_sub = $15
+FOR UPDATE
 `
 
 type CompareMailTaskDraftParams struct {
@@ -811,7 +812,7 @@ type CompareMailTaskDraftRow struct {
 }
 
 // A draft's revision, and whether it already says this: the write was made and
-// its answer lost.
+// its answer lost. Locked, so that what the caller reads next is this one.
 func (q *Queries) CompareMailTaskDraft(ctx context.Context, arg CompareMailTaskDraftParams) (CompareMailTaskDraftRow, error) {
 	row := q.db.QueryRow(ctx, compareMailTaskDraft,
 		arg.TemplateID,
@@ -4427,7 +4428,9 @@ func (q *Queries) GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMail
 }
 
 const getMailTaskDraft = `-- name: GetMailTaskDraft :one
-SELECT d.id, d.owner_sub, d.template_id, d.mail_list_id, d.recipients, d.body_variables, d.tracking, d.purpose, d.category, d.transactional_statement, d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at, d.channels, d.inbox, t.name AS template_name, l.name AS mail_list_name
+SELECT d.id, d.owner_sub, d.template_id, d.mail_list_id, d.recipients, d.body_variables, d.tracking, d.purpose, d.category, d.transactional_statement, d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at, d.channels, d.inbox, t.name AS template_name, l.name AS mail_list_name,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
@@ -4444,8 +4447,11 @@ type GetMailTaskDraftRow struct {
 	MailTaskDraft MailTaskDraft `json:"mail_task_draft"`
 	TemplateName  *string       `json:"template_name"`
 	MailListName  *string       `json:"mail_list_name"`
+	Subject       string        `json:"subject"`
 }
 
+// subject is the text its author wrote in the Subject variable, cut at 200
+// characters: empty when there is none.
 func (q *Queries) GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftParams) (GetMailTaskDraftRow, error) {
 	row := q.db.QueryRow(ctx, getMailTaskDraft, arg.ID, arg.OwnerSub)
 	var i GetMailTaskDraftRow
@@ -4470,6 +4476,7 @@ func (q *Queries) GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftPara
 		&i.MailTaskDraft.Inbox,
 		&i.TemplateName,
 		&i.MailListName,
+		&i.Subject,
 	)
 	return i, err
 }
@@ -7257,7 +7264,9 @@ func (q *Queries) ListMailQueueItemTrackingEvents(ctx context.Context, queueID u
 const listMailTaskDrafts = `-- name: ListMailTaskDrafts :many
 SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
        jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
-       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.channels, d.revision, d.created_at, d.updated_at
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.channels, d.revision, d.created_at, d.updated_at,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
@@ -7283,9 +7292,11 @@ type ListMailTaskDraftsRow struct {
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
+	Subject                 string     `json:"subject"`
 }
 
-// A person's drafts, last written first, without their variables or people.
+// A person's drafts, last written first, without their people and, but for the
+// subject (GetMailTaskDraft's), their variables.
 func (q *Queries) ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]ListMailTaskDraftsRow, error) {
 	rows, err := q.db.Query(ctx, listMailTaskDrafts, ownerSub)
 	if err != nil {
@@ -7313,6 +7324,7 @@ func (q *Queries) ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]Li
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Subject,
 		); err != nil {
 			return nil, err
 		}
