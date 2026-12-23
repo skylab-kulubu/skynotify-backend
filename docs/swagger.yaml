@@ -496,6 +496,9 @@ components:
           - failed
           - sending
           - sent
+          - scheduled
+          - fire_failed
+          - cancelled
           type: string
         template_id:
           description: 'sends: the template.'

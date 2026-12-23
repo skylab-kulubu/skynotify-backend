@@ -650,7 +650,10 @@ const docTemplate = `{
                         "enum": [
                             "failed",
                             "sending",
-                            "sent"
+                            "sent",
+                            "scheduled",
+                            "fire_failed",
+                            "cancelled"
                         ],
                         "type": "string"
                     },

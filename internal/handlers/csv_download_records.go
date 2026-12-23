@@ -25,7 +25,7 @@ type RecordActor struct {
 // there. What is not a field here is never answered.
 type CSVDownloadFilters struct {
 	// sends: the derived status.
-	Status *string `json:"status,omitempty" enums:"failed,sending,sent"`
+	Status *string `json:"status,omitempty" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
 	// sends: created at or after this instant.
 	From *time.Time `json:"from,omitempty"`
 	// sends: created before this instant (the first one after the to that was asked for).
