@@ -63,7 +63,7 @@ type draftResponse struct {
 	Rev     int               `json:"revision"`
 	Subject *string           `json:"subject"`
 	People  []map[string]any  `json:"recipients"`
-	Vars    map[string]string `json:"body_variables"`
+	Vars    map[string]any    `json:"body_variables"`
 	Updated time.Time         `json:"updated_at"`
 	Expires time.Time         `json:"expires_at"`
 }
