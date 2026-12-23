@@ -859,6 +859,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.ReadContentViews...), mail.ListContentViews)
 	// Who downloaded a CSV file: the audit role alone too.
 	api.Get("/csv_downloads", auth.RequireAnyPermission(handlers.ReadCSVDownloads...), mail.ListCSVDownloads)
+	// And who sent a test mail.
+	api.Get("/mail_test_sends", auth.RequireAnyPermission(handlers.ReadTestMails...), mail.ListTestMails)
 
 	// A person's mail history by address (B2): every reader is recorded.
 	recipients := api.Group("/recipients")

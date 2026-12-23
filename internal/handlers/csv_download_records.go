@@ -13,10 +13,10 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// CSVDownloadActor is who downloaded a file, as their token named them then.
-// Account erasure replaces both with database.DeletedUserSubject and
-// database.DeletedUserName.
-type CSVDownloadActor struct {
+// RecordActor is who downloaded a file or sent a test mail, as their token
+// named them then. Account erasure replaces both with
+// database.DeletedUserSubject and database.DeletedUserName.
+type RecordActor struct {
 	Sub  *string `json:"sub"`
 	Name *string `json:"name"`
 }
@@ -25,7 +25,7 @@ type CSVDownloadActor struct {
 // there. What is not a field here is never answered.
 type CSVDownloadFilters struct {
 	// sends: the derived status.
-	Status *string `json:"status,omitempty" enums:"failed,sending,sent"`
+	Status *string `json:"status,omitempty" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
 	// sends: created at or after this instant.
 	From *time.Time `json:"from,omitempty"`
 	// sends: created before this instant (the first one after the to that was asked for).
@@ -47,8 +47,8 @@ type CSVDownloadFilters struct {
 // CSVDownloadRecord is one download of a CSV file: who, when, which file and
 // how many rows. It holds nothing of what the file did.
 type CSVDownloadRecord struct {
-	ID    int64            `json:"id"`
-	Actor CSVDownloadActor `json:"actor"`
+	ID    int64       `json:"id"`
+	Actor RecordActor `json:"actor"`
 	// recipients (one send's people, GET /mail_tasks/{id}/recipients.csv), sends (GET /mail_tasks.csv) or suppressions (GET /suppressions.csv).
 	Kind string `json:"kind" enums:"recipients,sends,suppressions"`
 	// The send whose recipients were downloaded; null for the other kinds.
@@ -100,7 +100,7 @@ func (h *mailHandlerImpl) ListCSVDownloads(c fiber.Ctx) error {
 	records := make([]CSVDownloadRecord, len(rows))
 	for i, row := range rows {
 		records[i] = CSVDownloadRecord{
-			ID: row.ID, Actor: CSVDownloadActor{Sub: row.ActorSub, Name: row.ActorName},
+			ID: row.ID, Actor: RecordActor{Sub: row.ActorSub, Name: row.ActorName},
 			Kind: row.Kind, TaskID: row.TaskID, RowCount: row.RowCount, CreatedAt: row.CreatedAt,
 		}
 		if err := json.Unmarshal(row.Filters, &records[i].Filters); err != nil {
@@ -128,24 +128,7 @@ func csvDownloadFilter(c fiber.Ctx) (database.CountCSVDownloadsParams, error) {
 			invalid["task_id"] = "must be a UUID"
 		}
 	}
-	zone := summaryLocation()
-	for _, bound := range []struct {
-		name string
-		at   **time.Time
-	}{{"from", &filter.CreatedFrom}, {"to", &filter.CreatedBefore}} {
-		raw := strings.TrimSpace(c.Query(bound.name))
-		if raw == "" {
-			continue
-		}
-		if at, ok := parseSearchInstant(raw, zone, bound.name == "to"); ok {
-			*bound.at = &at
-		} else {
-			invalid[bound.name] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
-		}
-	}
-	if filter.CreatedFrom != nil && filter.CreatedBefore != nil && !filter.CreatedFrom.Before(*filter.CreatedBefore) {
-		invalid["to"] = "must not be before from"
-	}
+	filter.CreatedFrom, filter.CreatedBefore = createdRange(c, invalid)
 	if len(invalid) > 0 {
 		return filter, apperrors.ErrValidation.WithParams(invalid)
 	}

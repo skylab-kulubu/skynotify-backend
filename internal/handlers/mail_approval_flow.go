@@ -1293,10 +1293,11 @@ func (h *mailApprovalHandlerImpl) approval(ctx context.Context, view database.Ge
 		answer.PreviewError = &message
 	} else {
 		answer.Preview = &MailApprovalPreview{
-			Subject:     rendered.Subject,
-			HTML:        rendered.HTML,
-			PlainText:   rendered.PlainText,
-			RenderedFor: answer.PreviewRecipient,
+			Subject:      rendered.Subject,
+			SubjectEmpty: rendered.SubjectEmpty,
+			HTML:         rendered.HTML,
+			PlainText:    rendered.PlainText,
+			RenderedFor:  answer.PreviewRecipient,
 		}
 	}
 	return answer, nil

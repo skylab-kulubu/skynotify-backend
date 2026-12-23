@@ -4601,6 +4601,26 @@ INSERT INTO mail_test_sends (kind, task_id, template_id, template_version_id, re
 VALUES (sqlc.arg(kind), sqlc.narg(task_id), sqlc.arg(template_id), sqlc.narg(template_version_id), sqlc.arg(recipients),
         sqlc.arg(queued), sqlc.arg(actor_sub), sqlc.narg(actor_name));
 
+-- Who sent a test mail, newest first (idx_mail_test_sends_created).
+-- name: ListTestMails :many
+SELECT s.id, s.kind, s.template_id, t.key AS template_key, t.name AS template_name, s.template_version_id,
+       v.seq AS template_version_seq, s.recipients, s.queued, s.actor_sub, s.actor_name, s.created_at
+FROM mail_test_sends s
+         LEFT JOIN templates t ON t.id = s.template_id
+         LEFT JOIN template_versions v ON v.id = s.template_version_id
+WHERE (sqlc.narg(kind)::text IS NULL OR s.kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: CountTestMails :one
+SELECT count(*)
+FROM mail_test_sends
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz);
+
 -- Deletes up to batch_size of the oldest records of test mails that are older
 -- than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 -- name: DeleteOldTestMails :execrows

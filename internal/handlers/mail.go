@@ -36,6 +36,7 @@ type MailHandler interface {
 	FindQueueItem(c fiber.Ctx) error
 	ListContentViews(c fiber.Ctx) error
 	ListCSVDownloads(c fiber.Ctx) error
+	ListTestMails(c fiber.Ctx) error
 	GetRecipientHistory(c fiber.Ctx) error
 	ListTaskEvents(c fiber.Ctx) error
 	GetSummary(c fiber.Ctx) error

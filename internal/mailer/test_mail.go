@@ -2,6 +2,7 @@ package mailer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -29,7 +30,8 @@ import (
 //     stream gets none, whatever the template or the purpose. Core's
 //     preference and, for a promotional mail, its consent hold it as they hold
 //     the send's. An address without an account needs no announcement consent:
-//     the sender picked it by hand. The dispatcher looks at all of it again.
+//     the sender picked it by hand. The dispatcher looks at all of it again
+//     but the suppression list.
 //   - Its way out is the sample link, which changes nothing, in the body
 //     alone. The recipient's own link is never in it: whoever the test is
 //     shown to could turn a real person's mail off with it. So no mail client
@@ -101,6 +103,9 @@ type TestMailResult struct {
 	// Skipped is, for each of Recipients in their order, why the test does not
 	// go to it (TestSkip...); "" when it was queued.
 	Skipped []string
+	// Missing are the variables a scheduled send of the same mail would be
+	// refused for (ErrScheduleVariables), sorted.
+	Missing []string
 }
 
 // AllowTestMail takes sub's turn among their own test mails until q's
@@ -141,6 +146,10 @@ func (m *mailerImpl) SendTest(ctx context.Context, p TestMail) (TestMailResult, 
 	if err != nil {
 		return TestMailResult{}, err
 	}
+	missing, err := testMissing(p, template)
+	if err != nil {
+		return TestMailResult{}, err
+	}
 
 	recipients := make([]RecipientInfo, len(p.Recipients))
 	for i, address := range p.Recipients {
@@ -158,7 +167,7 @@ func (m *mailerImpl) SendTest(ctx context.Context, p TestMail) (TestMailResult, 
 	var result TestMailResult
 	var task *uuid.UUID
 	err = m.db.InTx(ctx, func(q *database.Queries) error {
-		result, task = TestMailResult{}, nil
+		result, task = TestMailResult{Missing: missing}, nil
 		var err error
 		if result.Remaining, err = AllowTestMail(ctx, q, p.SentBy); err != nil {
 			return err
@@ -263,6 +272,16 @@ func (m *mailerImpl) renderTest(p TestMail, template database.Template) (Rendere
 	}
 	rendered.Subject = testSubjectPrefix + rendered.Subject
 	return rendered, nil
+}
+
+// testMissing is what the mail lacks, by the rule a scheduled send is held to.
+// A test goes all the same: its sender is there to look at it.
+func testMissing(p TestMail, template database.Template) ([]string, error) {
+	var vars map[string]interface{}
+	if err := json.Unmarshal(p.BodyVariables, &vars); err != nil {
+		return nil, err
+	}
+	return missingVariables(template.Subject, template.HtmlContent, vars, RequiredNames(template))
 }
 
 // isPromotional says a send of p is promotional: a duyuru whose main purpose

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	htmlt "html/template"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	textt "text/template"
@@ -1070,9 +1071,11 @@ func parseMailTemplates(subject, plainText, html string) (mailTemplates, error) 
 
 // Rendered is one recipient's mail as a send queues it.
 type Rendered struct {
-	Subject   string `json:"subject"`
-	PlainText string `json:"plain_text"`
-	HTML      string `json:"html"`
+	Subject string `json:"subject"`
+	// The subject came out empty: a variable it prints is empty or was not given. The mail would go out without one.
+	SubjectEmpty bool   `json:"subject_empty"`
+	PlainText    string `json:"plain_text"`
+	HTML         string `json:"html"`
 }
 
 // Render renders a Mail template's subject, plain text and HTML for one
@@ -1134,7 +1137,8 @@ func (t mailTemplates) renderWith(textVars, htmlVars map[string]interface{}, rec
 	if err := t.html.Execute(&html, htmlData); err != nil {
 		return Rendered{}, fmt.Errorf("render %s: %w", PartHTML, err)
 	}
-	return Rendered{Subject: subject.String(), PlainText: text.String(), HTML: html.String()}, nil
+	return Rendered{Subject: subject.String(), SubjectEmpty: strings.TrimSpace(subject.String()) == "",
+		PlainText: text.String(), HTML: html.String()}, nil
 }
 
 // renderAndQueue renders each row's mail and writes the queue rows, saying

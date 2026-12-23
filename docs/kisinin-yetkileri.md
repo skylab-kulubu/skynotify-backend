@@ -17,7 +17,7 @@ uygulanır. Parametresi yoktur, başkasının yetkisi sorulamaz. Yanıt
     "template.read": true, "template.write": false,
     "list.read": false, "list.write": false,
     "send.read": false, "send.read_content_views": false,
-    "csv_download.read": false,
+    "csv_download.read": false, "test_mail.read": false,
     "send.to_list": false, "send.to_people": false,
     "send.control_own": false, "send.control_any": false,
     "send.retry_own": false, "send.retry_any": false, "send.retry_uncertain": false,
@@ -67,6 +67,7 @@ Anahtarların hepsi her zaman gelir.
 | `suppression.read_bounces`, `suppression.read_reactivations` | geri dönüş oranını ve yumuşak retleri; geri alınan çıkışları okumak |
 | `suppression.remove`, `suppression.reactivate` | geri dönen adresi listeden çıkarmak; abonelikten çıkışı geri almak |
 | `csv_download.read` | CSV dosyasını kimin indirdiğini okumak |
+| `test_mail.read` | test postasını kimin gönderdiğini okumak |
 
 `_own` anahtarları gönderimin `sent_by`'ı kişinin kendisiyse geçerlidir. Kaydın
 o anki durumu (arşivli liste, bitmiş gönderim) ve servisin açık kapalı

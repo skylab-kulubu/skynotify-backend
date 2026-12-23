@@ -30,6 +30,8 @@ type TestMail struct {
 	Remaining int `json:"remaining" validate:"required"`
 	// What became of each address, in the order of the request's recipients; the address itself is not repeated.
 	Recipients []TestMailRecipient `json:"recipients" validate:"required"`
+	// The variables the mail lacks: one its subject or HTML uses that body_variables does not have, or a Required one of them left empty. The test went all the same; a scheduled send would be refused (400 schedule.variables_missing). [] for none.
+	Missing []string `json:"missing" validate:"required"`
 }
 
 // TestMailRecipient is what became of one address of a test mail.
@@ -103,7 +105,8 @@ func (h *mailHandlerImpl) SendTest(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	answer := TestMail{Queued: sent.Queued, Remaining: sent.Remaining, Recipients: make([]TestMailRecipient, len(sent.Skipped))}
+	answer := TestMail{Queued: sent.Queued, Remaining: sent.Remaining, Recipients: make([]TestMailRecipient, len(sent.Skipped)),
+		Missing: append([]string{}, sent.Missing...)}
 	for i := range sent.Skipped {
 		if reason := sent.Skipped[i]; reason != "" {
 			answer.Recipients[i].SkipReason = &reason

@@ -12,7 +12,7 @@ import (
 // for it; text/template would write "<no value>" into the subject and the
 // plain text, so those are made to print nothing too (printMissingAsNothing).
 // A scheduled send is held to more: one that lacks a value is refused
-// (missingVariables).
+// (missingVariables), and a test mail names it.
 
 const orNothingFunc = "_or_nothing"
 

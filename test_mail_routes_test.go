@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -212,4 +213,123 @@ func TestATestMailIsInNoListOrCount(t *testing.T) {
 	}
 	exec(sent)
 	unchanged("sent:", settled)
+}
+
+// A test of a mail with fields left out goes, and says which: what a scheduled
+// send of it would be refused for.
+func TestATestMailNamesWhatItLacks(t *testing.T) {
+	w := newFormSourceWorld(t, purposesOn())
+	letter := w.seedTemplate("club.letter", "Mektup", "{{.Konu}}", "<p>{{.Metin}}</p>{{if .Not}}<p>{{.Not}}</p>{{end}}", "x", `[{"name": "Metin", "reason": null}]`)
+	for name, c := range map[string]struct {
+		variables map[string]any
+		missing   string
+	}{
+		"nothing":                 {map[string]any{"Konu": "Duyuru", "Metin": "Merhaba", "Not": ""}, `[]`},
+		"two, and a null":         {map[string]any{"Not": nil}, `["Konu","Metin","Not"]`},
+		"a Required one is empty": {map[string]any{"Konu": "", "Metin": " ", "Not": ""}, `["Metin"]`},
+		"everything":              {nil, `["Konu","Metin","Not"]`},
+	} {
+		var sent struct {
+			Queued  int             `json:"queued"`
+			Missing json.RawMessage `json:"missing"`
+		}
+		status, raw := w.call("yusuf", http.MethodPost, testMailPath,
+			with(w.testSend("deneme@example.com"), map[string]any{"template_id": letter.ID, "body_variables": c.variables}), &sent)
+		if status != fiber.StatusCreated || sent.Queued != 1 || string(sent.Missing) != c.missing {
+			t.Errorf("%s: %d %s, want it queued and missing %s", name, status, raw, c.missing)
+		}
+	}
+}
+
+// Who sent a test mail: GET /v1/mail_test_sends, newest first, for the audit
+// role alone. The roles that send tests and read the sends do not read it.
+func TestTestMailsAreListedForTheAuditRole(t *testing.T) {
+	w := newFormSourceWorld(t, purposesOn())
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := w.store.Conn.Exec(context.Background(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO mail_suppressions (address, source, reason_code) VALUES ('engelli@example.com', 'dsn', '5.1.10')`)
+	for _, recipients := range [][]string{{"deneme@example.com", "engelli@example.com"}, {"engelli@example.com"}} {
+		if status, raw := w.call("yusuf", http.MethodPost, testMailPath, w.testSend(recipients...), nil); status != fiber.StatusCreated {
+			t.Fatalf("a test: %d %s", status, raw)
+		}
+	}
+	exec(`INSERT INTO mail_test_sends (kind, template_id, recipients, queued, task_id, actor_sub, actor_name) VALUES ('news', $1, 1, 1, $2, $3, NULL)`,
+		uuid.New(), uuid.New(), elif.sub)
+	exec(`UPDATE mail_test_sends SET created_at = '2026-12-01 10:00+03'::timestamptz + id * interval '1 day'`)
+
+	list := func(query string) ([]handlers.TestMailRecord, string) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, "/v1/mail_test_sends"+query, nil)
+		request.Header.Set("X-Test-User", "dk")
+		response, err := w.app.Test(request, fiber.TestConfig{Timeout: 30 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != fiber.StatusOK || response.Header.Get("Cache-Control") != "no-store" || strings.Contains(string(raw), "@") {
+			t.Fatalf("%s: %d, Cache-Control %q, %s", query, response.StatusCode, response.Header.Get("Cache-Control"), raw)
+		}
+		var records []handlers.TestMailRecord
+		if err := json.Unmarshal(raw, &records); err != nil {
+			t.Fatal(err)
+		}
+		return records, response.Header.Get("X-Total-Count")
+	}
+	records, total := list("")
+	if len(records) != 3 || total != "3" {
+		t.Fatalf("%d records of %s, want the three", len(records), total)
+	}
+	if news := records[0]; news.Kind != "news" || str(news.Actor.Sub) != elif.sub || news.Actor.Name != nil || news.TemplateName != nil || news.TemplateVersionSeq != nil {
+		t.Errorf("a News record's test: %+v", news)
+	}
+	if none := records[1]; none.Recipients != 1 || none.Queued != 0 {
+		t.Errorf("a test that went to nobody: %+v", none)
+	}
+	if last := records[2]; last.Kind != "send" || str(last.Actor.Sub) != yusuf.sub || str(last.Actor.Name) != yusuf.name || last.TemplateID != w.freeBasic.ID ||
+		str(last.TemplateKey) != "free.basic" || str(last.TemplateName) != "Serbest Gönderim" || last.TemplateVersionSeq == nil || *last.TemplateVersionSeq != 1 ||
+		last.TemplateVersionID == nil || last.Recipients != 2 || last.Queued != 1 {
+		t.Errorf("the first test: %+v", last)
+	}
+	for query, want := range map[string][2]string{
+		"?_start=1&_end=2":                       {"send", "3"},
+		"?kind=news":                             {"news", "1"},
+		"?kind=send&from=2026-12-03":             {"send", "1"},
+		"?from=2026-12-02&to=2026-12-02":         {"send", "1"},
+		"?to=2026-12-02T09:59:59%2B03:00":        {"", "0"},
+		"?kind=news&to=2026-12-03T10:00:00.000Z": {"", "0"},
+	} {
+		records, total := list(query)
+		kinds := make([]string, len(records))
+		for i, record := range records {
+			kinds[i] = record.Kind
+		}
+		if got := strings.Join(kinds, " "); got != want[0] || total != want[1] {
+			t.Errorf("%s: %q of %s, want %q of %s", query, got, total, want[0], want[1])
+		}
+	}
+	for _, query := range []string{"?kind=hepsi", "?from=dun", "?to=yarin", "?from=2026-12-04&to=2026-12-03"} {
+		if status, raw := w.call("dk", http.MethodGet, "/v1/mail_test_sends"+query, nil, nil); status != fiber.StatusBadRequest {
+			t.Errorf("%s: %d %s, want 400", query, status, raw)
+		}
+	}
+	for _, who := range []string{"baska", "yusuf", "source-single-sender", "elif"} {
+		if status, raw := w.call(who, http.MethodGet, "/v1/mail_test_sends", nil, nil); status != fiber.StatusForbidden {
+			t.Errorf("%s: %d %s, want 403", who, status, raw)
+		}
+	}
+
+	erasure := database.AccountErasure{RequestID: uuid.New(), Subject: yusuf.sub, Emails: []string{yusuf.email}}
+	if _, err := w.store.EraseAccount(context.Background(), erasure); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := list("?kind=send"); str(records[0].Actor.Sub) == yusuf.sub || str(records[0].Actor.Name) != database.DeletedUserName {
+		t.Errorf("an erased account: %+v", records[0].Actor)
+	}
 }

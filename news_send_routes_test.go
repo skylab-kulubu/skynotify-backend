@@ -403,7 +403,7 @@ func TestNewsSendPreviewIsTheSendsMail(t *testing.T) {
 	if err := json.Unmarshal(preview.raw, &rendered); err != nil {
 		t.Fatal(err)
 	}
-	if rendered.Subject != "Duyuru: Kayıtlar açıldı" || !strings.Contains(rendered.HTML, "WEBLAB ekibinde olduğun için · WEBLAB · Duyurular") ||
+	if rendered.Subject != "Duyuru: Kayıtlar açıldı" || rendered.SubjectEmpty || !strings.Contains(rendered.HTML, "WEBLAB ekibinde olduğun için · WEBLAB · Duyurular") ||
 		!strings.Contains(rendered.HTML, `href="https://my.yildizskylab.com/communication-preferences"`) || strings.Contains(rendered.HTML, "<script") {
 		t.Fatalf("preview = %+v", rendered)
 	}
