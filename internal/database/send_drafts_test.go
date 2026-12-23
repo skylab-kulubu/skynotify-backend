@@ -29,6 +29,17 @@ func TestEraseAccountTakesThePersonOutOfTheSendDrafts(t *testing.T) {
 	alone := draft(otherSub, `[`+deniz+`]`, `{"Code": "123"}`)
 	naming := draft(otherSub, `[`+ayse+`]`, `{"BodyHtml": "Konuğumuz deniz yılmaz"}`)
 	others := draft(otherSub, `[`+ayse+`]`, `{"Subject": "Bizim"}`)
+	saying := draft(otherSub, `[]`, `{"Subject": "Bizim"}`)
+	for id, inbox := range map[uuid.UUID]string{
+		both:   `{"title": "Merhaba"}`,
+		alone:  `{"title": "Merhaba"}`,
+		saying: `{"title": "Söyleşi", "summary": "Konuğumuz Deniz Yılmaz"}`,
+		others: `{"title": "Bizim"}`,
+	} {
+		if _, err := store.Conn.Exec(ctx, `UPDATE mail_task_drafts SET channels = '{email,inbox}', inbox = $2 WHERE id = $1`, id, inbox); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for owner, key := range map[string]string{erasedSub: "a", otherSub: "b"} {
 		if err := store.RecordMailTaskDraftSend(ctx, RecordMailTaskDraftSendParams{DraftID: uuid.New(), OwnerSub: owner, IdempotencyKey: key, Result: []byte(`[]`)}); err != nil {
 			t.Fatal(err)
@@ -48,22 +59,24 @@ func TestEraseAccountTakesThePersonOutOfTheSendDrafts(t *testing.T) {
 	for name, want := range map[string]struct {
 		id                uuid.UUID
 		people, variables string
+		inbox             string
 		revision          int
 	}{
-		"to them and another": {both, `[` + ayse + `]`, `{"Subject": "Merhaba"}`, 2},
-		"to them alone":       {alone, `[]`, `{}`, 2},
-		"naming them":         {naming, `[` + ayse + `]`, `{}`, 2},
-		"about someone else":  {others, `[` + ayse + `]`, `{"Subject": "Bizim"}`, 1},
+		"to them and another":      {both, `[` + ayse + `]`, `{"Subject": "Merhaba"}`, `{"title": "Merhaba"}`, 2},
+		"to them alone":            {alone, `[]`, `{}`, ``, 2},
+		"naming them":              {naming, `[` + ayse + `]`, `{}`, ``, 2},
+		"naming them in the inbox": {saying, `[]`, `{"Subject": "Bizim"}`, ``, 2},
+		"about someone else":       {others, `[` + ayse + `]`, `{"Subject": "Bizim"}`, `{"title": "Bizim"}`, 1},
 	} {
-		var people, variables string
+		var people, variables, inbox string
 		var revision int
 		var touched bool
-		if err := store.Conn.QueryRow(ctx, `SELECT recipients::text, body_variables::text, revision, updated_at > now() - interval '1 day'
-			FROM mail_task_drafts WHERE id = $1`, want.id).Scan(&people, &variables, &revision, &touched); err != nil {
+		if err := store.Conn.QueryRow(ctx, `SELECT recipients::text, body_variables::text, COALESCE(inbox::text, ''), revision, updated_at > now() - interval '1 day'
+			FROM mail_task_drafts WHERE id = $1`, want.id).Scan(&people, &variables, &inbox, &revision, &touched); err != nil {
 			t.Fatal(err)
 		}
-		if people != want.people || variables != want.variables || revision != want.revision || touched {
-			t.Errorf("%s: %s %s at %d (kept longer: %v), want %s %s at %d", name, people, variables, revision, touched, want.people, want.variables, want.revision)
+		if people != want.people || variables != want.variables || inbox != want.inbox || revision != want.revision || touched {
+			t.Errorf("%s: %s %s %s at %d (kept longer: %v), want %s %s %s at %d", name, people, variables, inbox, revision, touched, want.people, want.variables, want.inbox, want.revision)
 		}
 	}
 	if left := queryString(t, store, `SELECT string_agg(idempotency_key, ',') FROM mail_task_draft_sends`); left == nil || *left != "b" {

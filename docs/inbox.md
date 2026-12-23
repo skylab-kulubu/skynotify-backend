@@ -204,6 +204,9 @@ taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim
 `400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
 hemen yazılır.
 
+**Taslak.** [Gönderim taslağı](gonderim-taslagi.md) `channels` ve `inbox`'ı
+saklar; gönderilirken buradaki kurallar geçerlidir.
+
 **Ne zaman ve kaç kez.** Öğeler kuyruk satırlarıyla aynı işlemde yazılır,
 zamanlanmış gönderimde zamanı gelince. Bir gönderim bir kişiye en çok bir öğe
 yazar (tekil indeks).
@@ -326,7 +329,8 @@ Elle gönderimin göçleri (`20261223180000`–`20261223180200`) yalnız ekler: 
 imaj kutuyu okumaya ve yazmaya devam eder. Kutuya da giden gönderim eski
 imajda yalnız postasıyla görünür. Bekleyen zamanlanmış gönderimi eski imaj
 **postayla** gönderir, öğe yazmaz: imajı geri almadan önce kutuya gidenleri
-iptal edin. Down göçü bu öğeleri siler.
+iptal edin. Down göçü bu öğeleri siler. Yalnız kutuya gidecek taslak da eski
+imajdan postayla gider ([`gonderim-taslagi.md`](gonderim-taslagi.md#göç-ve-geri-dönüş)).
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken

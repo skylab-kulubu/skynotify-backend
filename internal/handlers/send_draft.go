@@ -83,6 +83,8 @@ type MailTaskDraftItem struct {
 	SendPurposeFields
 	// The time it is to be scheduled for once sent; null to go at once.
 	ScheduledAt *time.Time `json:"scheduled_at"`
+	// Where it is to go: email, inbox; null when it was not said, which is email.
+	Channels []string `json:"channels" enums:"email,inbox" extensions:"x-nullable"`
 	// Counts its writes, from 1. Send it back with a write or the send.
 	Revision  int       `json:"revision"`
 	CreatedAt time.Time `json:"created_at"`
@@ -97,6 +99,8 @@ type MailTaskDraft struct {
 	MailTaskDraftItem
 	Recipients    []requests.MailApprovalRecipient `json:"recipients"`
 	BodyVariables json.RawMessage                  `json:"body_variables" swaggertype:"object"`
+	// What its inbox items are to say; null when nothing was written.
+	Inbox *requests.InboxText `json:"inbox" extensions:"x-nullable"`
 }
 
 // SentMailTaskDraft is what sending a draft made.
@@ -149,7 +153,7 @@ func (h *mailHandlerImpl) ListDrafts(c fiber.Ctx) error {
 				Purpose: row.Purpose, Category: row.Category, TransactionalStatement: row.TransactionalStatement,
 				CommercialContentAbsent: row.CommercialContentAbsent, OwnEventStatement: row.OwnEventStatement,
 			},
-			ScheduledAt: row.ScheduledAt, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			ScheduledAt: row.ScheduledAt, Channels: row.Channels, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			ExpiresAt: draftExpiry(row.UpdatedAt),
 		}
 	}
@@ -205,11 +209,12 @@ func (h *mailHandlerImpl) answerDraft(c fiber.Ctx, status int, owner string, id 
 				Purpose: d.Purpose, Category: d.Category, TransactionalStatement: d.TransactionalStatement,
 				CommercialContentAbsent: d.CommercialContentAbsent, OwnEventStatement: d.OwnEventStatement,
 			},
-			ScheduledAt: d.ScheduledAt, Revision: d.Revision, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+			ScheduledAt: d.ScheduledAt, Channels: d.Channels, Revision: d.Revision, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 			ExpiresAt: draftExpiry(d.UpdatedAt),
 		},
 		Recipients:    recipients,
 		BodyVariables: d.BodyVariables,
+		Inbox:         inboxOf[requests.InboxText](d.Inbox),
 	})
 }
 
@@ -221,7 +226,7 @@ func draftRecipients(d database.MailTaskDraft) ([]requests.MailApprovalRecipient
 // SaveDraft godoc
 //
 //	@Summary		Write a draft of a send
-//	@Description	Makes or replaces the caller's draft, whole: a field left out is emptied. The client picks a new draft's id (a random UUID) and writes it with revision 0 (201); after that it sends the revision it read (200, revision one higher). A write at an older revision is refused with 409 mail_task_draft.changed, so two tabs never overwrite each other silently. Repeating a write whose answer was lost is safe: when the draft already says the same, it is answered as it is. Nothing of the send is checked but its shape, so an unfinished one is kept. A draft is deleted 30 days after its last write, and when it is sent. Whoever may send (skynotify:mails:write, skynotify:mails:send) or submit for approval (skynotify:templates:read). Served with Cache-Control: no-store.
+//	@Description	Makes or replaces the caller's draft, whole: a field left out is emptied. The client picks a new draft's id (a random UUID) and writes it with revision 0 (201); after that it sends the revision it read (200, revision one higher). A write at an older revision is refused with 409 mail_task_draft.changed, so two tabs never overwrite each other silently. Repeating a write whose answer was lost is safe: when the draft already says the same, it is answered as it is. Nothing of the send is checked but its shape, so an unfinished one is kept. A draft is deleted 30 days after its last write, and when it is sent. Whoever may send (skynotify:mails:write, skynotify:mails:send) or submit for approval (skynotify:templates:read). Served with Cache-Control: no-store. A field the draft does not know is refused, never dropped: what is sent later is all of what was written.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -229,7 +234,7 @@ func draftRecipients(d database.MailTaskDraft) ([]requests.MailApprovalRecipient
 //	@Param			draft	body		requests.SaveMailTaskDraft	true	"The draft"
 //	@Success		200		{object}	handlers.MailTaskDraft		"Replaced, or already as sent"
 //	@Success		201		{object}	handlers.MailTaskDraft		"Made"
-//	@Failure		400		{object}	apperrors.Problem			"request.id_invalid; validation.error: a field's shape, an address named twice, or both a list and people"
+//	@Failure		400		{object}	apperrors.Problem			"request.id_invalid; validation.error: a field's shape, an address named twice, or both a list and people; validation.error on body: a field a draft does not know; send.inbox_not_enabled: it names the inbox while MANUAL_INBOX_CHANNEL is off"
 //	@Failure		403		{object}	apperrors.Problem			"Forbidden; mail_task_draft.person_required: a service's token"
 //	@Failure		404		{object}	apperrors.Problem			"Not Found: with a revision, no such draft of the caller's (deleted meanwhile)"
 //	@Failure		409		{object}	apperrors.Problem			"mail_task_draft.changed: written since revision (params.revision, the current one); mail_task_draft.sent (params.task_ids): already sent; mail_task_draft.too_many (params.limit)"
@@ -250,8 +255,11 @@ func (h *mailHandlerImpl) SaveDraft(c fiber.Ctx) error {
 		return errDraftTooLarge.WithParams(map[string]interface{}{"limit": maxSendDraftBytes})
 	}
 	var params requests.SaveMailTaskDraft
-	if err := c.Bind().Body(&params); err != nil {
+	if err := bindKnownFields(c, &params); err != nil {
 		return err
+	}
+	if params.AsksInbox() && !h.manualInbox {
+		return errInboxNotEnabled
 	}
 	content, err := draftContent(id, owner, params)
 	if err != nil {
@@ -300,11 +308,17 @@ func draftContent(id uuid.UUID, owner string, params requests.SaveMailTaskDraft)
 	if err != nil {
 		return database.CreateMailTaskDraftParams{}, err
 	}
+	var inbox []byte
+	if params.Inbox != nil {
+		if inbox, err = json.Marshal(params.Inbox); err != nil {
+			return database.CreateMailTaskDraftParams{}, err
+		}
+	}
 	return database.CreateMailTaskDraftParams{
 		ID: id, OwnerSub: owner, TemplateID: params.TemplateID, MailListID: params.MailListID, Recipients: recipients,
 		BodyVariables: variables, Tracking: params.Tracking, Purpose: params.Purpose, Category: params.Category,
 		TransactionalStatement: params.TransactionalStatement, CommercialContentAbsent: params.CommercialContentAbsent,
-		OwnEventStatement: params.OwnEventStatement, ScheduledAt: params.ScheduledAt,
+		OwnEventStatement: params.OwnEventStatement, ScheduledAt: params.ScheduledAt, Channels: params.Channels, Inbox: inbox,
 	}, nil
 }
 
@@ -321,7 +335,7 @@ func writeDraft(ctx context.Context, q *database.Queries, d database.CreateMailT
 			ID: d.ID, OwnerSub: d.OwnerSub, Revision: revision, TemplateID: d.TemplateID, MailListID: d.MailListID, Recipients: d.Recipients,
 			BodyVariables: d.BodyVariables, Tracking: d.Tracking, Purpose: d.Purpose, Category: d.Category,
 			TransactionalStatement: d.TransactionalStatement, CommercialContentAbsent: d.CommercialContentAbsent,
-			OwnEventStatement: d.OwnEventStatement, ScheduledAt: d.ScheduledAt,
+			OwnEventStatement: d.OwnEventStatement, ScheduledAt: d.ScheduledAt, Channels: d.Channels, Inbox: d.Inbox,
 		})
 		if err != nil || replaced == 1 {
 			return false, err
@@ -331,7 +345,7 @@ func writeDraft(ctx context.Context, q *database.Queries, d database.CreateMailT
 		ID: d.ID, OwnerSub: d.OwnerSub, TemplateID: d.TemplateID, MailListID: d.MailListID, Recipients: d.Recipients,
 		BodyVariables: d.BodyVariables, Tracking: d.Tracking, Purpose: d.Purpose, Category: d.Category,
 		TransactionalStatement: d.TransactionalStatement, CommercialContentAbsent: d.CommercialContentAbsent,
-		OwnEventStatement: d.OwnEventStatement, ScheduledAt: d.ScheduledAt,
+		OwnEventStatement: d.OwnEventStatement, ScheduledAt: d.ScheduledAt, Channels: d.Channels, Inbox: d.Inbox,
 	})
 	switch {
 	case err == nil && now.Same:
@@ -426,7 +440,7 @@ func (h *mailHandlerImpl) DeleteDraft(c fiber.Ctx) error {
 // SendDraft godoc
 //
 //	@Summary		Send one of my drafts
-//	@Description	Makes the send the draft describes, as the send routes do and by the same rules (purpose, category, tracking, preferences): to a list or a group as POST /mail_tasks, to people as POST /mail_tasks/single for each of them, all or none; with scheduled_at, as POST /mail_tasks/scheduled/list and /mail_tasks/scheduled/single. The draft is deleted in the same transaction, so it is sent once; when the send is refused the draft stays. The Idempotency-Key is required: after a lost answer the same key gets the first answer again (Idempotent-Replayed: true) and sends nothing, for 72 hours; another key gets 409 mail_task_draft.sent. Unlike a send made at once, a draft that lacks a variable its template uses is refused (schedule.variables_missing). The caller's roles are read now: to a list or a group, or with scheduled_at, skynotify:mails:write; to people skynotify:mails:send or skynotify:mails:write. Whoever may only submit for approval submits the draft's content (POST /mail_approvals) and deletes the draft. Served with Cache-Control: no-store.
+//	@Description	Makes the send the draft describes, as the send routes do and by the same rules (purpose, category, tracking, preferences): to a list or a group as POST /mail_tasks, to people as POST /mail_tasks/single for each of them, all or none; with scheduled_at, as POST /mail_tasks/scheduled/list and /mail_tasks/scheduled/single. The draft is deleted in the same transaction, so it is sent once; when the send is refused the draft stays. The Idempotency-Key is required: after a lost answer the same key gets the first answer again (Idempotent-Replayed: true) and sends nothing, for 72 hours; another key gets 409 mail_task_draft.sent. Unlike a send made at once, a draft that lacks a variable its template uses is refused (schedule.variables_missing). The caller's roles are read now: to a list or a group, or with scheduled_at, skynotify:mails:write; to people skynotify:mails:send or skynotify:mails:write. Whoever may only submit for approval submits the draft's content (POST /mail_approvals) and deletes the draft. Served with Cache-Control: no-store. Its channels are POST /mail_tasks' own: a draft to the inbox alone queues no mail, and one to people cannot go there.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -435,11 +449,11 @@ func (h *mailHandlerImpl) DeleteDraft(c fiber.Ctx) error {
 //	@Param			draft			body		requests.SendMailTaskDraft	true	"The revision to send"
 //	@Success		201				{object}	handlers.SentMailTaskDraft
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
-//	@Failure		400				{object}	apperrors.Problem	"request.id_invalid; mail_task_draft.idempotency_key_required; schedule.too_soon, schedule.too_far; schedule.variables_missing (params.missing); otherwise as the send routes"
+//	@Failure		400				{object}	apperrors.Problem	"request.id_invalid; mail_task_draft.idempotency_key_required; schedule.too_soon, schedule.too_far; schedule.variables_missing (params.missing); otherwise as the send routes; the inbox channel's refusals (send.inbox_not_enabled, send.inbox_needs_accounts, send.inbox_invalid…)"
 //	@Failure		403				{object}	apperrors.Problem	"Forbidden: the caller may not send to this audience (any more); schedule.not_allowed; mail_task_draft.person_required"
 //	@Failure		404				{object}	apperrors.Problem	"Not Found: no such draft of the caller's"
 //	@Failure		409				{object}	apperrors.Problem	"mail_task_draft.changed: written since revision (params.revision, the current one); mail_task_draft.sent (params.task_ids): already sent under another key"
-//	@Failure		422				{object}	apperrors.Problem	"mail_task_draft.incomplete (params.missing: template_id, audience); mail_task_draft.template_unavailable; mail_task_draft.audience_unavailable; mail.audience_unavailable: the Keycloak group is gone; schedule.content_invalid (params.error); mail_task_draft.idempotency_key_reused"
+//	@Failure		422				{object}	apperrors.Problem	"mail_task_draft.incomplete (params.missing: template_id, audience); mail_task_draft.template_unavailable; mail_task_draft.audience_unavailable; mail.audience_unavailable: the Keycloak group is gone; schedule.content_invalid (params.error); mail_task_draft.idempotency_key_reused; send.inbox_no_recipients (params.counts)"
 //	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): core did not say whom the send may go to; nothing is sent"
 //	@ID				sendMailTaskDraft
 //	@Security		keycloak
@@ -454,7 +468,7 @@ func (h *mailHandlerImpl) SendDraft(c fiber.Ctx) error {
 		return err
 	}
 	var params requests.SendMailTaskDraft
-	if err := c.Bind().Body(&params); err != nil {
+	if err := bindKnownFields(c, &params); err != nil {
 		return err
 	}
 	key := c.Get(IdempotencyKeyHeader)
@@ -568,6 +582,16 @@ func (h *mailHandlerImpl) sendDraft(c fiber.Ctx, draft database.MailTaskDraft, d
 	if len(missing) > 0 {
 		return errDraftIncomplete.WithParams(map[string]interface{}{"missing": missing})
 	}
+	channels := requests.SendChannels{Channels: draft.Channels, Inbox: inboxOf[requests.InboxText](draft.Inbox)}
+	onlyInbox := false
+	if draft.MailListID == nil {
+		err = refuseInbox(h.manualInbox, requests.InboxUnsupported(channels), errInboxNeedsAccounts)
+	} else {
+		_, onlyInbox, err = asksInbox(h.manualInbox, channels)
+	}
+	if err != nil {
+		return err
+	}
 	template, err := h.db.GetTemplateById(c.Context(), *draft.TemplateID)
 	if isNotFound(err) {
 		return errDraftTemplateUnavailable
@@ -575,9 +599,10 @@ func (h *mailHandlerImpl) sendDraft(c fiber.Ctx, draft database.MailTaskDraft, d
 	if err != nil {
 		return err
 	}
-	if draft.ScheduledAt == nil {
+	if draft.ScheduledAt == nil && !onlyInbox {
 		// A draft may be unfinished, and the form that would show it need not
 		// be open. A scheduled send is held to the same when it is written.
+		// One to the inbox alone renders no mail.
 		var first *mailer.RecipientInfo
 		if len(recipients) > 0 {
 			first = &mailer.RecipientInfo{FullName: recipients[0].FullName, Email: recipients[0].Email}
@@ -604,6 +629,7 @@ func (h *mailHandlerImpl) sendDraft(c fiber.Ctx, draft database.MailTaskDraft, d
 	}
 	_, err = h.createTask(c, requests.CreateMailTask{
 		TemplateID: template.ID, MailListID: *draft.MailListID, BodyVariables: variables, Tracking: draft.Tracking, SendPurpose: purpose,
+		SendChannels: channels,
 	}, draft.ScheduledAt, done)
 	if isNotFound(err) || errors.Is(err, fiber.ErrNotFound) || errors.Is(err, mailer.ErrNobody) {
 		return errDraftAudienceUnavailable

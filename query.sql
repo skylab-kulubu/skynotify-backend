@@ -4816,10 +4816,10 @@ WHERE owner_sub = sqlc.arg(owner_sub);
 -- No row when the id is taken, by whomever.
 -- name: CreateMailTaskDraft :execrows
 INSERT INTO mail_task_drafts (id, owner_sub, template_id, mail_list_id, recipients, body_variables, tracking, purpose, category,
-                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at)
+                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at, channels, inbox)
 VALUES (sqlc.arg(id), sqlc.arg(owner_sub), sqlc.narg(template_id), sqlc.narg(mail_list_id), sqlc.arg(recipients), sqlc.arg(body_variables),
         sqlc.arg(tracking), sqlc.narg(purpose), sqlc.narg(category), sqlc.narg(transactional_statement), sqlc.narg(commercial_content_absent),
-        sqlc.narg(own_event_statement), sqlc.narg(scheduled_at))
+        sqlc.narg(own_event_statement), sqlc.narg(scheduled_at), sqlc.narg(channels)::text[], sqlc.narg(inbox)::jsonb)
 ON CONFLICT (id) DO NOTHING;
 
 -- Replaces a draft as it was at revision; no row when it has moved on.
@@ -4836,6 +4836,8 @@ SET template_id               = sqlc.narg(template_id),
     commercial_content_absent = sqlc.narg(commercial_content_absent),
     own_event_statement       = sqlc.narg(own_event_statement),
     scheduled_at              = sqlc.narg(scheduled_at),
+    channels                  = sqlc.narg(channels)::text[],
+    inbox                     = sqlc.narg(inbox)::jsonb,
     revision                  = revision + 1,
     updated_at                = now()
 WHERE id = sqlc.arg(id)
@@ -4856,7 +4858,9 @@ SELECT revision,
            AND transactional_statement IS NOT DISTINCT FROM sqlc.narg(transactional_statement)
            AND commercial_content_absent IS NOT DISTINCT FROM sqlc.narg(commercial_content_absent)
            AND own_event_statement IS NOT DISTINCT FROM sqlc.narg(own_event_statement)
-           AND scheduled_at IS NOT DISTINCT FROM sqlc.narg(scheduled_at))::boolean AS same
+           AND scheduled_at IS NOT DISTINCT FROM sqlc.narg(scheduled_at)
+           AND channels IS NOT DISTINCT FROM sqlc.narg(channels)::text[]
+           AND inbox IS NOT DISTINCT FROM sqlc.narg(inbox)::jsonb)::boolean AS same
 FROM mail_task_drafts
 WHERE id = sqlc.arg(id)
   AND owner_sub = sqlc.arg(owner_sub);
@@ -4873,7 +4877,7 @@ WHERE d.id = sqlc.arg(id)
 -- name: ListMailTaskDrafts :many
 SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
        jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
-       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.channels, d.revision, d.created_at, d.updated_at
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id

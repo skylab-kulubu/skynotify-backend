@@ -7,8 +7,11 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
+// The migration after them lets a draft keep a send's channels.
+const draftChannels = uint(20261223180300)
+
 const (
-	beforeSendInbox  = uint(20261223150000)
+	beforeSendInbox  = uint(20261223170000)
 	sendInbox        = uint(20261223180000)
 	sendInboxOnce    = uint(20261223180200)
 	sendInboxPerson  = "1a000000-0000-4000-8000-000000000001"
@@ -120,5 +123,48 @@ func TestSendInboxChannel(t *testing.T) {
 	}
 	if sendInbox >= sendInboxOnce {
 		t.Error("the index comes before its column")
+	}
+}
+
+// A draft of before says nothing of where it goes, and the image of before goes
+// on writing drafts. Down deletes the draft that was to go to the inbox alone:
+// without its column it would go out as mail.
+func TestMailTaskDraftChannels(t *testing.T) {
+	database := testpostgres.StartDatabase(t)
+	ctx := context.Background()
+	runner := migrationRunner(t, database.URL)
+	must := func(query string) {
+		t.Helper()
+		if _, err := database.Pool.Exec(ctx, query); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	if err := runner.Migrate(sendInboxOnce); err != nil {
+		t.Fatalf("migrate to %d: %v", sendInboxOnce, err)
+	}
+	const oldDraft = `INSERT INTO mail_task_drafts (id, owner_sub) VALUES (gen_random_uuid(), 'eski')`
+	must(oldDraft)
+	if err := runner.Migrate(draftChannels); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	must(oldDraft)
+	var silent int
+	if err := database.Pool.QueryRow(ctx, `SELECT count(*) FROM mail_task_drafts WHERE channels IS NULL AND inbox IS NULL`).Scan(&silent); err != nil {
+		t.Fatal(err)
+	}
+	if silent != 2 {
+		t.Errorf("%d of the 2 drafts of before say nothing of their channels", silent)
+	}
+	must(`INSERT INTO mail_task_drafts (id, owner_sub, channels, inbox) VALUES
+		(gen_random_uuid(), 'kutu', '{inbox}', '{"title": "x"}'), (gen_random_uuid(), 'ikisi', '{inbox,email}', '{"title": "x"}')`)
+	if err := runner.Migrate(sendInboxOnce); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var left string
+	if err := database.Pool.QueryRow(ctx, `SELECT string_agg(owner_sub, ',' ORDER BY owner_sub) FROM mail_task_drafts`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != "eski,eski,ikisi" {
+		t.Errorf("after down the drafts are %s, want all but the one to the inbox alone", left)
 	}
 }

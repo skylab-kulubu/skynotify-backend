@@ -779,10 +779,12 @@ SELECT revision,
            AND transactional_statement IS NOT DISTINCT FROM $8
            AND commercial_content_absent IS NOT DISTINCT FROM $9
            AND own_event_statement IS NOT DISTINCT FROM $10
-           AND scheduled_at IS NOT DISTINCT FROM $11)::boolean AS same
+           AND scheduled_at IS NOT DISTINCT FROM $11
+           AND channels IS NOT DISTINCT FROM $12::text[]
+           AND inbox IS NOT DISTINCT FROM $13::jsonb)::boolean AS same
 FROM mail_task_drafts
-WHERE id = $12
-  AND owner_sub = $13
+WHERE id = $14
+  AND owner_sub = $15
 `
 
 type CompareMailTaskDraftParams struct {
@@ -797,6 +799,8 @@ type CompareMailTaskDraftParams struct {
 	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
 	OwnEventStatement       *bool      `json:"own_event_statement"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Channels                []string   `json:"channels"`
+	Inbox                   []byte     `json:"inbox"`
 	ID                      uuid.UUID  `json:"id"`
 	OwnerSub                string     `json:"owner_sub"`
 }
@@ -821,6 +825,8 @@ func (q *Queries) CompareMailTaskDraft(ctx context.Context, arg CompareMailTaskD
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.ScheduledAt,
+		arg.Channels,
+		arg.Inbox,
 		arg.ID,
 		arg.OwnerSub,
 	)
@@ -2118,10 +2124,10 @@ func (q *Queries) CreateMailTask(ctx context.Context, arg CreateMailTaskParams) 
 
 const createMailTaskDraft = `-- name: CreateMailTaskDraft :execrows
 INSERT INTO mail_task_drafts (id, owner_sub, template_id, mail_list_id, recipients, body_variables, tracking, purpose, category,
-                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at)
+                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at, channels, inbox)
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10, $11,
-        $12, $13)
+        $12, $13, $14::text[], $15::jsonb)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -2139,6 +2145,8 @@ type CreateMailTaskDraftParams struct {
 	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
 	OwnEventStatement       *bool      `json:"own_event_statement"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Channels                []string   `json:"channels"`
+	Inbox                   []byte     `json:"inbox"`
 }
 
 // No row when the id is taken, by whomever.
@@ -2157,6 +2165,8 @@ func (q *Queries) CreateMailTaskDraft(ctx context.Context, arg CreateMailTaskDra
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.ScheduledAt,
+		arg.Channels,
+		arg.Inbox,
 	)
 	if err != nil {
 		return 0, err
@@ -4417,7 +4427,7 @@ func (q *Queries) GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMail
 }
 
 const getMailTaskDraft = `-- name: GetMailTaskDraft :one
-SELECT d.id, d.owner_sub, d.template_id, d.mail_list_id, d.recipients, d.body_variables, d.tracking, d.purpose, d.category, d.transactional_statement, d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at, t.name AS template_name, l.name AS mail_list_name
+SELECT d.id, d.owner_sub, d.template_id, d.mail_list_id, d.recipients, d.body_variables, d.tracking, d.purpose, d.category, d.transactional_statement, d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at, d.channels, d.inbox, t.name AS template_name, l.name AS mail_list_name
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
@@ -4456,6 +4466,8 @@ func (q *Queries) GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftPara
 		&i.MailTaskDraft.Revision,
 		&i.MailTaskDraft.CreatedAt,
 		&i.MailTaskDraft.UpdatedAt,
+		&i.MailTaskDraft.Channels,
+		&i.MailTaskDraft.Inbox,
 		&i.TemplateName,
 		&i.MailListName,
 	)
@@ -7245,7 +7257,7 @@ func (q *Queries) ListMailQueueItemTrackingEvents(ctx context.Context, queueID u
 const listMailTaskDrafts = `-- name: ListMailTaskDrafts :many
 SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
        jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
-       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.channels, d.revision, d.created_at, d.updated_at
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
@@ -7267,6 +7279,7 @@ type ListMailTaskDraftsRow struct {
 	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
 	OwnEventStatement       *bool      `json:"own_event_statement"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Channels                []string   `json:"channels"`
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
@@ -7296,6 +7309,7 @@ func (q *Queries) ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]Li
 			&i.CommercialContentAbsent,
 			&i.OwnEventStatement,
 			&i.ScheduledAt,
+			&i.Channels,
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -11592,11 +11606,13 @@ SET template_id               = $1,
     commercial_content_absent = $9,
     own_event_statement       = $10,
     scheduled_at              = $11,
+    channels                  = $12::text[],
+    inbox                     = $13::jsonb,
     revision                  = revision + 1,
     updated_at                = now()
-WHERE id = $12
-  AND owner_sub = $13
-  AND revision = $14
+WHERE id = $14
+  AND owner_sub = $15
+  AND revision = $16
 `
 
 type ReplaceMailTaskDraftParams struct {
@@ -11611,6 +11627,8 @@ type ReplaceMailTaskDraftParams struct {
 	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
 	OwnEventStatement       *bool      `json:"own_event_statement"`
 	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Channels                []string   `json:"channels"`
+	Inbox                   []byte     `json:"inbox"`
 	ID                      uuid.UUID  `json:"id"`
 	OwnerSub                string     `json:"owner_sub"`
 	Revision                int        `json:"revision"`
@@ -11630,6 +11648,8 @@ func (q *Queries) ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskD
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.ScheduledAt,
+		arg.Channels,
+		arg.Inbox,
 		arg.ID,
 		arg.OwnerSub,
 		arg.Revision,

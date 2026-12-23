@@ -1580,6 +1580,17 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channels:
+          description: 'Where it is to go: email, inbox; null when it was not said,
+            which is email.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
+          x-nullable: true
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -1593,6 +1604,10 @@ components:
           type: string
         id:
           type: string
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What its inbox items are to say; null when nothing was written.
+          x-nullable: true
         mail_list_id:
           type: string
         mail_list_name:
@@ -1653,6 +1668,17 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channels:
+          description: 'Where it is to go: email, inbox; null when it was not said,
+            which is email.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
+          x-nullable: true
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -4845,6 +4871,21 @@ components:
             version).'
           example: club:duyuru
           type: string
+        channels:
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: 'The sender''s statement that the mail''s main purpose is not
             promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo
@@ -4856,6 +4897,10 @@ components:
             refused (400 mail_task.commercial_content_not_allowed). With duyuru, true
             is kept; a later version requires it. Ignored with islem.'
           type: boolean
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: What the items say; only with inbox among the channels.
+          x-nullable: true
         mail_list_id:
           description: An internal mailing list or a Keycloak group; or recipients,
             never both.
@@ -7045,7 +7090,9 @@ paths:
         it is. Nothing of the send is checked but its shape, so an unfinished one
         is kept. A draft is deleted 30 days after its last write, and when it is sent.
         Whoever may send (skynotify:mails:write, skynotify:mails:send) or submit for
-        approval (skynotify:templates:read). Served with Cache-Control: no-store.'
+        approval (skynotify:templates:read). Served with Cache-Control: no-store.
+        A field the draft does not know is refused, never dropped: what is sent later
+        is all of what was written.'
       operationId: saveMailTaskDraft
       parameters:
       - description: Draft ID, the client's own for a new one
@@ -7082,7 +7129,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'request.id_invalid; validation.error: a field''s shape, an
-            address named twice, or both a list and people'
+            address named twice, or both a list and people; validation.error on body:
+            a field a draft does not know; send.inbox_not_enabled: it names the inbox
+            while MANUAL_INBOX_CHANNEL is off'
         "403":
           content:
             application/json:
@@ -7130,7 +7179,9 @@ paths:
         roles are read now: to a list or a group, or with scheduled_at, skynotify:mails:write;
         to people skynotify:mails:send or skynotify:mails:write. Whoever may only
         submit for approval submits the draft''s content (POST /mail_approvals) and
-        deletes the draft. Served with Cache-Control: no-store.'
+        deletes the draft. Served with Cache-Control: no-store. Its channels are POST
+        /mail_tasks'' own: a draft to the inbox alone queues no mail, and one to people
+        cannot go there.'
       operationId: sendMailTaskDraft
       parameters:
       - description: Draft ID
@@ -7174,7 +7225,8 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: request.id_invalid; mail_task_draft.idempotency_key_required;
             schedule.too_soon, schedule.too_far; schedule.variables_missing (params.missing);
-            otherwise as the send routes
+            otherwise as the send routes; the inbox channel's refusals (send.inbox_not_enabled,
+            send.inbox_needs_accounts, send.inbox_invalid…)
         "403":
           content:
             application/json:
@@ -7204,7 +7256,8 @@ paths:
           description: 'mail_task_draft.incomplete (params.missing: template_id, audience);
             mail_task_draft.template_unavailable; mail_task_draft.audience_unavailable;
             mail.audience_unavailable: the Keycloak group is gone; schedule.content_invalid
-            (params.error); mail_task_draft.idempotency_key_reused'
+            (params.error); mail_task_draft.idempotency_key_reused; send.inbox_no_recipients
+            (params.counts)'
         "503":
           content:
             application/json:

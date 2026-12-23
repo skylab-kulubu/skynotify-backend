@@ -654,6 +654,10 @@ type MailTaskDraft struct {
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
+	// Where the send is to go: email, inbox. NULL when it was not said (email).
+	Channels []string `json:"channels"`
+	// What the send's inbox items are to say: {title, summary, link}; NULL for nothing.
+	Inbox []byte `json:"inbox"`
 }
 
 // Drafts that were sent, with the Idempotency-Key and its answer. Kept 72 hours.

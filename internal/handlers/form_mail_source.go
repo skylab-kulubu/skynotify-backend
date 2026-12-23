@@ -71,9 +71,11 @@ func WithFormSourceClock(now func() time.Time) MailHandlerOption {
 	}
 }
 
-// Only the new source bodies reject unknown fields. In particular, a browser
-// cannot turn a source send into a caller-supplied recipient or actor list.
-func bindFormSourceBody(c fiber.Ctx, out any) error {
+// bindKnownFields reads a body that may hold no field out does not know: a
+// Forms source's, which a browser must not turn into a caller-supplied
+// recipient or actor list, and a draft's, which would be kept and later sent
+// without what it said.
+func bindKnownFields(c fiber.Ctx, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(c.Body()))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
@@ -306,7 +308,7 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	var p requests.CreateFormMailSource
-	if err := bindFormSourceBody(c, &p); err != nil {
+	if err := bindKnownFields(c, &p); err != nil {
 		return err
 	}
 	to, err := validateFormSource(p, h.formSourceLimit)
@@ -411,7 +413,7 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Router			/mail_tasks/form-source [post]
 func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	var p requests.SendFormSource
-	if err := bindFormSourceBody(c, &p); err != nil {
+	if err := bindKnownFields(c, &p); err != nil {
 		return err
 	}
 	if p.ScheduledAt != nil {

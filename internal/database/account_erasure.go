@@ -382,7 +382,7 @@ func (e *eraser) run(ctx context.Context, steps []erasureStep) error {
 // lockSendDrafts holds every draft the erasure touches until it is done.
 func (e *eraser) lockSendDrafts(ctx context.Context) error {
 	_, err := e.tx.Exec(ctx, `SELECT d.id FROM mail_task_drafts d
- WHERE d.owner_sub = @subject OR `+draftToPerson+` OR `+nameIn("d.body_variables::text")+`
+ WHERE d.owner_sub = @subject OR `+draftToPerson+` OR `+nameIn("d.body_variables::text")+` OR `+nameIn("COALESCE(d.inbox::text, '')")+`
  ORDER BY d.id FOR UPDATE`, e.args)
 	if err != nil {
 		return fmt.Errorf("lock send drafts: %w", err)
@@ -555,6 +555,14 @@ var keepNamesSteps = []erasureStep{
 		      SET body_variables = '{}'::jsonb, revision = revision + 1
 		      WHERE d.body_variables <> '{}'::jsonb
 		        AND ` + nameIn("d.body_variables::text"),
+	},
+	{
+		name:  "send draft inbox text",
+		count: AccountErasureVariablesCleared,
+		sql: `UPDATE mail_task_drafts d
+		      SET inbox = NULL, revision = revision + 1
+		      WHERE d.inbox IS NOT NULL
+		        AND ` + nameIn("d.inbox::text"),
 	},
 	{
 		// The person's inbox (ADR 0070), whatever its age: items are kept
@@ -998,12 +1006,13 @@ var dropAddressSteps = []erasureStep{
 	},
 	{
 		// Anyone else's draft to the person: they are taken out of it, and one
-		// to them alone loses its variables too, as a send does.
+		// to them alone loses its variables and inbox text too, as a send does.
 		name:  "send draft recipients",
 		count: AccountErasureSendDraftRecipientsRemoved,
 		sql: `UPDATE mail_task_drafts d
 		      SET recipients = left_over.people,
 		          body_variables = CASE WHEN left_over.people = '[]'::jsonb THEN '{}'::jsonb ELSE d.body_variables END,
+		          inbox = CASE WHEN left_over.people = '[]'::jsonb THEN NULL ELSE d.inbox END,
 		          revision = d.revision + 1
 		      FROM (SELECT x.id,
 		                   COALESCE(jsonb_agg(p.person ORDER BY p.position)
