@@ -2010,8 +2010,8 @@ ORDER BY d.day;
 -- little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
 -- orders, with the same filters and columns. refused is the recipients
 -- the relay refused for good while sending (in failed, and in undelivered).
--- first_sent_at is when the send's first mail went out, or when the send was
--- made while none has: whether undelivered and refused are known hangs on it
+-- first_sent_at and last_sent_at are when the send's first and last mail went
+-- out, or when the send was made while none has: whether undelivered and refused are known hangs on it
 -- (bounce.Reader.Known, bounce.RefusalsKnown).
 -- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
@@ -2093,7 +2093,8 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2111,6 +2112,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -2257,7 +2259,8 @@ SELECT mt.id,
        mt.cancelled_at,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
-       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2275,6 +2278,7 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
                                     min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
@@ -3430,19 +3434,31 @@ WHERE mailbox = sqlc.arg(mailbox)::text
 -- Records one poll of a mailbox: its delta link when the poll reached the
 -- end (NULL keeps the one before, so a poll that failed half way starts
 -- again from there), when, its error (NULL: none) and what the reports it
--- read came to, added to the counts.
+-- read came to, added to the counts. Only a poll that reached the end is a
+-- read (last_read_at); the first one, and one 30 days or more after the last,
+-- records what came in the 30 days before it (records_since).
 -- name: RecordBounceReaderPoll :exec
 INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, last_error, reports, not_dsn,
                                       unmatched, hard, soft, delay, other_recipient, duplicate, no_failure,
-                                      unreadable)
+                                      unreadable, last_read_at, records_since)
 VALUES (sqlc.arg(mailbox)::text, sqlc.arg(mode)::text, sqlc.narg(delta_link)::text, sqlc.arg(polled_at)::timestamptz,
         sqlc.narg(last_error)::text, sqlc.arg(reports)::bigint, sqlc.arg(not_dsn)::bigint,
         sqlc.arg(unmatched)::bigint, sqlc.arg(hard)::bigint, sqlc.arg(soft)::bigint, sqlc.arg(delay)::bigint,
         sqlc.arg(other_recipient)::bigint, sqlc.arg(duplicate)::bigint, sqlc.arg(no_failure)::bigint,
-        sqlc.arg(unreadable)::bigint)
+        sqlc.arg(unreadable)::bigint,
+        CASE WHEN sqlc.narg(delta_link)::text IS NOT NULL THEN sqlc.arg(polled_at)::timestamptz END,
+        CASE WHEN sqlc.narg(delta_link)::text IS NOT NULL THEN sqlc.arg(polled_at)::timestamptz - interval '30 days' END)
 ON CONFLICT (mailbox, mode) DO UPDATE SET delta_link      = COALESCE(EXCLUDED.delta_link,
                                                                      mail_bounce_reader_state.delta_link),
                                           last_polled_at  = EXCLUDED.last_polled_at,
+                                          last_read_at    = COALESCE(EXCLUDED.last_read_at,
+                                                                     mail_bounce_reader_state.last_read_at),
+                                          records_since   = CASE
+                                                                WHEN EXCLUDED.last_read_at IS NULL
+                                                                    OR EXCLUDED.last_read_at - interval '30 days' <
+                                                                       mail_bounce_reader_state.last_read_at
+                                                                    THEN mail_bounce_reader_state.records_since
+                                                                ELSE EXCLUDED.records_since END,
                                           last_error      = EXCLUDED.last_error,
                                           reports         = mail_bounce_reader_state.reports + EXCLUDED.reports,
                                           not_dsn         = mail_bounce_reader_state.not_dsn + EXCLUDED.not_dsn,
@@ -3461,6 +3477,7 @@ ON CONFLICT (mailbox, mode) DO UPDATE SET delta_link      = COALESCE(EXCLUDED.de
 SELECT mailbox,
        mode,
        last_polled_at,
+       last_read_at,
        last_error,
        reports,
        not_dsn,
@@ -3475,17 +3492,21 @@ SELECT mailbox,
 FROM mail_bounce_reader_state
 ORDER BY mailbox, mode;
 
--- Since when the NDR reader records reports (mode on), and when it last polled;
--- no row when it never read a mailbox to the end in that mode. A mailbox keeps
--- a report 30 days and the first poll reads all of it: what came up to 30 days
--- before is recorded too.
+-- Since when the NDR reader has recorded every report (mode on) and until
+-- when, over mailboxes, the ones it is set to read; an empty array (the reader
+-- is off) takes every mailbox it recorded. A send does not say which mailbox
+-- its reports come back to, so the mailbox that began last and the one read
+-- longest ago decide. No row while any of them was never read to the end.
 -- name: GetBounceReaderRecord :one
-SELECT (min(created_at) - interval '30 days')::timestamptz AS records_since,
-       COALESCE(max(last_polled_at), min(created_at))::timestamptz AS last_polled_at
+SELECT max(records_since)::timestamptz AS records_since,
+       min(last_read_at)::timestamptz  AS last_read_at
 FROM mail_bounce_reader_state
 WHERE mode = 'on'
-  AND delta_link IS NOT NULL
-HAVING count(*) > 0;
+  AND (cardinality(sqlc.arg(mailboxes)::text[]) = 0 OR mailbox = ANY (sqlc.arg(mailboxes)::text[]))
+HAVING count(*) > 0
+   AND count(last_read_at) = CASE
+                                 WHEN cardinality(sqlc.arg(mailboxes)::text[]) = 0 THEN count(*)
+                                 ELSE cardinality(sqlc.arg(mailboxes)::text[]) END;
 
 -- Of the e-mails sent in the last days days (still sent: a relay's refusal is
 -- failed), how many a report later said did not reach their address (hard),
