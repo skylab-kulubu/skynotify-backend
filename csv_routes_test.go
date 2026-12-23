@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -286,4 +288,104 @@ func TestCSVDownloadsAreRecorded(t *testing.T) {
 		t.Errorf("without its record: %d %s, want 500 and no file", status, raw)
 	}
 	download(t, app, searchReader, "/v1/suppressions.csv") // the refused one gave its place back
+}
+
+// Who downloaded a CSV file: GET /v1/csv_downloads, newest first, for the audit
+// role alone. The roles that download the files do not read it.
+func TestCSVDownloadsAreListedForTheAuditRole(t *testing.T) {
+	app, store, exec := csvApp(t)
+	for range 2 {
+		download(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/recipients.csv")
+	}
+	download(t, app, searchReader, "/v1/mail_tasks.csv?kind=single&q=zeynep&from=2026-11-01&sent_by="+searchOperator)
+	download(t, app, searchReader, "/v1/suppressions.csv?reason=unsubscribed&q=uye1")
+	exec(`UPDATE csv_downloads SET actor_name = 'Ada Lovelace', created_at = '2026-12-01 10:00+03'::timestamptz + id * interval '1 day'`)
+
+	list := func(query string) ([]handlers.CSVDownloadRecord, string) {
+		t.Helper()
+		request := httptest.NewRequest("GET", "/v1/csv_downloads"+query, nil)
+		request.Header.Set("X-Test-Roles", handlers.AuditReadRole)
+		response, err := app.Test(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := string(body)
+		if response.StatusCode != fiber.StatusOK || response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d, Cache-Control %q, %s", query, response.StatusCode, response.Header.Get("Cache-Control"), raw)
+		}
+		// Neither the search nor the sender asked for, nor anybody's address.
+		for _, private := range []string{"zeynep", "uye1", "ornek.example.net"} {
+			if strings.Contains(raw, private) {
+				t.Errorf("%s: %q in %s", query, private, raw)
+			}
+		}
+		var records []handlers.CSVDownloadRecord
+		if err := json.Unmarshal(body, &records); err != nil {
+			t.Fatal(err)
+		}
+		return records, response.Header.Get("X-Total-Count")
+	}
+	kinds := func(records []handlers.CSVDownloadRecord) string {
+		out := make([]string, len(records))
+		for i, record := range records {
+			out[i] = record.Kind
+		}
+		return strings.Join(out, " ")
+	}
+
+	records, total := list("")
+	if got := kinds(records); got != "suppressions sends recipients recipients" || total != "4" {
+		t.Fatalf("%s of %s, want the four, newest first", got, total)
+	}
+	if got := records[0].Filters; got.Reason == nil || *got.Reason != "unsubscribed" || !got.Q || got.SentBy {
+		t.Errorf("the suppression list's filters: %+v", got)
+	}
+	if got := records[1].Filters; !slices.Equal(got.Kind, []string{"single"}) || got.From == nil || got.Before != nil || !got.Q || !got.SentBy {
+		t.Errorf("the send list's filters: %+v", got)
+	}
+	last := records[3]
+	if last.TaskID == nil || last.TaskID.String() != searchSendA || last.RowCount != 12 || last.Actor.Sub == nil ||
+		*last.Actor.Sub != searchOperator || last.Actor.Name == nil || *last.Actor.Name != "Ada Lovelace" || records[0].TaskID != nil {
+		t.Errorf("a send's recipients: %+v", last)
+	}
+
+	for query, want := range map[string][2]string{
+		"?_start=1&_end=3":                 {"sends recipients", "4"},
+		"?kind=recipients&_end=1":          {"recipients", "2"},
+		"?task_id=" + searchSendA:          {"recipients recipients", "2"},
+		"?task_id=" + searchSendB:          {"", "0"},
+		"?from=2026-12-03&to=2026-12-04":   {"sends recipients", "2"},
+		"?to=2026-12-02T10:00:00%2B03:00":  {"recipients", "1"},
+		"?kind=suppressions&to=2026-12-04": {"", "0"},
+	} {
+		if records, total := list(query); kinds(records) != want[0] || total != want[1] {
+			t.Errorf("%s: %q of %s, want %q of %s", query, kinds(records), total, want[0], want[1])
+		}
+	}
+	for _, query := range []string{"?kind=hepsi", "?task_id=x", "?from=dun", "?to=yarin", "?from=2026-12-04&to=2026-12-03"} {
+		if status, raw, _ := searchGet(t, app, handlers.AuditReadRole, "/v1/csv_downloads"+query); status != fiber.StatusBadRequest {
+			t.Errorf("%s: %d %s, want 400", query, status, raw)
+		}
+	}
+	for _, roles := range []string{searchReader, "skynotify:mails:write,skynotify:mails:send,skynotify:mails:approve", handlers.SuppressionsManageRole} {
+		if status, raw, _ := searchGet(t, app, roles, "/v1/csv_downloads"); status != fiber.StatusForbidden {
+			t.Errorf("%s: %d %s, want 403", roles, status, raw)
+		}
+	}
+
+	// The operator's own request has no audience in these fixtures, so another
+	// person's account is erased.
+	erased := uuid.NewString()
+	exec(`UPDATE csv_downloads SET actor_sub = $1`, erased)
+	erasure := database.AccountErasure{RequestID: uuid.New(), Subject: erased, Emails: []string{"ada@ornek.example.net"}}
+	if _, err := store.EraseAccount(context.Background(), erasure); err != nil {
+		t.Fatal(err)
+	}
+	if records, _ := list(""); *records[0].Actor.Sub == erased || *records[0].Actor.Name != database.DeletedUserName {
+		t.Errorf("an erased account: %+v", records[0].Actor)
+	}
 }

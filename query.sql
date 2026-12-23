@@ -4109,6 +4109,25 @@ WHERE id = sqlc.arg(id);
 INSERT INTO csv_downloads (kind, task_id, filters, row_count, actor_sub, actor_name)
 VALUES (sqlc.arg(kind), sqlc.narg(task_id), sqlc.arg(filters), sqlc.arg(row_count), sqlc.narg(actor_sub), sqlc.narg(actor_name));
 
+-- Who downloaded a CSV file, newest first (idx_csv_downloads_created).
+-- name: ListCSVDownloads :many
+SELECT id, kind, task_id, filters, row_count, actor_sub, actor_name, created_at
+FROM csv_downloads
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(task_id)::uuid IS NULL OR task_id = sqlc.narg(task_id)::uuid)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: CountCSVDownloads :one
+SELECT count(*)
+FROM csv_downloads
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(task_id)::uuid IS NULL OR task_id = sqlc.narg(task_id)::uuid)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz);
+
 -- Deletes up to batch_size of the oldest records of CSV downloads that are
 -- older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
 -- name: DeleteOldCSVDownloads :execrows

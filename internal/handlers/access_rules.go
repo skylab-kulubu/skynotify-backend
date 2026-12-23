@@ -31,6 +31,8 @@ var (
 
 	// The sends, their recipients and content, and a person's mail history.
 	ReadSends = Rule{MailsReadRole}
+	// Who downloaded a CSV file.
+	ReadCSVDownloads = Rule{AuditReadRole}
 	// Who opened a sensitive send's content.
 	ReadContentViews = Rule{AuditReadRole}
 	// A direct send to a list or to Forms respondents, and to named people.

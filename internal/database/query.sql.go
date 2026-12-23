@@ -673,6 +673,34 @@ func (q *Queries) CountArchivedTemplates(ctx context.Context, search *string) (i
 	return count, err
 }
 
+const countCSVDownloads = `-- name: CountCSVDownloads :one
+SELECT count(*)
+FROM csv_downloads
+WHERE ($1::text IS NULL OR kind = $1::text)
+  AND ($2::uuid IS NULL OR task_id = $2::uuid)
+  AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+`
+
+type CountCSVDownloadsParams struct {
+	Kind          *string    `json:"kind"`
+	TaskID        *uuid.UUID `json:"task_id"`
+	CreatedFrom   *time.Time `json:"created_from"`
+	CreatedBefore *time.Time `json:"created_before"`
+}
+
+func (q *Queries) CountCSVDownloads(ctx context.Context, arg CountCSVDownloadsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCSVDownloads,
+		arg.Kind,
+		arg.TaskID,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countInboxItems = `-- name: CountInboxItems :one
 SELECT count(*) FILTER (WHERE seen_at IS NULL) AS unseen,
        count(*) FILTER (WHERE read_at IS NULL) AS unread
@@ -5534,6 +5562,63 @@ func (q *Queries) ListBounceReaderStates(ctx context.Context) ([]ListBounceReade
 			&i.Duplicate,
 			&i.NoFailure,
 			&i.Unreadable,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCSVDownloads = `-- name: ListCSVDownloads :many
+SELECT id, kind, task_id, filters, row_count, actor_sub, actor_name, created_at
+FROM csv_downloads
+WHERE ($1::text IS NULL OR kind = $1::text)
+  AND ($2::uuid IS NULL OR task_id = $2::uuid)
+  AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+ORDER BY created_at DESC, id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListCSVDownloadsParams struct {
+	Kind          *string    `json:"kind"`
+	TaskID        *uuid.UUID `json:"task_id"`
+	CreatedFrom   *time.Time `json:"created_from"`
+	CreatedBefore *time.Time `json:"created_before"`
+	RowOffset     int32      `json:"row_offset"`
+	RowLimit      int32      `json:"row_limit"`
+}
+
+// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
+func (q *Queries) ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error) {
+	rows, err := q.db.Query(ctx, listCSVDownloads,
+		arg.Kind,
+		arg.TaskID,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CsvDownload
+	for rows.Next() {
+		var i CsvDownload
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.TaskID,
+			&i.Filters,
+			&i.RowCount,
+			&i.ActorSub,
+			&i.ActorName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

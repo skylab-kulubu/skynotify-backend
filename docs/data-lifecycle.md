@@ -268,7 +268,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   /v1/mail_tasks/{id}/recipients.csv`, `/v1/mail_tasks.csv`,
   `/v1/suppressions.csv`): `actor_sub` with `actor_name`, when, how many rows,
   the send, and the filters; of a search text or a sender only that one was
-  given. Written before the file is sent. Kept
+  given. Written before the file is sent. Read with `skynotify:audit:read`
+  alone (`GET /v1/csv_downloads`). Kept
   `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it.
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
