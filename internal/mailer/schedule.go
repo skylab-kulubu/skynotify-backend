@@ -203,55 +203,64 @@ type Scheduled struct {
 
 // Schedule opens a send that goes out later (Mailer.Schedule): one
 // transaction, in which the template is held, so that the version checked and
-// pinned is the one it publishes then.
+// pinned is the one it publishes then. ctx's SendHook, if any, runs in it too.
 func (m *mailerImpl) Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error) {
 	var scheduled Scheduled
+	hook := sendHookOf(ctx)
 	err := m.db.InTx(ctx, func(q *database.Queries) error {
-		now, err := q.DatabaseNow(ctx)
-		if err != nil {
+		var err error
+		if scheduled, err = m.schedule(ctx, q, params); err != nil || hook == nil {
 			return err
 		}
-		if err := CheckScheduleTime(now, params.At); err != nil {
-			return err
-		}
-		template, err := q.ShareLockTemplate(ctx, params.TemplateID)
-		if err != nil {
-			return err
-		}
-		if template.ArchivedAt != nil || template.PublishedVersionID == nil {
-			return pgx.ErrNoRows
-		}
-		version, err := q.GetTemplateVersion(ctx, database.GetTemplateVersionParams{TemplateID: template.ID, ID: *template.PublishedVersionID})
-		if err != nil {
-			return err
-		}
-		// A send to the inbox alone renders no mail.
-		if !params.Inbox.only() {
-			if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
-				return err
-			}
-		}
-		send, err := m.queueOf(q, PriorityBulk, nil).openScheduled(ctx, params)
-		if err != nil {
-			return err
-		}
-		pin := database.ScheduleMailTaskParams{ID: send.taskID, At: params.At, TemplateVersionID: version.TemplateVersionSummary.ID}
-		if params.Recipient != nil {
-			pin.RecipientName, pin.RecipientEmail = &params.Recipient.FullName, &params.Recipient.Email
-		}
-		row, err := q.ScheduleMailTask(ctx, pin)
-		if err != nil {
-			return err
-		}
-		scheduled = Scheduled{ID: row.ID, At: row.ScheduledAt}
-		return q.RecordMailTaskEvent(ctx, database.RecordMailTaskEventParams{
-			TaskID: row.ID, Kind: TaskEventScheduled, ActorSub: &params.SentBy, ActorName: params.SentByName, ScheduledAt: &row.ScheduledAt,
-		})
+		return hook(ctx, q, Sent{TaskID: scheduled.ID})
 	})
 	if err != nil {
 		return Scheduled{}, err
 	}
 	return scheduled, nil
+}
+
+// schedule is Schedule in q's transaction.
+func (m *mailerImpl) schedule(ctx context.Context, q *database.Queries, params ScheduleParams) (Scheduled, error) {
+	now, err := q.DatabaseNow(ctx)
+	if err != nil {
+		return Scheduled{}, err
+	}
+	if err := CheckScheduleTime(now, params.At); err != nil {
+		return Scheduled{}, err
+	}
+	template, err := q.ShareLockTemplate(ctx, params.TemplateID)
+	if err != nil {
+		return Scheduled{}, err
+	}
+	if template.ArchivedAt != nil || template.PublishedVersionID == nil {
+		return Scheduled{}, pgx.ErrNoRows
+	}
+	version, err := q.GetTemplateVersion(ctx, database.GetTemplateVersionParams{TemplateID: template.ID, ID: *template.PublishedVersionID})
+	if err != nil {
+		return Scheduled{}, err
+	}
+	// A send to the inbox alone renders no mail.
+	if !params.Inbox.only() {
+		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
+			return Scheduled{}, err
+		}
+	}
+	send, err := m.queueOf(q, PriorityBulk, nil).openScheduled(ctx, params)
+	if err != nil {
+		return Scheduled{}, err
+	}
+	pin := database.ScheduleMailTaskParams{ID: send.taskID, At: params.At, TemplateVersionID: version.TemplateVersionSummary.ID}
+	if params.Recipient != nil {
+		pin.RecipientName, pin.RecipientEmail = &params.Recipient.FullName, &params.Recipient.Email
+	}
+	row, err := q.ScheduleMailTask(ctx, pin)
+	if err != nil {
+		return Scheduled{}, err
+	}
+	return Scheduled{ID: row.ID, At: row.ScheduledAt}, q.RecordMailTaskEvent(ctx, database.RecordMailTaskEventParams{
+		TaskID: row.ID, Kind: TaskEventScheduled, ActorSub: &params.SentBy, ActorName: params.SentByName, ScheduledAt: &row.ScheduledAt,
+	})
 }
 
 // A scheduled send's own events (mail_task_events).

@@ -41,6 +41,10 @@ var (
 	// test mail as well).
 	SendToLists  = Rule{mailsWriteRole}
 	SendToPeople = Rule{mailsSendRole, mailsWriteRole}
+	// Writing a draft of a send, their own: whoever may send it, or submit it
+	// for approval. Reading and deleting their own takes no role, so that a
+	// person who lost one still gets at what they wrote.
+	WriteDrafts = Rule{mailsWriteRole, mailsSendRole, templatesReadRole}
 	// Pause, resume and cancel: their own sends; every send takes DirectSender.
 	ControlOwnSends = Rule{mailsWriteRole}
 	// Retrying failures: their own sends; every send takes retriesEverySend.

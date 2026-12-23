@@ -102,6 +102,9 @@ type Querier interface {
 	// CloseRestoredQueueItems writes a restored row. A process firing one of them
 	// right now holds its row: this waits, and then finds it fired or not.
 	CloseRestoredSchedules(ctx context.Context, before time.Time) (int64, error)
+	// A draft's revision, and whether it already says this: the write was made and
+	// its answer lost.
+	CompareMailTaskDraft(ctx context.Context, arg CompareMailTaskDraftParams) (CompareMailTaskDraftRow, error)
 	ConsumeMailFormSource(ctx context.Context, arg ConsumeMailFormSourceParams) (MailFormSource, error)
 	CountAllMailingListsIncludingArchived(ctx context.Context, search *string) (int64, error)
 	CountAllTemplatesIncludingArchived(ctx context.Context, search *string) (int64, error)
@@ -113,6 +116,7 @@ type Querier interface {
 	CountMailApprovals(ctx context.Context, arg CountMailApprovalsParams) (int64, error)
 	CountMailQueueByStatus(ctx context.Context) (CountMailQueueByStatusRow, error)
 	CountMailQueueItemsByTaskId(ctx context.Context, arg CountMailQueueItemsByTaskIdParams) (int64, error)
+	CountMailTaskDrafts(ctx context.Context, ownerSub string) (int, error)
 	// A send's failed recipients by class (docs/delivery-failures.md): a row's
 	// failure_class, or for a row failed before the column, the class its error
 	// reads as (mail_failure_class). Counts only.
@@ -220,6 +224,8 @@ type Querier interface {
 	// template's content_sensitive ('unset' for NULL). It never changes after:
 	// mail_task_content_sensitive() reads it first (20261020120000).
 	CreateMailTask(ctx context.Context, arg CreateMailTaskParams) (CreateMailTaskRow, error)
+	// No row when the id is taken, by whomever.
+	CreateMailTaskDraft(ctx context.Context, arg CreateMailTaskDraftParams) (int64, error)
 	// A tracked send's links that are the same for every recipient, each with
 	// its own token (open and click tracking), its label and role (one row per
 	// <a>: two anchors to one address are two rows, in the mail's order).
@@ -265,6 +271,7 @@ type Querier interface {
 	// The inbox sweep: at most batch_size items past their expiry.
 	DeleteExpiredInboxItems(ctx context.Context, arg DeleteExpiredInboxItemsParams) (int64, error)
 	DeleteExpiredMailFormSources(ctx context.Context, arg DeleteExpiredMailFormSourcesParams) (int64, error)
+	DeleteMailTaskDraft(ctx context.Context, arg DeleteMailTaskDraftParams) (int64, error)
 	DeleteNotificationVariant(ctx context.Context, arg DeleteNotificationVariantParams) error
 	// Deletes up to batch_size of the oldest records of CSV downloads that are
 	// older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
@@ -274,6 +281,10 @@ type Querier interface {
 	DeleteOldMailBounces(ctx context.Context, arg DeleteOldMailBouncesParams) (int64, error)
 	// Deletes up to batch_size of the engine's events older than retention_days.
 	DeleteOldMailEngineEvents(ctx context.Context, arg DeleteOldMailEngineEventsParams) (int64, error)
+	DeleteOldMailTaskDraftSends(ctx context.Context, arg DeleteOldMailTaskDraftSendsParams) (int64, error)
+	// Deletes up to batch_size of the drafts nobody has written for
+	// retention_days, the oldest first.
+	DeleteOldMailTaskDrafts(ctx context.Context, arg DeleteOldMailTaskDraftsParams) (int64, error)
 	// Deletes up to batch_size of the keys older than retention_hours: the
 	// content sweep's step.
 	DeleteOldMailTaskIdempotencyKeys(ctx context.Context, arg DeleteOldMailTaskIdempotencyKeysParams) (int64, error)
@@ -316,6 +327,8 @@ type Querier interface {
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
+	// The send of the draft, or else the one the key was used for.
+	FindMailTaskDraftSend(ctx context.Context, arg FindMailTaskDraftSendParams) (FindMailTaskDraftSendRow, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
 	// A NULL search lists every list; else those whose name or description
@@ -420,6 +433,7 @@ type Querier interface {
 	// whether it is one (bulk: its rows are in the bulk lane), who sent it, and
 	// whether any of its rows are still to be sent.
 	GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMailTaskControlRow, error)
+	GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftParams) (GetMailTaskDraftRow, error)
 	// What GET /mail_tasks/{id}/events reads from the send's own rows: who
 	// queued it and when, its recipients by outcome, when the last of them was
 	// answered, the permanent failures reported after sending (a hard bounce
@@ -642,6 +656,8 @@ type Querier interface {
 	// idx_mail_tracking_events_queue. The link a click was on is read with
 	// ListTrackingLinks.
 	ListMailQueueItemTrackingEvents(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemTrackingEventsRow, error)
+	// A person's drafts, last written first, without their variables or people.
+	ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]ListMailTaskDraftsRow, error)
 	// A send's own events, oldest first (GET /mail_tasks/{id}/events).
 	ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error)
 	// The links a tracked row's mail gets its click addresses for when it goes
@@ -840,6 +856,11 @@ type Querier interface {
 	// not used: someone deciding it would be refused as busy (LockMailApproval).
 	LockMailApprovalInbox(ctx context.Context, approvalID uuid.UUID) error
 	LockMailFormSource(ctx context.Context, id uuid.UUID) (MailFormSource, error)
+	// The drafts of a send (docs/gonderim-taslagi.md). Every query names the owner:
+	// another's draft is one that is not there.
+	// One writer of a person's new drafts at a time, so the limit holds in every
+	// process.
+	LockMailTaskDrafts(ctx context.Context, ownerSub string) error
 	// A scheduled send as an edit reads it (PATCH /mail_tasks/{id}/schedule), its
 	// row locked: a process taking it to fire skips it meanwhile, and one that took
 	// it first makes this wait and then read firing. seconds_left is until its
@@ -956,6 +977,7 @@ type Querier interface {
 	// retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
 	// writes uncertain).
 	RecordMailEngineEvent(ctx context.Context, kind string) error
+	RecordMailTaskDraftSend(ctx context.Context, arg RecordMailTaskDraftSendParams) error
 	// Writes one of a send's own events (mail_task_events): a schedule set,
 	// changed or given up (scheduled, rescheduled, schedule_failed), a pause, a
 	// resume, a cancel or a retry of its failures (retry_requested), with who did
@@ -1047,6 +1069,8 @@ type Querier interface {
 	// with no operator's label changes nothing.
 	RemoveOperatorVariableLabel(ctx context.Context, arg RemoveOperatorVariableLabelParams) (Template, error)
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
+	// Replaces a draft as it was at revision; no row when it has moved on.
+	ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskDraftParams) (int64, error)
 	// Puts a send's failed bulk rows worth another try back to pending: the
 	// transient ones, and the uncertain ones when asked (the mail may have gone
 	// out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
@@ -1200,6 +1224,9 @@ type Querier interface {
 	// suppressed for a mail that may have gone. The error becomes the
 	// suppression's, as queueing writes it; last_failure keeps the one before.
 	SuppressRetryRows(ctx context.Context, arg SuppressRetryRowsParams) (int64, error)
+	// Takes a draft out as it was at revision, in the transaction that queues its
+	// send: no row when another request sent, changed or deleted it first.
+	TakeMailTaskDraft(ctx context.Context, arg TakeMailTaskDraftParams) (int64, error)
 	TrackingHasOpen(ctx context.Context, queueID uuid.UUID) (bool, error)
 	// system_lane: a row of the send is in the system lane (priority > 0, as
 	// ProcessSystemQueueItems reads it). A tracked mail there is always one the

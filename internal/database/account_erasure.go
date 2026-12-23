@@ -68,6 +68,10 @@ const (
 	// and the stored recipient of one that never went out, cleared.
 	AccountErasureSchedulesStopped          = "schedules_stopped"
 	AccountErasureScheduleRecipientsCleared = "schedule_recipients_cleared"
+	// Drafts of sends (docs/gonderim-taslagi.md): the person's own deleted,
+	// and anyone else's drafts they were taken out of.
+	AccountErasureSendDraftsDeleted          = "send_drafts_deleted"
+	AccountErasureSendDraftRecipientsRemoved = "send_draft_recipients_removed"
 )
 
 // ErrAccountErasureInProgress says a send to the person, or another person's
@@ -175,6 +179,11 @@ func (s *Store) EraseAccount(ctx context.Context, erasure AccountErasure) (*Acco
 		if err != nil {
 			return err
 		}
+		// First: a draft being sent now is waited for, and the steps below
+		// then see its send.
+		if err := e.lockSendDrafts(ctx); err != nil {
+			return err
+		}
 		// Source sends and decisions lock source -> approval -> queue. Erasure
 		// uses that same order, before its existing queue/link steps.
 		if err := e.lockAndInvalidateFormSources(ctx); err != nil {
@@ -271,6 +280,8 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		              UNION ALL
 		              SELECT schedule_recipient_name FROM mail_tasks WHERE lower(schedule_recipient_email) IN (SELECT email FROM e)
 		              UNION ALL
+		              SELECT r ->> 'full_name' FROM mail_task_drafts d, jsonb_array_elements(d.recipients) r WHERE lower(r ->> 'email') IN (SELECT email FROM e)
+		              UNION ALL
 		              SELECT submitter_name FROM mail_approvals WHERE submitter_sub = @subject
 		              UNION ALL
 		              SELECT actor_name FROM mail_approval_events WHERE actor_sub = @subject
@@ -315,6 +326,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		AccountErasureInboxItemsDeleted, AccountErasureInboxItemsNamingDeleted, AccountErasureUnsubscribesDeleted,
 		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted, AccountErasureDevicesDeleted,
 		AccountErasureSchedulesStopped, AccountErasureScheduleRecipientsCleared,
+		AccountErasureSendDraftsDeleted, AccountErasureSendDraftRecipientsRemoved,
 	} {
 		counts[key] = 0
 	}
@@ -334,6 +346,11 @@ var mailNames = "(" + nameIn("q.subject") + " OR " + nameIn("q.body") + " OR " +
 // scheduledToPerson is a scheduled single mail (t) for the person that has not
 // gone out: its recipient is on the send until it does. Never NULL.
 const scheduledToPerson = "COALESCE(lower(t.schedule_recipient_email) = ANY (@emails::text[]), false)"
+
+// A draft (d) names the person among its people. Never NULL.
+const draftToPerson = `EXISTS (SELECT 1
+	                 FROM jsonb_array_elements(d.recipients) r
+	                 WHERE lower(r ->> 'email') = ANY (@emails::text[]))`
 
 // A queue row is to the person when it went to one of their addresses or,
 // when the send knew who it went to (mail_queue.recipient_sub), to their
@@ -358,6 +375,17 @@ func (e *eraser) run(ctx context.Context, steps []erasureStep) error {
 		if step.count != "" {
 			e.counts[step.count] += tag.RowsAffected()
 		}
+	}
+	return nil
+}
+
+// lockSendDrafts holds every draft the erasure touches until it is done.
+func (e *eraser) lockSendDrafts(ctx context.Context) error {
+	_, err := e.tx.Exec(ctx, `SELECT d.id FROM mail_task_drafts d
+ WHERE d.owner_sub = @subject OR `+draftToPerson+` OR `+nameIn("d.body_variables::text")+`
+ ORDER BY d.id FOR UPDATE`, e.args)
+	if err != nil {
+		return fmt.Errorf("lock send drafts: %w", err)
 	}
 	return nil
 }
@@ -507,6 +535,26 @@ var keepNamesSteps = []erasureStep{
 		      SET body_variables = '{}'::jsonb
 		      WHERE body_variables <> '{}'::jsonb
 		        AND ` + nameIn("body_variables::text"),
+	},
+	{
+		name:  "the person's send drafts",
+		count: AccountErasureSendDraftsDeleted,
+		sql:   `DELETE FROM mail_task_drafts WHERE owner_sub = @subject`,
+	},
+	{
+		// The draft was the person's own; its sends stay in mail_tasks.
+		name: "the person's sent drafts",
+		sql:  `DELETE FROM mail_task_draft_sends WHERE owner_sub = @subject`,
+	},
+	{
+		// Anyone else's draft that names the person. The new revision keeps a
+		// tab that has it open from writing the name back unseen.
+		name:  "send draft variables",
+		count: AccountErasureVariablesCleared,
+		sql: `UPDATE mail_task_drafts d
+		      SET body_variables = '{}'::jsonb, revision = revision + 1
+		      WHERE d.body_variables <> '{}'::jsonb
+		        AND ` + nameIn("d.body_variables::text"),
 	},
 	{
 		// The person's inbox (ADR 0070), whatever its age: items are kept
@@ -947,6 +995,24 @@ var dropAddressSteps = []erasureStep{
 		sql: `UPDATE mail_tasks t
 		      SET schedule_recipient_name = @deleted_name, schedule_recipient_email = ''
 		      WHERE ` + scheduledToPerson,
+	},
+	{
+		// Anyone else's draft to the person: they are taken out of it, and one
+		// to them alone loses its variables too, as a send does.
+		name:  "send draft recipients",
+		count: AccountErasureSendDraftRecipientsRemoved,
+		sql: `UPDATE mail_task_drafts d
+		      SET recipients = left_over.people,
+		          body_variables = CASE WHEN left_over.people = '[]'::jsonb THEN '{}'::jsonb ELSE d.body_variables END,
+		          revision = d.revision + 1
+		      FROM (SELECT x.id,
+		                   COALESCE(jsonb_agg(p.person ORDER BY p.position)
+		                            FILTER (WHERE NOT lower(p.person ->> 'email') = ANY (@emails::text[])), '[]'::jsonb) AS people
+		            FROM mail_task_drafts x,
+		                 jsonb_array_elements(x.recipients) WITH ORDINALITY AS p(person, position)
+		            GROUP BY x.id) left_over
+		      WHERE left_over.id = d.id
+		        AND ` + draftToPerson,
 	},
 	{
 		name:  "list memberships",

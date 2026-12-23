@@ -218,6 +218,14 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   with its send. The key is the caller's and is kept as sent: callers name
   the record (a ticket, a response, an erasure request), never an address, a
   name or a person's subject (README "Tek postada tekrar anahtarı").
+- `mail_task_drafts` — a person's draft of a send
+  ([gonderim-taslagi.md](gonderim-taslagi.md)): `owner_sub`, the people it names
+  (address and name) and what they wrote. Read by its owner alone. Deleted when
+  it is sent, when its owner deletes it, and by the content sweep 30 days after
+  its last write.
+- `mail_task_draft_sends` — that a draft was sent: its id, `owner_sub`, the
+  owner's `Idempotency-Key` and the answer (the sends' ids). No address and no
+  content. Deleted by the content sweep after 72 hours.
 - `mail_attachments` — a Mail attachment ([ADR 0082](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0082-the-ticket-qr-is-signed-and-static-the-ticket-page-is-a-link-and-core-renders-the-pdf.md); README "Posta eki"): a
   file a service sent with its mail to one person, today core's ticket PDF,
   which names the person. The file (`content`) is kept only while its queue
@@ -777,6 +785,10 @@ person is cleared whole, never masked.
 | `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `csv_downloads` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_test_sends` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `mail_task_drafts` | `owner_sub` = S | deleted (`send_drafts_deleted`) |
+| `mail_task_draft_sends` | `owner_sub` = S | deleted |
+| `mail_task_drafts`, anyone else's | `recipients` has an address in E | that person taken out (`send_draft_recipients_removed`); a draft to them alone loses its `body_variables` too; `revision` goes up |
+| `mail_task_drafts.body_variables`, anyone else's | names E or N | `{}`; `revision` goes up |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
@@ -835,7 +847,8 @@ bastırma listesi").
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
   `attachments_deleted`, `history_views_deleted`,
   `device_registrations_deleted`, `schedules_stopped`,
-  `schedule_recipients_cleared`. The counts
+  `schedule_recipients_cleared`, `send_drafts_deleted`,
+  `send_draft_recipients_removed`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),

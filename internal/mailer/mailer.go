@@ -251,6 +251,13 @@ type Mailer interface {
 	// pgx.ErrNoRows when the template or the internal list is archived or not
 	// there.
 	Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error)
+	// EnqueuePeople queues one mail a person sends to several people, a send
+	// of its own for each and in their order, all of them or none
+	// (people.go). bulk picks the lane, as POST /mail_tasks/single does for
+	// one. SchedulePeople schedules them so. hook, if any, runs in the same
+	// transaction.
+	EnqueuePeople(ctx context.Context, sends []database.CreateSingleMailTaskParams, bulk bool, hook SendsHook) ([]uuid.UUID, error)
+	SchedulePeople(ctx context.Context, sends []ScheduleParams, hook SendsHook) ([]Scheduled, error)
 }
 
 // Mailer's ways to queue a send pick the lane: Enqueue (a list),
@@ -787,11 +794,16 @@ type Sent struct {
 // at all. An error rolls the send back and is what Mailer's method returns.
 type SendHook func(ctx context.Context, q *database.Queries, sent Sent) error
 
+// ErrNobody says a send with a SendHook was not made: its list is empty, or it or
+// the template was archived meanwhile.
+var ErrNobody = errors.New("mailer: the send has no audience")
+
 type sendHookKey struct{}
 
 // WithSendHook is ctx carrying hook to the next send Mailer's methods queue
-// with it (POST /mail_tasks/single writes its caller's Idempotency-Key so).
-// A send that queues nothing (no task) does not call it.
+// or schedule with it (POST /mail_tasks/single writes its caller's
+// Idempotency-Key so). A send that would reach nobody does not call it: it is
+// not made, and Mailer's method returns ErrNobody.
 func WithSendHook(ctx context.Context, hook SendHook) context.Context {
 	return context.WithValue(ctx, sendHookKey{}, hook)
 }
@@ -819,8 +831,11 @@ func (m *mailerImpl) pooledWith(ctx context.Context, priority Priority, verdicts
 		if id, result, err = write(m.queueOf(q, priority, verdicts)); err != nil {
 			return err
 		}
-		if hook == nil || id == uuid.Nil {
+		if hook == nil {
 			return nil
+		}
+		if id == uuid.Nil {
+			return ErrNobody
 		}
 		return hook(ctx, q, Sent{TaskID: id, Tracked: result.tracked})
 	})
