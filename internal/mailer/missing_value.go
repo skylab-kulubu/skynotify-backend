@@ -1,6 +1,7 @@
 package mailer
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	textt "text/template"
@@ -65,10 +66,12 @@ func endActions(tree *parse.Tree, node parse.Node) {
 // givenByMailer are the variables every recipient's mail has from the mailer.
 var givenByMailer = map[string]bool{"Email": true, "FullName": true, "UnsubscribeUrl": true}
 
-// missingVariables names, sorted, what vars lacks for a mail: a variable its
-// subject or HTML references (ReferencedVariables, the rule the panel builds
-// its form by) that is not there or null, and one of required that is empty.
-// An empty text is a value: a field its sender left empty is sent so.
+// missingVariables names, sorted, what vars lacks for a mail, of the variables
+// its subject and HTML reference (ReferencedVariables, the rule the panel
+// builds its form by): one that is not there or null, and one of required that
+// is empty. An empty text is a value otherwise: a field its sender left empty
+// is sent so. A required one the mail does not use is not missed: the template
+// may have come to require it after the send's version.
 func missingVariables(subject, html string, vars map[string]interface{}, required []string) ([]string, error) {
 	missing := map[string]bool{}
 	for _, part := range []string{subject, html} {
@@ -77,15 +80,11 @@ func missingVariables(subject, html string, vars map[string]interface{}, require
 			return nil, err
 		}
 		for _, name := range names {
-			if vars[name] == nil {
+			text, isText := vars[name].(string)
+			empty := isText && strings.TrimSpace(text) == ""
+			if vars[name] == nil || empty && slices.Contains(required, name) {
 				missing[name] = true
 			}
-		}
-	}
-	for _, name := range required {
-		text, isText := vars[name].(string)
-		if vars[name] == nil || isText && strings.TrimSpace(text) == "" {
-			missing[name] = true
 		}
 	}
 	var names []string

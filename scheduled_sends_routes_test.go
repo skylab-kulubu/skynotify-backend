@@ -952,8 +952,27 @@ func TestAnEditOfAScheduledSendKeepsItsVariables(t *testing.T) {
 		t.Errorf("the edit = %d %s", status, raw)
 	}
 
-	// The values of a sensitive send are not listed: a reader sees none.
+	// The template comes to use and require another variable: the send goes with
+	// the version it was scheduled with, which does not know it.
 	sensitive := w.scheduleSingle("ayse@example.com")
+	later := w.seedTemplate("free.basic", "Serbest Gönderim", "{{.Subject}}", freeBasicHTML+"<p>{{.Imza}}</p>", "{{safeHTML .BodyHtml}}",
+		`[{"name":"BodyHtml","reason":null},{"name":"Imza","reason":null},{"name":"Subject","reason":null}]`)
+	if later.ID != w.freeBasic.ID {
+		t.Fatal("the template was made anew")
+	}
+	if status, raw := w.call("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": want}, &send); status != fiber.StatusOK || !reflect.DeepEqual(variables(send), want) {
+		t.Errorf("the edit after the template's = %d %s", status, raw)
+	}
+	params := w.refused("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": with(want, map[string]any{"Subject": ""})}, 400, "schedule.variables_missing")
+	if !reflect.DeepEqual(params["missing"], []any{"Subject"}) {
+		t.Errorf("an edit without the subject misses %v", params["missing"])
+	}
+	params = w.refused("yusuf", http.MethodPost, scheduleListPath, with(with(w.listSend(), duyuruFields), map[string]any{"scheduled_at": at(time.Hour)}), 400, "schedule.variables_missing")
+	if !reflect.DeepEqual(params["missing"], []any{"Imza"}) {
+		t.Errorf("a new send misses %v", params["missing"])
+	}
+
+	// The values of a sensitive send are not listed: a reader sees none.
 	w.exec(`UPDATE templates SET content_sensitive = true WHERE id = $1`, w.freeBasic.ID)
 	if send := w.read(sensitive); string(send.Variables) != "null" {
 		t.Errorf("a sensitive send's body_variables is %s, want null", send.Variables)
