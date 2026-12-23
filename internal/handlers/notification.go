@@ -132,10 +132,23 @@ type notificationHandlerImpl struct {
 	db     *database.Store
 	mailer mailer.Transactional
 	people PersonDirectory
+	inbox  *InboxMetrics
 }
 
-func NewNotificationHandler(db *database.Store, m mailer.Transactional, people PersonDirectory) NotificationHandler {
-	return &notificationHandlerImpl{db: db, mailer: m, people: people}
+// NotificationOption changes how NewNotificationHandler makes the handler.
+type NotificationOption func(*notificationHandlerImpl)
+
+// WithInboxMetrics counts the inbox items the notifications write.
+func WithInboxMetrics(metrics *InboxMetrics) NotificationOption {
+	return func(h *notificationHandlerImpl) { h.inbox = metrics }
+}
+
+func NewNotificationHandler(db *database.Store, m mailer.Transactional, people PersonDirectory, opts ...NotificationOption) NotificationHandler {
+	h := &notificationHandlerImpl{db: db, mailer: m, people: people}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // NotificationType is a notification type as the API serves it.
@@ -621,6 +634,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	if queued {
 		h.mailer.Wake()
 	}
+	h.inbox.wrote(inboxFromNotification, result.Channels[ChannelInbox].Queued)
 	logNotification(c.Context(), result, kind.Lane)
 	warnUnknownChannels(c.Context(), unknownChannels, &result.ID, kind.Key, result.Recipients)
 	if email, ok := result.Channels[ChannelEmail]; ok && email.TaskID != nil {

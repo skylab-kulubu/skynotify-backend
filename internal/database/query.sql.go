@@ -2144,6 +2144,30 @@ func (q *Queries) DeleteOldMailBounces(ctx context.Context, arg DeleteOldMailBou
 	return result.RowsAffected(), nil
 }
 
+const deleteOldMailEngineEvents = `-- name: DeleteOldMailEngineEvents :execrows
+DELETE
+FROM mail_engine_events
+WHERE id IN (SELECT e.id
+             FROM mail_engine_events e
+             WHERE e.created_at < now() - make_interval(days => $1::int)
+             ORDER BY e.created_at
+             LIMIT $2::int)
+`
+
+type DeleteOldMailEngineEventsParams struct {
+	RetentionDays int `json:"retention_days"`
+	BatchSize     int `json:"batch_size"`
+}
+
+// Deletes up to batch_size of the engine's events older than retention_days.
+func (q *Queries) DeleteOldMailEngineEvents(ctx context.Context, arg DeleteOldMailEngineEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldMailEngineEvents, arg.RetentionDays, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldMailTaskIdempotencyKeys = `-- name: DeleteOldMailTaskIdempotencyKeys :execrows
 DELETE
 FROM mail_task_idempotency_keys
@@ -3127,6 +3151,102 @@ func (q *Queries) GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApp
 		&i.RecipientEmails,
 		&i.RecipientFullNames,
 		&i.TaskIds,
+	)
+	return i, err
+}
+
+const getMailEngineState = `-- name: GetMailEngineState :one
+WITH failed AS (SELECT q.id,
+                       q.task_id,
+                       COALESCE(q.failure_class, mail_failure_class(q.error)) AS class,
+                       q.recipient_email,
+                       (q.manual_retries < $2::int
+                           AND q.recipient_email <> ''
+                           AND q.subject <> '')                               AS kept
+                FROM mail_queue q
+                WHERE q.status = 'failed'
+                  AND q.priority <= 0
+                  AND q.created_at >= now() - make_interval(days => $1::int)),
+     events AS (SELECT kind
+                FROM mail_engine_events
+                WHERE created_at >= now() - interval '24 hours')
+SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <= 0)    AS bulk_pending,
+       (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority > 0)     AS system_pending,
+       (SELECT count(*) FROM mail_queue WHERE status = 'processing' AND priority <= 0) AS bulk_processing,
+       (SELECT count(*) FROM mail_queue WHERE status = 'processing' AND priority > 0)  AS system_processing,
+       COALESCE((SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(next_attempt_at))
+                 FROM mail_queue
+                 WHERE status = 'pending' AND priority <= 0 AND next_attempt_at <= now()), -1)::float8 AS bulk_oldest_seconds,
+       COALESCE((SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(next_attempt_at))
+                 FROM mail_queue
+                 WHERE status = 'pending' AND priority > 0 AND next_attempt_at <= now()), -1)::float8  AS system_oldest_seconds,
+       (SELECT count(*) FROM mail_tasks WHERE paused_at IS NOT NULL AND paused_reason = 'operator')     AS paused_operator,
+       (SELECT count(*) FROM mail_tasks WHERE paused_at IS NOT NULL AND paused_reason = 'failure_rate') AS paused_failure_rate,
+       (SELECT count(*) FROM failed WHERE class = 'uncertain')                         AS uncertain,
+       (SELECT count(*)
+        FROM failed f
+                 JOIN mail_tasks mt ON mt.id = f.task_id
+        WHERE f.class = 'transient'
+          AND f.kept
+          AND mt.cancelled_at IS NULL
+          AND mt.content_cleared_at IS NULL
+          AND mt.content_masked_at IS NULL
+          AND mt.created_at >= now() - make_interval(days => $1::int)
+          AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = f.id)
+          AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(f.recipient_email)))) AS retryable,
+       (SELECT count(*) FROM events WHERE kind = 'throttle')                           AS throttles,
+       (SELECT count(*) FROM events WHERE kind = 'failure_pause')                      AS failure_pauses,
+       (SELECT count(*) FROM events WHERE kind = 'retry_requested')                    AS retry_requests,
+       (SELECT count(*) FROM events WHERE kind = 'uncertain')                          AS uncertain_events
+`
+
+type GetMailEngineStateParams struct {
+	WindowDays       int `json:"window_days"`
+	MaxManualRetries int `json:"max_manual_retries"`
+}
+
+type GetMailEngineStateRow struct {
+	BulkPending         int64   `json:"bulk_pending"`
+	SystemPending       int64   `json:"system_pending"`
+	BulkProcessing      int64   `json:"bulk_processing"`
+	SystemProcessing    int64   `json:"system_processing"`
+	BulkOldestSeconds   float64 `json:"bulk_oldest_seconds"`
+	SystemOldestSeconds float64 `json:"system_oldest_seconds"`
+	PausedOperator      int64   `json:"paused_operator"`
+	PausedFailureRate   int64   `json:"paused_failure_rate"`
+	Uncertain           int64   `json:"uncertain"`
+	Retryable           int64   `json:"retryable"`
+	Throttles           int64   `json:"throttles"`
+	FailurePauses       int64   `json:"failure_pauses"`
+	RetryRequests       int64   `json:"retry_requests"`
+	UncertainEvents     int64   `json:"uncertain_events"`
+}
+
+// The engine as it stands (GET /mail_tasks/summary, /v1/metrics): each lane's
+// rows still to go out, for how long its longest waiting row has been due (-1
+// when none is; a paused send's rows are parked, never due), the sends paused by reason,
+// the bulk rows of the last window_days made uncertain, those a retry of
+// their send's failures would put back now (GetMailTaskRetryState's rule, the
+// uncertain ones apart), and the engine's events of the last 24 hours. Counts
+// and times only. Each part reads an index of its own rows.
+func (q *Queries) GetMailEngineState(ctx context.Context, arg GetMailEngineStateParams) (GetMailEngineStateRow, error) {
+	row := q.db.QueryRow(ctx, getMailEngineState, arg.WindowDays, arg.MaxManualRetries)
+	var i GetMailEngineStateRow
+	err := row.Scan(
+		&i.BulkPending,
+		&i.SystemPending,
+		&i.BulkProcessing,
+		&i.SystemProcessing,
+		&i.BulkOldestSeconds,
+		&i.SystemOldestSeconds,
+		&i.PausedOperator,
+		&i.PausedFailureRate,
+		&i.Uncertain,
+		&i.Retryable,
+		&i.Throttles,
+		&i.FailurePauses,
+		&i.RetryRequests,
+		&i.UncertainEvents,
 	)
 	return i, err
 }
@@ -8621,6 +8741,18 @@ func (q *Queries) RecordMailApprovalEvent(ctx context.Context, arg RecordMailApp
 	return i, err
 }
 
+const recordMailEngineEvent = `-- name: RecordMailEngineEvent :exec
+INSERT INTO mail_engine_events (kind)
+VALUES ($1::text)
+`
+
+// Writes one of the engine's events: throttle, failure_pause or
+// retry_requested (ResetDeadJobs writes uncertain).
+func (q *Queries) RecordMailEngineEvent(ctx context.Context, kind string) error {
+	_, err := q.db.Exec(ctx, recordMailEngineEvent, kind)
+	return err
+}
+
 const recordMailTaskEvent = `-- name: RecordMailTaskEvent :exec
 INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count)
 VALUES ($1, $2::text, $3::text, $4::text,
@@ -9236,7 +9368,10 @@ WITH reset AS (
             claimed_by    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_by END
         WHERE status = 'processing'
             AND claimed_at < NOW() - ($1::int * INTERVAL '1 second')
-        RETURNING status)
+        RETURNING status),
+     event AS (
+         INSERT INTO mail_engine_events (kind)
+             SELECT 'uncertain' FROM reset WHERE reset.status = 'failed')
 SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
        count(*) FILTER (WHERE status = 'failed')  AS uncertain
 FROM reset
@@ -9253,7 +9388,8 @@ type ResetDeadJobsRow struct {
 // began (send_started_at) is not put back: the mail may have gone out, so it
 // is written failed, uncertain, and keeps its claim, so that the claim's own
 // late outcome of sent still lands (SetMailQueueItemSent). The system lane is
-// put back as ever: a login code is worth a second mail.
+// put back as ever: a login code is worth a second mail. Each row made
+// uncertain is one of the engine's events (mail_engine_events).
 func (q *Queries) ResetDeadJobs(ctx context.Context, leaseSeconds int) (ResetDeadJobsRow, error) {
 	row := q.db.QueryRow(ctx, resetDeadJobs, leaseSeconds)
 	var i ResetDeadJobsRow

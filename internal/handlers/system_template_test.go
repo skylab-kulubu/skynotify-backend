@@ -27,6 +27,10 @@ func (*recordingMailerStub) Start(context.Context, int) {}
 
 func (*recordingMailerStub) SenderPaused() bool { return false }
 
+func (*recordingMailerStub) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
+}
+
 func (*recordingMailerStub) TrackingAvailable() bool { return false }
 
 func (*recordingMailerStub) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool {

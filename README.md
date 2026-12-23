@@ -373,7 +373,8 @@ SKY LAB'ın iç gözlemlenebilirlik sözleşmesi, [skykit-go](https://github.com
 - **Ölçüler:** `GET /v1/metrics`'e
   `http_server_request_duration_seconds{method,route,status_code}`,
   `http_server_active_requests` ve Go çalışma zamanının `go_*`, `process_*`
-  aileleri eklendi.
+  aileleri eklendi. Gönderim motorunun `skynotify_*` ölçüleri:
+  [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md#motorun-durumu-ve-ölçüleri).
 
 ## Yerel geliştirme
 
@@ -554,7 +555,7 @@ belgededir:
 | Hata gövdesi (RFC 9457); API belgesi (`/docs/openapi.json`); Ters proxy ve istemci IP'si; Keycloak; `/v1` token audience'ı | [api-ve-kimlik](docs/api-ve-kimlik.md) |
 | Health endpoints | [health-and-shutdown](docs/health-and-shutdown.md#in-short) |
 | Hesap silme; Kayıt bırakmayan posta (`erase_after_send`); Tek postada tekrar anahtarı (`Idempotency-Key`); Posta eki | [hesap-silme-ve-tek-posta](docs/hesap-silme-ve-tek-posta.md) |
-| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene) | [gonderim-motoru](docs/gonderim-motoru.md) |
+| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene); Motorun durumu ve ölçüleri | [gonderim-motoru](docs/gonderim-motoru.md) |
 | Geri dönen posta ve bastırma listesi | [geri-donen-posta](docs/geri-donen-posta.md) |
 | Gönderim amacı ve kategori; Tanıtım postası ve hesapsız liste alıcısı; Toplu postada tercih; Tek tık çıkış ucu | [amac-riza-ve-cikis](docs/amac-riza-ve-cikis.md) |
 | Bildirimler | [notifications](docs/notifications.md#kısaca) |
