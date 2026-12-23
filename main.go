@@ -805,6 +805,9 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// id.
 	tasks.Get("/summary", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSummary)
 	tasks.Get("/report", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSendReport)
+	// CSV files, for who reads the same rows; each download is recorded.
+	api.Get("/mail_tasks.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadSends)
+	tasks.Get("/:id/recipients.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadRecipients)
 	// A setting, not a send: anyone who may use SkyNotify (skynotify:access).
 	tasks.Get("/tracking-mode", mail.GetTrackingMode)
 	tasks.Get("/:id", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTask)
@@ -867,8 +870,8 @@ const engineEventRetentionDays = 90
 // content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
 // 2026-11-24). It runs while the sender is paused too: it touches no row still
 // to go out. Then it deletes the records of who opened a sensitive mail and of
-// who read a mail history (recipient_history_views) older
-// than viewRetentionDays, the bounces older than a year
+// who read a mail history (recipient_history_views) or downloaded a CSV file
+// (csv_downloads) older than viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
 // single mails older than 72 hours, the sender engine's events older than 90
@@ -909,6 +912,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if reads > 0 {
 			log.Info().Int64("reads", reads).Msg("deleted the records of mail history reads past retention")
+		}
+		downloads, err := db.DeleteCSVDownloads(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("CSV download record sweep failed")
+		}
+		if downloads > 0 {
+			log.Info().Int64("downloads", downloads).Msg("deleted the records of CSV downloads past retention")
 		}
 		bounces, err := db.DeleteMailBounces(ctx, bounce.RetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {
@@ -1096,6 +1106,7 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 // reads the reversals; either role reads the list. skynotify:mails:read reads
 // all of it and writes none (DK, see registerTemplateRoutes).
 func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware, suppressions handlers.SuppressionHandler) {
+	api.Get("/suppressions.csv", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.Download)
 	group := api.Group("/suppressions")
 	group.Get("/", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.List)
 	group.Get("/reactivations", auth.RequireAnyPermission(handlers.ReadReactivations...), suppressions.Reactivations)
