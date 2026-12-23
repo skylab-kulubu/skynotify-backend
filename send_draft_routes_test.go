@@ -31,10 +31,16 @@ type draftWorld struct {
 
 func newDraftWorld(t *testing.T) *draftWorld {
 	t.Helper()
-	w := &draftWorld{scheduleWorld: newScheduleWorld(t)}
+	return draftsOf(newScheduleWorld(t))
+}
+
+// draftsOf are the draft routes on world's database, with opts.
+func draftsOf(world *scheduleWorld, opts ...handlers.MailHandlerOption) *draftWorld {
+	t := world.t
+	w := &draftWorld{scheduleWorld: world}
 	w.app = fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	auth := middlewares.NewAuthMiddleware("skynotify", claimsUserinfo(t), middlewares.AudienceOff)
-	registerMailTaskRoutes(protectedAPI(w.app, auth, nil), auth, handlers.NewMailHandler(w.store, w.mail, w.kc))
+	registerMailTaskRoutes(protectedAPI(w.app, auth, nil), auth, handlers.NewMailHandler(w.store, w.mail, w.kc, opts...))
 	return w
 }
 
@@ -330,6 +336,13 @@ func TestWhatADraftTakes(t *testing.T) {
 		many[i].Email = fmt.Sprintf("kisi%d@example.com", i)
 	}
 	w.want("101 people", put(map[string]any{"recipients": many}), 400, "validation.error")
+	// What a draft does not know is refused: kept without it, it would be sent
+	// without it.
+	w.want("an unknown field", put(map[string]any{"attachments": []string{"program.pdf"}}), 400, "validation.error")
+	w.want("an unknown field of the inbox's", put(map[string]any{"inbox": map[string]any{"baslik": "x"}}), 400, "validation.error")
+	if n := w.drafts(); n != 1 {
+		t.Errorf("%d drafts, want the empty one alone", n)
+	}
 	w.want("a NUL character", put(map[string]any{"body_variables": map[string]any{"Subject": "a\x00b"}}), 400, "validation.error")
 	if big := put(map[string]any{"body_variables": map[string]any{"BodyHtml": strings.Repeat("a", 512<<10)}}); big.status != 413 || big.Code != "mail_task_draft.too_large" {
 		t.Errorf("a draft over 512 KB = %d %.200s", big.status, big.raw)
@@ -572,4 +585,115 @@ func TestWhatKeepsADraftFromBeingSent(t *testing.T) {
 	if w.sends() != before {
 		t.Errorf("%d sends were made of drafts that were refused", w.sends()-before)
 	}
+}
+
+// A draft keeps where its send is to go and what the inbox is to say, and its
+// send goes there by the send routes' own rules: one to the inbox alone queues
+// no mail.
+func TestADraftKeepsItsChannels(t *testing.T) {
+	w := draftsOf(inboxGroupWorld(t, true), handlers.WithManualInbox(true))
+	me := draftPerson{uuid.NewString(), canSend}
+	want := []string{kutuAyse, kutuMehmet, kutuVeli}
+
+	t.Run("the inbox alone", func(t *testing.T) {
+		draft := w.groupSend("inbox")
+		delete(draft, "body_variables")
+		path := w.save(me, draft)
+		if got := w.ask(me, http.MethodGet, path, "", nil); !strings.Contains(got.raw, `"channels":["inbox"]`) ||
+			!strings.Contains(got.raw, `"inbox":{"title":"Buluşma cuma günü","summary":"Saat 18.00","link":"/events/1"}`) {
+			t.Errorf("the draft reads %s", got.raw)
+		}
+		if list := w.ask(me, http.MethodGet, "", "", nil); !strings.Contains(list.raw, `"channels":["inbox"]`) || strings.Contains(list.raw, "Buluşma") {
+			t.Errorf("my drafts = %s, want the channels without the text", list.raw)
+		}
+		sent := w.send(me, path, "kutu", 1)
+		if sent.status != fiber.StatusCreated || len(sent.Tasks) != 1 {
+			t.Fatalf("send = %d %s, want 201 with one send", sent.status, sent.raw)
+		}
+		if n := w.count(`SELECT count(*) FROM mail_queue`); n != 0 {
+			t.Errorf("%d mails were queued", n)
+		}
+		if got := inboxPeople(t, w.store, sent.Tasks[0].ID); !slices.Equal(got, want) {
+			t.Errorf("items to %v, want %v", got, want)
+		}
+		if again := w.send(me, path, "kutu", 1); again.status != fiber.StatusCreated || w.count(`SELECT count(*) FROM inbox_items`) != 3 {
+			t.Errorf("the same send again = %d %s, want the first answer and no new item", again.status, again.raw)
+		}
+	})
+
+	t.Run("both", func(t *testing.T) {
+		sent := w.send(me, w.save(me, w.groupSend("email", "inbox")), "ikisi", 1)
+		if sent.status != fiber.StatusCreated {
+			t.Fatalf("send = %d %s", sent.status, sent.raw)
+		}
+		task := sent.Tasks[0].ID
+		if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1`, task); n != 5 || !slices.Equal(inboxPeople(t, w.store, task), want) {
+			t.Errorf("%d mails and items to %v, want 5 and %v", n, inboxPeople(t, w.store, task), want)
+		}
+	})
+
+	t.Run("at a time", func(t *testing.T) {
+		sent := w.send(me, w.save(me, with(w.groupSend("inbox"), map[string]any{"scheduled_at": at(time.Hour)})), "zamanli", 1)
+		if sent.status != fiber.StatusCreated || sent.Tasks[0].Status != "scheduled" {
+			t.Fatalf("send = %d %s", sent.status, sent.raw)
+		}
+		task := sent.Tasks[0].ID
+		if n := w.count(`SELECT count(*) FROM mail_tasks WHERE id = $1 AND channels = '{inbox}' AND inbox IS NOT NULL`, task); n != 1 || len(inboxPeople(t, w.store, task)) != 0 {
+			t.Error("the send is not waiting to write its items")
+		}
+	})
+
+	t.Run("a write that differs in them alone", func(t *testing.T) {
+		draft := w.groupSend("inbox")
+		path := w.save(me, draft)
+		if again := w.ask(me, http.MethodPut, path, "", draft); again.status != fiber.StatusOK || again.Rev != 1 {
+			t.Errorf("the same first write = %d %s, want the draft as it is", again.status, again.raw)
+		}
+		for name, other := range map[string]map[string]any{
+			"channels": {"channels": []string{"email", "inbox"}}, "text": {"inbox": map[string]any{"title": "Başka"}},
+		} {
+			w.want("another "+name, w.ask(me, http.MethodPut, path, "", with(draft, other)), 409, "mail_task_draft.changed")
+		}
+	})
+
+	t.Run("refused", func(t *testing.T) {
+		text := map[string]any{"channels": []string{"inbox"}, "inbox": map[string]any{"title": "x"}}
+		before := w.sends()
+		for name, tc := range map[string]struct {
+			draft map[string]any
+			code  string
+		}{
+			"to a list":       {with(with(w.listSend(), duyuruFields), text), "send.inbox_needs_accounts"},
+			"to people":       {with(with(w.peopleSend(ayseKaya), duyuruFields), text), "send.inbox_needs_accounts"},
+			"without a text":  {with(w.groupSend("inbox"), map[string]any{"inbox": nil}), "send.inbox_invalid"},
+			"to no channel":   {with(w.groupSend(), map[string]any{"channels": []string{}}), "send.channels_invalid"},
+			"a text for mail": {with(w.groupSend("email"), map[string]any{"inbox": map[string]any{"title": "x"}}), "send.inbox_unused"},
+		} {
+			path := w.save(me, tc.draft)
+			w.want(name, w.send(me, path, "red", 1), 400, tc.code)
+			if kept := w.ask(me, http.MethodGet, path, "", nil); kept.status != fiber.StatusOK || kept.Rev != 1 {
+				t.Errorf("%s: the draft after = %d %s, want it as it was", name, kept.status, kept.raw)
+			}
+		}
+		if n := w.sends() - before; n != 0 {
+			t.Errorf("%d sends were made of them", n)
+		}
+	})
+
+	// Turned off, a draft that names the inbox is neither written nor sent, and
+	// one that does not is what it was.
+	t.Run("off", func(t *testing.T) {
+		waiting := w.save(me, w.groupSend("inbox"))
+		off := draftsOf(w.scheduleWorld, handlers.WithManualInbox(false))
+		before := w.sends()
+		off.want("a new draft", off.ask(me, http.MethodPut, "/"+uuid.NewString(), "", off.groupSend("inbox")), 400, "send.inbox_not_enabled")
+		off.want("the waiting one's send", off.send(me, waiting, "kapali", 1), 400, "send.inbox_not_enabled")
+		off.want("the waiting one", off.ask(me, http.MethodGet, waiting, "", nil), 200, "")
+		if n := off.sends() - before; n != 0 {
+			t.Errorf("%d sends were made", n)
+		}
+		if sent := off.send(me, off.save(me, off.groupSend("email")), "posta", 1); sent.status != fiber.StatusCreated {
+			t.Errorf("a draft of a mail = %d %s", sent.status, sent.raw)
+		}
+	})
 }

@@ -290,7 +290,7 @@ type InboxItem struct {
 	ID uuid.UUID `json:"id"`
 	// The person's Keycloak subject. Only that person reads or marks the item.
 	UserID           uuid.UUID  `json:"user_id"`
-	NotificationID   uuid.UUID  `json:"notification_id"`
+	NotificationID   *uuid.UUID `json:"notification_id"`
 	NotificationType string     `json:"notification_type"`
 	Title            string     `json:"title"`
 	Summary          string     `json:"summary"`
@@ -300,6 +300,8 @@ type InboxItem struct {
 	ReadAt           *time.Time `json:"read_at"`
 	ArchivedAt       *time.Time `json:"archived_at"`
 	ExpiresAt        time.Time  `json:"expires_at"`
+	// The send made by hand the item belongs to; NULL for a notification's item.
+	TaskID *uuid.UUID `json:"task_id"`
 }
 
 type MailApproval struct {
@@ -626,6 +628,12 @@ type MailTask struct {
 	ScheduleRevision int `json:"schedule_revision"`
 	// A test mail (POST /mail_tasks/test, /news_sends/test): in no list, count, file or report of the sends.
 	TestSend bool `json:"test_send"`
+	// Where the send goes: email, inbox (the people's in-app inbox), or both.
+	Channels []string `json:"channels"`
+	// The text of the send's inbox items: {title, summary, link}; NULL without the inbox channel, and once the send's content is cleared.
+	Inbox []byte `json:"inbox"`
+	// How many inbox items the send wrote and whom it skipped, by why: {written, skipped}; NULL until they are written.
+	InboxCounts []byte `json:"inbox_counts"`
 }
 
 // Drafts of a send, for their owner alone. Deleted when sent, and 30 days after the last write.
@@ -646,6 +654,10 @@ type MailTaskDraft struct {
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
+	// Where the send is to go: email, inbox. NULL when it was not said (email).
+	Channels []string `json:"channels"`
+	// What the send's inbox items are to say: {title, summary, link}; NULL for nothing.
+	Inbox []byte `json:"inbox"`
 }
 
 // Drafts that were sent, with the Idempotency-Key and its answer. Kept 72 hours.

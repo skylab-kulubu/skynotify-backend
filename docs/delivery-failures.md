@@ -138,7 +138,8 @@ cancelled, or queued more than 7 days ago. The person then gets the record from
 that send, so a row it was taken from is never put back. No later send takes it
 from an uncertain row, from one failed with `send failed:` (the relay's or
 Graph's answer was lost, the mail may have been taken), or from a transient one
-put back by hand after either.
+put back by hand after either. A cancel goes by the same rule: a row waiting for
+another attempt after one of them keeps its `source_ref`.
 
 **The answer.** `200 {requeued, left, round, paused}`. `left` counts every
 failed row the retry left once: by class, except the retried classes' rows it

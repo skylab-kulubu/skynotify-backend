@@ -45,6 +45,8 @@ type SkipCountParams struct {
 	Recipients    []RecipientInfo
 	BodyVariables []byte
 	Purpose       SendPurpose
+	// Inbox is the send's inbox channel; nil for none, and for a List.
+	Inbox *InboxSend
 }
 
 // SkipCount is a send's recipients who would get no mail, counted by class.
@@ -62,6 +64,8 @@ type SkipCount struct {
 	// Unknown names what core did not answer about and is not counted:
 	// preference, consent.
 	Unknown []string
+	// Inbox is what the send would write to inboxes; nil without the channel.
+	Inbox *InboxCounts
 }
 
 // errCounted rolls the count's transaction back once its rows are read.
@@ -103,10 +107,12 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 		if p.List {
 			task, _, failed = q.enqueue(ctx, list)
 		} else {
-			task, _, failed = q.enqueueWithRecipients(ctx, EnqueueWithRecipientsParams{
+			var result queueResult
+			task, result, failed = q.enqueueWithRecipients(ctx, EnqueueWithRecipientsParams{
 				SentBy: p.SentBy, TemplateID: p.TemplateID, MailListID: p.MailListID, BodyVariables: p.BodyVariables,
-				Recipients: p.Recipients, Purpose: p.Purpose,
+				Recipients: p.Recipients, Purpose: p.Purpose, Inbox: p.Inbox,
 			})
+			count.Inbox = result.inbox
 		}
 		if failed != nil || task == uuid.Nil {
 			return errCounted

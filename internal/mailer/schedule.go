@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -188,6 +189,9 @@ type ScheduleParams struct {
 	BodyVariables []byte
 	Tracking      bool
 	Purpose       SendPurpose
+	// Inbox is a Keycloak group's send's inbox channel (inbox_channel.go):
+	// its items are written when it fires. nil for none.
+	Inbox *InboxSend
 }
 
 // Scheduled is a send just scheduled.
@@ -236,8 +240,11 @@ func (m *mailerImpl) schedule(ctx context.Context, q *database.Queries, params S
 	if err != nil {
 		return Scheduled{}, err
 	}
-	if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
-		return Scheduled{}, err
+	// A send to the inbox alone renders no mail.
+	if !params.Inbox.only() {
+		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
+			return Scheduled{}, err
+		}
 	}
 	send, err := m.queueOf(q, PriorityBulk, nil).openScheduled(ctx, params)
 	if err != nil {
@@ -303,6 +310,7 @@ func (q *queue) openScheduled(ctx context.Context, params ScheduleParams) (opene
 		BodyVariables: params.BodyVariables,
 		Tracking:      params.Tracking,
 		Purpose:       params.Purpose,
+		Inbox:         params.Inbox,
 	})
 }
 
@@ -319,6 +327,8 @@ type ScheduleClaim struct {
 	Attempt int
 	// TooLate: its time is so long past that it must not go out any more.
 	TooLate bool
+	// Channels are where the send goes: email, inbox.
+	Channels []string
 
 	purpose  SendPurpose
 	tracking bool
@@ -339,7 +349,7 @@ func (m *mailerImpl) ClaimSchedule(ctx context.Context) (*ScheduleClaim, error) 
 	}
 	claim := &ScheduleClaim{
 		ID: row.ID, SentBy: row.SentBy, MailListID: row.MailListID, ScheduledAt: row.ScheduledAt,
-		Attempt: row.FireAttempts, TooLate: row.TooLate,
+		Attempt: row.FireAttempts, TooLate: row.TooLate, Channels: row.Channels,
 		purpose: SendPurpose{Purpose: row.Purpose, Category: row.Category}, tracking: row.TrackingRequested, at: row.ClaimedAt,
 	}
 	if row.TemplateID != nil {
@@ -389,6 +399,8 @@ func scheduleFailureOf(err error) *ScheduleFailure {
 		return &ScheduleFailure{Code: FireCategoryUnknown, Final: true, Err: err}
 	case errors.Is(err, ErrScheduleContent), errors.Is(err, ErrScheduleVariables):
 		return &ScheduleFailure{Code: FireContentInvalid, Final: true, Err: err}
+	case errors.Is(err, ErrInboxNobody):
+		return &ScheduleFailure{Code: FireAudienceEmpty, Final: true, Err: err}
 	}
 	return &ScheduleFailure{Code: FireInternalError, Err: err}
 }
@@ -400,21 +412,23 @@ func scheduleFailureOf(err error) *ScheduleFailure {
 // either way nothing was written, unless the commit itself was cut off: then
 // FailSchedule finds the claim gone if it went through.
 func (m *mailerImpl) FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error {
-	queued, err := m.fireSchedule(ctx, claim, internalList, members)
+	result, err := m.fireSchedule(ctx, claim, internalList, members)
 	if errors.Is(err, ErrScheduleLost) {
 		return err
 	}
 	if err != nil {
 		return scheduleFailureOf(err)
 	}
-	m.wakeIf(queued)
+	m.wakeIf(result.queued)
+	m.wroteInbox(result.inbox)
 	return nil
 }
 
-func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) (bool, error) {
+func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) (queueResult, error) {
 	// As a send that goes out now decides them (handlers: operatorTracking,
 	// SendSingle): with the flags and the template of now.
-	tracked := m.OperatorTrackingAlways() || (claim.tracking && m.TrackingApplies(ctx, claim.TemplateID, claim.MailListID))
+	tracked := !slices.Equal(claim.Channels, []string{ChannelInbox}) &&
+		(m.OperatorTrackingAlways() || (claim.tracking && m.TrackingApplies(ctx, claim.TemplateID, claim.MailListID)))
 	priority := PriorityBulk
 	audience := members
 	if claim.Recipient != nil {
@@ -438,12 +452,12 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		verdicts, err = m.ResolvePreferences(ctx, claim.purpose, audience)
 	default:
 		if tracked && m.TrackingAvailable() {
-			preferences = m.ResolveTracking(ctx, claim.TemplateID, claim.MailListID, audience)
+			preferences = m.ResolveTracking(ctx, claim.TemplateID, claim.MailListID, Addressed(audience))
 		}
 		verdicts, err = m.ResolvePreferences(ctx, claim.purpose, audience)
 	}
 	if err != nil {
-		return false, err
+		return queueResult{}, err
 	}
 
 	var result queueResult
@@ -462,6 +476,13 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		case task.TemplateArchived:
 			return &ScheduleFailure{Code: FireTemplateUnavailable, Final: true}
 		}
+		inbox, kept, err := StoredInbox(InboxTypeOperator, task.Channels, task.Inbox)
+		if err != nil {
+			return err
+		}
+		if !kept {
+			return &ScheduleFailure{Code: FireContentGone, Final: true}
+		}
 		if internalList {
 			list, err := db.ShareLockMailingList(ctx, *task.MailListID)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && list.ArchivedAt != nil) {
@@ -477,8 +498,10 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		if len(audience) == 0 {
 			return &ScheduleFailure{Code: FireAudienceEmpty, Final: true}
 		}
-		if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, nil, claim.Recipient); err != nil {
-			return err
+		if !inbox.only() {
+			if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, nil, claim.Recipient); err != nil {
+				return err
+			}
 		}
 		kind := q.tracking.trackingOf(tracked, false)
 		// Fired first: queueing may take the send's tracking back, by the
@@ -500,15 +523,19 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 			kind:              kind,
 			accountsByAddress: claim.Recipient != nil && kind != trackNone,
 			strict:            claim.Recipient != nil,
+			inbox:             inbox,
 		}, audience, preferences); err != nil {
+			return err
+		}
+		if err := inboxNobody(inbox, result); err != nil {
 			return err
 		}
 		return db.RecordMailEngineEvent(ctx, EngineScheduleFired)
 	})
 	if err != nil {
-		return false, err
+		return queueResult{}, err
 	}
-	return result.queued, nil
+	return result, nil
 }
 
 // ScheduleOutcome is what became of a scheduled send that did not fire.

@@ -226,7 +226,9 @@ ortaktır; Exchange'in dakikada 30 ileti sınırı kutu başınadır.
 
 Keycloak grubuna giden posta (`POST /v1/mail_tasks`, zamanlanmış gönderim,
 onaylı gönderim, ekip postası) hesabı kapalı, e-posta adresi olmayan ya da adresi doğrulanmamış üyeye
-gitmez. Bu üyelere kuyrukta satır açılmaz; kaç kişi oldukları yanıtın
+gitmez. Kutuya da giden gönderimde ([inbox.md](inbox.md#elle-gönderim-manual_inbox_channel)) kapalı ve doğrulanmamış üye
+kutudan da düşer; adresi olmayan üye öğesini alır, atlanmış sayılmaz.
+Atlanan üyelere kuyrukta satır açılmaz; kaç kişi oldukları yanıtın
 `group_skipped` alanındadır: `disabled`, `no_email`, `unverified`. Bir üye bir
 kez, bu sıradaki ilk nedeniyle sayılır; ad ve adres yazılmaz.
 
@@ -586,7 +588,7 @@ Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka b
 | `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
 | `skynotify_throttle_events_total` | sayaç | süreç |
 | `skynotify_schedule_fire_failures_total` (vazgeçilen zamanlanmış gönderim) | sayaç | süreç |
-| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`) | sayaç | süreç |
+| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`, `send`) | sayaç | süreç |
 | `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
 | `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
 | `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |

@@ -368,12 +368,14 @@ type TrackingMode struct {
 	PromotionalAvailable bool `json:"promotional_available"`
 	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
 	ListConsentAvailable bool `json:"list_consent_available"`
+	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
+	InboxAvailable bool `json:"inbox_available"`
 }
 
 // GetTrackingMode godoc
 //
 //	@Summary		How a person's send is tracked
-//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
+//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available and inbox_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
@@ -382,7 +384,7 @@ type TrackingMode struct {
 //	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
-	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable()})
+	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox})
 }
 
 // GetSummary godoc
@@ -548,6 +550,10 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			PausedReason: send.PausedReason,
 			CancelledAt:  send.CancelledAt,
 			Source:       sendSource(send),
+			Channels:     send.Channels,
+		}
+		if counts := inboxOf[mailer.InboxCounts](send.InboxCounts); counts != nil {
+			items[i].InboxWritten = counts.Written
 		}
 	}
 	return items, nil

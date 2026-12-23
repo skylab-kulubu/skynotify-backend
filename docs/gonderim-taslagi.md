@@ -43,7 +43,9 @@ sondaki boşluklar atılır, en çok 200 karakter; boşsa ya da metin değilse `
   "purpose": "duyuru",
   "category": "club:duyuru",
   "commercial_content_absent": true,
-  "scheduled_at": null
+  "scheduled_at": null,
+  "channels": ["email"],
+  "inbox": null
 }
 ```
 
@@ -53,6 +55,13 @@ sondaki boşluklar atılır, en çok 200 karakter; boşsa ya da metin değilse `
 - Taslak bütün olarak yazılır: verilmeyen alan boşalır. Her alan boş olabilir;
   yalnız biçim denetlenir. Kitle ya bir liste veya gruptur (`mail_list_id`) ya da
   1–100 kişi (`recipients`), ikisi birden olmaz.
+- Taslağın tanımadığı alan reddedilir (`400 validation.error`), sessizce
+  düşürülmez: kaydedilmeyen bir alan, gönderimin istenenden başka bir şey olarak
+  gitmesi demektir.
+- `channels` ve `inbox` gönderim uçlarındaki gibidir ([`inbox.md`](inbox.md)) ve
+  yazıldığı gibi saklanır; `channels` verilmezse yalnız e-posta. Kutu kanalı
+  kapalıyken (`MANUAL_INBOX_CHANNEL`) kutuyu anan taslak yazılamaz
+  (`400 send.inbox_not_enabled`).
 - **İki sekme:** eski `revision` ile yazma `409 mail_task_draft.changed` alır
   (`params.revision` şimdiki), hiçbir şey ezilmez.
 - **Kaybolan yanıt:** aynı yazma yinelenirse taslak zaten öyleyse olduğu gibi
@@ -69,6 +78,10 @@ sondaki boşluklar atılır, en çok 200 karakter; boşsa ya da metin değilse `
   gönderim, ya hepsi ya hiçbiri), `scheduled_at` varsa zamanlama uçlarının
   kurallarıyla ([`zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)). Amaç, kategori,
   takip ve tercih kuralları aynıdır; roller o an okunur.
+- Kanallar da gönderme uçlarının kuralıyla okunur: `["inbox"]` taslağı posta
+  kuyruğa almaz, şablon değişkeni de istemez. Kutu yalnız gruba gider; listeye ya
+  da kişilere giden taslakta `400 send.inbox_needs_accounts`. Kanal taslak
+  beklerken kapandıysa `400 send.inbox_not_enabled`: posta olarak da gitmez.
 - Yanıt `{"tasks": [...]}`: listede bir, kişilerde taslaktaki sırayla birer
   gönderim.
 - Taslak gönderimle aynı veritabanı işleminde silinir, bu yüzden iki kez
@@ -102,8 +115,8 @@ anlık görüntüdür, ekip postası yalnız onaydan geçer.
   ve yanıtı kalır; adres ve içerik kalmaz.
 - İkisini de içerik süpürmesi siler (beş dakikada bir).
 - **Hesap silme:** kişinin kendi taslakları silinir. Başkasının taslağından adresi
-  çıkarılır; taslak yalnız ona gidecekse ya da değişkenleri onu anıyorsa değişkenler de
-  boşalır. Değişen taslağın `revision`'ı artar, açık kalmış sekme kişiyi geri
+  çıkarılır; taslak yalnız ona gidecekse değişkenleri ve kutu metni de boşalır,
+  yalnız biri onu anıyorsa o boşalır. Değişen taslağın `revision`'ı artar, açık kalmış sekme kişiyi geri
   yazamadan `409` alır ([`data-lifecycle.md`](data-lifecycle.md)).
 - Yedekten dönüşte o andaki taslaklar geri gelir, gönderilmiş olanlar da; hiçbiri
   kendiliğinden gitmez.
@@ -114,3 +127,8 @@ Göç (`20261223170000`) yalnız iki tablo ekler (`mail_task_drafts`,
 `mail_task_draft_sends`). Eski imaj onları okumaz, uçlar onda `404` döner. Eski
 imaj koşarken süpürme de durur; yeni imaj açılınca süresi dolanları siler. Down
 göçü taslakları siler.
+
+Kanal göçü (`20261223180300`) tabloya iki boş sütun ekler (`channels`, `inbox`).
+Down göçü yalnız kutuya gidecek taslakları siler: sütun gidince posta olarak
+giderlerdi. Sütunları okumayan bir imaja dönmek de aynı sonucu verir; önce down
+göçü çalıştırılır ya da kutu kanallı taslaklar silinir.

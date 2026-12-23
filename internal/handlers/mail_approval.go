@@ -390,6 +390,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	if params.ScheduledAt != nil {
 		return errScheduleNotSupported
 	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -408,7 +411,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 		}
 	}
 	if send.formSourceID != nil {
-		if err := bindFormSourceBody(c, &params); err != nil {
+		if err := bindKnownFields(c, &params); err != nil {
 			return err
 		}
 		return h.submitFormSource(c, caller, params, send)
@@ -844,6 +847,9 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	if params.ScheduledAt != nil {
 		return errScheduleNotSupported
 	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -866,7 +872,7 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 				if view.MailApproval.FormSourceID == nil || send.formSourceID == nil || *view.MailApproval.FormSourceID != *send.formSourceID {
 					return checkedSend{}, errFormSourceChanged
 				}
-				if err := bindFormSourceBody(c, &params); err != nil {
+				if err := bindKnownFields(c, &params); err != nil {
 					return checkedSend{}, err
 				}
 				hydrated := sendOfView(view)

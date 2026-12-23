@@ -21,6 +21,8 @@ type SaveMailTaskDraft struct {
 	Tracking bool `json:"tracking"`
 	// Kept as given; checked when the draft is sent.
 	SendPurpose
+	// Where it is to go, and what its inbox items say, as POST /mail_tasks takes them. Kept as given and checked when the draft is sent, but while SkyNotify's inbox channel is off (MANUAL_INBOX_CHANNEL) a draft that names the inbox is refused like the send.
+	SendChannels
 	// When it is to go out; null to go at once when it is sent. A draft does not go out on its own: sending it schedules it, and the time is checked then.
 	ScheduledAt *time.Time `json:"scheduled_at"`
 }

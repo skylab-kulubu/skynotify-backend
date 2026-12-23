@@ -32,9 +32,10 @@ type Querier interface {
 	// cancelled), nothing tried. A cancelled row of a News send gives up its
 	// source_ref: its recipient never got the record's mail, so a later send of
 	// the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
-	// Not a row put back by hand after an uncertain failure, nor one put back
-	// more than once (only its last failure is known): its first mail may have
-	// gone out, so it keeps its source_ref and nobody gets the record twice.
+	// Not a row whose last attempt, or the one it was put back by hand after, was
+	// uncertain or got no answer ('send failed:', mailer.SendFailedPrefix), nor one
+	// put back more than once (only its last failure is known): a mail of it may
+	// have gone out, so it keeps its source_ref and nobody gets the record twice.
 	CancelClaimedRows(ctx context.Context, arg CancelClaimedRowsParams) (int64, error)
 	// Cancels a send: no more of its rows are taken, and its pending rows are
 	// written failed with 'cancelled' (CancelPendingRows). Rows being sent finish.
@@ -46,7 +47,7 @@ type Querier interface {
 	// tried: at the cancel, and on the reaper's turn for a row a retry or an
 	// expired lease put back to pending since. task_id NULL sweeps every
 	// cancelled send. As CancelClaimedRows, a cancelled row gives up its
-	// source_ref unless its first mail may have gone out.
+	// source_ref unless a mail of it may have gone out.
 	CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error)
 	// Takes the scheduled send longest due for this process to fire: scheduled and
 	// its time come, or firing with the lease of the process that took it run out
@@ -448,6 +449,7 @@ type Querier interface {
 	// or processing, about when the send finished.
 	GetMailTaskEventFacts(ctx context.Context, id uuid.UUID) (GetMailTaskEventFactsRow, error)
 	GetMailTaskIdempotencyKey(ctx context.Context, arg GetMailTaskIdempotencyKeyParams) (GetMailTaskIdempotencyKeyRow, error)
+	GetMailTaskInboxCounts(ctx context.Context, id uuid.UUID) ([]byte, error)
 	// What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
 	// motor 05) needs to know about the send, its row locked: two retries of one
 	// send run one after the other, and the second finds the rows the first put
@@ -592,6 +594,9 @@ type Querier interface {
 	InsertNotificationTypeRevision(ctx context.Context, arg InsertNotificationTypeRevisionParams) error
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error
+	// The items of a send made by hand, one a person, under the send's own type
+	// key; a person whose account is being erased gets none.
+	InsertSendInboxItems(ctx context.Context, arg InsertSendInboxItemsParams) (int64, error)
 	InsertSuppressionRemoval(ctx context.Context, arg InsertSuppressionRemovalParams) error
 	// Limits live in SQL as well as the process-wide recording budget. There
 	// are at most 20 opens and 50 clicks per recipient across every replica.
@@ -696,6 +701,9 @@ type Querier interface {
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
+	// The people an item of any send of a News record is in the inbox of: another
+	// send of the record writes them none. Read under LockNewsSource.
+	ListNewsInboxPeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)
 	// The mailboxes a row of a News record was queued to go to, lower-cased:
 	// every send of the record leaves them out ("zaten aldı"). A row written
 	// failed at queueing, or cancelled, has no source_ref: not among them; nor are
@@ -1150,6 +1158,8 @@ type Querier interface {
 	// (ResetDeadJobs) keeps the claim that began its send, and that claim's late
 	// sent still lands: the row is sent, not uncertain any more.
 	SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error)
+	SetMailTaskInbox(ctx context.Context, arg SetMailTaskInboxParams) error
+	SetMailTaskInboxCounts(ctx context.Context, arg SetMailTaskInboxCountsParams) error
 	// A News send's source (POST /v1/news_sends):
 	// written in the transaction that queues the send, after its rows.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error

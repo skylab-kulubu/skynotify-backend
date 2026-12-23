@@ -73,6 +73,8 @@ type mailHandlerImpl struct {
 	bounceMailboxes []string
 	// Where a News send's record is read for source.current_version; nil reads none.
 	newsSources NewsSources
+	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
+	manualInbox bool
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {
@@ -164,15 +166,15 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 // CreateTask godoc
 //
 //	@Summary		Create a new mail task
-//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account, no address or an unverified address get no mail; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.
+//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account or an unverified address are left out of every channel, one without an address of the mail alone; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode inbox_available) says where the send goes: email (the default), inbox or both. With inbox each member of a Keycloak group gets one item in the in-app inbox, inbox.title, summary and link as written: also who has no address or a suppressed one, not who turned the category off, left the duyuru stream or has no active account. Of inbox alone no mail is queued.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			task	body		requests.CreateMailTask	true	"Mail task details"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
+//	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (an internal list), send.inbox_promotional"
 //	@Failure		404		{object}	apperrors.Problem	"The template or the list does not exist, or the Keycloak group has no member a send may go to"
-//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list)"
+//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list); send.inbox_no_recipients (params.counts): of a send to the inbox alone nobody would get an item, and nothing was sent"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
 //	@ID				createMailTask
@@ -212,8 +214,12 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 	if err := refuseAccountPromotional(c.Context(), h.db, params.TemplateID, purpose); err != nil {
 		return CreatedMailTask{}, err
 	}
+	inbox, err := operatorInbox(h.manualInbox, params.SendChannels, purpose)
+	if err != nil {
+		return CreatedMailTask{}, err
+	}
 	purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
-	tracking := operatorTracking(c.Context(), h.mailer, params.Tracking, params.TemplateID, &params.MailListID)
+	tracking := (inbox == nil || !inbox.Only) && operatorTracking(c.Context(), h.mailer, params.Tracking, params.TemplateID, &params.MailListID)
 	if _, err := h.db.GetTemplateById(c.Context(), params.TemplateID); err != nil {
 		return CreatedMailTask{}, err
 	}
@@ -231,7 +237,7 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 	if at != nil {
 		return h.scheduleTask(c, mailer.ScheduleParams{
 			At: *at, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
-			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose, Inbox: inbox,
 		}, done)
 	}
 
@@ -265,12 +271,12 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		if err != nil {
 			return CreatedMailTask{}, err
 		}
-		// A group with no one a send may go to is refused as an empty one is.
-		recipients := groupRecipients(members)
+		// A group with no one the send may go to is refused as an empty one is.
+		recipients, left := groupAudience(members, inbox != nil)
 		if len(recipients) == 0 {
 			return CreatedMailTask{}, fiber.ErrNotFound
 		}
-		skipped = groupSkipped(members)
+		skipped = left
 
 		mailListID := params.MailListID
 		taskID, err := h.mailer.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
@@ -281,11 +287,15 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 			Recipients:    recipients,
 			Tracking:      tracking,
 			Purpose:       purpose,
+			Inbox:         inbox,
 		})
 		if err != nil {
 			return CreatedMailTask{}, err
 		}
 		return answer(taskID), nil
+	}
+	if inbox != nil {
+		return CreatedMailTask{}, errInboxNeedsAccounts
 	}
 
 	taskID, err := h.mailer.Enqueue(ctx, database.CreateMailTaskParams{
@@ -342,6 +352,9 @@ func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
 		return apperrors.ErrForbidden
+	}
+	if err := refuseInbox(h.manualInbox, params.InboxUnsupported, errInboxNeedsAccounts); err != nil {
+		return err
 	}
 
 	// Account and transaction mail, which services send here, never asks for
@@ -549,6 +562,10 @@ type MailTaskItem struct {
 	Schedule *SendSchedule `json:"schedule" extensions:"x-nullable"`
 	// The News record the send was made of (POST /news_sends and its resend-missing); null for any other send.
 	Source *SendSource `json:"source" extensions:"x-nullable"`
+	// Where the send goes: email, inbox (the people's in-app inbox), or both.
+	Channels []string `json:"channels" enums:"email,inbox"`
+	// How many inbox items the send wrote; 0 without the inbox channel, and until a scheduled send goes out. They stay when the send is cancelled.
+	InboxWritten int `json:"inbox_written"`
 }
 
 // SendPurposeFields is a send's purpose as it was written (ADR 0072 decision
@@ -622,7 +639,7 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 // GetTask godoc
 //
 //	@Summary		Get a mail task by ID
-//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read), and current_state, whether the CMS has it published, no longer has it or did not answer (the list never reads either). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
+//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read), and current_state, whether the CMS has it published, no longer has it or did not answer (the list never reads either). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only. channels says where the send went; inbox is the text of its inbox items (null for none, and once the send's content is cleared) and inbox_counts how many were written and why others got none. No one's item, and whether it was read, is shown.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -670,6 +687,8 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 		h.readCurrent(c.Context(), source)
 	}
 	return c.JSON(MailTaskDetail{
+		Inbox:              inboxOf[mailer.InboxMessage](sends[0].Inbox),
+		InboxCounts:        inboxOf[mailer.InboxCounts](sends[0].InboxCounts),
 		MailTaskItem:       items[0],
 		Failures:           failures,
 		Uncertain:          failures.Uncertain,
@@ -693,6 +712,10 @@ type MailTaskDetail struct {
 	RetryableUncertain int64 `json:"retryable_uncertain"`
 	// How many times the send's failures were retried.
 	RetryRounds int `json:"retry_rounds"`
+	// What the send's inbox items say; null without the inbox channel, and once the send's content is cleared.
+	Inbox *mailer.InboxMessage `json:"inbox" extensions:"x-nullable"`
+	// How many inbox items the send wrote and who of its audience got none, by why; null without the inbox channel, and until a scheduled send goes out. Whether an item was read is not told.
+	InboxCounts *mailer.InboxCounts `json:"inbox_counts" extensions:"x-nullable"`
 }
 
 // FailureCounts counts a send's failed recipients by class

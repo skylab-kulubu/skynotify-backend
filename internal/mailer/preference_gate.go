@@ -247,7 +247,7 @@ func (m *mailerImpl) ResolvePreferences(ctx context.Context, purpose SendPurpose
 	var keys []string
 	seen := map[string]bool{}
 	for _, r := range recipients {
-		if r.UnsubscribeURL != "" || strings.TrimSpace(r.Email) == "" {
+		if r.UnsubscribeURL != "" || (strings.TrimSpace(r.Email) == "" && r.Sub == nil) {
 			continue
 		}
 		key := recipientKey(r.Sub, r.Email)

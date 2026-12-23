@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,19 +184,20 @@ func (r *ScheduleRunner) audience(ctx context.Context, claim *mailer.ScheduleCla
 	if err != nil {
 		return false, nil, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
 	}
+	recipients, skipped := groupAudience(users, slices.Contains(claim.Channels, mailer.ChannelInbox))
 	// Nobody reads an answer when it fires: the log says how many are left out.
-	if skipped := groupSkipped(users); *skipped != (GroupSkipped{}) {
+	if *skipped != (GroupSkipped{}) {
 		log.Info().Ctx(ctx).Str("event", "group_skipped").Str("task_id", claim.ID.String()).Int("disabled", skipped.Disabled).
 			Int("no_email", skipped.NoEmail).Int("unverified", skipped.Unverified).Msg("a scheduled group send leaves members out")
 	}
-	return false, groupRecipients(users), nil
+	return false, recipients, nil
 }
 
 // scheduleFailureTexts say a send's fire_error to its sender.
 var scheduleFailureTexts = map[string]string{
 	mailer.FireSenderNotAllowed:      "Bu kitleye gönderim yetkin artık yok.",
 	mailer.FireAudienceUnavailable:   "Alıcı listesi arşivlenmiş ya da grup silinmiş.",
-	mailer.FireAudienceEmpty:         "Listede ya da grupta posta gönderilebilecek kimse yok.",
+	mailer.FireAudienceEmpty:         "Listede ya da grupta gönderilebilecek kimse yok.",
 	mailer.FireTemplateUnavailable:   "Şablon arşivlenmiş.",
 	mailer.FireContentInvalid:        "Posta bu içerikle oluşturulamadı.",
 	mailer.FireContentGone:           "Gönderimin içeriği silinmiş.",

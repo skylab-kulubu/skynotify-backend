@@ -2,6 +2,7 @@ package mailer
 
 import (
 	"context"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -42,6 +43,8 @@ type openedSend struct {
 	// login code, a Forms confirmation) is waiting for it. Otherwise it is
 	// that recipient's failed row, and the others are queued.
 	strict bool
+	// inbox is the send's inbox channel (inbox_channel.go); nil for none.
+	inbox *InboxSend
 }
 
 // openToList opens a send to an internal list. pgx.ErrNoRows, with nothing
@@ -103,7 +106,8 @@ func (q *queue) openSingle(ctx context.Context, arg database.CreateSingleMailTas
 // openToRecipients opens a send to people its caller already named: a
 // Keycloak group's members, a Forms source's respondents, a News audience.
 func (q *queue) openToRecipients(ctx context.Context, params EnqueueWithRecipientsParams) (openedSend, error) {
-	kind := q.tracking.trackingOf(params.Tracking, params.System)
+	// Without mail there is nothing to track.
+	kind := q.tracking.trackingOf(params.Tracking && !params.Inbox.only(), params.System)
 	task, err := q.q.InsertMailTask(ctx, database.InsertMailTaskParams{
 		SentBy:                  params.SentBy,
 		TemplateID:              &params.TemplateID,
@@ -120,6 +124,9 @@ func (q *queue) openToRecipients(ctx context.Context, params EnqueueWithRecipien
 		TestSend:                params.SelfTest,
 	})
 	if err != nil {
+		return openedSend{}, err
+	}
+	if err := q.openInbox(ctx, task.ID, params.Inbox); err != nil {
 		return openedSend{}, err
 	}
 	template, err := q.q.GetTemplateById(ctx, *task.TemplateID)
@@ -141,12 +148,15 @@ func (q *queue) openToRecipients(ctx context.Context, params EnqueueWithRecipien
 		// Keycloak found for the address, if any, is the row's, as for one
 		// person (openSingle).
 		accountsByAddress: kind == trackOperator,
+		inbox:             params.Inbox,
 	}, nil
 }
 
 // queueAudience writes a queue row for each of audience (renderAndQueue), as
 // Keycloak and core answered about them before the transaction: preferences
-// for tracking, the queue's verdicts for the bulk preference check.
+// for tracking, the queue's verdicts for the bulk preference check. A send with
+// an inbox channel writes its items first, and one to the inbox alone queues
+// no row.
 func (q *queue) queueAudience(ctx context.Context, send openedSend, audience []RecipientInfo, preferences *TrackingPreferences) (queueResult, error) {
 	rows := make([]commonMailRow, len(audience))
 	for i, r := range audience {
@@ -170,7 +180,18 @@ func (q *queue) queueAudience(ctx context.Context, send openedSend, audience []R
 			Purpose:               send.purpose,
 			SelfTest:              send.selfTest,
 			EraseAfterSend:        send.eraseAfterSend,
+			InboxOnly:             r.InboxOnly || r.Email == "",
 		}
 	}
-	return q.renderAndQueue(ctx, rows, send.strict, send.kind, preferences)
+	if send.inbox == nil {
+		return q.renderAndQueue(ctx, rows, send.strict, send.kind, preferences)
+	}
+	inbox, err := q.writeInbox(ctx, send.taskID, send.inbox, rows)
+	if err != nil || send.inbox.Only {
+		return queueResult{inbox: inbox}, err
+	}
+	rows = slices.DeleteFunc(rows, func(row commonMailRow) bool { return row.InboxOnly })
+	result, err := q.renderAndQueue(ctx, rows, send.strict, send.kind, preferences)
+	result.inbox = inbox
+	return result, err
 }

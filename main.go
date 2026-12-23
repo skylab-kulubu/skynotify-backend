@@ -294,6 +294,13 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid Mail onayı inbox configuration")
 	}
+	// The inbox among the channels of a send made by hand (docs/inbox.md).
+	manualInbox, err := handlers.ManualInboxFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid inbox channel configuration")
+	}
+	inboxMetrics := &handlers.InboxMetrics{}
+	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -380,6 +387,7 @@ func main() {
 		mailer.WithDSNRequest(bounceReaderConfig.Mode != bouncereader.ModeOff),
 		mailer.WithConsentGate(consentGate),
 		mailer.WithPreferenceGate(preferenceGate),
+		mailer.WithInboxWritten(inboxMetrics.WroteSend),
 		mailer.WithTracking(mailer.Tracking{
 			Config:      trackingConfig,
 			Preferences: tracking.NewCoreClient(trackingConfig.CoreURL, kcClient, nil),
@@ -450,8 +458,7 @@ func main() {
 	if newsSends.CMSURL != "" {
 		newsCMS = news.NewCMS(newsSends.CMSURL, nil)
 	}
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS))
-	inboxMetrics := &handlers.InboxMetrics{}
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithManualInbox(manualInbox))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),

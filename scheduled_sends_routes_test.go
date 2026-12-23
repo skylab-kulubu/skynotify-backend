@@ -128,6 +128,11 @@ type scheduleWorld struct {
 
 func newScheduleWorld(t *testing.T, extra ...mailer.Option) *scheduleWorld {
 	t.Helper()
+	return newScheduleWorldWith(t, nil, extra...)
+}
+
+func newScheduleWorldWith(t *testing.T, handlerOpts []handlers.MailHandlerOption, extra ...mailer.Option) *scheduleWorld {
+	t.Helper()
 	ring, err := unsubscribe.NewRing(1, map[byte][]byte{1: bytes.Repeat([]byte("k"), 32)})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +141,7 @@ func newScheduleWorld(t *testing.T, extra ...mailer.Option) *scheduleWorld {
 	opts := append([]mailer.Option{purposesOn(), mailer.WithPreferenceGate(mailer.PreferenceGate{
 		On: true, Core: core, Links: unsubscribe.Config{On: true, BaseURL: "https://api.example.org/api/skynotify", Ring: ring},
 	})}, extra...)
-	w := &scheduleWorld{approvalWorld: newApprovalWorldWithPool(t, 0, opts...), core: core, opts: opts}
+	w := &scheduleWorld{approvalWorld: newApprovalWorldWith(t, 0, handlerOpts, opts...), core: core, opts: opts}
 	w.kc = &scheduleKeycloak{approverDirectory: w.directory, disabled: map[string]bool{}, gone: map[string]bool{}, roles: map[string][]string{}}
 	w.seedTemplate("mail.schedule-failed", "Zamanlanmış gönderim yapılamadı", "Zamanladığın gönderim yapılamadı",
 		`<p>{{.TemplateName}} | {{.AudienceName}} | {{.ScheduledAt}} | {{.Reason}} | {{.ReasonText}} | {{.SendUrl}}</p>`, "{{.ReasonText}}", `[]`)
