@@ -11067,7 +11067,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/schedule": {
             "patch": {
-                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
+                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
                 "operationId": "editMailTaskSchedule",
                 "parameters": [
                     {

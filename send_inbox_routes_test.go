@@ -267,6 +267,24 @@ func TestAScheduledSendWritesItsInboxItemsWhenItFires(t *testing.T) {
 	}
 }
 
+// The variables of a scheduled send to the inbox alone are edited without the
+// template's: none is rendered. With mail beside it they are required.
+func TestAScheduledSendToTheInboxAloneNeedsNoVariables(t *testing.T) {
+	w := inboxGroupWorld(t, true)
+	edit := func(task uuid.UUID) string { return "/v1/mail_tasks/" + task.String() + "/schedule" }
+	variables := map[string]any{"body_variables": map[string]any{}}
+	alone := w.schedule(scheduleListPath, with(w.groupSend("inbox"), variables))
+	if status, raw := w.call("yusuf", http.MethodPatch, edit(alone), with(map[string]any{"scheduled_at": at(2 * time.Hour)}, variables), nil); status != fiber.StatusOK {
+		t.Fatalf("the edit = %d %s", status, raw)
+	}
+	w.elapse(alone, 2*time.Hour)
+	if fired := w.fire(w.first); fired != 1 || w.detail(alone).InboxWritten == 0 {
+		t.Errorf("%d sends fired, it reads %+v", fired, w.detail(alone))
+	}
+	both := w.schedule(scheduleListPath, w.groupSend("email", "inbox"))
+	w.refused("yusuf", http.MethodPatch, edit(both), variables, fiber.StatusBadRequest, "schedule.variables_missing")
+}
+
 // A retry of the send's failures queues mail again and writes no item; a test
 // mail writes none, whatever it says of channels.
 func TestARetryAndATestMailWriteNoInboxItem(t *testing.T) {

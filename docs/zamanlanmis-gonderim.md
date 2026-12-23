@@ -32,7 +32,8 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
   kullandığı her değişken `body_variables`'ta olmalıdır; boş bırakılan `""`
   olarak gönderilir. Bunlardan eksik, `null` ya da Zorunlu olup boş bırakılan
   `400 schedule.variables_missing` alır (`params.missing`, adları). Gönderimin
-  şablon sürümünde geçmeyen, sonradan eklenmiş Zorunlu değişkene bakılmaz.
+  şablon sürümünde geçmeyen, sonradan eklenmiş Zorunlu değişkene bakılmaz. Yalnız kutuya giden
+  gönderimde hiçbirine bakılmaz: şablon çizilmez.
   `Email`, `FullName` ve `UnsubscribeUrl` sayılmaz: onları posta doldurur.
 - Değişiklik zamanına 2 dakika kalana kadar yapılır (`409 schedule.firing_soon`);
   iptal son ana kadar yapılır. Alıcılar o sırada yazılıyorsa ikisi de
