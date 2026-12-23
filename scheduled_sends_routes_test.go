@@ -924,7 +924,7 @@ func TestAnEditOfAScheduledSendKeepsItsVariables(t *testing.T) {
 		t.Fatalf("the send reads %v, want %v", got, want)
 	}
 	var listed []scheduledSend
-	if w.call("yusuf", http.MethodGet, "/v1/mail_tasks?status=scheduled", nil, &listed); len(listed) != 1 || !reflect.DeepEqual(variables(listed[0]), want) {
+	if w.call("baska", http.MethodGet, "/v1/mail_tasks?status=scheduled", nil, &listed); len(listed) != 1 || !reflect.DeepEqual(variables(listed[0]), want) {
 		t.Errorf("the list reads %+v", listed)
 	}
 
@@ -1055,12 +1055,12 @@ func TestAScheduledSendIsEditedAndCancelledUntilItGoesOut(t *testing.T) {
 	var summary struct {
 		SendCounts map[string]int `json:"send_counts"`
 	}
-	if status, raw := w.call("yusuf", http.MethodGet, "/v1/mail_tasks/summary", nil, &summary); status != fiber.StatusOK || summary.SendCounts["cancelled"] != 2 || summary.SendCounts["failed"] != 0 {
+	if status, raw := w.call("baska", http.MethodGet, "/v1/mail_tasks/summary", nil, &summary); status != fiber.StatusOK || summary.SendCounts["cancelled"] != 2 || summary.SendCounts["failed"] != 0 {
 		t.Errorf("the summary = %d %s, want 2 cancelled sends and none failed", status, raw)
 	}
 	for status, want := range map[string]int{"cancelled": 2, "failed": 0} {
 		var found []scheduledSend
-		if code, raw := w.call("yusuf", http.MethodGet, "/v1/mail_tasks?status="+status, nil, &found); code != fiber.StatusOK || len(found) != want {
+		if code, raw := w.call("baska", http.MethodGet, "/v1/mail_tasks?status="+status, nil, &found); code != fiber.StatusOK || len(found) != want {
 			t.Errorf("the %s sends = %d %s, want %d", status, code, raw, want)
 		}
 	}
