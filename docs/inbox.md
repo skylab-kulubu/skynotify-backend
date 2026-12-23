@@ -73,9 +73,45 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
   (`400 notification_type.inbox_variant_invalid`, `params.part`): öğe açık
   yönlendirme olamaz. Render edilen bağlantı aynı kuralla yeniden denetlenir
   (boşluk ve kontrol karakteri de yok); tutmazsa öğe yazılmaz.
+- Metin sonsuz ya da büyüyen bir şey çalıştıramaz: aşağıdaki `not_allowed`
+  kuralı seed için de geçerlidir
+  (`400 notification_type.inbox_variant_invalid`, `params.part`, `params.name`).
 - Metin düz metindir; istemciler HTML olarak yorumlamaz.
 - Okuma: `GET /v1/notification_types[/{key}]` her türde `inbox` döner (`null`:
-  kutuya gitmez).
+  metni yok). Türün kutuya gidip gitmediğini `default_channels` söyler.
+
+### Operatörün metni
+
+`PATCH /v1/notification_types/{key}`
+([`notifications.md`](notifications.md#operatörün-değişikliği)) metni
+yukarıdaki kurallarla denetler, ama `422` ile: metin
+`sample_variables`'la render edilir.
+
+- `sample_variables`'ta olmayan üst düzey değişken
+  `422 notification_type.unknown_variable` (`params.name`, `params.field`).
+- Söz dizimi, sınır ya da bağlantı hatası
+  `422 notification_type.inbox_variant_invalid` (`params.errors`: `field` ve
+  `code`: `syntax`, `not_allowed`, `render`, `empty`, `too_long`,
+  `link_not_allowed`).
+- `not_allowed` (`name`: ne olduğu): `define`, `block`, `template`; metin
+  üreten fonksiyonlar (`print`, `printf`, `html`…); bir değişkenin adı dışında
+  bir şey üzerinde `range` (sayı, `$n`, `.`) ve iç içe `range`. `range .Items`
+  ve `range $i, $x := .Items` serbesttir.
+- Render 64 KB'ta kesilir (`too_long`).
+- Türün `sample_variables`'ı yoksa yalnız söz dizimi ve bağlantı denetlenir;
+  yanıtta `warnings: ["no_sample"]` vardır.
+- Kutu kanalı kapalıyken verilen metin de denetlenir ve saklanır,
+  kullanılmaz.
+
+### Önizleme
+
+`POST /v1/notification_types/{key}/inbox/preview` (`skynotify:templates:read`),
+gövde `{"inbox"?, "variables"?}`. `inbox` yoksa türün metni, `variables` yoksa
+`sample_variables` kullanılır; `variables` en çok 64 KB JSON'dur. Yanıt render edilmiş `{title, summary, link}`;
+render edilmiyorsa `422 notification_type.inbox_variant_invalid` ve
+`params.errors`'ta her alanın hatası (`unknown_variable` ve `not_allowed`'da
+`name` da). Hiçbir
+şey yazılmaz, gönderilmez.
 
 ## Gönderim (`POST /v1/notifications`)
 

@@ -270,6 +270,8 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		              UNION ALL
 		              SELECT author_name FROM template_versions WHERE author_sub = @subject
 		              UNION ALL
+		              SELECT author_name FROM notification_type_revisions WHERE author_sub = @subject
+		              UNION ALL
 		              SELECT actor_name FROM template_content_sensitive_events WHERE actor_sub = @subject
 		              UNION ALL
 		              SELECT actor_name FROM sent_content_views WHERE actor_sub = @subject
@@ -704,6 +706,20 @@ var dropNamesSteps = []erasureStep{
 		sql: `UPDATE template_versions
 		      SET author_sub = @deleted_sub, author_name = @deleted_name
 		      WHERE author_sub = @subject`,
+	},
+	{
+		name:  "notification type revision authors",
+		count: AccountErasureActorColumnsReplaced,
+		sql: `UPDATE notification_type_revisions
+		      SET author_sub = @deleted_sub, author_name = @deleted_name
+		      WHERE author_sub = @subject`,
+	},
+	{
+		name:  "notification type changers",
+		count: AccountErasureActorColumnsReplaced,
+		sql: `UPDATE notification_types
+		      SET operator_changed_by = @deleted_sub
+		      WHERE operator_changed_by = @subject`,
 	},
 	{
 		name:  "template content_sensitive changes",

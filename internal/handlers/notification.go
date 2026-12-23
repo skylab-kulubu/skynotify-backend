@@ -126,6 +126,10 @@ type NotificationHandler interface {
 	ListTypes(c fiber.Ctx) error
 	GetType(c fiber.Ctx) error
 	PutType(c fiber.Ctx) error
+	PatchType(c fiber.Ctx) error
+	ListTypeRevisions(c fiber.Ctx) error
+	RestoreTypeRevision(c fiber.Ctx) error
+	PreviewInboxText(c fiber.Ctx) error
 }
 
 type notificationHandlerImpl struct {
@@ -162,12 +166,22 @@ type NotificationType struct {
 	Lane            string   `json:"lane" enums:"system,bulk"`
 	// Set when the type is out of use: POST /notifications refuses it.
 	ArchivedAt *time.Time `json:"archived_at"`
-	// The type's inbox text; null when the type does not go to the inbox.
+	// The type's inbox text; null when it has none. While default_channels does not hold inbox the text is kept but not used.
 	Inbox *InboxVariant `json:"inbox"`
+	// Goes up by one with every change; PATCH names the one it was made from.
+	Revision int `json:"revision"`
+	// When an operator changed the type; null once the Template seed wrote it again, or while nobody has.
+	OperatorChangedAt *time.Time `json:"operator_changed_at" extensions:"x-nullable"`
+	// The name that operator's token carried; null when not known or operator_changed_at is null.
+	OperatorChangedByName *string `json:"operator_changed_by_name" extensions:"x-nullable"`
+	// One notification's variables as an example: the names an inbox text may use. Null when the seed gave none.
+	SampleVariables json.RawMessage `json:"sample_variables" swaggertype:"object" extensions:"x-nullable"`
 }
 
-func notificationTypeOf(row database.NotificationType, inbox *InboxVariant) NotificationType {
-	t := NotificationType{Key: row.Key, Category: row.Category, Required: row.Required, DefaultChannels: row.DefaultChannels, Lane: row.Lane, ArchivedAt: row.ArchivedAt, Inbox: inbox}
+func notificationTypeOf(state database.NotificationTypeState) NotificationType {
+	t := NotificationType{Key: state.Key, Category: state.Category, Required: state.Required, DefaultChannels: state.DefaultChannels, Lane: state.Lane,
+		ArchivedAt: state.ArchivedAt, Inbox: inboxVariantOf(state.Inbox), Revision: state.Revision, OperatorChangedAt: state.OperatorChangedAt,
+		OperatorChangedByName: state.OperatorName, SampleVariables: state.SampleVariables}
 	if t.DefaultChannels == nil {
 		t.DefaultChannels = []string{}
 	}
@@ -689,7 +703,7 @@ func logNotification(ctx context.Context, result NotificationResult, lane string
 // ListTypes godoc
 //
 //	@Summary		List the notification types
-//	@Description	Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels and its lane.
+//	@Description	Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels, its lane, its inbox text, its revision and, while it is as an operator left it, who changed it and when.
 //	@Tags			Bildirimler
 //	@Produce		json
 //	@Success		200	{array}		handlers.NotificationType
@@ -706,15 +720,23 @@ func (h *notificationHandlerImpl) ListTypes(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	inbox := make(map[string]*InboxVariant, len(variants))
+	operators, err := h.db.ListNotificationTypeOperators(c.Context(), nil)
+	if err != nil {
+		return err
+	}
+	inbox := make(map[string]*database.NotificationTypeInbox, len(variants))
 	for _, v := range variants {
 		if v.Channel == ChannelInbox {
-			inbox[v.Type] = inboxVariantOf(v)
+			inbox[v.Type] = &database.NotificationTypeInbox{Title: v.Title, Summary: v.Summary, Link: v.Link}
 		}
+	}
+	names := make(map[string]*string, len(operators))
+	for _, o := range operators {
+		names[o.Type] = o.AuthorName
 	}
 	types := make([]NotificationType, len(rows))
 	for i, row := range rows {
-		types[i] = notificationTypeOf(row, inbox[row.Key])
+		types[i] = notificationTypeOf(database.NotificationTypeState{NotificationType: row, Inbox: inbox[row.Key], OperatorName: names[row.Key]})
 	}
 	return c.JSON(types)
 }
@@ -732,33 +754,27 @@ func (h *notificationHandlerImpl) ListTypes(c fiber.Ctx) error {
 //	@Security	keycloak
 //	@Router		/notification_types/{key} [get]
 func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
-	row, err := h.db.GetNotificationType(c.Context(), c.Params("key"))
+	state, err := h.db.ReadNotificationType(c.Context(), c.Params("key"))
 	if err != nil {
 		return err
 	}
-	var inbox *InboxVariant
-	variant, err := h.db.GetNotificationVariant(c.Context(), database.GetNotificationVariantParams{Type: row.Key, Channel: ChannelInbox})
-	switch {
-	case err == nil:
-		inbox = inboxVariantOf(variant)
-	case !errors.Is(err, pgx.ErrNoRows):
-		return err
-	}
-	return c.JSON(notificationTypeOf(row, inbox))
+	return c.JSON(notificationTypeOf(state))
 }
 
 // PutType godoc
 //
 //	@Summary		State a notification type (Template seed)
-//	@Description	Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it; its archive stays as it is. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).
+//	@Description	Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
 //	@Param			key		path		string							true	"The type's key, the Template key's alphabet"
+//	@Param			force	query		bool							false	"Write even over an operator's change"	default(false)
 //	@Param			body	body		requests.PutNotificationType	true	"The type"
 //	@Success		200		{object}	handlers.NotificationType
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
+//	@Failure		409		{object}	apperrors.Problem	"notification_type.seed_conflict (params: changed_by_name, changed_at, fields: default_channels, inbox.title, inbox.summary, inbox.link)"
 //	@ID				putNotificationType
 //	@Security		keycloak
 //	@Router			/notification_types/{key} [put]
@@ -766,6 +782,10 @@ func (h *notificationHandlerImpl) PutType(c fiber.Ctx) error {
 	key := c.Params("key")
 	if !validator.IsTemplateKey(key) {
 		return errInvalidTemplateKey
+	}
+	force, err := seedForce(c)
+	if err != nil {
+		return err
 	}
 	var params requests.PutNotificationType
 	if err := c.Bind().Body(&params); err != nil {
@@ -777,34 +797,18 @@ func (h *notificationHandlerImpl) PutType(c fiber.Ctx) error {
 	if err := checkInboxVariant(params.DefaultChannels, params.Inbox); err != nil {
 		return err
 	}
-	var row database.NotificationType
-	var inbox *InboxVariant
-	err := h.db.InTx(c.Context(), func(q *database.Queries) error {
-		var err error
-		row, err = q.UpsertNotificationType(c.Context(), database.UpsertNotificationTypeParams{
-			Key:             key,
-			Category:        params.Category,
-			Required:        params.Required,
-			DefaultChannels: params.DefaultChannels,
-			Lane:            params.Lane,
-		})
-		if err != nil {
+	var sample json.RawMessage
+	if params.SampleVariables != nil {
+		if sample, err = json.Marshal(params.SampleVariables); err != nil {
 			return err
 		}
-		if params.Inbox == nil {
-			return q.DeleteNotificationVariant(c.Context(), database.DeleteNotificationVariantParams{Type: key, Channel: ChannelInbox})
-		}
-		variant, err := q.UpsertNotificationVariant(c.Context(), database.UpsertNotificationVariantParams{
-			Type: key, Channel: ChannelInbox, Title: params.Inbox.Title, Summary: params.Inbox.Summary, Link: params.Inbox.Link,
-		})
-		if err != nil {
-			return err
-		}
-		inbox = inboxVariantOf(variant)
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	return c.JSON(notificationTypeOf(row, inbox))
+	state, err := h.db.SeedNotificationType(c.Context(), key, notificationTypeAuthor(c), database.NotificationTypeSnapshot{
+		Category: params.Category, Required: params.Required, DefaultChannels: params.DefaultChannels, Lane: params.Lane,
+		Inbox: inboxTextOf(params.Inbox), SampleVariables: sample,
+	}, force)
+	if err != nil {
+		return notificationTypeError(err)
+	}
+	return c.JSON(notificationTypeOf(state))
 }

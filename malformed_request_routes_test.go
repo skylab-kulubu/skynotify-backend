@@ -58,7 +58,7 @@ var ownIDAnswers = map[string]string{
 
 // notUUIDs are the path parameters that are no UUID, with a value each route
 // takes.
-var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName"}
+var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName", "revision": "1"}
 
 // bodiless are the writes that read no body.
 var bodiless = map[string]bool{

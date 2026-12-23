@@ -726,14 +726,31 @@ type Notification struct {
 
 // What core may send a person by POST /v1/notifications: category (null: none), required (preferences not looked at), default channels, queue lane. The e-mail variant is the template of the same key.
 type NotificationType struct {
-	Key             string     `json:"key"`
-	Category        *string    `json:"category"`
-	Required        bool       `json:"required"`
-	DefaultChannels []string   `json:"default_channels"`
-	Lane            string     `json:"lane"`
-	ArchivedAt      *time.Time `json:"archived_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	Key               string     `json:"key"`
+	Category          *string    `json:"category"`
+	Required          bool       `json:"required"`
+	DefaultChannels   []string   `json:"default_channels"`
+	Lane              string     `json:"lane"`
+	ArchivedAt        *time.Time `json:"archived_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Revision          int        `json:"revision"`
+	SeededRevision    *int       `json:"seeded_revision"`
+	OperatorChangedAt *time.Time `json:"operator_changed_at"`
+	OperatorChangedBy *string    `json:"operator_changed_by"`
+	SampleVariables   []byte     `json:"sample_variables"`
+}
+
+// Every revision of a notification type whole: its category, required, default channels, lane, inbox text and sample variables, who wrote it (the Template seed or an operator) and when.
+type NotificationTypeRevision struct {
+	Type       string `json:"type"`
+	Revision   int    `json:"revision"`
+	AuthorKind string `json:"author_kind"`
+	// The writer's Keycloak subject; Silinmiş kullanıcı after their account erasure.
+	AuthorSub  *string   `json:"author_sub"`
+	AuthorName *string   `json:"author_name"`
+	Snapshot   []byte    `json:"snapshot"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // A notification type's text on a channel other than e-mail (inbox: title, summary, in-app link; Go text/template over the variables). The e-mail variant is the template of the type's key.

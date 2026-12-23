@@ -103,6 +103,93 @@
                 },
                 "type": "object"
             },
+            "database.NotificationTypeAuthor": {
+                "properties": {
+                    "kind": {
+                        "description": "seed: the Template seed, from the repo; operator: a person, in SkyNotify.",
+                        "enum": [
+                            "seed",
+                            "operator"
+                        ],
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Null when not known.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "sub": {
+                        "description": "Null when not known: the first revisions, made from types written before revisions were kept.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "database.NotificationTypeInbox": {
+                "properties": {
+                    "link": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "database.NotificationTypeSnapshot": {
+                "properties": {
+                    "category": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "default_channels": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "inbox": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/database.NotificationTypeInbox"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "The inbox text, kept also while the channels do not hold inbox; null when the type has none."
+                    },
+                    "lane": {
+                        "enum": [
+                            "system",
+                            "bulk"
+                        ],
+                        "type": "string"
+                    },
+                    "required": {
+                        "type": "boolean"
+                    },
+                    "sample_variables": {
+                        "description": "One notification's variables as an example; null when the seed gave none.",
+                        "type": [
+                            "object",
+                            "null"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
             "database.NullMailQueueStatus": {
                 "properties": {
                     "mail_queue_status": {
@@ -710,6 +797,80 @@
                     "items": {
                         "items": {
                             "$ref": "#/components/schemas/handlers.Device"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.EditedNotificationType": {
+                "properties": {
+                    "archived_at": {
+                        "description": "Set when the type is out of use: POST /notifications refuses it.",
+                        "type": "string"
+                    },
+                    "category": {
+                        "description": "The preference category; null when none.",
+                        "type": "string"
+                    },
+                    "default_channels": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "inbox": {
+                        "$ref": "#/components/schemas/handlers.InboxVariant",
+                        "description": "The type's inbox text; null when it has none. While default_channels does not hold inbox the text is kept but not used."
+                    },
+                    "key": {
+                        "type": "string"
+                    },
+                    "lane": {
+                        "enum": [
+                            "system",
+                            "bulk"
+                        ],
+                        "type": "string"
+                    },
+                    "operator_changed_at": {
+                        "description": "When an operator changed the type; null once the Template seed wrote it again, or while nobody has.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "operator_changed_by_name": {
+                        "description": "The name that operator's token carried; null when not known or operator_changed_at is null.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "required": {
+                        "description": "A required type does not look at preferences.",
+                        "type": "boolean"
+                    },
+                    "revision": {
+                        "description": "Goes up by one with every change; PATCH names the one it was made from.",
+                        "type": "integer"
+                    },
+                    "sample_variables": {
+                        "description": "One notification's variables as an example: the names an inbox text may use. Null when the seed gave none.",
+                        "type": [
+                            "object",
+                            "null"
+                        ]
+                    },
+                    "warnings": {
+                        "description": "no_sample: the inbox text's syntax and link were checked, but not the variables it uses: the type has no sample_variables. Empty when there is nothing to say.",
+                        "items": {
+                            "enum": [
+                                "no_sample"
+                            ],
+                            "type": "string"
                         },
                         "type": "array",
                         "uniqueItems": false
@@ -2051,7 +2212,7 @@
                     },
                     "inbox": {
                         "$ref": "#/components/schemas/handlers.InboxVariant",
-                        "description": "The type's inbox text; null when the type does not go to the inbox."
+                        "description": "The type's inbox text; null when it has none. While default_channels does not hold inbox the text is kept but not used."
                     },
                     "key": {
                         "type": "string"
@@ -2063,9 +2224,56 @@
                         ],
                         "type": "string"
                     },
+                    "operator_changed_at": {
+                        "description": "When an operator changed the type; null once the Template seed wrote it again, or while nobody has.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "operator_changed_by_name": {
+                        "description": "The name that operator's token carried; null when not known or operator_changed_at is null.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
                     "required": {
                         "description": "A required type does not look at preferences.",
                         "type": "boolean"
+                    },
+                    "revision": {
+                        "description": "Goes up by one with every change; PATCH names the one it was made from.",
+                        "type": "integer"
+                    },
+                    "sample_variables": {
+                        "description": "One notification's variables as an example: the names an inbox text may use. Null when the seed gave none.",
+                        "type": [
+                            "object",
+                            "null"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.NotificationTypeRevision": {
+                "properties": {
+                    "author": {
+                        "$ref": "#/components/schemas/database.NotificationTypeAuthor"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "current": {
+                        "description": "Whether the type is at this revision.",
+                        "type": "boolean"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "snapshot": {
+                        "$ref": "#/components/schemas/database.NotificationTypeSnapshot",
+                        "description": "The type as this revision left it."
                     }
                 },
                 "type": "object"
@@ -4440,6 +4648,50 @@
                 ],
                 "type": "object"
             },
+            "requests.PatchNotificationType": {
+                "properties": {
+                    "default_channels": {
+                        "description": "The channels the type goes by: email, inbox, at least one; left out, as they are. A required type keeps email.",
+                        "example": [
+                            "email",
+                            "inbox"
+                        ],
+                        "items": {
+                            "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array",
+                        "uniqueItems": true
+                    },
+                    "inbox": {
+                        "$ref": "#/components/schemas/requests.InboxVariant",
+                        "description": "The type's inbox text; left out, as it is. It may be given while the channels do not hold inbox: it is kept and not used."
+                    },
+                    "revision": {
+                        "description": "The type's revision the change was made from (GET /notification_types/{key}); another one now answers 409.",
+                        "example": 3,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "revision"
+                ],
+                "type": "object"
+            },
+            "requests.PreviewInbox": {
+                "properties": {
+                    "inbox": {
+                        "$ref": "#/components/schemas/requests.InboxVariant",
+                        "description": "The text; left out, the type's own."
+                    },
+                    "variables": {
+                        "additionalProperties": {},
+                        "description": "The variables to render it with, at most 64 KB of JSON; left out, the type's sample_variables.",
+                        "type": "object"
+                    }
+                },
+                "type": "object"
+            },
             "requests.PublishOver": {
                 "properties": {
                     "over_version_id": {
@@ -4563,6 +4815,11 @@
                     "required": {
                         "description": "A required type does not look at preferences (a login code, a ticket, a certificate).",
                         "type": "boolean"
+                    },
+                    "sample_variables": {
+                        "additionalProperties": {},
+                        "description": "One notification's variables as an example: the names an operator's inbox text may use, and what a preview is rendered with. Never a real person's values. Left out, the type has none.",
+                        "type": "object"
                     }
                 },
                 "required": [
@@ -4580,6 +4837,19 @@
                 },
                 "required": [
                     "reason"
+                ],
+                "type": "object"
+            },
+            "requests.RestoreNotificationType": {
+                "properties": {
+                    "revision": {
+                        "description": "The type's revision now, as read (GET /notification_types/{key}); another one answers 409.",
+                        "example": 5,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "revision"
                 ],
                 "type": "object"
             },
@@ -10680,7 +10950,7 @@
         },
         "/notification_types": {
             "get": {
-                "description": "Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels and its lane.",
+                "description": "Every notification type, archived ones included, by key: its preference category, whether it is required, its default channels, its lane, its inbox text, its revision and, while it is as an operator left it, who changed it and when.",
                 "operationId": "listNotificationTypes",
                 "responses": {
                     "200": {
@@ -10774,8 +11044,107 @@
                     "Bildirimler"
                 ]
             },
+            "patch": {
+                "description": "An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.",
+                "operationId": "patchNotificationType",
+                "parameters": [
+                    {
+                        "description": "The type's key",
+                        "in": "path",
+                        "name": "key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.PatchNotificationType",
+                                "description": "The change",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "The change",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.EditedNotificationType"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error (code not_editable: category, required, lane, sample_variables); notification_type.inbox_variant_required"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.revision_conflict (params.revision: the type's now)"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Change a notification type's channels or inbox text",
+                "tags": [
+                    "Bildirimler"
+                ]
+            },
             "put": {
-                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it; its archive stays as it is. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
+                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
                 "operationId": "putNotificationType",
                 "parameters": [
                     {
@@ -10785,6 +11154,15 @@
                         "required": true,
                         "schema": {
                             "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Write even over an operator's change",
+                        "in": "query",
+                        "name": "force",
+                        "schema": {
+                            "default": false,
+                            "type": "boolean"
                         }
                     }
                 ],
@@ -10820,7 +11198,7 @@
                                 }
                             }
                         },
-                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part)"
+                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
                     },
                     "403": {
                         "content": {
@@ -10831,6 +11209,16 @@
                             }
                         },
                         "description": "Forbidden"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.seed_conflict (params: changed_by_name, changed_at, fields: default_channels, inbox.title, inbox.summary, inbox.link)"
                     }
                 },
                 "security": [
@@ -10839,6 +11227,292 @@
                     }
                 ],
                 "summary": "State a notification type (Template seed)",
+                "tags": [
+                    "Bildirimler"
+                ]
+            }
+        },
+        "/notification_types/{key}/inbox/preview": {
+            "post": {
+                "description": "Renders an inbox text, the type's own when none is given, with the variables or, without any, with the type's sample_variables. Nothing is written or sent. A text that does not render is answered by field, every field at once. The variables are at most 64 KB of JSON.",
+                "operationId": "previewNotificationTypeInbox",
+                "parameters": [
+                    {
+                        "description": "The type's key",
+                        "in": "path",
+                        "name": "key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.PreviewInbox",
+                                "description": "The text and the variables, both optional",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "The text and the variables, both optional",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.InboxVariant"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error; notification_type.inbox_variant_required: the type has no inbox text and none was given"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.inbox_variant_invalid (params.errors: field, code and, for unknown_variable and not_allowed, name)"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Preview a notification type's inbox text",
+                "tags": [
+                    "Bildirimler"
+                ]
+            }
+        },
+        "/notification_types/{key}/revisions": {
+            "get": {
+                "description": "Every revision of the type whole, newest first: who wrote it (the Template seed or an operator, by the name their token carried), when, and what the type was. Types written before revisions were kept start with revision 1, the seed's, as they were then.",
+                "operationId": "listNotificationTypeRevisions",
+                "parameters": [
+                    {
+                        "description": "The type's key",
+                        "in": "path",
+                        "name": "key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.NotificationTypeRevision"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of revisions",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "List a notification type's revisions",
+                "tags": [
+                    "Bildirimler"
+                ]
+            }
+        },
+        "/notification_types/{key}/revisions/{revision}/restore": {
+            "post": {
+                "description": "The type's channels and inbox text as the revision had them, written as an operator's change: a new revision, under the rules of PATCH /notification_types/{key}. The body's revision is the type's own, as read: if the type was written since, nothing is written (409). The category, whether the type is required, the lane and the sample variables stay as they are now. A revision without an inbox text leaves the type's own in place, unused.",
+                "operationId": "restoreNotificationTypeRevision",
+                "parameters": [
+                    {
+                        "description": "The type's key",
+                        "in": "path",
+                        "name": "key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The revision to restore",
+                        "in": "path",
+                        "name": "revision",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.RestoreNotificationType",
+                                "description": "The type's revision now",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "The type's revision now",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.EditedNotificationType"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.revision_conflict (params.revision: the type's now)"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "notification_type.required_email_locked; notification_type.email_template_missing; notification_type.unknown_variable (params.name, params.field); notification_type.inbox_variant_invalid (params.errors: field and code)"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Restore a notification type's revision",
                 "tags": [
                     "Bildirimler"
                 ]
