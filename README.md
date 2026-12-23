@@ -533,6 +533,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/hesap-silme-ve-tek-posta.md`](docs/hesap-silme-ve-tek-posta.md) | hesap silme ucu, kayıt bırakmayan posta, `Idempotency-Key`, posta eki |
 | [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md) | `MAIL_SENDER`, kanallar ve SMTP hataları, gönderen şeritleri (Graph, XOAUTH2), kuyruk kirası, öncelik, bütçe, kısma, görev işlemleri, olaylar, kişi geçmişi, yeniden deneme |
 | [`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md) | ileri tarihli gönderim: uçlar, tetikleme, yeniden deneme, neden gitmedi, saklama |
+| [`docs/gonderim-taslagi.md`](docs/gonderim-taslagi.md) | yarım kalan gönderim: kim görür, iki sekme, bir kez gönderme, 30 gün saklama |
 | [`docs/test-postasi.md`](docs/test-postasi.md) | henüz yapılmamış gönderimin postasını birkaç adreste görmek: kime gitmez, saatlik sınır, kayıt |
 | [`docs/geri-donen-posta.md`](docs/geri-donen-posta.md) | NDR okuyucu, eşleme, bastırma listesi, kişinin kendi ucu |
 | [`docs/amac-riza-ve-cikis.md`](docs/amac-riza-ve-cikis.md) | gönderim amacı ve kategori, tanıtım ve hesapsız alıcı rızası, toplu postada tercih, tek tık çıkış ucu |

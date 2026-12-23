@@ -73,6 +73,14 @@ func (*recordingMailerStub) Schedule(context.Context, mailer.ScheduleParams) (ma
 	return mailer.Scheduled{ID: uuid.New()}, nil
 }
 
+func (*recordingMailerStub) EnqueuePeople(context.Context, []database.CreateSingleMailTaskParams, bool, mailer.SendsHook) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (*recordingMailerStub) SchedulePeople(context.Context, []mailer.ScheduleParams, mailer.SendsHook) ([]mailer.Scheduled, error) {
+	return nil, nil
+}
+
 func systemTemplateApp(t *testing.T, db *database.Store, mail mailer.Mailer) *fiber.App {
 	t.Helper()
 	app := fiber.New(fiber.Config{ErrorHandler: func(c fiber.Ctx, err error) error {

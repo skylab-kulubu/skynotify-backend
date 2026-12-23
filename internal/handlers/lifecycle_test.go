@@ -101,6 +101,14 @@ func (*lifecycleMailerStub) Schedule(context.Context, mailer.ScheduleParams) (ma
 	return mailer.Scheduled{ID: uuid.New()}, nil
 }
 
+func (*lifecycleMailerStub) EnqueuePeople(context.Context, []database.CreateSingleMailTaskParams, bool, mailer.SendsHook) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (*lifecycleMailerStub) SchedulePeople(context.Context, []mailer.ScheduleParams, mailer.SendsHook) ([]mailer.Scheduled, error) {
+	return nil, nil
+}
+
 func (lifecycleKeycloakStub) ListGroups(context.Context) ([]*gocloak.Group, error) {
 	return []*gocloak.Group{}, nil
 }

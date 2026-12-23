@@ -64,6 +64,14 @@ func (idleMailer) Schedule(context.Context, mailer.ScheduleParams) (mailer.Sched
 	return mailer.Scheduled{}, nil
 }
 
+func (idleMailer) EnqueuePeople(context.Context, []database.CreateSingleMailTaskParams, bool, mailer.SendsHook) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (idleMailer) SchedulePeople(context.Context, []mailer.ScheduleParams, mailer.SendsHook) ([]mailer.Scheduled, error) {
+	return nil, nil
+}
+
 type noGroups struct{}
 
 func (noGroups) ListGroups(context.Context) ([]*gocloak.Group, error) { return nil, nil }

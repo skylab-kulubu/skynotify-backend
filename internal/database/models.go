@@ -628,6 +628,35 @@ type MailTask struct {
 	TestSend bool `json:"test_send"`
 }
 
+// Drafts of a send, for their owner alone. Deleted when sent, and 30 days after the last write.
+type MailTaskDraft struct {
+	ID                      uuid.UUID  `json:"id"`
+	OwnerSub                string     `json:"owner_sub"`
+	TemplateID              *uuid.UUID `json:"template_id"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	Recipients              []byte     `json:"recipients"`
+	BodyVariables           []byte     `json:"body_variables"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Revision                int        `json:"revision"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
+}
+
+// Drafts that were sent, with the Idempotency-Key and its answer. Kept 72 hours.
+type MailTaskDraftSend struct {
+	DraftID        uuid.UUID `json:"draft_id"`
+	OwnerSub       string    `json:"owner_sub"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	Result         []byte    `json:"result"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 // A send's schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
 type MailTaskEvent struct {
 	ID        int64      `json:"id"`

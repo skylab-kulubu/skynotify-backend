@@ -52,6 +52,11 @@ type MailHandler interface {
 	RetryFailed(c fiber.Ctx) error
 	EditSchedule(c fiber.Ctx) error
 	CountSkips(c fiber.Ctx) error
+	ListDrafts(c fiber.Ctx) error
+	GetDraft(c fiber.Ctx) error
+	SaveDraft(c fiber.Ctx) error
+	DeleteDraft(c fiber.Ctx) error
+	SendDraft(c fiber.Ctx) error
 }
 
 type mailHandlerImpl struct {
@@ -177,70 +182,86 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	if err := sendsAtOnce(params.ScheduledAt, scheduleListEndpoint); err != nil {
 		return err
 	}
-	return h.createTask(c, params, nil)
+	created, err := h.createTask(c, params, nil, nil)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
+// createdHook writes what belongs with sends just made in the transaction that
+// makes them, given the answer to each: an error makes none of them.
+type createdHook func(ctx context.Context, q *database.Queries, created []CreatedMailTask) error
+
 // createTask sends to a list or a Keycloak group: at once, or, with at, then.
-func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask, at *time.Time) error {
+// With done, a send that would reach nobody is not made (mailer.ErrNobody).
+func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask, at *time.Time, done createdHook) (CreatedMailTask, error) {
 	if params.HasAttachments() {
-		return errAttachmentsNotAllowed
+		return CreatedMailTask{}, errAttachmentsNotAllowed
 	}
 	// A list or a Keycloak group is always duyuru.
 	purposesOn := h.mailer.PurposeAvailable()
 	purpose, err := choosePurpose(purposesOn, h.mailer.PromotionalAvailable(), h.mailer.ListConsentAvailable(), h.mailer.PreferenceAvailable(), params.SendPurpose, targetAudience)
 	if err != nil {
-		return err
+		return CreatedMailTask{}, err
 	}
 	if err := refuseAccountPromotional(c.Context(), h.db, params.TemplateID, purpose); err != nil {
-		return err
+		return CreatedMailTask{}, err
 	}
 	purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
 	tracking := operatorTracking(c.Context(), h.mailer, params.Tracking, params.TemplateID, &params.MailListID)
 	if _, err := h.db.GetTemplateById(c.Context(), params.TemplateID); err != nil {
-		return err
+		return CreatedMailTask{}, err
 	}
 
 	bodyVarsJson, err := json.Marshal(params.BodyVariables)
 	if err != nil {
-		return err
+		return CreatedMailTask{}, err
 	}
 
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
-		return apperrors.ErrForbidden
+		return CreatedMailTask{}, apperrors.ErrForbidden
 	}
 
 	if at != nil {
 		return h.scheduleTask(c, mailer.ScheduleParams{
 			At: *at, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
 			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+		}, done)
+	}
+
+	ctx := c.Context()
+	if done != nil {
+		ctx = mailer.WithSendHook(ctx, func(ctx context.Context, q *database.Queries, sent mailer.Sent) error {
+			return done(ctx, q, []CreatedMailTask{createdMailTask(sent.TaskID, tracking, purpose)})
 		})
 	}
 
 	_, err = h.db.GetMailingListById(c.Context(), params.MailListID)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return CreatedMailTask{}, err
 		}
 		if err := rejectArchivedInternalList(c.Context(), h.db, params.MailListID); err != nil {
-			return err
+			return CreatedMailTask{}, err
 		}
 
 		members, err := h.kc.GetGroupMembers(c.Context(), params.MailListID.String())
 		if errors.Is(err, keycloak.ErrGroupNotFound) {
-			return errMailAudienceUnavailable
+			return CreatedMailTask{}, errMailAudienceUnavailable
 		}
 		if err != nil {
-			return err
+			return CreatedMailTask{}, err
 		}
 		if len(members) == 0 {
-			return fiber.ErrNotFound
+			return CreatedMailTask{}, fiber.ErrNotFound
 		}
 
 		recipients := groupRecipients(members)
 
 		mailListID := params.MailListID
-		taskID, err := h.mailer.EnqueueWithRecipients(c.Context(), mailer.EnqueueWithRecipientsParams{
+		taskID, err := h.mailer.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
 			SentBy:        sentBy,
 			TemplateID:    params.TemplateID,
 			MailListID:    &mailListID,
@@ -250,12 +271,12 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 			Purpose:       purpose,
 		})
 		if err != nil {
-			return err
+			return CreatedMailTask{}, err
 		}
-		return c.Status(fiber.StatusCreated).JSON(createdMailTask(taskID, tracking, purpose))
+		return createdMailTask(taskID, tracking, purpose), nil
 	}
 
-	taskID, err := h.mailer.Enqueue(c.Context(), database.CreateMailTaskParams{
+	taskID, err := h.mailer.Enqueue(ctx, database.CreateMailTaskParams{
 		SentBy:                  sentBy,
 		TemplateID:              &params.TemplateID,
 		MailListID:              &params.MailListID,
@@ -268,10 +289,10 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		OwnEventStatement:       purpose.OwnEventStatement,
 	})
 	if err != nil {
-		return err
+		return CreatedMailTask{}, err
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(createdMailTask(taskID, tracking, purpose))
+	return createdMailTask(taskID, tracking, purpose), nil
 }
 
 // SendSingle godoc
@@ -356,28 +377,22 @@ func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail
 	// person's may be either, tracked as any person's send.
 	purposesOn := h.mailer.PurposeAvailable()
 	var purpose mailer.SendPurpose
-	if !service {
-		if purpose, err = choosePurpose(purposesOn, h.mailer.PromotionalAvailable(), h.mailer.ListConsentAvailable(), h.mailer.PreferenceAvailable(), params.SendPurpose, targetPeople); err != nil {
-			return err
-		}
-		if err := refuseAccountPromotional(c.Context(), h.db, templateID, purpose); err != nil {
-			return err
-		}
-	}
-	tracking := !service && operatorTracking(c.Context(), h.mailer, params.Tracking, templateID, nil)
-	// A person's send that names no purpose is duyuru (ADR 0072 decision 2:
-	// "Seçmezse posta duyurudur"), tracked or not.
+	var tracking bool
 	if service {
 		purpose = purposeOrDefault(purposesOn, mailer.SendPurpose{}, islemByDefault)
-	} else {
-		purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
+	} else if purpose, tracking, err = h.personsMail(c.Context(), templateID, params.SendPurpose, params.Tracking); err != nil {
+		return err
 	}
 	if at != nil {
-		return h.scheduleSend(c, mailer.ScheduleParams{
+		created, err := h.scheduleSend(c, mailer.ScheduleParams{
 			At: *at, SentBy: sentBy, TemplateID: templateID,
 			Recipient:     &mailer.RecipientInfo{FullName: params.RecipientFullName, Email: params.RecipientEmail},
 			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
-		})
+		}, nil)
+		if err != nil {
+			return err
+		}
+		return c.Status(fiber.StatusCreated).JSON(created)
 	}
 	arg := database.CreateSingleMailTaskParams{
 		SentBy:                  sentBy,
@@ -464,6 +479,20 @@ func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail
 	logAttachmentsQueued(c.Context(), taskID, attachments, stored)
 
 	return c.Status(fiber.StatusCreated).JSON(answer(taskID, tracking))
+}
+
+// personsMail is the purpose of a mail a person sends to people one by one, and
+// whether it is tracked. One that names no purpose is duyuru, tracked or not.
+func (h *mailHandlerImpl) personsMail(ctx context.Context, templateID uuid.UUID, asked requests.SendPurpose, tracking bool) (mailer.SendPurpose, bool, error) {
+	purposesOn := h.mailer.PurposeAvailable()
+	purpose, err := choosePurpose(purposesOn, h.mailer.PromotionalAvailable(), h.mailer.ListConsentAvailable(), h.mailer.PreferenceAvailable(), asked, targetPeople)
+	if err != nil {
+		return mailer.SendPurpose{}, false, err
+	}
+	if err := refuseAccountPromotional(ctx, h.db, templateID, purpose); err != nil {
+		return mailer.SendPurpose{}, false, err
+	}
+	return purposeOrDefault(purposesOn, purpose, duyuruByDefault), operatorTracking(ctx, h.mailer, tracking, templateID, nil), nil
 }
 
 // MailTaskItem is a send as the send list, a send's own page and the home

@@ -50,6 +50,8 @@ type AccessCan struct {
 	SendToList bool `json:"send.to_list" validate:"required"`
 	// Send to named people without approval, and send a test mail (POST /mail_tasks/test).
 	SendToPeople bool `json:"send.to_people" validate:"required"`
+	// Write drafts of a send, their own (PUT /mail_task_drafts/{id}).
+	SendDraft bool `json:"send.draft" validate:"required"`
 	// Pause, resume and cancel the sends they made themselves.
 	SendControlOwn bool `json:"send.control_own" validate:"required"`
 	// Pause, resume and cancel anyone's send.
@@ -158,6 +160,7 @@ func accessCan(c fiber.Ctx, entry middlewares.Entry, caller approvalCaller) Acce
 		TestMailRead:                 ReadTestMails.allows(c),
 		SendToList:                   SendToLists.allows(c),
 		SendToPeople:                 SendToPeople.allows(c),
+		SendDraft:                    WriteDrafts.allows(c),
 		SendControlOwn:               ControlOwnSends.allows(c),
 		SendControlAny:               DirectSender(c),
 		SendRetryOwn:                 RetryOwnSends.allows(c),

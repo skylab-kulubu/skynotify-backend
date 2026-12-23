@@ -4631,3 +4631,131 @@ WHERE id IN (SELECT t.id
              WHERE t.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
              ORDER BY t.created_at
              LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- The drafts of a send (docs/gonderim-taslagi.md). Every query names the owner:
+-- another's draft is one that is not there.
+
+-- One writer of a person's new drafts at a time, so the limit holds in every
+-- process.
+-- name: LockMailTaskDrafts :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify send draft ' || sqlc.arg(owner_sub)::text, 0));
+
+-- name: CountMailTaskDrafts :one
+SELECT count(*)::int
+FROM mail_task_drafts
+WHERE owner_sub = sqlc.arg(owner_sub);
+
+-- No row when the id is taken, by whomever.
+-- name: CreateMailTaskDraft :execrows
+INSERT INTO mail_task_drafts (id, owner_sub, template_id, mail_list_id, recipients, body_variables, tracking, purpose, category,
+                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at)
+VALUES (sqlc.arg(id), sqlc.arg(owner_sub), sqlc.narg(template_id), sqlc.narg(mail_list_id), sqlc.arg(recipients), sqlc.arg(body_variables),
+        sqlc.arg(tracking), sqlc.narg(purpose), sqlc.narg(category), sqlc.narg(transactional_statement), sqlc.narg(commercial_content_absent),
+        sqlc.narg(own_event_statement), sqlc.narg(scheduled_at))
+ON CONFLICT (id) DO NOTHING;
+
+-- Replaces a draft as it was at revision; no row when it has moved on.
+-- name: ReplaceMailTaskDraft :execrows
+UPDATE mail_task_drafts
+SET template_id               = sqlc.narg(template_id),
+    mail_list_id              = sqlc.narg(mail_list_id),
+    recipients                = sqlc.arg(recipients),
+    body_variables            = sqlc.arg(body_variables),
+    tracking                  = sqlc.arg(tracking),
+    purpose                   = sqlc.narg(purpose),
+    category                  = sqlc.narg(category),
+    transactional_statement   = sqlc.narg(transactional_statement),
+    commercial_content_absent = sqlc.narg(commercial_content_absent),
+    own_event_statement       = sqlc.narg(own_event_statement),
+    scheduled_at              = sqlc.narg(scheduled_at),
+    revision                  = revision + 1,
+    updated_at                = now()
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub)
+  AND revision = sqlc.arg(revision);
+
+-- A draft's revision, and whether it already says this: the write was made and
+-- its answer lost.
+-- name: CompareMailTaskDraft :one
+SELECT revision,
+       (template_id IS NOT DISTINCT FROM sqlc.narg(template_id)
+           AND mail_list_id IS NOT DISTINCT FROM sqlc.narg(mail_list_id)
+           AND recipients = sqlc.arg(recipients)
+           AND body_variables = sqlc.arg(body_variables)
+           AND tracking = sqlc.arg(tracking)
+           AND purpose IS NOT DISTINCT FROM sqlc.narg(purpose)
+           AND category IS NOT DISTINCT FROM sqlc.narg(category)
+           AND transactional_statement IS NOT DISTINCT FROM sqlc.narg(transactional_statement)
+           AND commercial_content_absent IS NOT DISTINCT FROM sqlc.narg(commercial_content_absent)
+           AND own_event_statement IS NOT DISTINCT FROM sqlc.narg(own_event_statement)
+           AND scheduled_at IS NOT DISTINCT FROM sqlc.narg(scheduled_at))::boolean AS same
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub);
+
+-- name: GetMailTaskDraft :one
+SELECT sqlc.embed(d), t.name AS template_name, l.name AS mail_list_name
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.id = sqlc.arg(id)
+  AND d.owner_sub = sqlc.arg(owner_sub);
+
+-- A person's drafts, last written first, without their variables or people.
+-- name: ListMailTaskDrafts :many
+SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
+       jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.owner_sub = sqlc.arg(owner_sub)
+ORDER BY d.updated_at DESC, d.id DESC;
+
+-- name: DeleteMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub);
+
+-- Takes a draft out as it was at revision, in the transaction that queues its
+-- send: no row when another request sent, changed or deleted it first.
+-- name: TakeMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub)
+  AND revision = sqlc.arg(revision);
+
+-- name: RecordMailTaskDraftSend :exec
+INSERT INTO mail_task_draft_sends (draft_id, owner_sub, idempotency_key, result)
+VALUES (sqlc.arg(draft_id), sqlc.arg(owner_sub), sqlc.arg(idempotency_key), sqlc.arg(result));
+
+-- The send of the draft, or else the one the key was used for.
+-- name: FindMailTaskDraftSend :one
+SELECT draft_id, idempotency_key, result
+FROM mail_task_draft_sends
+WHERE owner_sub = sqlc.arg(owner_sub)
+  AND (draft_id = sqlc.arg(draft_id) OR idempotency_key = sqlc.arg(idempotency_key)::text)
+ORDER BY (draft_id = sqlc.arg(draft_id)) DESC
+LIMIT 1;
+
+-- Deletes up to batch_size of the drafts nobody has written for
+-- retention_days, the oldest first.
+-- name: DeleteOldMailTaskDrafts :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id IN (SELECT d.id
+             FROM mail_task_drafts d
+             WHERE d.updated_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY d.updated_at
+             LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- name: DeleteOldMailTaskDraftSends :execrows
+DELETE
+FROM mail_task_draft_sends
+WHERE draft_id IN (SELECT s.draft_id
+                   FROM mail_task_draft_sends s
+                   WHERE s.created_at < now() - make_interval(hours => sqlc.arg(retention_hours)::int)
+                   ORDER BY s.created_at
+                   LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);

@@ -132,7 +132,11 @@ func (h *mailHandlerImpl) ScheduleTask(c fiber.Ctx) error {
 	if err := scheduleAsker(c); err != nil {
 		return err
 	}
-	return h.createTask(c, params.CreateMailTask, params.ScheduledAt)
+	created, err := h.createTask(c, params.CreateMailTask, params.ScheduledAt, nil)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
 // ScheduleSingle godoc
@@ -166,33 +170,45 @@ func (h *mailHandlerImpl) ScheduleSingle(c fiber.Ctx) error {
 
 // scheduleTask schedules a send to a list or a Keycloak group. Its audience
 // is only checked to be there; who is in it is read when it fires.
-func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams) error {
+func (h *mailHandlerImpl) scheduleTask(c fiber.Ctx, params mailer.ScheduleParams, done createdHook) (CreatedMailTask, error) {
 	switch _, err := h.db.GetMailingListById(c.Context(), *params.MailListID); {
 	case err == nil:
 		params.InternalList = true
 	case !isNotFound(err):
-		return err
+		return CreatedMailTask{}, err
 	default:
 		if err := rejectArchivedInternalList(c.Context(), h.db, *params.MailListID); err != nil {
-			return err
+			return CreatedMailTask{}, err
 		}
 		if err := h.scheduleGroupExists(c.Context(), *params.MailListID); err != nil {
-			return err
+			return CreatedMailTask{}, err
 		}
 	}
-	return h.scheduleSend(c, params)
+	return h.scheduleSend(c, params, done)
 }
 
-// scheduleSend writes a send that goes out later and answers its request.
-func (h *mailHandlerImpl) scheduleSend(c fiber.Ctx, params mailer.ScheduleParams) error {
+// scheduleSend writes a send that goes out later and returns its answer.
+func (h *mailHandlerImpl) scheduleSend(c fiber.Ctx, params mailer.ScheduleParams, done createdHook) (CreatedMailTask, error) {
 	params.SentByName = localText(c, "user_name")
-	scheduled, err := h.mailer.Schedule(c.Context(), params)
-	if err != nil {
-		return err
+	ctx := c.Context()
+	if done != nil {
+		ctx = mailer.WithSendHook(ctx, func(ctx context.Context, q *database.Queries, sent mailer.Sent) error {
+			return done(ctx, q, []CreatedMailTask{scheduledMailTask(sent.TaskID, params)})
+		})
 	}
-	created := createdMailTask(scheduled.ID, params.Tracking, params.Purpose)
-	created.Status, created.ScheduledAt = SendStatusScheduled, &scheduled.At
-	return c.Status(fiber.StatusCreated).JSON(created)
+	scheduled, err := h.mailer.Schedule(ctx, params)
+	if err != nil {
+		return CreatedMailTask{}, err
+	}
+	params.At = scheduled.At
+	return scheduledMailTask(scheduled.ID, params), nil
+}
+
+// scheduledMailTask is the answer to a send just scheduled.
+func scheduledMailTask(id uuid.UUID, params mailer.ScheduleParams) CreatedMailTask {
+	created := createdMailTask(id, params.Tracking, params.Purpose)
+	created.Status, created.ScheduledAt = SendStatusScheduled, &params.At
+	return created
 }
 
 // scheduleAsker refuses a scheduled send whose caller could not answer for it
