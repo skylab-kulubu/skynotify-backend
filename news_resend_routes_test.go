@@ -544,6 +544,9 @@ func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
 			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'zeynep@example.org' AND status = 'failed'`, first.ID); n != 1 {
 				t.Fatal("a late retry put back a row whose recipient has the extra send")
 			}
+			// It put back the row that kept the record, whose person the extra
+			// send left out.
+			w.finish(first.ID)
 			w.finish(extra.result.ID)
 			if nobody := w.resend(token, first.ID); nobody.status != fiber.StatusUnprocessableEntity {
 				t.Fatalf("asked again: %d %s", nobody.status, nobody.raw)
