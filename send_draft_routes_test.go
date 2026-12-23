@@ -62,16 +62,16 @@ type draftResponse struct {
 	status  int
 	raw     string
 	header  http.Header
-	Code    string            `json:"code"`
-	Params  map[string]any    `json:"params"`
-	Tasks   []scheduledSend   `json:"tasks"`
-	ID      uuid.UUID         `json:"id"`
-	Rev     int               `json:"revision"`
-	Subject *string           `json:"subject"`
-	People  []map[string]any  `json:"recipients"`
-	Vars    map[string]string `json:"body_variables"`
-	Updated time.Time         `json:"updated_at"`
-	Expires time.Time         `json:"expires_at"`
+	Code    string           `json:"code"`
+	Params  map[string]any   `json:"params"`
+	Tasks   []scheduledSend  `json:"tasks"`
+	ID      uuid.UUID        `json:"id"`
+	Rev     int              `json:"revision"`
+	Subject *string          `json:"subject"`
+	People  []map[string]any `json:"recipients"`
+	Vars    map[string]any   `json:"body_variables"`
+	Updated time.Time        `json:"updated_at"`
+	Expires time.Time        `json:"expires_at"`
 }
 
 func (w *draftWorld) ask(p draftPerson, method, path, key string, body any) draftResponse {
