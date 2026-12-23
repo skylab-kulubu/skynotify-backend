@@ -1614,7 +1614,7 @@ type CreateMailQueueItemsParams struct {
 	PreferenceCheckedAt *time.Time `json:"preference_checked_at"`
 }
 
-const createMailTask = `-- name: CreateMailTask :many
+const createMailTask = `-- name: CreateMailTask :one
 WITH active_source AS (
     SELECT t.id AS template_id, ml.id AS mail_list_id,
            CASE WHEN template_key_content_locked(t.key) THEN 'true' ELSE COALESCE(t.content_sensitive::text, 'unset') END AS content_sensitive
@@ -1639,13 +1639,9 @@ SELECT it.id               AS task_id,
        t.name              AS template_name,
        t.subject           AS template_subject,
        t.html_content,
-       t.plain_text_content,
-       r.full_name         AS recipient_full_name,
-       r.email             AS recipient_email
+       t.plain_text_content
 FROM inserted_task it
          JOIN templates t ON it.template_id = t.id
-         JOIN mailing_list_recipients mlr ON it.mail_list_id = mlr.mail_list_id
-         JOIN recipients r ON mlr.recipient_id = r.id
 `
 
 type CreateMailTaskParams struct {
@@ -1662,14 +1658,12 @@ type CreateMailTaskParams struct {
 }
 
 type CreateMailTaskRow struct {
-	TaskID            uuid.UUID `json:"task_id"`
-	BodyVariables     []byte    `json:"body_variables"`
-	TemplateName      string    `json:"template_name"`
-	TemplateSubject   string    `json:"template_subject"`
-	HtmlContent       string    `json:"html_content"`
-	PlainTextContent  string    `json:"plain_text_content"`
-	RecipientFullName string    `json:"recipient_full_name"`
-	RecipientEmail    string    `json:"recipient_email"`
+	TaskID           uuid.UUID `json:"task_id"`
+	BodyVariables    []byte    `json:"body_variables"`
+	TemplateName     string    `json:"template_name"`
+	TemplateSubject  string    `json:"template_subject"`
+	HtmlContent      string    `json:"html_content"`
+	PlainTextContent string    `json:"plain_text_content"`
 }
 
 // content_sensitive_at_send is whether the send is sensitive as it is
@@ -1677,8 +1671,8 @@ type CreateMailTaskRow struct {
 // (template_key_content_locked) whatever the template says, else the
 // template's content_sensitive ('unset' for NULL). It never changes after:
 // mail_task_content_sensitive() reads it first (20261020120000).
-func (q *Queries) CreateMailTask(ctx context.Context, arg CreateMailTaskParams) ([]CreateMailTaskRow, error) {
-	rows, err := q.db.Query(ctx, createMailTask,
+func (q *Queries) CreateMailTask(ctx context.Context, arg CreateMailTaskParams) (CreateMailTaskRow, error) {
+	row := q.db.QueryRow(ctx, createMailTask,
 		arg.MailListID,
 		arg.TemplateID,
 		arg.SentBy,
@@ -1690,31 +1684,16 @@ func (q *Queries) CreateMailTask(ctx context.Context, arg CreateMailTaskParams) 
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CreateMailTaskRow
-	for rows.Next() {
-		var i CreateMailTaskRow
-		if err := rows.Scan(
-			&i.TaskID,
-			&i.BodyVariables,
-			&i.TemplateName,
-			&i.TemplateSubject,
-			&i.HtmlContent,
-			&i.PlainTextContent,
-			&i.RecipientFullName,
-			&i.RecipientEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+	var i CreateMailTaskRow
+	err := row.Scan(
+		&i.TaskID,
+		&i.BodyVariables,
+		&i.TemplateName,
+		&i.TemplateSubject,
+		&i.HtmlContent,
+		&i.PlainTextContent,
+	)
+	return i, err
 }
 
 type CreateMailTaskLinksParams struct {
@@ -6864,6 +6843,40 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.FirstSentAt,
 			&i.LastSentAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMailingListAudience = `-- name: ListMailingListAudience :many
+SELECT r.full_name, r.email
+FROM mailing_list_recipients mlr
+         JOIN recipients r ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1
+`
+
+type ListMailingListAudienceRow struct {
+	FullName string `json:"full_name"`
+	Email    string `json:"email"`
+}
+
+// Everyone on an internal list, as a send to it reads them when it queues
+// its rows.
+func (q *Queries) ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error) {
+	rows, err := q.db.Query(ctx, listMailingListAudience, mailListID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailingListAudienceRow
+	for rows.Next() {
+		var i ListMailingListAudienceRow
+		if err := rows.Scan(&i.FullName, &i.Email); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
