@@ -1922,6 +1922,10 @@ const docTemplate = `{
                         "description": "The time it is to be scheduled for once sent; null to go at once.",
                         "type": "string"
                     },
+                    "subject": {
+                        "description": "The text of its Subject variable (a free announcement's subject), without the spaces around it, cut at 200 characters; null when it is empty, not a text or not there.",
+                        "type": "string"
+                    },
                     "template_id": {
                         "type": "string"
                     },
@@ -1992,6 +1996,10 @@ const docTemplate = `{
                     },
                     "scheduled_at": {
                         "description": "The time it is to be scheduled for once sent; null to go at once.",
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "The text of its Subject variable (a free announcement's subject), without the spaces around it, cut at 200 characters; null when it is empty, not a text or not there.",
                         "type": "string"
                     },
                     "template_id": {
@@ -7693,7 +7701,7 @@ const docTemplate = `{
         },
         "/mail_task_drafts": {
             "get": {
-                "description": "The caller's own drafts, last written first, without their variables or their people (GET /mail_task_drafts/{id}). At most 50, so there are no pages. Nobody sees another's draft. Served with Cache-Control: no-store.",
+                "description": "The caller's own drafts, last written first, without their people and, but for the subject, their variables (GET /mail_task_drafts/{id}). At most 50, so there are no pages. Nobody sees another's draft. Served with Cache-Control: no-store.",
                 "operationId": "listMailTaskDrafts",
                 "responses": {
                     "200": {
@@ -8059,7 +8067,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found: no such draft of the caller's"
+                        "description": "Not Found: no such draft of the caller's, or its id is that of a draft another person sent in the last 72 hours; nothing was sent"
                     },
                     "409": {
                         "content": {

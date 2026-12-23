@@ -100,7 +100,7 @@ type Querier interface {
 	// right now holds its row: this waits, and then finds it fired or not.
 	CloseRestoredSchedules(ctx context.Context, before time.Time) (int64, error)
 	// A draft's revision, and whether it already says this: the write was made and
-	// its answer lost.
+	// its answer lost. Locked, so that what the caller reads next is this one.
 	CompareMailTaskDraft(ctx context.Context, arg CompareMailTaskDraftParams) (CompareMailTaskDraftRow, error)
 	ConsumeMailFormSource(ctx context.Context, arg ConsumeMailFormSourceParams) (MailFormSource, error)
 	CountAllMailingListsIncludingArchived(ctx context.Context, search *string) (int64, error)
@@ -430,6 +430,8 @@ type Querier interface {
 	// whether it is one (bulk: its rows are in the bulk lane), who sent it, and
 	// whether any of its rows are still to be sent.
 	GetMailTaskControl(ctx context.Context, id uuid.UUID) (GetMailTaskControlRow, error)
+	// subject is the text its author wrote in the Subject variable, cut at 200
+	// characters: empty when there is none.
 	GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftParams) (GetMailTaskDraftRow, error)
 	// What GET /mail_tasks/{id}/events reads from the send's own rows: who
 	// queued it and when, its recipients by outcome, when the last of them was
@@ -638,7 +640,8 @@ type Querier interface {
 	// idx_mail_tracking_events_queue. The link a click was on is read with
 	// ListTrackingLinks.
 	ListMailQueueItemTrackingEvents(ctx context.Context, queueID uuid.UUID) ([]ListMailQueueItemTrackingEventsRow, error)
-	// A person's drafts, last written first, without their variables or people.
+	// A person's drafts, last written first, without their people and, but for the
+	// subject (GetMailTaskDraft's), their variables.
 	ListMailTaskDrafts(ctx context.Context, ownerSub string) ([]ListMailTaskDraftsRow, error)
 	// A send's own events, oldest first (GET /mail_tasks/{id}/events).
 	ListMailTaskEvents(ctx context.Context, taskID uuid.UUID) ([]ListMailTaskEventsRow, error)

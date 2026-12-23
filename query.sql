@@ -4675,7 +4675,7 @@ WHERE id = sqlc.arg(id)
   AND revision = sqlc.arg(revision);
 
 -- A draft's revision, and whether it already says this: the write was made and
--- its answer lost.
+-- its answer lost. Locked, so that what the caller reads next is this one.
 -- name: CompareMailTaskDraft :one
 SELECT revision,
        (template_id IS NOT DISTINCT FROM sqlc.narg(template_id)
@@ -4691,21 +4691,29 @@ SELECT revision,
            AND scheduled_at IS NOT DISTINCT FROM sqlc.narg(scheduled_at))::boolean AS same
 FROM mail_task_drafts
 WHERE id = sqlc.arg(id)
-  AND owner_sub = sqlc.arg(owner_sub);
+  AND owner_sub = sqlc.arg(owner_sub)
+FOR UPDATE;
 
+-- subject is the text its author wrote in the Subject variable, cut at 200
+-- characters: empty when there is none.
 -- name: GetMailTaskDraft :one
-SELECT sqlc.embed(d), t.name AS template_name, l.name AS mail_list_name
+SELECT sqlc.embed(d), t.name AS template_name, l.name AS mail_list_name,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
 WHERE d.id = sqlc.arg(id)
   AND d.owner_sub = sqlc.arg(owner_sub);
 
--- A person's drafts, last written first, without their variables or people.
+-- A person's drafts, last written first, without their people and, but for the
+-- subject (GetMailTaskDraft's), their variables.
 -- name: ListMailTaskDrafts :many
 SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
        jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
-       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.revision, d.created_at, d.updated_at,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
 FROM mail_task_drafts d
          LEFT JOIN templates t ON t.id = d.template_id
          LEFT JOIN mailing_lists l ON l.id = d.mail_list_id

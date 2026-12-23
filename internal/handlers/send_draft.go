@@ -73,8 +73,10 @@ type MailTaskDraftItem struct {
 	ID         uuid.UUID  `json:"id"`
 	TemplateID *uuid.UUID `json:"template_id"`
 	// The template's name now, archived or not; null when none is chosen.
-	TemplateName *string    `json:"template_name"`
-	MailListID   *uuid.UUID `json:"mail_list_id"`
+	TemplateName *string `json:"template_name"`
+	// The text of its Subject variable (a free announcement's subject), without the spaces around it, cut at 200 characters; null when it is empty, not a text or not there.
+	Subject    *string    `json:"subject"`
+	MailListID *uuid.UUID `json:"mail_list_id"`
 	// The internal list's name; null for a Keycloak group, whose name is Keycloak's.
 	MailListName *string `json:"mail_list_name"`
 	// How many people it names; 0 with a list, a group or no audience yet.
@@ -122,7 +124,7 @@ func draftOwner(c fiber.Ctx) (string, error) {
 // ListDrafts godoc
 //
 //	@Summary		List my drafts of sends
-//	@Description	The caller's own drafts, last written first, without their variables or their people (GET /mail_task_drafts/{id}). At most 50, so there are no pages. Nobody sees another's draft. Served with Cache-Control: no-store.
+//	@Description	The caller's own drafts, last written first, without their people and, but for the subject, their variables (GET /mail_task_drafts/{id}). At most 50, so there are no pages. Nobody sees another's draft. Served with Cache-Control: no-store.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{array}		handlers.MailTaskDraftItem
@@ -143,7 +145,7 @@ func (h *mailHandlerImpl) ListDrafts(c fiber.Ctx) error {
 	items := make([]MailTaskDraftItem, len(rows))
 	for i, row := range rows {
 		items[i] = MailTaskDraftItem{
-			ID: row.ID, TemplateID: row.TemplateID, TemplateName: row.TemplateName, MailListID: row.MailListID, MailListName: row.MailListName,
+			ID: row.ID, TemplateID: row.TemplateID, TemplateName: row.TemplateName, Subject: draftSubject(row.Subject), MailListID: row.MailListID, MailListName: row.MailListName,
 			RecipientCount: row.RecipientCount, Tracking: row.Tracking,
 			SendPurposeFields: SendPurposeFields{
 				Purpose: row.Purpose, Category: row.Category, TransactionalStatement: row.TransactionalStatement,
@@ -155,6 +157,13 @@ func (h *mailHandlerImpl) ListDrafts(c fiber.Ctx) error {
 	}
 	c.Set("X-Total-Count", strconv.Itoa(len(items)))
 	return c.JSON(items)
+}
+
+func draftSubject(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
 }
 
 func draftExpiry(updated time.Time) time.Time {
@@ -184,14 +193,14 @@ func (h *mailHandlerImpl) GetDraft(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return h.answerDraft(c, fiber.StatusOK, owner, id)
-}
-
-func (h *mailHandlerImpl) answerDraft(c fiber.Ctx, status int, owner string, id uuid.UUID) error {
 	row, err := h.db.GetMailTaskDraft(c.Context(), database.GetMailTaskDraftParams{ID: id, OwnerSub: owner})
 	if err != nil {
 		return err
 	}
+	return answerDraft(c, fiber.StatusOK, row)
+}
+
+func answerDraft(c fiber.Ctx, status int, row database.GetMailTaskDraftRow) error {
 	d := row.MailTaskDraft
 	recipients, err := draftRecipients(d)
 	if err != nil {
@@ -199,7 +208,7 @@ func (h *mailHandlerImpl) answerDraft(c fiber.Ctx, status int, owner string, id 
 	}
 	return c.Status(status).JSON(MailTaskDraft{
 		MailTaskDraftItem: MailTaskDraftItem{
-			ID: d.ID, TemplateID: d.TemplateID, TemplateName: row.TemplateName, MailListID: d.MailListID, MailListName: row.MailListName,
+			ID: d.ID, TemplateID: d.TemplateID, TemplateName: row.TemplateName, Subject: draftSubject(row.Subject), MailListID: d.MailListID, MailListName: row.MailListName,
 			RecipientCount: len(recipients), Tracking: d.Tracking,
 			SendPurposeFields: SendPurposeFields{
 				Purpose: d.Purpose, Category: d.Category, TransactionalStatement: d.TransactionalStatement,
@@ -259,9 +268,15 @@ func (h *mailHandlerImpl) SaveDraft(c fiber.Ctx) error {
 	}
 	ctx := c.Context()
 	created := false
+	var written database.GetMailTaskDraftRow
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
 		var err error
-		created, err = writeDraft(ctx, q, content, params.Revision)
+		if created, err = writeDraft(ctx, q, content, params.Revision); err != nil {
+			return err
+		}
+		// Read while the write still holds the row: the revision answered is this
+		// write's, never one another tab made after it.
+		written, err = q.GetMailTaskDraft(ctx, database.GetMailTaskDraftParams{ID: id, OwnerSub: owner})
 		return err
 	})
 	if err != nil {
@@ -271,7 +286,7 @@ func (h *mailHandlerImpl) SaveDraft(c fiber.Ctx) error {
 	if created {
 		status = fiber.StatusCreated
 	}
-	return h.answerDraft(c, status, owner, id)
+	return answerDraft(c, status, written)
 }
 
 // draftContent is the draft a request writes.
@@ -437,7 +452,7 @@ func (h *mailHandlerImpl) DeleteDraft(c fiber.Ctx) error {
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
 //	@Failure		400				{object}	apperrors.Problem	"request.id_invalid; mail_task_draft.idempotency_key_required; schedule.too_soon, schedule.too_far; schedule.variables_missing (params.missing); otherwise as the send routes"
 //	@Failure		403				{object}	apperrors.Problem	"Forbidden: the caller may not send to this audience (any more); schedule.not_allowed; mail_task_draft.person_required"
-//	@Failure		404				{object}	apperrors.Problem	"Not Found: no such draft of the caller's"
+//	@Failure		404				{object}	apperrors.Problem	"Not Found: no such draft of the caller's, or its id is that of a draft another person sent in the last 72 hours; nothing was sent"
 //	@Failure		409				{object}	apperrors.Problem	"mail_task_draft.changed: written since revision (params.revision, the current one); mail_task_draft.sent (params.task_ids): already sent under another key"
 //	@Failure		422				{object}	apperrors.Problem	"mail_task_draft.incomplete (params.missing: template_id, audience); mail_task_draft.template_unavailable; mail_task_draft.audience_unavailable; mail.audience_unavailable: the Keycloak group is gone; schedule.content_invalid (params.error); mail_task_draft.idempotency_key_reused"
 //	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): core did not say whom the send may go to; nothing is sent"
@@ -497,6 +512,11 @@ func (h *mailHandlerImpl) SendDraft(c fiber.Ctx) error {
 			return err
 		}
 		return errDraftChanged.WithParams(map[string]interface{}{"revision": now.Revision})
+	}
+	if pgErr != nil && pgErr.ConstraintName == "mail_task_draft_sends_pkey" {
+		// Another person sent a draft of this id: it is theirs, like one that is
+		// still a draft.
+		return pgx.ErrNoRows
 	}
 	if err != nil {
 		return err
