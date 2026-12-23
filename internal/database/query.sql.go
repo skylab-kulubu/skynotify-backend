@@ -1207,6 +1207,19 @@ func (q *Queries) CountMailingLists(ctx context.Context, search *string) (int64,
 	return count, err
 }
 
+const countNotificationTypeRevisions = `-- name: CountNotificationTypeRevisions :one
+SELECT count(*)
+FROM notification_type_revisions
+WHERE type = $1
+`
+
+func (q *Queries) CountNotificationTypeRevisions(ctx context.Context, type_ string) (int64, error) {
+	row := q.db.QueryRow(ctx, countNotificationTypeRevisions, type_)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRecentNewsTests = `-- name: CountRecentNewsTests :one
 SELECT count(*)::int FROM mail_tasks
 WHERE sent_by = $1::text AND template_id = $2::uuid AND source_ref IS NULL
@@ -4482,7 +4495,7 @@ func (q *Queries) GetNotificationByIdempotencyKey(ctx context.Context, arg GetNo
 }
 
 const getNotificationType = `-- name: GetNotificationType :one
-SELECT key, category, required, default_channels, lane, archived_at, created_at, updated_at
+SELECT key, category, required, default_channels, lane, archived_at, created_at, updated_at, revision, seeded_revision, operator_changed_at, operator_changed_by, sample_variables
 FROM notification_types
 WHERE key = $1
 `
@@ -4499,6 +4512,38 @@ func (q *Queries) GetNotificationType(ctx context.Context, key string) (Notifica
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Revision,
+		&i.SeededRevision,
+		&i.OperatorChangedAt,
+		&i.OperatorChangedBy,
+		&i.SampleVariables,
+	)
+	return i, err
+}
+
+const getNotificationTypeRevision = `-- name: GetNotificationTypeRevision :one
+SELECT type, revision, author_kind, author_sub, author_name, snapshot, created_at
+FROM notification_type_revisions
+WHERE type = $1::text
+  AND revision = $2::int
+`
+
+type GetNotificationTypeRevisionParams struct {
+	Type     string `json:"type"`
+	Revision int    `json:"revision"`
+}
+
+func (q *Queries) GetNotificationTypeRevision(ctx context.Context, arg GetNotificationTypeRevisionParams) (NotificationTypeRevision, error) {
+	row := q.db.QueryRow(ctx, getNotificationTypeRevision, arg.Type, arg.Revision)
+	var i NotificationTypeRevision
+	err := row.Scan(
+		&i.Type,
+		&i.Revision,
+		&i.AuthorKind,
+		&i.AuthorSub,
+		&i.AuthorName,
+		&i.Snapshot,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -5602,6 +5647,68 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertNotificationType = `-- name: InsertNotificationType :execrows
+INSERT INTO notification_types (key, category, required, default_channels, lane, sample_variables, seeded_revision)
+VALUES ($1::text, $2::text, $3::boolean,
+        $4::text[], $5::text, $6::jsonb, 1)
+ON CONFLICT (key) DO NOTHING
+`
+
+type InsertNotificationTypeParams struct {
+	Key             string   `json:"key"`
+	Category        *string  `json:"category"`
+	Required        bool     `json:"required"`
+	DefaultChannels []string `json:"default_channels"`
+	Lane            string   `json:"lane"`
+	SampleVariables []byte   `json:"sample_variables"`
+}
+
+// A notification type the Template seed states for the first time; no row when
+// the key already has one (a concurrent seed of it waits here for the first).
+func (q *Queries) InsertNotificationType(ctx context.Context, arg InsertNotificationTypeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNotificationType,
+		arg.Key,
+		arg.Category,
+		arg.Required,
+		arg.DefaultChannels,
+		arg.Lane,
+		arg.SampleVariables,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertNotificationTypeRevision = `-- name: InsertNotificationTypeRevision :exec
+INSERT INTO notification_type_revisions (type, revision, author_kind, author_sub, author_name, snapshot)
+VALUES ($1::text, $2::int, $3::text, $4::text,
+        $5::text, $6::jsonb)
+ON CONFLICT (type, revision) DO NOTHING
+`
+
+type InsertNotificationTypeRevisionParams struct {
+	Type       string  `json:"type"`
+	Revision   int     `json:"revision"`
+	AuthorKind string  `json:"author_kind"`
+	AuthorSub  *string `json:"author_sub"`
+	AuthorName *string `json:"author_name"`
+	Snapshot   []byte  `json:"snapshot"`
+}
+
+// A revision already recorded stays as it is.
+func (q *Queries) InsertNotificationTypeRevision(ctx context.Context, arg InsertNotificationTypeRevisionParams) error {
+	_, err := q.db.Exec(ctx, insertNotificationTypeRevision,
+		arg.Type,
+		arg.Revision,
+		arg.AuthorKind,
+		arg.AuthorSub,
+		arg.AuthorName,
+		arg.Snapshot,
+	)
+	return err
 }
 
 const insertSMTPRefusalBounce = `-- name: InsertSMTPRefusalBounce :exec
@@ -7327,8 +7434,85 @@ func (q *Queries) ListNewsSourceAddresses(ctx context.Context, sourceRef string)
 	return items, nil
 }
 
+const listNotificationTypeOperators = `-- name: ListNotificationTypeOperators :many
+SELECT r.type, r.author_name
+FROM notification_types t
+         JOIN notification_type_revisions r ON r.type = t.key AND r.revision = t.revision
+WHERE t.operator_changed_at IS NOT NULL
+  AND ($1::text IS NULL OR t.key = $1::text)
+`
+
+type ListNotificationTypeOperatorsRow struct {
+	Type       string  `json:"type"`
+	AuthorName *string `json:"author_name"`
+}
+
+// Who changed the types that are as an operator left them, of one type or,
+// without a key, of all.
+func (q *Queries) ListNotificationTypeOperators(ctx context.Context, key *string) ([]ListNotificationTypeOperatorsRow, error) {
+	rows, err := q.db.Query(ctx, listNotificationTypeOperators, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotificationTypeOperatorsRow
+	for rows.Next() {
+		var i ListNotificationTypeOperatorsRow
+		if err := rows.Scan(&i.Type, &i.AuthorName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotificationTypeRevisions = `-- name: ListNotificationTypeRevisions :many
+SELECT type, revision, author_kind, author_sub, author_name, snapshot, created_at
+FROM notification_type_revisions
+WHERE type = $1::text
+ORDER BY revision DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListNotificationTypeRevisionsParams struct {
+	Type   string `json:"type"`
+	Offset int32  `json:"offset"`
+	Limit  int32  `json:"limit"`
+}
+
+func (q *Queries) ListNotificationTypeRevisions(ctx context.Context, arg ListNotificationTypeRevisionsParams) ([]NotificationTypeRevision, error) {
+	rows, err := q.db.Query(ctx, listNotificationTypeRevisions, arg.Type, arg.Offset, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationTypeRevision
+	for rows.Next() {
+		var i NotificationTypeRevision
+		if err := rows.Scan(
+			&i.Type,
+			&i.Revision,
+			&i.AuthorKind,
+			&i.AuthorSub,
+			&i.AuthorName,
+			&i.Snapshot,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNotificationTypes = `-- name: ListNotificationTypes :many
-SELECT key, category, required, default_channels, lane, archived_at, created_at, updated_at
+SELECT key, category, required, default_channels, lane, archived_at, created_at, updated_at, revision, seeded_revision, operator_changed_at, operator_changed_by, sample_variables
 FROM notification_types
 ORDER BY key
 `
@@ -7351,6 +7535,11 @@ func (q *Queries) ListNotificationTypes(ctx context.Context) ([]NotificationType
 			&i.ArchivedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Revision,
+			&i.SeededRevision,
+			&i.OperatorChangedAt,
+			&i.OperatorChangedBy,
+			&i.SampleVariables,
 		); err != nil {
 			return nil, err
 		}
@@ -8941,6 +9130,34 @@ func (q *Queries) LockNewsSource(ctx context.Context, sourceRef string) error {
 	return err
 }
 
+const lockNotificationType = `-- name: LockNotificationType :one
+SELECT key, category, required, default_channels, lane, archived_at, created_at, updated_at, revision, seeded_revision, operator_changed_at, operator_changed_by, sample_variables
+FROM notification_types
+WHERE key = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockNotificationType(ctx context.Context, key string) (NotificationType, error) {
+	row := q.db.QueryRow(ctx, lockNotificationType, key)
+	var i NotificationType
+	err := row.Scan(
+		&i.Key,
+		&i.Category,
+		&i.Required,
+		&i.DefaultChannels,
+		&i.Lane,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.SeededRevision,
+		&i.OperatorChangedAt,
+		&i.OperatorChangedBy,
+		&i.SampleVariables,
+	)
+	return i, err
+}
+
 const lockOwnedMailFormSource = `-- name: LockOwnedMailFormSource :one
 SELECT id, owner_sub, form_id, form_title, prepared_at, expires_at, response_count, recipient_count, skipped_count, duplicate_count, snapshot_hash, invalidated_at, consumed_at, consumed_approval_id, consumed_task_id, consume_request_hash FROM mail_form_sources WHERE id=$1 AND owner_sub=$2 FOR UPDATE NOWAIT
 `
@@ -9224,6 +9441,38 @@ func (q *Queries) MarkInboxItem(ctx context.Context, arg MarkInboxItemParams) (I
 		&i.ReadAt,
 		&i.ArchivedAt,
 		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const markNotificationTypeSeeded = `-- name: MarkNotificationTypeSeeded :one
+UPDATE notification_types
+SET seeded_revision     = revision,
+    operator_changed_at = NULL,
+    operator_changed_by = NULL
+WHERE key = $1
+RETURNING key, category, required, default_channels, lane, archived_at, created_at, updated_at, revision, seeded_revision, operator_changed_at, operator_changed_by, sample_variables
+`
+
+// The Template seed asks for what an operator already made of the type: from
+// here on it is the seed's again, with no new revision.
+func (q *Queries) MarkNotificationTypeSeeded(ctx context.Context, key string) (NotificationType, error) {
+	row := q.db.QueryRow(ctx, markNotificationTypeSeeded, key)
+	var i NotificationType
+	err := row.Scan(
+		&i.Key,
+		&i.Category,
+		&i.Required,
+		&i.DefaultChannels,
+		&i.Lane,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.SeededRevision,
+		&i.OperatorChangedAt,
+		&i.OperatorChangedBy,
+		&i.SampleVariables,
 	)
 	return i, err
 }
@@ -11156,6 +11405,26 @@ func (q *Queries) SetNotificationResult(ctx context.Context, arg SetNotification
 	return err
 }
 
+const setNotificationTypeSample = `-- name: SetNotificationTypeSample :exec
+UPDATE notification_types
+SET sample_variables = $1::jsonb,
+    updated_at       = now()
+WHERE key = $2::text
+  AND sample_variables IS DISTINCT FROM $1::jsonb
+`
+
+type SetNotificationTypeSampleParams struct {
+	SampleVariables []byte `json:"sample_variables"`
+	Key             string `json:"key"`
+}
+
+// The Template seed's sample variables, while the rest of the type stays as an
+// operator left it: no revision of theirs.
+func (q *Queries) SetNotificationTypeSample(ctx context.Context, arg SetNotificationTypeSampleParams) error {
+	_, err := q.db.Exec(ctx, setNotificationTypeSample, arg.SampleVariables, arg.Key)
+	return err
+}
+
 const setOperatorVariableLabel = `-- name: SetOperatorVariableLabel :one
 UPDATE templates
 SET operator_variable_labels = (SELECT COALESCE(jsonb_agg(entry ORDER BY entry ->> 'name' COLLATE "C"), '[]')
@@ -11705,6 +11974,65 @@ func (q *Queries) UpdateMailingList(ctx context.Context, arg UpdateMailingListPa
 	return i, err
 }
 
+const updateNotificationType = `-- name: UpdateNotificationType :one
+UPDATE notification_types
+SET category            = $1::text,
+    required            = $2::boolean,
+    default_channels    = $3::text[],
+    lane                = $4::text,
+    sample_variables    = $5::jsonb,
+    revision            = revision + 1,
+    seeded_revision     = CASE WHEN $6::boolean THEN seeded_revision ELSE revision + 1 END,
+    operator_changed_at = CASE WHEN $6::boolean THEN now() END,
+    operator_changed_by = CASE WHEN $6::boolean THEN $7::text END,
+    updated_at          = now()
+WHERE key = $8::text
+RETURNING key, category, required, default_channels, lane, archived_at, created_at, updated_at, revision, seeded_revision, operator_changed_at, operator_changed_by, sample_variables
+`
+
+type UpdateNotificationTypeParams struct {
+	Category        *string  `json:"category"`
+	Required        bool     `json:"required"`
+	DefaultChannels []string `json:"default_channels"`
+	Lane            string   `json:"lane"`
+	SampleVariables []byte   `json:"sample_variables"`
+	ByOperator      bool     `json:"by_operator"`
+	AuthorSub       *string  `json:"author_sub"`
+	Key             string   `json:"key"`
+}
+
+// A type's next revision, the Template seed's or an operator's; its archive is
+// left as it is. The type is locked (LockNotificationType).
+func (q *Queries) UpdateNotificationType(ctx context.Context, arg UpdateNotificationTypeParams) (NotificationType, error) {
+	row := q.db.QueryRow(ctx, updateNotificationType,
+		arg.Category,
+		arg.Required,
+		arg.DefaultChannels,
+		arg.Lane,
+		arg.SampleVariables,
+		arg.ByOperator,
+		arg.AuthorSub,
+		arg.Key,
+	)
+	var i NotificationType
+	err := row.Scan(
+		&i.Key,
+		&i.Category,
+		&i.Required,
+		&i.DefaultChannels,
+		&i.Lane,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.SeededRevision,
+		&i.OperatorChangedAt,
+		&i.OperatorChangedBy,
+		&i.SampleVariables,
+	)
+	return i, err
+}
+
 const updateRecipient = `-- name: UpdateRecipient :one
 UPDATE recipients
 SET full_name  = $2,
@@ -11856,52 +12184,6 @@ func (q *Queries) UpsertDeviceRegistration(ctx context.Context, arg UpsertDevice
 		&i.Locale,
 		&i.CreatedAt,
 		&i.LastSeenAt,
-	)
-	return i, err
-}
-
-const upsertNotificationType = `-- name: UpsertNotificationType :one
-INSERT INTO notification_types (key, category, required, default_channels, lane)
-VALUES ($1::text, $2::text, $3::boolean,
-        $4::text[], $5::text)
-ON CONFLICT (key) DO UPDATE
-    SET category         = EXCLUDED.category,
-        required         = EXCLUDED.required,
-        default_channels = EXCLUDED.default_channels,
-        lane             = EXCLUDED.lane,
-        updated_at       = now()
-RETURNING key, category, required, default_channels, lane, archived_at, created_at, updated_at
-`
-
-type UpsertNotificationTypeParams struct {
-	Key             string   `json:"key"`
-	Category        *string  `json:"category"`
-	Required        bool     `json:"required"`
-	DefaultChannels []string `json:"default_channels"`
-	Lane            string   `json:"lane"`
-}
-
-// A notification type as the Template seed states it
-// (PUT /v1/notification_types/{key}): written over, its archive left as it
-// is.
-func (q *Queries) UpsertNotificationType(ctx context.Context, arg UpsertNotificationTypeParams) (NotificationType, error) {
-	row := q.db.QueryRow(ctx, upsertNotificationType,
-		arg.Key,
-		arg.Category,
-		arg.Required,
-		arg.DefaultChannels,
-		arg.Lane,
-	)
-	var i NotificationType
-	err := row.Scan(
-		&i.Key,
-		&i.Category,
-		&i.Required,
-		&i.DefaultChannels,
-		&i.Lane,
-		&i.ArchivedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }

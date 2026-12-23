@@ -246,6 +246,10 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - `archived_by` on templates and mailing lists — who archived.
 - `template_versions.author_sub` with `author_name` — who wrote a version, and
   the name their token carried then.
+- `notification_type_revisions.author_sub` with `author_name` — who wrote a
+  revision of a notification type, and the name their token carried;
+  `notification_types.operator_changed_by` is the subject of the operator the
+  type is as they left it. Kept with the type.
 - `template_content_sensitive_events.actor_sub` with `actor_name` — who changed
   whether a template's sends show their content.
 - `sent_content_views.actor_sub` with `actor_name` — who opened a sensitive
@@ -746,6 +750,8 @@ person is cleared whole, never masked.
 | `mail_approval_events.note` | actor S, or names E or N | NULL; `[silindi]` on a `rejected` event, whose reason cannot be empty |
 | `mail_approval_events.changes` | names E or N — either shape, `{recipient_email, recipient_full_name}` from before requests went to several people or `{recipients: […]}` | NULL |
 | `template_versions` | `author_sub` = S | `author_sub` and `author_name` Silinmiş kullanıcı |
+| `notification_type_revisions` | `author_sub` = S | `author_sub` and `author_name` Silinmiş kullanıcı |
+| `notification_types` | `operator_changed_by` = S | Silinmiş kullanıcı |
 | `template_content_sensitive_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `templates`, `mailing_lists` | `archived_by` = S | Silinmiş kullanıcı |
 | `mail_tracking_events` | of a `mail_queue` row to the person (address in E or `recipient_sub` = S) | deleted |
