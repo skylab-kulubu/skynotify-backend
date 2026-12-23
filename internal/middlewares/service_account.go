@@ -35,3 +35,18 @@ func IsServiceAccount(c fiber.Ctx) bool {
 	sub, _ := c.Locals("user_id").(string)
 	return ok && sub != "" && identity.subject == sub && identity.clientID != "" && identity.clientID == identity.azp
 }
+
+// RequireServiceAccountOf is RequireServiceAccount for one client's service
+// account: a person's token gets 403 auth.service_account_required, another
+// service's 403 server.forbidden, whatever its roles.
+func RequireServiceAccountOf(clientID string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if !IsServiceAccount(c) {
+			return errServiceAccountRequired
+		}
+		if identity, _ := c.Locals(acceptedTokenIdentityKey).(acceptedTokenIdentity); identity.clientID != clientID {
+			return apperrors.ErrForbidden
+		}
+		return c.Next()
+	}
+}

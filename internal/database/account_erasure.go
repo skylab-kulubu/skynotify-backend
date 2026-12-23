@@ -657,6 +657,16 @@ var keepNamesSteps = []erasureStep{
 		sql:   `UPDATE mail_tasks SET sent_by = @deleted_sub WHERE sent_by = @subject`,
 	},
 	{
+		name:  "approvers of News sends",
+		count: AccountErasureActorColumnsReplaced,
+		sql:   `UPDATE news_send_approvals SET approved_by = @deleted_sub WHERE approved_by = @subject`,
+	},
+	{
+		name:  "submitters of News sends",
+		count: AccountErasureActorColumnsReplaced,
+		sql:   `UPDATE news_send_approvals SET requested_by = @deleted_sub WHERE requested_by = @subject`,
+	},
+	{
 		name:  "send pausers",
 		count: AccountErasureActorColumnsReplaced,
 		sql:   `UPDATE mail_tasks SET paused_by = @deleted_sub WHERE paused_by = @subject`,

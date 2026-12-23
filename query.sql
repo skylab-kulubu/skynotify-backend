@@ -965,6 +965,7 @@ ORDER BY created_at, id;
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,
@@ -4944,3 +4945,41 @@ WHERE draft_id IN (SELECT s.draft_id
                    WHERE s.created_at < now() - make_interval(hours => sqlc.arg(retention_hours)::int)
                    ORDER BY s.created_at
                    LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- A News send approved in core (POST /v1/news_sends/approved; migration
+-- 20261223190000): the answer its caller's Idempotency-Key was given, and the
+-- request it was used with.
+-- name: GetNewsSendApprovalByKey :one
+SELECT request_sha256, result
+FROM news_send_approvals
+WHERE sent_by = sqlc.arg(sent_by)::text
+  AND idempotency_key = sqlc.arg(idempotency_key)::text;
+
+-- Written in the transaction that queues the send; no row when another
+-- request took the key first.
+-- name: InsertNewsSendApproval :execrows
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by,
+                                 requested_by, self_approved, expected_version, result)
+VALUES (sqlc.arg(task_id), sqlc.arg(sent_by), sqlc.arg(idempotency_key), sqlc.arg(request_sha256),
+        sqlc.arg(approved_in), sqlc.arg(approved_by), sqlc.narg(requested_by), sqlc.arg(self_approved),
+        sqlc.arg(expected_version), sqlc.arg(result))
+ON CONFLICT (sent_by, idempotency_key) DO NOTHING;
+
+-- A News send's record, its numbers at queueing and, when it was approved in
+-- core, by whom (GET /v1/news_sends/{id}); none for a send that is no News
+-- send.
+-- name: GetNewsSendSource :one
+SELECT mt.sent_by,
+       mt.source_ref::text       AS source_ref,
+       mt.source_version::int    AS source_version,
+       (mt.source_snapshot ->> 'kind')::text AS source_record_kind,
+       mt.source_counts::jsonb   AS source_counts,
+       a.approved_in,
+       a.approved_by,
+       a.requested_by,
+       a.self_approved,
+       a.expected_version
+FROM mail_tasks mt
+         LEFT JOIN news_send_approvals a ON a.task_id = mt.id
+WHERE mt.id = sqlc.arg(id)
+  AND mt.source_kind = 'news';

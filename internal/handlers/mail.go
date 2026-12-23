@@ -30,6 +30,7 @@ type MailHandler interface {
 	ScheduleSingle(c fiber.Ctx) error
 	GetTasks(c fiber.Ctx) error
 	GetTask(c fiber.Ctx) error
+	GetNewsSend(c fiber.Ctx) error
 	GetTaskQueueItems(c fiber.Ctx) error
 	GetQueueItemContent(c fiber.Ctx) error
 	GetQueueItem(c fiber.Ctx) error

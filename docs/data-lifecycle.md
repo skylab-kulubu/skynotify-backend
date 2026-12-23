@@ -291,6 +291,9 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it. The
   mail's own row is emptied once its outcome is written (`erase_after_send`;
   a News record's test keeps its row as any send does).
+- `news_send_approvals.approved_by` and `requested_by` — who approved and who
+  submitted a News send that was approved in core (`POST
+  /v1/news_sends/approved`): Keycloak subjects, no name. Kept with the send.
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -759,6 +762,7 @@ person is cleared whole, never masked.
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
+| `news_send_approvals` | `approved_by` or `requested_by` = S | that column Silinmiş kullanıcı; the key and the answer (ids and counts) stay |
 | `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_tasks`, scheduled and not gone out | `schedule_recipient_email` in E, or `body_variables` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event, one of the engine's `schedule_fire_failed`); its sender gets no mail; its variables as below. One a process is writing the rows of right now is waited for, then its pending rows to them are deleted. A send S scheduled themselves for others waits, and is given up at its time: its sender has no account |
 | `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |

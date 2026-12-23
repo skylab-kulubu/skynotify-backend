@@ -484,6 +484,10 @@ type Querier interface {
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
 	// content is still kept, and whether any of its rows is still to go out.
 	GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error)
+	// A News send approved in core (POST /v1/news_sends/approved; migration
+	// 20261223190000): the answer its caller's Idempotency-Key was given, and the
+	// request it was used with.
+	GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendApprovalByKeyParams) (GetNewsSendApprovalByKeyRow, error)
 	// The send of a News record to an audience that holds a new one back, if
 	// there is one: a send not cancelled (open or done), else a cancelled one
 	// whose rows are still queued or being sent (a cancel leaves the rows being
@@ -492,6 +496,10 @@ type Querier interface {
 	// its cancelled rows carry no source_ref, so the record goes again to who
 	// never got it, and only to them.
 	GetNewsSendByAudience(ctx context.Context, arg GetNewsSendByAudienceParams) (GetNewsSendByAudienceRow, error)
+	// A News send's record, its numbers at queueing and, when it was approved in
+	// core, by whom (GET /v1/news_sends/{id}); none for a send that is no News
+	// send.
+	GetNewsSendSource(ctx context.Context, id uuid.UUID) (GetNewsSendSourceRow, error)
 	GetNotificationByIdempotencyKey(ctx context.Context, arg GetNotificationByIdempotencyKeyParams) (GetNotificationByIdempotencyKeyRow, error)
 	GetNotificationType(ctx context.Context, key string) (NotificationType, error)
 	GetNotificationTypeRevision(ctx context.Context, arg GetNotificationTypeRevisionParams) (NotificationTypeRevision, error)
@@ -583,6 +591,9 @@ type Querier interface {
 	// transaction that queues it; nothing when
 	// the key is taken: the caller answers the earlier request's answer.
 	InsertMailTaskIdempotencyKey(ctx context.Context, arg InsertMailTaskIdempotencyKeyParams) (uuid.UUID, error)
+	// Written in the transaction that queues the send; no row when another
+	// request took the key first.
+	InsertNewsSendApproval(ctx context.Context, arg InsertNewsSendApprovalParams) (int64, error)
 	// A notification accepted under its caller's Idempotency-Key; nothing when
 	// the caller already used the key (a concurrent request with it waits here
 	// for the first to commit or roll back).

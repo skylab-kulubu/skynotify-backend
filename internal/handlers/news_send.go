@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -108,6 +109,9 @@ type NewsSendOptions struct {
 	Inbox bool
 	// InboxMetrics counts the inbox items the sends write; nil counts none.
 	InboxMetrics *InboxMetrics
+	// RecordWaits are the waits before a record older than an approved send
+	// expects is read again (POST /v1/news_sends/approved).
+	RecordWaits []time.Duration
 }
 
 func (o NewsSendOptions) mail() news.MailOptions {
@@ -120,6 +124,7 @@ type NewsSendHandler interface {
 	Preview(c fiber.Ctx) error
 	Test(c fiber.Ctx) error
 	Count(c fiber.Ctx) error
+	SendApproved(c fiber.Ctx) error
 	ResendMissing(c fiber.Ctx) error
 }
 
@@ -176,6 +181,8 @@ type NewsSendSource struct {
 type NewsSendResult struct {
 	CreatedMailTask
 	Source NewsSendSource `json:"source"`
+	// The format the mail went in, on POST /news_sends/approved only: full, whatever was asked, while SKYNOTIFY_NEWS_READ_MORE is home.
+	Format string `json:"format,omitempty" enums:"full,summary"`
 	// Rows queued to go, and rows written failed at queueing (a suppressed or unsubscribed address, a mail that did not render).
 	Queued int            `json:"queued"`
 	Failed int            `json:"failed"`

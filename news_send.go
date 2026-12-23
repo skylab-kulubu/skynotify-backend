@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog/log"
@@ -23,6 +24,10 @@ const NewsCMSURLEnv = "SKYNOTIFY_NEWS_CMS_URL"
 // comma-separated; each also allows its subdomains. Unset: yildizskylab.com.
 const NewsImageHostsEnv = "SKYNOTIFY_NEWS_IMAGE_HOSTS"
 
+// newsRecordWaits: a record core has just published may still be answered in
+// its older version for a moment; past these core retries (503).
+var newsRecordWaits = []time.Duration{time.Second, 2 * time.Second}
+
 // newsSendConfig is what a News send needs (README, "Haberden gönderim").
 type newsSendConfig struct {
 	Options handlers.NewsSendOptions
@@ -38,6 +43,7 @@ type newsSendConfig struct {
 // a value other than the ones named.
 func newsSendConfigFromEnv(getenv func(string) string, coreURL string, lanes mailer.SendLanes) (newsSendConfig, error) {
 	var cfg newsSendConfig
+	cfg.Options.RecordWaits = newsRecordWaits
 	switch raw := strings.ToLower(strings.TrimSpace(getenv(handlers.NewsSendEnv))); raw {
 	case "", "off":
 	case "on":
@@ -110,4 +116,16 @@ func registerNewsSendRoutes(api fiber.Router, auth middlewares.AuthMiddleware, s
 	group.Post("/count", prepares, sends.Count)
 	group.Post("/", auth.RequireAnyPermission(handlers.PrepareNews...), sends.Send)
 	group.Post("/:id/resend-missing", prepares, sends.ResendMissing)
+}
+
+// registerApprovedNewsRoutes serves the mail of the News records approved in
+// core: POST /v1/news_sends/approved, an application permission of core's
+// service account alone, and GET /v1/news_sends/{id}, a News send's numbers
+// for who reads the sends and for core, its own. After
+// registerNewsSendRoutes: /availability is not an id.
+func registerApprovedNewsRoutes(api fiber.Router, auth middlewares.AuthMiddleware, sends handlers.NewsSendHandler, mail handlers.MailHandler) {
+	group := api.Group("/news_sends")
+	group.Post("/approved", auth.RequireAnyPermission(handlers.ApprovedNewsSendRole),
+		middlewares.RequireServiceAccountOf(handlers.CoreClientID), sends.SendApproved)
+	group.Get("/:id", auth.RequireAnyPermission(append([]string{handlers.ApprovedNewsSendRole}, handlers.ReadSends...)...), mail.GetNewsSend)
 }

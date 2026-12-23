@@ -45,12 +45,13 @@ func TestCMSReadsARecordWithItsDefaults(t *testing.T) {
 	}
 
 	v2 := cmsServer(t, http.StatusOK, `{"slug":"yeni-donem","version":5,"updatedAt":"2026-10-21T10:00:00Z","data":{"title":"Kayıtlar açıldı","body":"<p>x</p>",
-		"kind":"duyuru","audience":"herkes","heroAlt":"Afiş","cta":{"href":"https://forms.example/f","label":"Başvur"}}}`)
+		"kind":"duyuru","audience":"herkes","heroAlt":"Afiş","canonicalUrl":" https://yildizskylab.com/duyurular/yeni-donem ","cta":{"href":"https://forms.example/f","label":"Başvur"}}}`)
 	record, err = v2.Get(context.Background(), "yeni-donem")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Kind != KindAnnouncement || record.HeroAlt != "Afiş" || record.Cta == nil || record.Cta.Label != "Başvur" {
+	if record.Kind != KindAnnouncement || record.HeroAlt != "Afiş" || record.Cta == nil || record.Cta.Label != "Başvur" ||
+		record.CanonicalURL != "https://yildizskylab.com/duyurular/yeni-donem" {
 		t.Fatalf("record = %+v", record)
 	}
 }
@@ -240,6 +241,31 @@ func TestCoverOnlyFromTheClubsHosts(t *testing.T) {
 	} {
 		if got := Variables(Record{Title: "t", Body: "b", HeroImage: link}, FormatFull, "", "", hosts)["HeroUrl"]; got != want {
 			t.Errorf("HeroUrl(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+// OwnPage (a send approved in core) opens the record's canonicalUrl once the
+// site has its pages; without an https one, or without OwnPage, the setting's
+// address stays.
+func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
+	page, home, built := "https://sub.yildizskylab.com/a", SiteURL+"/", SiteURL+"/haberler/a"
+	for name, test := range map[string]struct {
+		mode, canonical string
+		ownPage         bool
+		want            string
+	}{
+		"own page":          {ReadMorePages, page, true, page},
+		"no site pages yet": {ReadMoreHome, page, true, home},
+		"a person's send":   {ReadMorePages, page, false, built},
+		"no canonical":      {ReadMorePages, "", true, built},
+		"not https":         {ReadMorePages, "http://yildizskylab.com/haberler/b", true, built},
+		"not a web address": {ReadMorePages, "javascript:alert(1)", true, built},
+	} {
+		vars := Variables(Record{Slug: "a", Title: "A", Kind: KindNews, CanonicalURL: test.canonical}, FormatSummary, "", "",
+			MailOptions{ReadMore: test.mode, OwnPage: test.ownPage})
+		if vars["ReadMoreUrl"] != test.want {
+			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], test.want)
 		}
 	}
 }

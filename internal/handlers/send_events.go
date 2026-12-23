@@ -183,7 +183,7 @@ func (h *mailHandlerImpl) ListTaskEvents(c fiber.Ctx) error {
 		events = append(events, event)
 	}
 
-	events = append(events, MailTaskEvent{Kind: SendEventCreated, At: facts.CreatedAt, Actor: names.sender(facts.SentBy, facts.SentByService)})
+	events = append(events, MailTaskEvent{Kind: SendEventCreated, At: facts.CreatedAt, Actor: names.sender(facts.SentBy, facts.ApprovedInCore || facts.SentByService != nil && *facts.SentByService)})
 	if facts.FiredAt != nil {
 		events = append(events, MailTaskEvent{Kind: SendEventFired, At: *facts.FiredAt})
 	}
@@ -302,7 +302,7 @@ func (n *actorNames) stored(sub string, name *string) *MailTaskEventActor {
 
 // sender is who queued the send: SkyNotify itself, an approved request's
 // submitter as the request names them, or an account Keycloak names.
-func (n *actorNames) sender(sentBy string, service *bool) *MailTaskEventActor {
+func (n *actorNames) sender(sentBy string, service bool) *MailTaskEventActor {
 	switch {
 	case sentBy == skynotifySender:
 		name := skynotifyName
@@ -313,7 +313,7 @@ func (n *actorNames) sender(sentBy string, service *bool) *MailTaskEventActor {
 		return n.stored(sentBy, n.approval.SubmitterName)
 	}
 	actor := n.lookup(sentBy)
-	if service != nil && *service {
+	if service {
 		actor.Kind = SendActorService
 	}
 	return actor

@@ -65,6 +65,9 @@ type Record struct {
 	Kind      string   `json:"kind"`
 	Audience  string   `json:"audience"`
 	Teams     []string `json:"teams,omitempty"`
+	// CanonicalURL is the record's own page on the site, as core writes it
+	// when it publishes; empty on a record core did not publish.
+	CanonicalURL string `json:"canonicalUrl,omitempty"`
 }
 
 // CMS reads News records from inscribed anonymously, as the site and
@@ -103,6 +106,8 @@ type cmsData struct {
 	Kind      string          `json:"kind"`
 	Audience  string          `json:"audience"`
 	Teams     []string        `json:"teams"`
+
+	CanonicalURL string `json:"canonicalUrl"`
 }
 
 // Get reads the published record of slug. A slug inscribed does not know, or
@@ -153,6 +158,7 @@ func parseRecord(raw []byte) (Record, error) {
 		Title: strings.TrimSpace(data.Title), Summary: strings.TrimSpace(data.Summary), Body: data.Body,
 		HeroImage: strings.TrimSpace(data.HeroImage), HeroAlt: strings.TrimSpace(data.HeroAlt),
 		Kind: data.Kind, Audience: data.Audience, Teams: data.Teams,
+		CanonicalURL: strings.TrimSpace(data.CanonicalURL),
 	}
 	if record.Title == "" || strings.TrimSpace(record.Body) == "" {
 		return Record{}, errors.New("news cms: the record has no title or body")

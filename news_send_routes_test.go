@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -42,12 +43,17 @@ type fakeCMS struct {
 	// hangs answers nothing until the caller gives up.
 	hangs bool
 	asked int
+	// catchUp runs before each read, with the lock held.
+	catchUp func(*fakeCMS)
 }
 
 func (f *fakeCMS) Get(ctx context.Context, slug string) (news.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked++
+	if f.catchUp != nil {
+		f.catchUp(f)
+	}
 	if f.hangs {
 		<-ctx.Done()
 		return news.Record{}, ctx.Err()
@@ -111,6 +117,18 @@ func member(sub, email, reason string, categories ...string) news.Person {
 
 const webTeam = "0b000000-0000-4000-8000-0000000000f1"
 
+// silentKeycloak names no one: every lookup fails.
+type silentKeycloak struct{ noGroups }
+
+func (silentKeycloak) GetUser(context.Context, string) (*gocloak.User, error) {
+	return nil, errors.New("keycloak does not answer")
+}
+
+// newNewsWorldReading is newNewsWorld with SKYNOTIFY_NEWS_READ_MORE.
+func newNewsWorldReading(t *testing.T, enabled bool, readMore string) *newsWorld {
+	return newNewsWorld(t, enabled, func(o *handlers.NewsSendOptions) { o.ReadMore = readMore })
+}
+
 func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOptions)) *newsWorld {
 	t.Helper()
 	ctx := context.Background()
@@ -142,12 +160,16 @@ func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOpt
 	auth := middlewares.NewAuthMiddleware("skynotify", newsUserinfo(t), middlewares.AudienceOff)
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
-	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}
+	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome,
+		RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}}
 	for _, change := range with {
 		change(&options)
 	}
-	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences, options))
-	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, m, noGroups{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox)))
+	sends := handlers.NewNewsSendHandler(store, m, cms, audiences, options)
+	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox))
+	registerNewsSendRoutes(api, auth, sends)
+	registerApprovedNewsRoutes(api, auth, sends, mails)
+	registerMailTaskRoutes(api, auth, mails)
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 
