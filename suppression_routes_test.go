@@ -161,7 +161,12 @@ func TestRemovingASuppressionRecordsWhoWithoutTheAddress(t *testing.T) {
 // mail sent anyway) and undelivered (sent, then reported not to exist). The
 // suppressed recipient is skipped in the send's status.
 func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
-	app, _ := suppressionApp(t, "skynotify:access", "skynotify:mails:read")
+	app, store := suppressionApp(t, "skynotify:access", "skynotify:mails:read")
+	// The reader that recorded Ayşe's report.
+	if _, err := store.Conn.Exec(context.Background(), `INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at)
+		VALUES ('bilgi@bildirim.example.org', 'on', 'https://graph.example.com/delta', now())`); err != nil {
+		t.Fatal(err)
+	}
 	response, body := call(t, app, fiber.MethodGet, "/v1/mail_tasks/"+suppressionTask)
 	if response.StatusCode != fiber.StatusOK {
 		t.Fatalf("GET send = %d: %s", response.StatusCode, body)
@@ -169,11 +174,12 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	var send struct {
 		Status          string `json:"status"`
 		RecipientCounts struct {
-			Sent              int64 `json:"sent"`
-			Failed            int64 `json:"failed"`
-			Suppressed        int64 `json:"suppressed"`
-			SuppressedButSent int64 `json:"suppressed_but_sent"`
-			Undelivered       int64 `json:"undelivered"`
+			Sent              int64  `json:"sent"`
+			Failed            int64  `json:"failed"`
+			Suppressed        int64  `json:"suppressed"`
+			SuppressedButSent int64  `json:"suppressed_but_sent"`
+			Undelivered       *int64 `json:"undelivered"`
+			Refused           *int64 `json:"refused"`
 		} `json:"recipient_counts"`
 	}
 	if err := json.Unmarshal([]byte(body), &send); err != nil {
@@ -181,7 +187,8 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	}
 	counts := send.RecipientCounts
 	if send.Status != "sent" || counts.Sent != 2 || counts.Failed != 1 || counts.Suppressed != 1 ||
-		counts.SuppressedButSent != 1 || counts.Undelivered != 1 {
+		counts.SuppressedButSent != 1 || counts.Undelivered == nil || *counts.Undelivered != 1 ||
+		counts.Refused == nil || *counts.Refused != 0 {
 		t.Errorf("send = %s", body)
 	}
 

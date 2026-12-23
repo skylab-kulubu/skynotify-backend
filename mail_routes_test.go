@@ -100,6 +100,7 @@ func mailRoutesApp(t *testing.T, roles ...string) *fiber.App {
 func TestSendSummaryAndStatusFilterRequireMailsRead(t *testing.T) {
 	paths := []string{
 		"/v1/mail_tasks/summary",
+		"/v1/mail_tasks/report",
 		"/v1/mail_tasks?status=failed",
 		"/v1/mail_tasks/40000000-0000-4000-8000-000000000001/queue/40000000-0000-4000-8000-000000000002/content",
 	}
