@@ -22,8 +22,8 @@ const trackingReadBudget = 2 * time.Second
 // mail went out (tracking.EventRetention) report is the retained aggregate,
 // or null when there is none (a send of fewer than 10 tracked recipients a
 // year after it was created). Withheld is kept for older clients and is
-// always false: no send's counts are withheld from a reader of the send
-// (Yusuf, 2026-11-24). RecipientsReadable says whether the caller may read the
+// always false: no send's counts are withheld from a reader of the send.
+// RecipientsReadable says whether the caller may read the
 // send's people (GET /mail_tasks/{id}/tracking/recipients), so a screen asks
 // for them only then.
 type TrackingSummary struct {
@@ -68,8 +68,7 @@ type TrackingLinkCounts struct {
 	TrackingLinkName
 }
 
-// TrackingLinkName is what a tracked link is called and whose it is (hub
-// ticket skynotify-frontend-rewrite 22): each <a> of a mail is a link of its
+// TrackingLinkName is what a tracked link is called and whose it is: each <a> of a mail is a link of its
 // own, two buttons to one address two links.
 type TrackingLinkName struct {
 	// The link's text in the mail, blanks collapsed (at most 200 characters), or its image's alt text; null when label_source is none or personal, for a send from before links were named, and once the link was emptied (with url).
@@ -80,9 +79,8 @@ type TrackingLinkName struct {
 	Role *string `json:"role" enums:"content,system"`
 }
 
-// TrackingLinkTarget is where a tracked link goes (Yusuf, 2026-11-24: "her
-// şeyi görelim"). url is the full target as sent, one-time links and codes
-// included: nothing in it is masked (Yusuf, 2026-11-24: whoever holds
+// TrackingLinkTarget is where a tracked link goes. url is the full target as sent, one-time links and codes
+// included: nothing in it is masked (whoever holds
 // skynotify:mails:read sees each mail in full). url is null once the link was
 // emptied: url_cleared_reason expired (a year on) or erased (the send masked
 // or sensitive since, or Account erasure).
@@ -158,7 +156,7 @@ func readTrackingLinks(ctx context.Context, db *database.Store, task uuid.UUID) 
 // GetTracking godoc
 //
 //	@Summary		Tracking counts, per-link counts and hour/day series
-//	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients (Yusuf, 2026-11-24); withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.
+//	@Description	Requires skynotify:mails:read. No identities or link tokens. Each link of clicks_by_link has its full target, url: as sent, one-time links and codes included (nothing masked); null once the link was emptied (url_cleared_reason expired or erased). After 90 days only retained totals, or null: for good with at least 10 tracked recipients, until a year after the send with fewer. tracking_available follows the current flag. Every send's counts are shown to anyone with skynotify:mails:read, mail the system sends included, whatever its number of tracked recipients; withheld is kept for older clients and is always false. recipients_readable says whether the caller may read the send's people (GET /mail_tasks/{id}/tracking/recipients): with skynotify:mails:read always.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Mail task ID"
@@ -230,8 +228,7 @@ func mayReadTrackingPeople(c fiber.Ctx, task database.TrackingTaskAccessRow) boo
 	return trackingPeopleReadable(contentCallerOf(c), middlewares.IsServiceAccount(c), task)
 }
 
-// trackingPeopleReadable is the rule (Yusuf, 2026-11-24; ADR-0074 addendum
-// 2026-11-24 items 3 and 4): skynotify:mails:read reads any send's people,
+// trackingPeopleReadable is the rule (ADR-0074 addendum 2026-11-24): skynotify:mails:read reads any send's people,
 // mail the system sends included. A send's own sender without it (a Mail
 // onayı requester, a Forms respondents' sender) reads the people of that send
 // alone: its counts, queue and content still take the role. The route is

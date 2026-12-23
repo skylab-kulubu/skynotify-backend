@@ -173,7 +173,7 @@ func TestCoreClientTakesOnlyAWholeAnswer(t *testing.T) {
 	ayse, mehmet := uuid.New(), uuid.New()
 	cases := map[string]func([]string) (int, any){
 		"503": func([]string) (int, any) { return http.StatusServiceUnavailable, map[string]any{} },
-		"404 (core without ticket 16)": func([]string) (int, any) {
+		"404 (core without the route)": func([]string) (int, any) {
 			return http.StatusNotFound, map[string]any{"code": "not_found"}
 		},
 		"someone missing": func(subs []string) (int, any) {

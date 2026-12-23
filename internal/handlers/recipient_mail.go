@@ -11,8 +11,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// One recipient's mail and everything that happened to it (Posta takibi;
-// hub ticket skynotify-frontend-rewrite 21): GET
+// One recipient's mail and everything that happened to it (Posta takibi): GET
 // /mail_tasks/{id}/queue/{itemId}, and GET /mail_queue/{itemId}, which finds
 // the send a Message-ID's row belongs to. Both take skynotify:mails:read, as
 // the send's queue and content do (ADR-0074 addendum 2026-11-24). Every read

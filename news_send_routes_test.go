@@ -494,7 +494,7 @@ func TestNewsSendTestGoesToTheCallerOnly(t *testing.T) {
 		AND list_unsubscribe_url IS NULL AND body_html LIKE '%href="https://my.yildizskylab.com/communication-preferences"%'`); n != handlers.NewsTestsPerMinute {
 		t.Fatalf("test rows with the sample link in the body and no List-Unsubscribe = %d", n)
 	}
-	// The bulk preference check leaves a test mail be (abonelik-cikisi 09):
+	// The bulk preference check leaves a test mail be:
 	// it goes to its own sender and carries no List-Unsubscribe.
 	if n := w.count(`SELECT count(*) FROM mail_tasks WHERE self_test`); n != handlers.NewsTestsPerMinute {
 		t.Fatalf("test sends marked self_test = %d", n)
@@ -630,7 +630,7 @@ func TestNewsSendSuppressedAddressAndLongSlug(t *testing.T) {
 	}
 }
 
-// A send cancelled half way (review duyuru-haber B3): its cancelled rows are
+// A send cancelled half way: its cancelled rows are
 // nobody's "zaten aldı"; the record to the same audience again waits for the
 // rows being sent to finish (409 news_send.cancel_finishing), then goes only
 // to who never got it, once; after that the audience's send is the new one.

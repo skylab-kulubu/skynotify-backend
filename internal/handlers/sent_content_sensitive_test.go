@@ -161,7 +161,7 @@ func TestSensitiveContentIsShownAsSentAndEachOpeningRecorded(t *testing.T) {
 		}
 	}
 
-	status, body, cache := getAsNamed(t, app, path, contentOther, "Yusuf Açmacı", reader...)
+	status, body, cache := getAsNamed(t, app, path, contentOther, "Ayşe Yılmaz", reader...)
 	if status != 200 || cache != "no-store" {
 		t.Fatalf("content = %d (Cache-Control %q) %s", status, cache, body)
 	}
@@ -191,7 +191,7 @@ func TestSensitiveContentIsShownAsSentAndEachOpeningRecorded(t *testing.T) {
 		FROM sent_content_views WHERE task_id = $1`, task).Scan(&actorSub, &actorName, &maskedBy, &maskedVariables, &queueItem); err != nil {
 		t.Fatalf("the opening was not recorded: %v", err)
 	}
-	if actorSub != contentOther || actorName != "Yusuf Açmacı" || maskedBy != "none" || len(maskedVariables) != 0 || queueItem != row {
+	if actorSub != contentOther || actorName != "Ayşe Yılmaz" || maskedBy != "none" || len(maskedVariables) != 0 || queueItem != row {
 		t.Errorf("recorded: %s %q %s %v %s", actorSub, actorName, maskedBy, maskedVariables, queueItem)
 	}
 	if answer := contentAs(t, app, task, row, contentOther, reader...); answer.Access != "available" {

@@ -1,8 +1,7 @@
 // Package tracking is the part of open and click tracking that needs no
 // database: the flag, the tokens, which links a click is counted on, putting
 // the pixel and the click addresses into a mail as it goes out, and asking
-// core who may be tracked (design note
-// notes/iletisim-servisi-arastirma/07 §4).
+// core who may be tracked.
 package tracking
 
 import (

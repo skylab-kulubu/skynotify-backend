@@ -21,7 +21,7 @@ type clientRule struct {
 	matches   func(string) bool
 }
 
-// Ordered exactly as design note 07 §3.2. Raw UA lives only on the stack;
+// The first rule that matches wins: keep the order. Raw UA lives only on the stack;
 // neither it nor a request address is kept in an event.
 var clientRules = []clientRule{
 	{"apple_proxy_likely", true, func(ua string) bool { return ua == "mozilla/5.0" }},

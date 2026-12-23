@@ -699,7 +699,7 @@ func erasureTokenConfig(cfg config.Config) erasuretoken.Config {
 
 // withdrawalTokenConfig is how the tracking withdrawal route checks core's
 // token: as the erase route's, but core's own client with SkyNotify's
-// withdraw role (ticket 17), never core-erasure's.
+// withdraw role, never core-erasure's.
 func withdrawalTokenConfig(cfg config.Config) erasuretoken.Config {
 	tokens := erasureTokenConfig(cfg)
 	tokens.CallerClientID = erasuretoken.WithdrawCallerClientID
@@ -776,8 +776,8 @@ func registerListRoutes(api fiber.Router, auth middlewares.AuthMiddleware, list 
 // skynotify:mails:read. Who reads the sends reads what they are made of —
 // the templates, the notification types, the lists and their recipients and
 // the suppression list — and writes none of it: that is how DK reads
-// everything in SkyNotify and writes nothing (e-skylab ADR-0077; Yusuf
-// 2026-12-05). DK holds skynotify:mails:read and none of templates:read,
+// everything in SkyNotify and writes nothing (e-skylab ADR-0077).
+// DK holds skynotify:mails:read and none of templates:read,
 // lists:read or the suppression roles, which open the send form or a write
 // (e-skylab-keycloak config/reconcile-account-center.sh, dk-read-only.sh).
 func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, template handlers.TemplateHandler) {
@@ -845,7 +845,7 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Get("/:id/tracking/recipients", mail.GetTrackingRecipients)
 	tasks.Get("/:id/queue", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTaskQueueItems)
 	tasks.Get("/:id/events", auth.RequireAnyPermission(handlers.ReadSends...), mail.ListTaskEvents)
-	// A send's controls (duyuru-haber 05 G4): the handler lets a
+	// A send's controls: the handler lets a
 	// skynotify:mails:write caller control only their own sends.
 	control := auth.RequireAnyPermission(handlers.ControlOwnSends...)
 	tasks.Post("/:id/pause", control, mail.PauseTask)
@@ -853,13 +853,13 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
 	// A send not gone yet: its time, variables and tracking, by the same rule.
 	tasks.Patch("/:id/schedule", control, mail.EditSchedule)
-	// Retrying a send's failures (motor 05): who controls every send is
+	// Retrying a send's failures: who controls every send is
 	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
 	// caller retry only their own sends, and puts the uncertain recipients
-	// back for skynotify:mails:approve alone (MK5).
+	// back for skynotify:mails:approve alone.
 	tasks.Post("/:id/retry-failed", auth.RequireAnyPermission(handlers.RetryOwnSends...), mail.RetryFailed)
 	// Every send's content, as sent, to whoever reads the send: nothing is
-	// masked (Yusuf, 2026-11-24).
+	// masked.
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetQueueItemContent)
 	// One recipient's mail and its events (Posta takibi), and the send a
 	// Message-ID's row belongs to: skynotify:mails:read, as the queue and the
@@ -885,7 +885,7 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	drafts.Delete("/:id", mail.DeleteDraft)
 	drafts.Post("/:id/send", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendDraft)
 
-	// A person's mail history by address (B2): every reader is recorded.
+	// A person's mail history by address: every reader is recorded.
 	recipients := api.Group("/recipients")
 	recipients.Get("/history", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetRecipientHistory)
 }
@@ -911,8 +911,7 @@ const engineEventRetentionDays = 90
 // clearMailContent empties the content of the sends due — past
 // retentionDays, sensitive or not, once none of its rows is still to go out —
 // at startup and every interval after (docs/data-lifecycle.md, sent mail
-// content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
-// 2026-11-24). It runs while the sender is paused too: it touches no row still
+// content). Nothing is masked: a sensitive send is kept as sent. It runs while the sender is paused too: it touches no row still
 // to go out. Then it deletes the records of who opened a sensitive mail and of
 // who read a mail history (recipient_history_views) or downloaded a CSV file
 // (csv_downloads) or sent a test mail (mail_test_sends) older than
@@ -1139,7 +1138,7 @@ func recipientRetentionOnce(ctx context.Context, db *database.Store, opts databa
 // registerMailApprovalRoutes serves Mail onayı. Anyone who can use SkyNotify —
 // the /v1 gate is skynotify:access — follows their own requests. Submitting one
 // takes reading what it submits, skynotify:templates:read and for a list
-// skynotify:lists:read (Yusuf, 2026-09-24); the handler checks them, since only
+// skynotify:lists:read; the handler checks them, since only
 // the body says which. Deciding one takes the approver's role, and the handler
 // keeps a submitter's actions to the submitter.
 func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddleware, approvals handlers.MailApprovalHandler) {
@@ -1175,8 +1174,7 @@ func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware
 	group.Post("/:id/reactivate", auth.RequireAnyPermission(handlers.ReverseUnsubscribes...), suppressions.Reactivate)
 }
 
-// registerNotificationRoutes serves POST /notifications to services (hub
-// ticket iletisim-servisi 03): a service account's token with
+// registerNotificationRoutes serves POST /notifications to services: a service account's token with
 // skynotify:notifications:send, never a person's. The notification types are
 // read as templates are (skynotify:templates:read or skynotify:mails:read)
 // and written by the Template seed and, their channels and inbox text, by
@@ -1193,8 +1191,8 @@ func registerNotificationRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 	types.Post("/:key/inbox/preview", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.PreviewInboxText)
 }
 
-// registerInboxRoutes serves a person's own inbox (hub ticket
-// iletisim-servisi 05; ADR 0070) at /v1/me/inbox: a person's own token issued
+// registerInboxRoutes serves a person's own inbox
+// (ADR 0070) at /v1/me/inbox: a person's own token issued
 // for SkyNotify (aud skynotify), no role, the account access gate as on /v1. Each
 // route ends its chain, so /v1's skynotify:access chain, registered after
 // these, never runs for them.
@@ -1223,8 +1221,8 @@ func registerDeviceRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate 
 	me.Delete("/:id", person, gated, devices.Delete)
 }
 
-// registerEmailDeliveryRoutes serves a person's own e-mail delivery (hub
-// ticket rabbitmq-olaylar 10) at /v1/me/email-delivery: which of their own
+// registerEmailDeliveryRoutes serves a person's own e-mail delivery
+// at /v1/me/email-delivery: which of their own
 // addresses mail does not reach, with the inbox's chain (a person's own token
 // issued for SkyNotify, no role, the account access gate), registered before
 // /v1's skynotify:access chain as the inbox is.
@@ -1260,8 +1258,8 @@ func checkTeamSend(on bool, coreURL string, lanes mailer.SendLanes, preferences 
 	return nil
 }
 
-// registerTeamMailRoutes serves Team mail (ADR-0067 addendum of 2026-11-08;
-// hub tickets ekip-postasi 03 and 04) in a chain of its own, registered
+// registerTeamMailRoutes serves Team mail (ADR-0067 addendum of 2026-11-08)
+// in a chain of its own, registered
 // before /v1's skynotify:access chain as the inbox is: the token
 // (AuthenticateTeamSender), the account access gate, then skynotify:access or a
 // Team core says the caller leads (RequireAccessOrTeamLeader, core's answer

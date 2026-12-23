@@ -7,7 +7,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// The migration of retrying a send's failures (motor 05).
+// The migration of retrying a send's failures.
 const manualRetry = uint(20261203120000)
 
 // Up gives every row manual_retries 0 and no last_failure, every send 0

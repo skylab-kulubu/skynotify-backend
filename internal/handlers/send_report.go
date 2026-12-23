@@ -11,8 +11,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// maxSendReportPage bounds one page of the report.
-const maxSendReportPage = 100
+// maxSendPage bounds one page of the send list and of its report.
+const maxSendPage = 100
 
 // SendReportItem is one send of the report: what it was and what came of it,
 // counts only. A count is null when SkyNotify no longer knows it, never 0.
@@ -86,8 +86,8 @@ func (h *mailHandlerImpl) GetSendReport(c fiber.Ctx) error {
 		return err
 	}
 	limit, offset := getPaginationParams(c)
-	if limit > maxSendReportPage {
-		limit = maxSendReportPage
+	if limit > maxSendPage {
+		limit = maxSendPage
 	}
 	sends, err := query.read(c.Context(), h.db, limit, offset)
 	if err != nil {

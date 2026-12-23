@@ -81,7 +81,7 @@ func TestSanitizePassesNoOtherAttribute(t *testing.T) {
 	}
 }
 
-// A News record's body (SPEC §5.7 G7) may also
+// A News record's body may also
 // strike text through, show code and a preformatted block, and draw a rule;
 // a script, a javascript: link, an image and a table still never reach a
 // mailbox.

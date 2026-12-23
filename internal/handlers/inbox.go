@@ -20,7 +20,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// The in-app inbox (hub ticket iletisim-servisi 05; ADR 0070): a notification
+// The in-app inbox (ADR 0070): a notification
 // type whose default channels hold inbox writes one item per recipient, from
 // the type's inbox variant, in the notification's own transaction. A person
 // reads and marks only their own items, through /v1/me/inbox with their own

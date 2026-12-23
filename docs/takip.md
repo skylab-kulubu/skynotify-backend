@@ -171,7 +171,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   Belirteci açık satırın postası relay'e giderken `<body>`'nin hemen
   arkasına 1×1 piksel (`<base>/t/o/<belirteç>`) alır, kayıtlı bağlantılar
   `<base>/t/c/<belirteç>/<bağlantı>` olur; başka hiçbir bayt değişmez,
-  altlığa cümle ya da bağlantı eklenmez (T8). Düz metin değişmez. Belirteci
+  altlığa cümle ya da bağlantı eklenmez. Düz metin değişmez. Belirteci
   kapalı satır (`tracking_disabled_at`) temiz gider. Bayrak kuyruğa yazıldıktan
   sonra kapatıldıysa posta temiz gider ve belirteç `flag_off` ile kapanır.
   `mail_queue.sent_at` relay'in postayı aldığı an.
@@ -237,8 +237,7 @@ açılmasını hiçbir zaman engellemez).
     `auth.*` ve kilitli anahtar sözcükleri, hassas işaretli şablon, içeriği
     hakkında bir şey söylemeyen tekil posta): **yalnız piksel**, hiçbir
     bağlantı yeniden yazılmaz, `mail_task_links`'e hiçbir şey yazılmaz.
-    (Saklama işinin D7 kuralı da hassas gönderimin bağlantı adreslerini
-    boşaltır.)
+    (Saklama işi de hassas gönderimin bağlantı adreslerini boşaltır.)
   - Öteki sistem postası: piksel, ve tıklama adresi **yalnız şablonun
     kendisinin olduğu gibi yazdığı** bağlantılarda: `href`'inde hiçbir
     şablon eylemi (`{{…}}`) olmayan, dolayısıyla her alıcının postasında
@@ -520,7 +519,7 @@ satırı `"event":"tracking_withdrawal_ignored"`. Aşağıdaki "Etki" maddesi
 2026-11-24 öncesini anlatır; sonraki sürümde uç kalkar.
 
 Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (tek
-yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
+yön core → SkyNotify, postada kapatma bağlantısı yok). Hesap silme
 ucunun kalıbı, **uygulama izni**: public `/v1` yolu (2026-12'ye kadar
 `/internal/v1/tracking-withdrawals`, iç ağa sınırlıydı; eski yol kaldırıldı),
 `skynotify:access` zincirinden önce kayıtlı; token realm'in JWKS'i ile yerelde
@@ -568,8 +567,9 @@ Saklama süreleri kararının ([ADR 0062](https://github.com/skylab-kulubu/e-sky
 `off` (varsayılan, hiçbir şey koşmaz), `dry-run` (her kuralı çalıştırır,
 işlemi geri alır: yalnız sayar), `apply` (değiştirir), `purge` (tam geri
 dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okunmaz
-`apply`'a alınır. 90 gün beklenmez: D7 yalnız `apply`'da
-çalışır, ilk 90 gün apply yalnız D7'ye dokunur.
+`apply`'a alınır. 90 gün beklenmez: maskelenmiş ya da hassas gönderimin
+bağlantı adresleri yalnız `apply`'da boşalır, ilk 90 gün apply yalnız bunu
+yapar.
 
 - **Zamanlama:** açılışta ve saatte bir "zamanı geldi mi" denetlenir; aynı
   kipte son 23 saatte `ok`/`partial`/`refused_large`/`would_refuse_large`
@@ -595,7 +595,7 @@ dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okun
      1 yıl yönlendirir;
   3. 1 yıllık bağlantıların adresi boşalır (`expired`); maskelenmiş ya da
      sonradan hassaslaşmış (`mail_task_content_sensitive()`) gönderimin
-     bütün bağlantılarının adresi boşalır (`erased`, inceleme D7);
+     bütün bağlantılarının adresi boşalır (`erased`);
   4. postası 90 günden eski alıcıların olayları silinir (geri dönüşsüz:
      açılma/tıklamayı kişiye bağlayan satır kalmaz);
   5. kuyrukta bekleyen ya da 90 gün içinde olan postası kalmayan gönderim
@@ -623,7 +623,8 @@ dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okun
   bakmadan; kişisiz toplamlar ve bağlantılar kalır, eski postaların
   bağlantıları yönlendirir. Her koşuda tekrarlanır (zararsız); iş bitince
   kip **`apply`'a** alınır (`off`'a değil: `off`'ta 1 yıllık bağlantı
-  boşaltması, 10'dan az alıcılı toplamın 1 yıllık silinmesi ve D7 de durur; bayrak kapalıyken `apply` zararsızdır). Elle SQL
+  boşaltması, 10'dan az alıcılı toplamın 1 yıllık silinmesi ve hassas gönderimin bağlantı
+  boşaltması da durur; bayrak kapalıyken `apply` zararsızdır). Elle SQL
   gerekmez.
 - **Bilinen sınırlar:** (1) kişisiz toplam ilk alıcının 90 günü dolduğu
   koşuda bir kez yazılır; aynı gönderimin sonra giden alıcılarının o andan

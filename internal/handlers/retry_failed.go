@@ -7,9 +7,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// Retrying a send's failures (motor 05; SPEC §2.3, §6 "Yeniden deneme";
-// docs/delivery-failures.md): a bulk send's transient failures go back to
-// pending, and with the role that oversees every send (MK5) its uncertain
+// Retrying a send's failures (docs/delivery-failures.md): a bulk send's transient failures go back to
+// pending, and with the role that oversees every send its uncertain
 // rows too. A failure that would fail again — refused for good, suppressed,
 // said no to, a reserved domain, a mail that did not render, a cancel — never
 // does, whatever is asked.

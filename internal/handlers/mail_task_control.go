@@ -6,7 +6,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// A send's controls (hub ticket duyuru-haber 05, G4; README, "Kısma ve görev
+// A send's controls (README, "Kısma ve görev
 // düzeyinde işlemler"): pause, resume and cancel. Only a bulk send has them:
 // its rows wait in the bulk lane, while a single mail is sent at once. A
 // direct sender (DirectSender: a person with skynotify:mails:write and

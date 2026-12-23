@@ -601,7 +601,7 @@ type SendPurposeFields struct {
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
-//	@Param			_end		query		int			false	"End index"
+//	@Param			_end		query		int			false	"End index (at most 100 rows a page)"
 //	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
@@ -628,6 +628,9 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 	}
 
 	limit, offset := getPaginationParams(c)
+	if limit > maxSendPage {
+		limit = maxSendPage
+	}
 
 	sends, err := query.read(c.Context(), h.db, limit, offset)
 	if err != nil {

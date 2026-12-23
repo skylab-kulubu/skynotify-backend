@@ -8,7 +8,7 @@ import (
 )
 
 // The migration that gives a failed row its class and a bulk row its send
-// start (motor 04), and the one before it.
+// start, and the one before it.
 const (
 	beforeFailureClass = uint(20261202170000)
 	failureClass       = uint(20261202190000)

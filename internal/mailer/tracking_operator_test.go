@@ -17,7 +17,7 @@ import (
 // template. A sensitive mail gets the pixel only. Any other gets a click
 // address on the links the send gives every recipient alike — written in the
 // template, or in a variable of the send's own, such as the body an operator
-// wrote (orchestrator, 2026-10-21: as Mailchimp, HubSpot and Dynamics count
+// wrote (as Mailchimp, HubSpot and Dynamics count
 // a campaign body's links) — and never on one that changes with the
 // recipient (.Email, .FullName), in whole or in part, even in a mail to one
 // person, where a person's send that asked (flag off) rewrites it.
