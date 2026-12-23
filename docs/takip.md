@@ -424,7 +424,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   kişisiz toplamı 1 yıl sonra silinir).
 - **Gönderimleri karşılaştırma:** `GET /v1/mail_tasks/report`
   (`skynotify:mails:read`) gönderim listesinin satırlarını aynı süzgeç
-  (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `q`, `status`)
+  (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `source`, `q`, `status`)
   ve sırayla döner, her birinin toplamlarıyla; sayfa en çok 100 satır, toplam
   `X-Total-Count`'ta. Yalnız sayı döner; SkyNotify'ın artık bilmediği sayı `0`
   değil `null`'dır:

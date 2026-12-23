@@ -1086,6 +1086,9 @@ WHERE mt.id = q.task_id
 -- cancelled), nothing tried. A cancelled row of a News send gives up its
 -- source_ref: its recipient never got the record's mail, so a later send of
 -- the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
+-- Not a row put back by hand after an uncertain failure, nor one put back
+-- more than once (only its last failure is known): its first mail may have
+-- gone out, so it keeps its source_ref and nobody gets the record twice.
 -- name: CancelClaimedRows :execrows
 UPDATE mail_queue
 SET status        = 'failed',
@@ -1093,7 +1096,9 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN manual_retries = 0 OR (manual_retries = 1 AND last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     ELSE source_ref END
 WHERE id = ANY (sqlc.arg(ids)::uuid[])
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text;
@@ -1102,7 +1107,7 @@ WHERE id = ANY (sqlc.arg(ids)::uuid[])
 -- tried: at the cancel, and on the reaper's turn for a row a retry or an
 -- expired lease put back to pending since. task_id NULL sweeps every
 -- cancelled send. As CancelClaimedRows, a cancelled row gives up its
--- source_ref.
+-- source_ref unless its first mail may have gone out.
 -- name: CancelPendingRows :execrows
 UPDATE mail_queue q
 SET status        = 'failed',
@@ -1110,7 +1115,9 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN q.manual_retries = 0 OR (q.manual_retries = 1 AND q.last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     ELSE q.source_ref END
 FROM mail_tasks mt
 WHERE mt.id = q.task_id
   AND mt.cancelled_at IS NOT NULL
@@ -2362,6 +2369,7 @@ WITH page AS (SELECT mt.id
                 AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
                 AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
                 AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+                AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text)
               ORDER BY mt.created_at DESC, mt.id DESC
               LIMIT $1 OFFSET $2)
 SELECT mt.id,
@@ -2417,7 +2425,11 @@ SELECT mt.id,
        mt.template_version_id,
        mt.schedule_revision,
        mt.schedule_recipient_name,
-       mt.schedule_recipient_email
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2499,7 +2511,8 @@ WITH matching AS (SELECT mt.id,
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
-  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)),
+  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+  AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text)),
      -- The open rate is read only for sort open_rate, and only for the
      -- matching sends that were tracked (tracking_requested is set on every
      -- tracked send), in one pass each over their rows and their events:
@@ -2597,7 +2610,11 @@ SELECT mt.id,
        mt.template_version_id,
        mt.schedule_revision,
        mt.schedule_recipient_name,
-       mt.schedule_recipient_email
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2846,7 +2863,8 @@ WHERE NOT mt.test_send
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
-  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text);
+  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+  AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text);
 
 
 -- A new Mail onayı request, pending until its deadline. Every later write of
@@ -4297,6 +4315,63 @@ LIMIT 1;
 SELECT DISTINCT lower(recipient_email)::text AS address
 FROM mail_queue
 WHERE source_ref = sqlc.arg(source_ref)::text;
+
+-- The accounts a row of a News record went, may have gone or is still to go
+-- to: who changed their address since gets the record no second time. An
+-- account whose only row never went and never will (refused for good, its
+-- address suppressed, a preference) is not among them: the mail never reached
+-- the old address, and the new one has had none.
+-- name: ListNewsSourcePeople :many
+SELECT DISTINCT recipient_sub::uuid AS recipient_sub
+FROM mail_queue
+WHERE source_ref = sqlc.arg(source_ref)::text
+  AND recipient_sub IS NOT NULL
+  AND NOT (status = 'failed' AND manual_retries = 0
+    AND COALESCE(failure_class, mail_failure_class(error)) IN ('permanent', 'suppressed', 'preference'));
+
+-- The News send whose missing recipients are asked for (POST
+-- /v1/news_sends/{id}/resend-missing): what it was made of, whether its
+-- content is still kept, and whether any of its rows is still to go out.
+-- name: GetNewsResendSource :one
+SELECT mt.id,
+       mt.body_variables,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_snapshot,
+       mt.source_audience,
+       mt.source_counts,
+       mt.tracking_requested,
+       mt.category,
+       (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
+       EXISTS (SELECT 1
+               FROM mail_queue q
+               WHERE q.task_id = mt.id
+                 AND q.status IN ('pending', 'processing'))::boolean                     AS open
+FROM mail_tasks mt
+WHERE mt.id = sqlc.arg(id);
+
+-- The extra send of a News record to an audience (source_audience
+-- <audience>#ek-<n>) with rows still to go out, if there is one: a second
+-- extra waits for it.
+-- name: GetOpenNewsResend :one
+SELECT mt.id
+FROM mail_tasks mt
+WHERE mt.source_ref = sqlc.arg(source_ref)::text
+  AND starts_with(mt.source_audience, sqlc.arg(source_audience)::text || '#ek-')
+  AND EXISTS (SELECT 1
+              FROM mail_queue q
+              WHERE q.task_id = mt.id
+                AND q.status IN ('pending', 'processing'))
+ORDER BY mt.created_at DESC
+LIMIT 1;
+
+-- The number of the last extra send of a News record to an audience,
+-- cancelled ones included; 0 when there is none. Read under LockNewsSource.
+-- name: LastNewsResendNumber :one
+SELECT COALESCE(max(substring(mt.source_audience, '#ek-([0-9]+)$')::int), 0)::int AS last
+FROM mail_tasks mt
+WHERE mt.source_ref = sqlc.arg(source_ref)::text
+  AND starts_with(mt.source_audience, sqlc.arg(source_audience)::text || '#ek-');
 
 -- A person's test mails of a template in the last minute: a News send's
 -- test (POST /v1/news_sends/test) is a send of club.news to its sender

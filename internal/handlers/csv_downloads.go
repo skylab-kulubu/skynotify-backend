@@ -266,6 +266,7 @@ func yesNo(known, yes bool) string {
 //	@Param			template_id	query		string				false	"Sends of this template"								format(uuid)
 //	@Param			list_id		query		string				false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
 //	@Param			sent_by		query		string				false	"Sends by this sender"
+//	@Param			source		query		string				false	"Sends of this News record: news:<slug>, as source.ref returns it"
 //	@Success		200			{file}		file				"The CSV file"
 //	@Header			200			{string}	Content-Disposition	"attachment; the file's name"
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
@@ -376,6 +377,9 @@ func sendFiltersRecorded(filter database.CountMailTaskSendsParams) map[string]an
 	}
 	if filter.ListID != nil {
 		kept["list_id"] = *filter.ListID
+	}
+	if filter.SourceRef != nil {
+		kept["source"] = *filter.SourceRef
 	}
 	if filter.Search != nil {
 		kept["q"] = true

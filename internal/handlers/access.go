@@ -62,7 +62,7 @@ type AccessCan struct {
 	SendRetryUncertain bool `json:"send.retry_uncertain" validate:"required"`
 	// Prepare a News send: preview, test mail, count.
 	NewsPrepare bool `json:"news.prepare" validate:"required"`
-	// Send a News record.
+	// Send a News record, also to who was missing from an earlier send of it.
 	NewsSend bool `json:"news.send" validate:"required"`
 	// Follow the approval requests they submitted.
 	ApprovalReadOwn bool `json:"approval.read_own" validate:"required"`

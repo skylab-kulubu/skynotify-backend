@@ -69,6 +69,7 @@ type SendReportTracking struct {
 //	@Param			template_id	query		string		false	"Sends of this template"								format(uuid)
 //	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"	format(uuid)
 //	@Param			sent_by		query		string		false	"Sends by this sender"
+//	@Param			source		query		string		false	"Sends of this News record: news:<slug>, as source.ref returns it"
 //	@Param			_sort		query		string		false	"Order"		Enums(created_at,open_rate)	default(created_at)
 //	@Param			_order		query		string		false	"Direction"	Enums(asc,desc)				default(desc)
 //	@Success		200			{array}		handlers.SendReportItem

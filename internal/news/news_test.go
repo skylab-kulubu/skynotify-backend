@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -239,6 +240,36 @@ func TestCoverOnlyFromTheClubsHosts(t *testing.T) {
 	} {
 		if got := Variables(Record{Title: "t", Body: "b", HeroImage: link}, FormatFull, "", "", hosts)["HeroUrl"]; got != want {
 			t.Errorf("HeroUrl(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+// An audience key reads back to the audience it was made of, an extra
+// send's (#ek-<n>) to the first send's.
+func TestAudienceKeyReadsBack(t *testing.T) {
+	for _, test := range []struct {
+		kind  string
+		teams []string
+	}{
+		{AudienceTypeMembers, nil},
+		{AudienceTypeTeams, []string{"/UYELER/ARGE/WEBLAB"}},
+		{AudienceTypeTeams, []string{"/UYELER/ARGE/MOBILAB", "/UYELER/ARGE/WEBLAB"}},
+	} {
+		key := AudienceKey(test.kind, test.teams)
+		second := ResendAudienceKey(ResendAudienceKey(key, 1), 2)
+		if second != key+"#ek-2" || BaseAudienceKey(second) != key {
+			t.Errorf("the second extra send of %q is %q, its base %q", key, second, BaseAudienceKey(second))
+		}
+		for _, stored := range []string{key, second} {
+			kind, teams, ok := ParseAudienceKey(stored)
+			if !ok || kind != test.kind || !slices.Equal(teams, test.teams) {
+				t.Errorf("ParseAudienceKey(%q) = %q %q %v", stored, kind, teams, ok)
+			}
+		}
+	}
+	for _, key := range []string{"", "teams:", "herkes", "#ek-1"} {
+		if _, _, ok := ParseAudienceKey(key); ok {
+			t.Errorf("ParseAudienceKey(%q) read an audience", key)
 		}
 	}
 }

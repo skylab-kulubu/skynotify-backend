@@ -66,6 +66,8 @@ type mailHandlerImpl struct {
 	messageIDDomain string
 	// The mailboxes the NDR reader is set to read (SKYNOTIFY_BOUNCE_MAILBOXES); none while it is off.
 	bounceMailboxes []string
+	// Where a News send's record is read for source.current_version; nil reads none.
+	newsSources NewsSources
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {
@@ -506,6 +508,8 @@ type MailTaskItem struct {
 	CancelledAt *time.Time `json:"cancelled_at"`
 	// A scheduled send's schedule, also after it went out; null for a send that went out at once.
 	Schedule *SendSchedule `json:"schedule" extensions:"x-nullable"`
+	// The News record the send was made of (POST /news_sends and its resend-missing); null for any other send.
+	Source *SendSource `json:"source" extensions:"x-nullable"`
 }
 
 // SendPurposeFields is a send's purpose as it was written (ADR 0072 decision
@@ -539,6 +543,7 @@ type SendPurposeFields struct {
 //	@Param			template_id	query		string		false	"Sends of this template"																																																																		format(uuid)
 //	@Param			list_id		query		string		false	"Sends to this list or Keycloak group (mail_list_id)"																																																											format(uuid)
 //	@Param			sent_by		query		string		false	"Sends by this sender (the sender's sub, as sent_by returns it)"
+//	@Param			source		query		string		false	"Sends of this News record, the extra sends to who was missing included: news:<slug>, as source.ref returns it"
 //	@Param			_sort		query		string		false	"Order"		Enums(created_at,open_rate)	default(created_at)
 //	@Param			_order		query		string		false	"Direction"	Enums(asc,desc)				default(desc)
 //	@Success		200			{array}		handlers.MailTaskItem
@@ -578,7 +583,7 @@ func (h *mailHandlerImpl) GetTasks(c fiber.Ctx) error {
 // GetTask godoc
 //
 //	@Summary		Get a mail task by ID
-//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
+//	@Description	Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read; the list never reads it). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -621,6 +626,9 @@ func (h *mailHandlerImpl) GetTask(c fiber.Ctx) error {
 	items, err := h.mailTaskItems(c.Context(), sends)
 	if err != nil {
 		return err
+	}
+	if source := items[0].Source; source != nil {
+		source.CurrentVersion = h.currentVersion(c.Context(), source.Slug)
 	}
 	return c.JSON(MailTaskDetail{
 		MailTaskItem:       items[0],
