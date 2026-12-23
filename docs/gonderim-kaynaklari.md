@@ -37,12 +37,51 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
-  `already_received` sayılır. Aynı kayıt aynı kitleye ikinci kez
+  `already_received` sayılır. Adresini sonradan değiştiren kişi de almış
+  sayılır (`recipient_sub`); yalnız eski adresine ulaşmamış ve ulaşmayacak
+  olan (kalıcı ret, eşleşmiş kalıcı geri dönüş, bastırılmış adres, tercih)
+  yeni adresinde alır. Aynı kayıt aynı kitleye ikinci kez
   `409 news_send.already_sent` (`params.task_id`) döner; iptal edilmiş
   gönderim sayılmaz (iptal edilen alıcıya yeniden gönderilir, bkz.
   "Kısma ve görev düzeyinde işlemler"). Kuyruğa alırken
   başarısız yazılan satır (bastırılmış ya da çıkmış adres, render hatası)
   `source_ref` taşımaz.
+- **Eksik kalanlara gönder.** `POST /v1/news_sends/{id}/resend-missing`
+  (gövdesiz; doğrudan gönderen): bitmiş ya da iptal edilmiş gönderimin
+  kitlesi core'dan yeniden sorulur, kaydın postasını hiç almamış olanlara
+  (sonradan üye olan, adresi sonradan doğrulanan, satırı iptal edilen) gider.
+  - İçerik ilk gönderimindir: aynı değişkenler, aynı `source_version` ve anlık
+    görüntü. CMS'e sorulmaz; kaydın yeni sürümü gitmez. İçeriği saklama
+    süresinden sonra boşalmış gönderim `409 news_send.content_cleared`.
+  - Kimseye ikinci kez gitmez. Gitmiş, gitmiş olabilecek (`uncertain`) ve hata
+    almış satırların kişileri `already_received` sayılır; geçici hatalar ilk
+    gönderimde "başarısızları yeniden dene" ile döner. Tercih, çıkış ve
+    bastırma yeniden okunur: arada çıkan kişiye posta gitmez.
+  - Geçici hatayla kalan kişi, o satır artık yeniden denenemiyorsa eksik
+    sayılır: gönderimi iptal edilmişse ya da kuyruğa alınalı (zamanlanmışsa
+    başlayalı) 7 günü geçmişse. Satır kaydı bırakır (`source_ref` boşalır) ve
+    bir daha kuyruğa dönmez, böylece ikinci posta doğmaz. Sunucunun yanıtı
+    hiç gelmemiş satır (`send failed:`) bırakmaz: posta gitmiş olabilir. Elle
+    yeniden denenmiş satır da, önceki hatası böyleyse, belirsizse ya da artık
+    bilinmiyorsa bırakmaz.
+  - Gönderimin gidecek satırı varken (sürüyor, duraklatılmış, iptali bitiyor)
+    `409 news_send.still_sending`. Aynı kitleye süren bir ek gönderim varsa
+    `409 news_send.resend_open` (`params.task_id` o ek). Aynı anda gelen
+    isteklerden biri gönderir. Eksik yoksa ya da eksiklerin hiçbirine posta
+    gidemiyorsa (hepsi bastırılmış ya da çıkmış; `params.failed` sayısı) ek
+    yazılmaz: `422 news_send.no_recipients`.
+  - Ek, kendi görevidir: `source_ref` aynı, `source_audience` ilk
+    gönderiminki + `#ek-<n>`, `source_counts.resend_of` ilk gönderim. Ekten
+    istenen ek de ilk gönderimi tamamlar.
+- **Gönderimin kaynağı.** `GET /v1/mail_tasks` ve `GET /v1/mail_tasks/{id}`
+  haber gönderiminde `source` taşır (`ref`, `slug`, `version`,
+  `audience_type`, `teams`, `resend_of`). `source.current_version` kaydın
+  şimdiki sürümüdür; yalnız tek gönderimde, CMS'ten en çok 2 saniyede okunur,
+  okunamazsa `null` (görev yine 200). `source.current_state` nedenini söyler:
+  `published` (yayında), `not_published` (CMS'te bu slug'la yayımlanmış kayıt
+  yok: arşivlenmiş ya da silinmiş), `unavailable` (CMS yanıt vermedi). Üçünde
+  de "Eksik kalanlara gönder" açıktır; panel `not_published` iken uyarır. `GET /v1/mail_tasks?source=news:<slug>`
+  kaydın bütün gönderimlerini ve eklerini verir; CSV ve rapor ucu da alır.
 - **Posta.** System template `club.news` (skynotify-frontend, Template seed);
   yoksa `409 news_send.template_missing`. Kanonik slug 200 karakteri aşarsa
   `400 news_send.slug_too_long`. Birden çok ekipli gönderimde görevin

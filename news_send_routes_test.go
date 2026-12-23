@@ -39,11 +39,19 @@ type fakeCMS struct {
 	mu      sync.Mutex
 	records map[string]news.Record
 	down    bool
+	// hangs answers nothing until the caller gives up.
+	hangs bool
+	asked int
 }
 
-func (f *fakeCMS) Get(_ context.Context, slug string) (news.Record, error) {
+func (f *fakeCMS) Get(ctx context.Context, slug string) (news.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked++
+	if f.hangs {
+		<-ctx.Done()
+		return news.Record{}, ctx.Err()
+	}
 	if f.down {
 		return news.Record{}, errors.New("cms did not answer")
 	}
@@ -60,12 +68,17 @@ type fakeAudiences struct {
 	err     error
 	asked   []news.AudienceRequest
 	counted int
+	// during, when set, runs while core is asked, before it answers.
+	during func()
 }
 
 func (f *fakeAudiences) Resolve(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, asked)
+	if f.during != nil {
+		f.during()
+	}
 	if f.err != nil {
 		return news.Audience{}, f.err
 	}
@@ -131,6 +144,7 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
 	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences,
 		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}))
+	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, m, noGroups{}, handlers.WithNewsSources(cms)))
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 

@@ -73,6 +73,7 @@ var bodiless = map[string]bool{
 	"POST /v1/me/inbox/:id/unread":                       true,
 	"POST /v1/me/inbox/read-all":                         true,
 	"POST /v1/me/inbox/seen-all":                         true,
+	"POST /v1/news_sends/:id/resend-missing":             true,
 	"POST /v1/templates/:id/restore":                     true,
 	"POST /v1/templates/:id/versions/:versionId/discard": true,
 	"POST /v1/templates/:id/versions/:versionId/restore": true,

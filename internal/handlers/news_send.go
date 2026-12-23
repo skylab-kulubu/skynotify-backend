@@ -116,6 +116,7 @@ type NewsSendHandler interface {
 	Preview(c fiber.Ctx) error
 	Test(c fiber.Ctx) error
 	Count(c fiber.Ctx) error
+	ResendMissing(c fiber.Ctx) error
 }
 
 type newsSendHandlerImpl struct {
@@ -151,9 +152,11 @@ type NewsSendCounts struct {
 	Members   int `json:"members"`
 	Followers int `json:"followers"`
 	Total     int `json:"total"`
-	// Recipients left out because a row of this record already went to their mailbox (from an earlier send of it to another audience).
+	// Recipients left out because a row of this record already went to their mailbox, or to them at an address they have since changed (from an earlier send of it).
 	AlreadyReceived int             `json:"already_received"`
 	Skipped         NewsSendSkipped `json:"skipped"`
+	// On an extra send (POST /news_sends/{id}/resend-missing), the send it completes; absent on any other.
+	ResendOf *uuid.UUID `json:"resend_of,omitempty"`
 }
 
 // NewsSendSource is the record a send was made of.
@@ -238,17 +241,11 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 
 	// core is asked before the transaction: SkyNotify never waits for it
 	// holding one.
-	audience, err := h.audiences.Resolve(ctx, news.AudienceRequest{
+	audience, err := h.resolve(ctx, news.AudienceRequest{
 		Type: params.Audience.Type, Teams: teams, NewsKind: record.Kind, Visibility: record.Audience,
 	})
-	switch {
-	case errors.Is(err, news.ErrTeamUnknown):
-		return errNewsTeamUnknown
-	case errors.Is(err, news.ErrVisibilityNotEnabled):
-		return errNewsPrivate
-	case err != nil:
-		log.Error().Ctx(c.Context()).Err(err).Msg("news send: core did not answer the audience")
-		return errNewsAudienceUnavailable
+	if err != nil {
+		return err
 	}
 	counts := countsOf(audience)
 	recipients, category := newsRecipients(audience.People, record.Kind, &counts)
@@ -284,38 +281,11 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		received, err := q.ListNewsSourceAddresses(ctx, sourceRef)
-		if err != nil {
-			return err
-		}
-		pending := withoutReceived(recipients, received, &counts)
-		if len(pending) == 0 {
-			return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": counts})
-		}
-		taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
-			SentBy: sentBy, TemplateID: template.ID, BodyVariables: variables, Recipients: pending,
-			Tracking: tracking, Preferences: preferences, Purpose: purpose, SourceRef: &sourceRef,
-		})
-		if err != nil {
-			return err
-		}
-		stored, err := json.Marshal(counts)
-		if err != nil {
-			return err
-		}
-		if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
-			ID: taskID, SourceRef: sourceRef, SourceVersion: record.Version, SourceSnapshot: snapshot,
-			SourceAudience: audienceKey, SourceCounts: stored,
-		}); err != nil {
-			return err
-		}
-		rows, err := q.CountMailTaskRows(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		result.CreatedMailTask = createdMailTask(taskID, tracking, purpose)
-		result.Queued, result.Failed = int(rows.Queued), int(rows.Failed)
-		return nil
+		return h.queueMissing(ctx, q, newsQueueing{
+			sentBy: sentBy, templateID: template.ID, variables: variables, snapshot: snapshot,
+			sourceRef: sourceRef, version: record.Version, audienceKey: audienceKey,
+			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose,
+		}, &counts, &result)
 	})
 	if err != nil {
 		return err
@@ -326,6 +296,87 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	}
 	logNewsSend(c.Context(), result, params.Audience.Type)
 	return c.Status(fiber.StatusCreated).JSON(result)
+}
+
+// resolve asks core who a record goes to.
+func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error) {
+	audience, err := h.audiences.Resolve(ctx, asked)
+	switch {
+	case errors.Is(err, news.ErrTeamUnknown):
+		return news.Audience{}, errNewsTeamUnknown
+	case errors.Is(err, news.ErrVisibilityNotEnabled):
+		return news.Audience{}, errNewsPrivate
+	case err != nil:
+		log.Error().Ctx(ctx).Err(err).Msg("news send: core did not answer the audience")
+		return news.Audience{}, errNewsAudienceUnavailable
+	}
+	return audience, nil
+}
+
+// newsQueueing is a News send about to be queued.
+type newsQueueing struct {
+	sentBy      string
+	templateID  uuid.UUID
+	variables   []byte
+	snapshot    []byte
+	sourceRef   string
+	version     int
+	audienceKey string
+	recipients  []mailer.RecipientInfo
+	tracking    bool
+	preferences *mailer.TrackingPreferences
+	purpose     mailer.SendPurpose
+}
+
+// queueMissing queues the send to the recipients whom no row of the record
+// went to, and writes what it was made of. The caller holds LockNewsSource:
+// no other send of the record reads or writes its rows meanwhile
+// (idx_mail_queue_news_once is the net).
+func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Queries, send newsQueueing, counts *NewsSendCounts, result *NewsSendResult) error {
+	if _, err := q.ReleaseNewsFailedRows(ctx, database.ReleaseNewsFailedRowsParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix}); err != nil {
+		return err
+	}
+	received, err := q.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
+	if err != nil {
+		return err
+	}
+	people, err := q.ListNewsSourcePeople(ctx, send.sourceRef)
+	if err != nil {
+		return err
+	}
+	pending := withoutReceived(send.recipients, received, people, counts)
+	if len(pending) == 0 {
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts})
+	}
+	taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
+		SentBy: send.sentBy, TemplateID: send.templateID, BodyVariables: send.variables, Recipients: pending,
+		Tracking: send.tracking, Preferences: send.preferences, Purpose: send.purpose, SourceRef: &send.sourceRef,
+	})
+	if err != nil {
+		return err
+	}
+	stored, err := json.Marshal(*counts)
+	if err != nil {
+		return err
+	}
+	if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
+		ID: taskID, SourceRef: send.sourceRef, SourceVersion: send.version, SourceSnapshot: send.snapshot,
+		SourceAudience: send.audienceKey, SourceCounts: stored,
+	}); err != nil {
+		return err
+	}
+	rows, err := q.CountMailTaskRows(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if counts.ResendOf != nil && rows.Queued == 0 {
+		// Everyone missing was held back at queueing: the extra send is not
+		// made, or each try would leave an empty one behind.
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts, "failed": rows.Failed})
+	}
+	result.CreatedMailTask = createdMailTask(taskID, send.tracking, send.purpose)
+	result.Queued, result.Failed = int(rows.Queued), int(rows.Failed)
+	return nil
 }
 
 // heldBack is the 409 of the send that holds the record to the audience
@@ -418,19 +469,24 @@ func newsRecipients(people []news.Person, kind string, counts *NewsSendCounts) (
 	return recipients, category
 }
 
-// withoutReceived leaves out the recipients whose mailbox a row of the
-// record already went to, counting them.
-func withoutReceived(recipients []mailer.RecipientInfo, received []string, counts *NewsSendCounts) []mailer.RecipientInfo {
-	if len(received) == 0 {
+// withoutReceived leaves out the recipients a row of the record already went
+// to, counting them: at the same mailbox (received), or at the address the
+// account (people) had then.
+func withoutReceived(recipients []mailer.RecipientInfo, received []string, people []uuid.UUID, counts *NewsSendCounts) []mailer.RecipientInfo {
+	if len(received) == 0 && len(people) == 0 {
 		return recipients
 	}
 	got := make(map[string]bool, len(received))
 	for _, address := range received {
 		got[address] = true
 	}
+	person := make(map[uuid.UUID]bool, len(people))
+	for _, sub := range people {
+		person[sub] = true
+	}
 	pending := make([]mailer.RecipientInfo, 0, len(recipients))
 	for _, r := range recipients {
-		if got[strings.ToLower(r.Email)] {
+		if got[strings.ToLower(r.Email)] || (r.Sub != nil && person[*r.Sub]) {
 			counts.AlreadyReceived++
 			continue
 		}
@@ -453,5 +509,6 @@ func logNewsSend(ctx context.Context, result NewsSendResult, audienceType string
 		Int("already_received", result.Counts.AlreadyReceived).
 		Int("opted_out", result.Counts.Skipped.OptedOut).
 		Int("no_unsubscribe_url", result.Counts.Skipped.NoUnsubscribeURL).
+		Bool("resend", result.Counts.ResendOf != nil).
 		Msg("news send queued")
 }

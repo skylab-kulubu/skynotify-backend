@@ -289,7 +289,7 @@
                         "type": "boolean"
                     },
                     "news.send": {
-                        "description": "Send a News record.",
+                        "description": "Send a News record, also to who was missing from an earlier send of it.",
                         "type": "boolean"
                     },
                     "send.control_any": {
@@ -1822,6 +1822,11 @@
                     "sent_by": {
                         "type": "string"
                     },
+                    "source": {
+                        "$ref": "#/components/schemas/handlers.SendSource",
+                        "description": "The News record the send was made of (POST /news_sends and its resend-missing); null for any other send.",
+                        "x-nullable": true
+                    },
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus"
                     },
@@ -2091,6 +2096,11 @@
                     "sent_by": {
                         "type": "string"
                     },
+                    "source": {
+                        "$ref": "#/components/schemas/handlers.SendSource",
+                        "description": "The News record the send was made of (POST /news_sends and its resend-missing); null for any other send.",
+                        "x-nullable": true
+                    },
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus"
                     },
@@ -2179,7 +2189,7 @@
             "handlers.NewsSendCounts": {
                 "properties": {
                     "already_received": {
-                        "description": "Recipients left out because a row of this record already went to their mailbox (from an earlier send of it to another audience).",
+                        "description": "Recipients left out because a row of this record already went to their mailbox, or to them at an address they have since changed (from an earlier send of it).",
                         "type": "integer"
                     },
                     "followers": {
@@ -2188,6 +2198,10 @@
                     "members": {
                         "description": "core's: the audience's members and followers, total their sum.",
                         "type": "integer"
+                    },
+                    "resend_of": {
+                        "description": "On an extra send (POST /news_sends/{id}/resend-missing), the send it completes; absent on any other.",
+                        "type": "string"
                     },
                     "skipped": {
                         "$ref": "#/components/schemas/handlers.NewsSendSkipped"
@@ -3541,6 +3555,65 @@
                     "template_version_id": {
                         "description": "The template version it goes out with: the one published when it was scheduled.",
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.SendSource": {
+                "properties": {
+                    "audience_type": {
+                        "description": "Who it was sent to: every Member, or the teams named.",
+                        "enum": [
+                            "members",
+                            "teams"
+                        ],
+                        "type": "string"
+                    },
+                    "current_state": {
+                        "description": "What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.",
+                        "enum": [
+                            "published",
+                            "not_published",
+                            "unavailable"
+                        ],
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "current_version": {
+                        "description": "The record's version now, on GET /mail_tasks/{id} only: null unless current_state is published.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "kind": {
+                        "enum": [
+                            "news"
+                        ],
+                        "type": "string"
+                    },
+                    "ref": {
+                        "description": "news:\u003cslug\u003e: the source filter of GET /mail_tasks.",
+                        "example": "news:bahar-donemi-kayitlari",
+                        "type": "string"
+                    },
+                    "resend_of": {
+                        "description": "On an extra send to who was missing (POST /news_sends/{id}/resend-missing), the send it completes; null otherwise.",
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "slug": {
+                        "type": "string"
+                    },
+                    "teams": {
+                        "description": "The teams' Group paths; empty for members.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "version": {
+                        "description": "The record's version the mail was made of.",
+                        "type": "integer"
                     }
                 },
                 "type": "object"
@@ -7541,6 +7614,14 @@
                         }
                     },
                     {
+                        "description": "Sends of this News record, the extra sends to who was missing included: news:\u003cslug\u003e, as source.ref returns it",
+                        "in": "query",
+                        "name": "source",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
                         "description": "Order",
                         "in": "query",
                         "name": "_sort",
@@ -7793,6 +7874,14 @@
                         "description": "Sends by this sender",
                         "in": "query",
                         "name": "sent_by",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends of this News record: news:\u003cslug\u003e, as source.ref returns it",
+                        "in": "query",
+                        "name": "source",
                         "schema": {
                             "type": "string"
                         }
@@ -8089,6 +8178,14 @@
                         "description": "Sends by this sender",
                         "in": "query",
                         "name": "sent_by",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends of this News record: news:\u003cslug\u003e, as source.ref returns it",
+                        "in": "query",
+                        "name": "source",
                         "schema": {
                             "type": "string"
                         }
@@ -8795,7 +8892,7 @@
         },
         "/mail_tasks/{id}": {
             "get": {
-                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
+                "description": "Get details of a specific mail task by its ID, with its derived status, recipients by status and audience, as the send list shows it, and its failed recipients by class (failures; docs/delivery-failures.md), with retryable (the recipients a retry of its failures would put back now), retryable_uncertain (the uncertain ones include_uncertain would add) and retry_rounds. A News send's source also carries current_version, the record's version now, read from the CMS within 2 seconds (null when it cannot be read), and current_state, whether the CMS has it published, no longer has it or did not answer (the list never reads either). uncertain counts the recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome; they are never sent again on their own. Counts only.",
                 "operationId": "getMailTask",
                 "parameters": [
                     {
@@ -12088,6 +12185,105 @@
                     }
                 ],
                 "summary": "Send a News send's mail to yourself",
+                "tags": [
+                    "Haber gönderimleri"
+                ]
+            }
+        },
+        "/news_sends/{id}/resend-missing": {
+            "post": {
+                "description": "Asks core again who the send's audience is and mails the send's own content (as it was sent, source.version; not the record's newer version) to who never got the record: someone who became a member since, whose address was not verified then, or whose row was cancelled. Nobody gets the record twice: a mailbox any row of this record went to, may have gone to (uncertain) or failed at is left out, and so is an account it went to at an address changed since; all counted already_received. The preferences and unsubscribes are read anew, so who left since is not mailed. The CMS is not asked. The extra send is a send of its own (counts.resend_of names the one it completes), with the same source. Two at once make one send. Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send. Off unless SKYNOTIFY_NEWS_SEND=on.",
+                "operationId": "resendMissingNews",
+                "parameters": [
+                    {
+                        "description": "The News send (or one of its extra sends), finished or cancelled",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsSendResult"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request; news_send.team_unknown: a team of the audience is no team any more"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.no_recipients (params: the counts, and failed, how many missing recipients were held back at queueing): nobody is missing, or none of them can be mailed; no send is made"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_enabled; news_send.audience_unavailable: nothing was queued"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Send a finished News send to who was missing from it",
                 "tags": [
                     "Haber gönderimleri"
                 ]
