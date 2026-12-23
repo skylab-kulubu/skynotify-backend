@@ -942,7 +942,6 @@ func TestAnEditOfAScheduledSendKeepsItsVariables(t *testing.T) {
 			t.Errorf("an edit to %v misses %v, want %v", tc.body, params["missing"], tc.missing)
 		}
 	}
-	w.refused("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": with(want, map[string]any{"Subject": map[string]any{}, "Heading": "a", "BodyHtml": 1})}, 422, "schedule.content_invalid")
 	if send := w.read(task); send.Schedule.Revision != 1 || time.Until(send.Schedule.ScheduledAt) > time.Hour || !reflect.DeepEqual(variables(send), want) {
 		t.Errorf("after refused edits the send reads %+v %s", send.Schedule, send.Variables)
 	}
@@ -950,6 +949,14 @@ func TestAnEditOfAScheduledSendKeepsItsVariables(t *testing.T) {
 	var send scheduledSend
 	if status, raw := w.call("yusuf", http.MethodPatch, edit(task), map[string]any{"body_variables": changed}, &send); status != fiber.StatusOK || !reflect.DeepEqual(variables(send), changed) {
 		t.Errorf("the edit = %d %s", status, raw)
+	}
+
+	// A list's mail that would fail for everyone on it is refused in an edit too.
+	letter := w.seedTemplate("club.letter", "Mektup", "Mektup", "<p>{{if .Kisi}}{{.Kisi.Ad}}{{end}}</p>", "x", `[]`)
+	failing := w.scheduleList(map[string]any{"template_id": letter.ID, "body_variables": map[string]any{"Kisi": ""}})
+	w.refused("yusuf", http.MethodPatch, edit(failing), map[string]any{"body_variables": map[string]any{"Kisi": "Elif"}}, 422, "schedule.content_invalid")
+	if send := w.read(failing); send.Schedule.Revision != 1 || !reflect.DeepEqual(variables(send), map[string]any{"Kisi": ""}) {
+		t.Errorf("after a refused edit the send reads %+v %s", send.Schedule, send.Variables)
 	}
 
 	// The template comes to use and require another variable: the send goes with
