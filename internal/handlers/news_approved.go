@@ -46,7 +46,7 @@ var (
 // SendApproved godoc
 //
 //	@Summary		Mail a News record that was approved in core
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; "Devamını oku" opens the record's canonicalUrl with SKYNOTIFY_NEWS_READ_MORE=pages. With home the site has no News pages yet, so a summary goes as full; format in the answer is the one that went. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version, approved_by and requested_by are not compared). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
+//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; "Devamını oku" opens the record's canonicalUrl with SKYNOTIFY_NEWS_READ_MORE=pages. With home the site has no News pages yet, so a summary goes as full; format in the answer is the one that went. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version, approved_by and requested_by are not compared). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). It goes by mail alone: asking for the inbox (channels, inbox) is 400 send.inbox_not_supported. 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
 //	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
@@ -54,7 +54,7 @@ var (
 //	@Param			send			body		requests.SendApprovedNews	true	"The record, the audience, the mail and its approval"
 //	@Success		201				{object}	handlers.NewsSendResult
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
-//	@Failure		400				{object}	apperrors.Problem	"validation.error; news_send.idempotency_key_required; attachment.not_allowed; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
+//	@Failure		400				{object}	apperrors.Problem	"validation.error; news_send.idempotency_key_required; attachment.not_allowed; send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
 //	@Failure		403				{object}	apperrors.Problem	"server.forbidden: no skynotify:news:send, or not core's service account; auth.service_account_required: a person's token"
 //	@Failure		409				{object}	apperrors.Problem	"news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported"
 //	@Failure		422				{object}	apperrors.Problem	"news_send.no_recipients (params: the counts); news_send.idempotency_key_reused"
@@ -112,6 +112,10 @@ func approvedNewsRequest(c fiber.Ctx) (newsKey, requests.SendApprovedNews, error
 	}
 	if params.ScheduledAt != nil {
 		return key, params, errScheduleNotSupported
+	}
+	// Refused, not ignored: a send for the inbox alone would mail everyone.
+	if params.AsksInbox() {
+		return key, params, errInboxNotSupported
 	}
 	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
 		return key, params, errNewsCommercialStatement

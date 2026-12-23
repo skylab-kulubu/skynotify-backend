@@ -136,6 +136,7 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
   inscribed'a yayımladığı sürüm), `approved_in` (`core`), `approved_by`,
   `requested_by` (Keycloak `sub`'ları; sunanın hesabı yoksa `null`),
   `self_approved`. Kategori istekte yoktur, core'un kitle cevabından gelir.
+  Yalnız posta gider: `inbox` isteyen istek `400 send.inbox_not_supported`.
 - **Tekrar anahtarı.** `Idempotency-Key` başlığı zorunlu
   (`400 news_send.idempotency_key_required`) ve gönderim durdukça saklanır.
   Aynı anahtar ilk cevabı döner (`Idempotent-Replayed: true`), kayıt sonradan

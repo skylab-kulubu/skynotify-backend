@@ -196,11 +196,16 @@ eskisi gibidir (`channels: ["sms"]` bile yok sayılır).
 | hesabı kapalı ya da siliniyor | gitmez | yazılmaz (`disabled`) |
 | kaydın öğesini başka bir gönderimden almış (haber) | "bir kez" kuralı | yazılmaz (`already_received`) |
 
+Bir haber bir kitleye bir kez gönderilir, kanalı ne olursa olsun: yalnız kutuya
+giden haber aynı kitleye sonradan postalanamaz (`409 news_send.already_sent`).
+İki kanal da isteniyorsa ilk gönderimde ikisi birlikte seçilir.
+
 Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
 Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
 
 **Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
-taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim
+taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim ve
+core'da onaylanan haber (`POST /v1/news_sends/approved`)
 `400 send.inbox_not_supported`. Ticari içerikli gönderim
 `400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
 hemen yazılır.

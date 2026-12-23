@@ -10823,10 +10823,11 @@ paths:
         with it is 422 (expected_version, approved_by and requested_by are not compared).
         A record older than expected_version is read again for a few seconds, then
         503 news_send.record_behind with Retry-After; a newer one is mailed as it
-        is (source.version). 503 and 409 news_send.cancel_finishing are worth a retry
-        with the same key; the other refusals are final (on 409 news_send.already_sent
-        params.task_id is the send that already went to this audience). Off unless
-        SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
+        is (source.version). It goes by mail alone: asking for the inbox (channels,
+        inbox) is 400 send.inbox_not_supported. 503 and 409 news_send.cancel_finishing
+        are worth a retry with the same key; the other refusals are final (on 409
+        news_send.already_sent params.task_id is the send that already went to this
+        audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).'
       operationId: sendApprovedNews
       parameters:
       - description: 'core''s key for this send: 1 to 255 visible ASCII characters,
@@ -10864,8 +10865,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: validation.error; news_send.idempotency_key_required; attachment.not_allowed;
-            news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown;
-            news_send.slug_too_long
+            send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid;
+            news_send.team_unknown; news_send.slug_too_long
         "403":
           content:
             application/json:

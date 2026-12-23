@@ -322,6 +322,35 @@ func TestApprovedNewsSendRefusalsAndRetry(t *testing.T) {
 	}
 }
 
+// An approved send has no inbox channel, on or off: one that asks for it is
+// refused, or a send for the inbox alone would mail its whole audience.
+func TestAnApprovedNewsSendRefusesTheInbox(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		w := newNewsWorld(t, true, func(o *handlers.NewsSendOptions) { o.Inbox = on })
+		w.seedTemplate()
+		token := bearer(t, newsService, true, newsServiceRoles...)
+		for name, asked := range map[string]map[string]any{
+			"the inbox alone": {"channels": []string{"inbox"}},
+			"beside the mail": {"channels": []string{"email", "inbox"}},
+			"its text":        {"inbox": map[string]any{"title": "Kısa başlık"}},
+		} {
+			body := approvedSend("kayitlar", 3, "members")
+			maps.Copy(body, asked)
+			if s := w.approve(token, "k", body); s.status != fiber.StatusBadRequest || s.error.Code != "send.inbox_not_supported" {
+				t.Errorf("channel on %v, %s: %d %s", on, name, s.status, s.raw)
+			}
+		}
+		if n := w.count(`SELECT count(*) FROM mail_tasks`) + w.count(`SELECT count(*) FROM news_send_approvals`); n != 0 {
+			t.Fatalf("channel on %v: a refused send wrote %d rows", on, n)
+		}
+		body := approvedSend("kayitlar", 3, "members")
+		body["channels"] = []string{"email"}
+		if s := w.approve(token, "k", body); s.status != fiber.StatusCreated || s.result.Queued != 3 || s.result.InboxCounts != nil {
+			t.Errorf("channel on %v, mail alone: %d %s", on, s.status, s.raw)
+		}
+	}
+}
+
 // Six requests at once under one key make one send, and all get its answer.
 func TestApprovedNewsSendIsOnceUnderConcurrentRequests(t *testing.T) {
 	w := newNewsWorld(t, true)
