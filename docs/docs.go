@@ -4461,7 +4461,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     }
                 },
@@ -4574,7 +4574,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5240,7 +5240,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5283,7 +5283,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "slug": {
@@ -5401,7 +5401,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not taken here: this endpoint sends at once, and any value is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "template_id": {
@@ -5613,7 +5613,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value is refused (409 schedule.not_supported).",
+                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
                         "type": "string"
                     },
                     "team_ids": {

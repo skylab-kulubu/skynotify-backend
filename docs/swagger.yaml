@@ -3815,7 +3815,7 @@ components:
           maxLength: 2000
           type: string
         scheduled_at:
-          description: 'Not supported here: any value is refused (409 schedule.not_supported).'
+          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
           type: string
       type: object
     requests.ContractVariable:
@@ -3923,7 +3923,7 @@ components:
           type: string
         scheduled_at:
           description: 'Not taken here: this endpoint sends at once, and any value
-            is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint
+            but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint
             the one that schedules).'
           type: string
         template_id:
@@ -4573,7 +4573,7 @@ components:
           - duyuru
           type: string
         scheduled_at:
-          description: 'Not supported here: any value is refused (409 schedule.not_supported).'
+          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
           type: string
         template_id:
           type: string
@@ -4610,7 +4610,7 @@ components:
           maxLength: 300
           type: string
         scheduled_at:
-          description: 'Not supported here: any value is refused (409 schedule.not_supported).'
+          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
           type: string
         slug:
           description: The record's slug in inscribed's news collection.
@@ -4745,7 +4745,7 @@ components:
           type: string
         scheduled_at:
           description: 'Not taken here: this endpoint sends at once, and any value
-            is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint
+            but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint
             the one that schedules).'
           type: string
         template_id:
@@ -5005,7 +5005,7 @@ components:
           type: array
           uniqueItems: false
         scheduled_at:
-          description: 'Not supported here: any value is refused (409 schedule.not_supported).'
+          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
           type: string
         team_ids:
           description: 'Team mail (ADR-0067 addendum of 2026-11-08): Teams the caller
