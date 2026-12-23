@@ -445,7 +445,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 - `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`; aynı işte
   OpenAPI belgesi: yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
 - `events`: `asyncapi.json`'u AsyncAPI ayrıştırıcısıyla ve örneklerini şemalarına karşı denetler, core'un belgesinin kopyasını sabit özetiyle karşılaştırır.
-- `test`: `go test` üç paralel işte (`handlers`, kök paket, geri kalan);
+- `test`: `go test` paralel işlerde (`handlers`, üç parçada kök paket, geri kalan);
   atlanan tek bir test bile işi düşürür (Docker'sız kalan test yeşil görünmesin).
 - Kipler: main'e PR **fast** (yalnız Markdown ya da `LICENSE` değiştiyse Go işleri
   koşmaz; `full-ci` etiketi her şeyi koşturur), main push'u **full**;
