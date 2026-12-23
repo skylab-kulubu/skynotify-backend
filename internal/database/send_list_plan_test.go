@@ -56,15 +56,15 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 	// The queries' arguments, in the order sqlc binds them.
 	list := func(search *string) []any {
 		// limit, offset, task_id, status, search, created_from,
-		// created_before, kind, template_id, list_id, sent_by.
-		return []any{int32(20), int32(0), nil, nil, search, nil, nil, nil, nil, nil, nil}
+		// created_before, kind, template_id, list_id, sent_by, source_ref.
+		return []any{int32(20), int32(0), nil, nil, search, nil, nil, nil, nil, nil, nil, nil}
 	}
 	sorted := func(sort string) []any {
 		// limit, offset, ascending, task_id, status, search, created_from,
-		// created_before, kind, template_id, list_id, sent_by, sort.
-		return []any{int32(20), int32(0), false, nil, nil, nil, nil, nil, nil, nil, nil, nil, sort}
+		// created_before, kind, template_id, list_id, sent_by, source_ref, sort.
+		return []any{int32(20), int32(0), false, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, sort}
 	}
-	count := func(search *string) []any { return []any{nil, search, nil, nil, nil, nil, nil, nil} }
+	count := func(search *string) []any { return []any{nil, search, nil, nil, nil, nil, nil, nil, nil} }
 	executionTime := regexp.MustCompile(`Execution Time: ([0-9.]+ ms)`)
 	for _, c := range []struct {
 		name, query string

@@ -50,12 +50,12 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 	if !DirectSender(c) {
 		return apperrors.ErrForbidden
 	}
-	if !h.options.Enabled {
-		return errNewsSendOff
-	}
 	id, err := pathID(c, "id")
 	if err != nil {
 		return err
+	}
+	if !h.options.Enabled {
+		return errNewsSendOff
 	}
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
