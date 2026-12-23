@@ -407,6 +407,13 @@ type MailBulkHold struct {
 	HeldAt    time.Time `json:"held_at"`
 }
 
+// The sender engine's throttles, failure rate pauses, retries by hand and uncertain rows, counted for the last 24 hours; no person, address or send. Kept 90 days.
+type MailEngineEvent struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type MailFormSource struct {
 	ID                 uuid.UUID  `json:"id"`
 	OwnerSub           string     `json:"owner_sub"`
