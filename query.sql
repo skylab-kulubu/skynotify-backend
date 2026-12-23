@@ -3341,20 +3341,89 @@ DELETE FROM mail_form_sources WHERE id IN (
  ORDER BY fs.expires_at,fs.id LIMIT sqlc.arg(batch_size) FOR UPDATE SKIP LOCKED
 );
 
--- A notification type as the Template seed states it
--- (PUT /v1/notification_types/{key}): written over, its archive left as it
--- is.
--- name: UpsertNotificationType :one
-INSERT INTO notification_types (key, category, required, default_channels, lane)
+-- A notification type the Template seed states for the first time; no row when
+-- the key already has one (a concurrent seed of it waits here for the first).
+-- name: InsertNotificationType :execrows
+INSERT INTO notification_types (key, category, required, default_channels, lane, sample_variables, seeded_revision)
 VALUES (sqlc.arg(key)::text, sqlc.narg(category)::text, sqlc.arg(required)::boolean,
-        sqlc.arg(default_channels)::text[], sqlc.arg(lane)::text)
-ON CONFLICT (key) DO UPDATE
-    SET category         = EXCLUDED.category,
-        required         = EXCLUDED.required,
-        default_channels = EXCLUDED.default_channels,
-        lane             = EXCLUDED.lane,
-        updated_at       = now()
+        sqlc.arg(default_channels)::text[], sqlc.arg(lane)::text, sqlc.narg(sample_variables)::jsonb, 1)
+ON CONFLICT (key) DO NOTHING;
+
+-- name: LockNotificationType :one
+SELECT *
+FROM notification_types
+WHERE key = $1
+FOR UPDATE;
+
+-- A type's next revision, the Template seed's or an operator's; its archive is
+-- left as it is. The type is locked (LockNotificationType).
+-- name: UpdateNotificationType :one
+UPDATE notification_types
+SET category            = sqlc.narg(category)::text,
+    required            = sqlc.arg(required)::boolean,
+    default_channels    = sqlc.arg(default_channels)::text[],
+    lane                = sqlc.arg(lane)::text,
+    sample_variables    = sqlc.narg(sample_variables)::jsonb,
+    revision            = revision + 1,
+    seeded_revision     = CASE WHEN sqlc.arg(by_operator)::boolean THEN seeded_revision ELSE revision + 1 END,
+    operator_changed_at = CASE WHEN sqlc.arg(by_operator)::boolean THEN now() END,
+    operator_changed_by = CASE WHEN sqlc.arg(by_operator)::boolean THEN sqlc.narg(author_sub)::text END,
+    updated_at          = now()
+WHERE key = sqlc.arg(key)::text
 RETURNING *;
+
+-- The Template seed asks for what an operator already made of the type: from
+-- here on it is the seed's again, with no new revision.
+-- name: MarkNotificationTypeSeeded :one
+UPDATE notification_types
+SET seeded_revision     = revision,
+    operator_changed_at = NULL,
+    operator_changed_by = NULL
+WHERE key = $1
+RETURNING *;
+
+-- The Template seed's sample variables, while the rest of the type stays as an
+-- operator left it: no revision of theirs.
+-- name: SetNotificationTypeSample :exec
+UPDATE notification_types
+SET sample_variables = sqlc.narg(sample_variables)::jsonb,
+    updated_at       = now()
+WHERE key = sqlc.arg(key)::text
+  AND sample_variables IS DISTINCT FROM sqlc.narg(sample_variables)::jsonb;
+
+-- A revision already recorded stays as it is.
+-- name: InsertNotificationTypeRevision :exec
+INSERT INTO notification_type_revisions (type, revision, author_kind, author_sub, author_name, snapshot)
+VALUES (sqlc.arg(type)::text, sqlc.arg(revision)::int, sqlc.arg(author_kind)::text, sqlc.narg(author_sub)::text,
+        sqlc.narg(author_name)::text, sqlc.arg(snapshot)::jsonb)
+ON CONFLICT (type, revision) DO NOTHING;
+
+-- name: GetNotificationTypeRevision :one
+SELECT *
+FROM notification_type_revisions
+WHERE type = sqlc.arg(type)::text
+  AND revision = sqlc.arg(revision)::int;
+
+-- name: ListNotificationTypeRevisions :many
+SELECT *
+FROM notification_type_revisions
+WHERE type = sqlc.arg(type)::text
+ORDER BY revision DESC
+LIMIT sqlc.arg('limit') OFFSET sqlc.arg('offset');
+
+-- name: CountNotificationTypeRevisions :one
+SELECT count(*)
+FROM notification_type_revisions
+WHERE type = $1;
+
+-- Who changed the types that are as an operator left them, of one type or,
+-- without a key, of all.
+-- name: ListNotificationTypeOperators :many
+SELECT r.type, r.author_name
+FROM notification_types t
+         JOIN notification_type_revisions r ON r.type = t.key AND r.revision = t.revision
+WHERE t.operator_changed_at IS NOT NULL
+  AND (sqlc.narg(key)::text IS NULL OR t.key = sqlc.narg(key)::text);
 
 -- name: GetNotificationType :one
 SELECT *

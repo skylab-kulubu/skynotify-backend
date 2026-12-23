@@ -1137,13 +1137,18 @@ func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware
 // ticket iletisim-servisi 03): a service account's token with
 // skynotify:notifications:send, never a person's. The notification types are
 // read as templates are (skynotify:templates:read or skynotify:mails:read)
-// and written by the Template seed.
+// and written by the Template seed and, their channels and inbox text, by
+// operators (skynotify:templates:write).
 func registerNotificationRoutes(api fiber.Router, auth middlewares.AuthMiddleware, notifications handlers.NotificationHandler) {
 	api.Post("/notifications", auth.RequireAnyPermission(handlers.NotificationsSendRole), middlewares.RequireServiceAccount(), notifications.Send)
 	types := api.Group("/notification_types")
 	types.Get("/", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.ListTypes)
 	types.Get("/:key", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.GetType)
 	types.Put("/:key", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.PutType)
+	types.Patch("/:key", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.PatchType)
+	types.Get("/:key/revisions", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.ListTypeRevisions)
+	types.Post("/:key/revisions/:revision/restore", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.RestoreTypeRevision)
+	types.Post("/:key/inbox/preview", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.PreviewInboxText)
 }
 
 // registerInboxRoutes serves a person's own inbox (hub ticket
