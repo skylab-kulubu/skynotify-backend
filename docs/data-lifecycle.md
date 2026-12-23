@@ -264,6 +264,12 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   sweep, and sooner with the address: by Account erasure, and by the recipient
   retention run when it empties the address of someone without an account
   (see [Recipients without an account](#recipients-without-an-account)).
+- `csv_downloads` — who downloaded a CSV file (`GET
+  /v1/mail_tasks/{id}/recipients.csv`, `/v1/mail_tasks.csv`,
+  `/v1/suppressions.csv`): `actor_sub` with `actor_name`, when, how many rows,
+  the send, and the filters; of a search text or a sender only that one was
+  given. Written before the file is sent. Kept
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it.
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -749,6 +755,7 @@ person is cleared whole, never masked.
 | `mail_unsubscribes` | `address` in E | deleted |
 | `recipient_history_views` | `address_sha256` of an address in E | deleted (`history_views_deleted`) |
 | `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `csv_downloads` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |

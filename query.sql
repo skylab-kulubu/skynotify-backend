@@ -2403,6 +2403,55 @@ FROM sends s
          LEFT JOIN unsubscribes u ON u.task_id = s.id
          LEFT JOIN mail_task_tracking_totals tt ON tt.task_id = s.id;
 
+-- One page of a send's recipients for its CSV file (GET
+-- /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
+-- page never repeats or skips one while the send goes on. undelivered and
+-- failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+-- ListTrackingRecipients does (a likely human opening or click; a click on the
+-- mail's own links). opens_known is false for a mail not tracked, not sent or
+-- past its 90 days, clicks_known also for a send with links none of which has
+-- a role. The send's rows are found by task_id first (OFFSET 0), never by
+-- walking every send's rows in id order.
+-- name: ListSendRecipientsCSV :many
+WITH page AS (SELECT r.id
+              FROM (SELECT m.id FROM mail_queue m WHERE m.task_id = sqlc.arg(task_id) OFFSET 0) r
+              WHERE r.id > sqlc.arg(after)::uuid
+              ORDER BY r.id
+              LIMIT sqlc.arg(row_limit)::int)
+SELECT q.id,
+       q.recipient_full_name,
+       q.recipient_email,
+       COALESCE(q.status, 'pending')::text AS status,
+       q.suppressed_but_sent,
+       (CASE
+            WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
+            ELSE '' END)::text AS failure_class,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean AS undelivered,
+       observed.known::boolean AS opens_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                   WHERE e.queue_id = q.id
+                                     AND NOT e.automated_likely))::boolean AS opened,
+       (observed.known
+           AND (NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id)
+               OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id AND l.role IS NOT NULL)))::boolean AS clicks_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                            JOIN mail_task_links l ON l.id = e.link_id
+                                   WHERE e.queue_id = q.id
+                                     AND e.kind = 'click'
+                                     AND l.role = 'content'))::boolean AS clicked
+FROM page
+         JOIN mail_queue q ON q.id = page.id
+         CROSS JOIN LATERAL (SELECT COALESCE((q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)
+                                                 AND q.status = 'sent'
+                                                 AND q.sent_at > now() - interval '90 days', false) AS known) observed
+ORDER BY q.id;
+
 -- Sends by the status mail_task_status derives, over every send whose
 -- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 -- numbers CountMailTaskSends gives for each status filter with those kinds.
@@ -3680,6 +3729,24 @@ WHERE sqlc.narg(search)::text IS NULL
 ORDER BY e.last_seen DESC, e.address, e.reason
 LIMIT sqlc.arg(row_limit)::int OFFSET sqlc.arg(row_offset)::int;
 
+-- One page of the suppression list for its CSV file (GET /suppressions.csv):
+-- ListSuppressionEntries' rows and filters, after the id after, by id (the two
+-- records' ids never collide), so a page never repeats or skips one while the
+-- list changes.
+-- name: ListSuppressionEntriesCSV :many
+SELECT e.id, e.address, e.reason, e.source, e.reason_code, e.first_seen, e.last_seen, e.count
+FROM (SELECT s.id, s.address, 'bounce'::text AS reason, s.source, s.reason_code, s.first_seen, s.last_seen, s.count
+      FROM mail_suppressions s
+      WHERE sqlc.narg(reason)::text IS NULL OR sqlc.narg(reason)::text = 'bounce'
+      UNION ALL
+      SELECT u.id, u.address, 'unsubscribed'::text, u.source, ''::text, u.created_at, u.created_at, 1
+      FROM mail_unsubscribes u
+      WHERE sqlc.narg(reason)::text IS NULL OR sqlc.narg(reason)::text = 'unsubscribed') e
+WHERE e.id > sqlc.arg(after)::uuid
+  AND (sqlc.narg(search)::text IS NULL OR strpos(e.address, lower(sqlc.narg(search)::text)) > 0)
+ORDER BY e.id
+LIMIT sqlc.arg(row_limit)::int;
+
 -- name: CountSuppressionEntries :one
 SELECT ((SELECT count(*)
         FROM mail_suppressions s
@@ -4035,3 +4102,20 @@ ORDER BY created_at, id;
 SELECT id, task_id
 FROM mail_queue
 WHERE id = sqlc.arg(id);
+
+-- Who downloads a CSV file, written before its first byte is sent
+-- (csv_downloads). row_count is how many rows it has to hold.
+-- name: RecordCSVDownload :exec
+INSERT INTO csv_downloads (kind, task_id, filters, row_count, actor_sub, actor_name)
+VALUES (sqlc.arg(kind), sqlc.narg(task_id), sqlc.arg(filters), sqlc.arg(row_count), sqlc.narg(actor_sub), sqlc.narg(actor_name));
+
+-- Deletes up to batch_size of the oldest records of CSV downloads that are
+-- older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+-- name: DeleteOldCSVDownloads :execrows
+DELETE
+FROM csv_downloads
+WHERE id IN (SELECT d.id
+             FROM csv_downloads d
+             WHERE d.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY d.created_at
+             LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);

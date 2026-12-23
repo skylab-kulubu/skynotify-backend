@@ -36,6 +36,8 @@ type MailHandler interface {
 	ListTaskEvents(c fiber.Ctx) error
 	GetSummary(c fiber.Ctx) error
 	GetSendReport(c fiber.Ctx) error
+	DownloadSends(c fiber.Ctx) error
+	DownloadRecipients(c fiber.Ctx) error
 	GetTrackingMode(c fiber.Ctx) error
 	GetTracking(c fiber.Ctx) error
 	GetTrackingRecipients(c fiber.Ctx) error

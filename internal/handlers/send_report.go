@@ -92,7 +92,7 @@ func (h *mailHandlerImpl) GetSendReport(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	items, err := h.sendReport(c.Context(), sends)
+	items, err := h.sendReport(c.Context(), sends, h.keycloakGroupNames(c.Context(), sends))
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (h *mailHandlerImpl) GetSendReport(c fiber.Ctx) error {
 }
 
 // sendReport is what came of each of sends, in their order.
-func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListMailTaskSendsRow) ([]SendReportItem, error) {
+func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*string) ([]SendReportItem, error) {
 	items := make([]SendReportItem, len(sends))
 	if len(sends) == 0 {
 		return items, nil
@@ -127,7 +127,6 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 		return nil, err
 	}
 	now := time.Now()
-	groupNames := h.keycloakGroupNames(ctx, sends)
 	for i, send := range sends {
 		total := totals[send.ID]
 		bouncesKnown := reader.Known(send.FirstSentAt, now)

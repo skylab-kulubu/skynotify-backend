@@ -257,6 +257,18 @@ type ConsumedEvent struct {
 	ProcessedAt time.Time `json:"processed_at"`
 }
 
+// Each CSV download of a send's recipients, the send list or the suppression list: who, when, how many rows. No address. Account erasure replaces the actor.
+type CsvDownload struct {
+	ID        int64      `json:"id"`
+	Kind      string     `json:"kind"`
+	TaskID    *uuid.UUID `json:"task_id"`
+	Filters   []byte     `json:"filters"`
+	RowCount  int64      `json:"row_count"`
+	ActorSub  *string    `json:"actor_sub"`
+	ActorName *string    `json:"actor_name"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // A person's phones (/v1/me/devices). token is never served or logged; a row goes on sign-out, 270 days after last_seen_at or with account erasure.
 type DeviceRegistration struct {
 	ID uuid.UUID `json:"id"`
