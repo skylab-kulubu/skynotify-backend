@@ -55,7 +55,6 @@ Anahtarların hepsi her zaman gelir.
 | `list.read`, `list.write` | listeleri ve alıcılarını okumak; yazmak |
 | `send.read` | gönderimleri, alıcılarını, içeriği, özeti ve kişi geçmişini okumak |
 | `send.read_content_views` | hassas içeriği kimin açtığını okumak |
-| `csv_download.read` | CSV dosyasını kimin indirdiğini okumak |
 | `send.to_list`, `send.to_people` | listeye ve Forms kitlesine, kişilere onaysız göndermek |
 | `send.control_own`, `send.control_any` | duraklatmak, sürdürmek, iptal etmek: kendi gönderimini, herkesinkini |
 | `send.retry_own`, `send.retry_any` | başarısızları yeniden denemek: kendi gönderiminde, herkesinkinde |
@@ -67,6 +66,7 @@ Anahtarların hepsi her zaman gelir.
 | `suppression.read` | bastırma listesini okumak |
 | `suppression.read_bounces`, `suppression.read_reactivations` | geri dönüş oranını ve yumuşak retleri; geri alınan çıkışları okumak |
 | `suppression.remove`, `suppression.reactivate` | geri dönen adresi listeden çıkarmak; abonelikten çıkışı geri almak |
+| `csv_download.read` | CSV dosyasını kimin indirdiğini okumak |
 
 `_own` anahtarları gönderimin `sent_by`'ı kişinin kendisiyse geçerlidir. Kaydın
 o anki durumu (arşivli liste, bitmiş gönderim) ve servisin açık kapalı
