@@ -348,16 +348,21 @@ func TestResendMissingLeavesUncertainAndFailedRecipientsToTheFirstSend(t *testin
 }
 
 // A send cancelled after its uncertain recipients were put back: their first
-// mail may have gone out, so they keep their place among who got the record;
-// one put back after a failure that sent nothing does not.
+// mail may have gone out, so they keep their place among who got the record, as
+// do those whose attempt got no answer; one put back after a failure that sent
+// nothing does not.
 func TestResendMissingAfterACancelOfRetriedRecipients(t *testing.T) {
 	w, token := resendWorld(t)
-	w.joins(newMember("51"), newMember("52"))
+	w.joins(newMember("51"), newMember("52"), newMember("53"), newMember("54"), newMember("55"))
 	s := w.post(token, newsSend("kayitlar", "members"))
-	if s.status != fiber.StatusCreated || s.result.Queued != 5 {
+	if s.status != fiber.StatusCreated || s.result.Queued != 8 {
 		t.Fatalf("first send: %d %s", s.status, s.raw)
 	}
 	first := s.result
+	noAnswer := mailer.SendFailedPrefix + " graph: context deadline exceeded"
+	w.fails(first.ID, "yeni53@example.org", noAnswer, "transient")
+	w.fails(first.ID, "yeni54@example.org", noAnswer, "transient")
+	w.fails(first.ID, "yeni55@example.org", "smtp_deferred: 421 4.3.2", "transient")
 	w.fails(first.ID, "mehmet@example.org", "uncertain: lease_expired", "uncertain")
 	w.fails(first.ID, "zeynep@example.org", "smtp_deferred: 421 4.3.2", "transient")
 	w.fails(first.ID, "yeni51@example.org", "uncertain: lease_expired", "uncertain")
@@ -375,9 +380,11 @@ func TestResendMissingAfterACancelOfRetriedRecipients(t *testing.T) {
 	// failure alone no longer says that the first mail may have gone out.
 	w.fails(first.ID, "yeni51@example.org", "smtp_deferred: 421 4.3.2", "transient")
 	retry()
-	// The take holds two rows as the send is cancelled; the rest are pending.
+	// yeni55's automatic attempt got no answer and waits for the next one.
+	w.exec(`UPDATE mail_queue SET error = $2, attempts = 1 WHERE task_id = $1 AND recipient_email = 'yeni55@example.org'`, first.ID, noAnswer)
+	// The take holds three rows as the send is cancelled; the rest are pending.
 	w.exec(`UPDATE mail_queue SET status = 'processing', claimed_at = now(), claimed_by = 'replika-1'
-		WHERE task_id = $1 AND recipient_email IN ('mehmet@example.org', 'yeni52@example.org')`, first.ID)
+		WHERE task_id = $1 AND recipient_email IN ('mehmet@example.org', 'yeni52@example.org', 'yeni54@example.org')`, first.ID)
 	w.cancels(first.ID)
 	rows, err := w.store.Conn.Query(context.Background(), `SELECT id FROM mail_queue WHERE task_id = $1 AND status = 'processing'`, first.ID)
 	if err != nil {
@@ -394,15 +401,16 @@ func TestResendMissingAfterACancelOfRetriedRecipients(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := w.store.CancelClaimedRows(context.Background(), database.CancelClaimedRowsParams{Ids: held, ClaimedBy: "replika-1"}); err != nil || n != 2 {
+	if n, err := w.store.CancelClaimedRows(context.Background(), database.CancelClaimedRowsParams{Ids: held, ClaimedBy: "replika-1"}); err != nil || n != 3 {
 		t.Fatalf("cancel the rows held: %d, %v", n, err)
 	}
 
 	extra := w.resend(token, first.ID)
-	if extra.status != fiber.StatusCreated || extra.result.Queued != 2 || extra.result.Counts.AlreadyReceived != 3 {
+	if extra.status != fiber.StatusCreated || extra.result.Queued != 2 || extra.result.Counts.AlreadyReceived != 6 {
 		t.Fatalf("resend: %d %s", extra.status, extra.raw)
 	}
-	for email, want := range map[string]int{"ayse@example.org": 0, "mehmet@example.org": 0, "yeni51@example.org": 0, "zeynep@example.org": 1, "yeni52@example.org": 1} {
+	for email, want := range map[string]int{"ayse@example.org": 0, "mehmet@example.org": 0, "yeni51@example.org": 0,
+		"yeni53@example.org": 0, "yeni54@example.org": 0, "yeni55@example.org": 0, "zeynep@example.org": 1, "yeni52@example.org": 1} {
 		if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = $2`, extra.result.ID, email); n != want {
 			t.Errorf("%s has %d rows in the extra send, want %d", email, n, want)
 		}

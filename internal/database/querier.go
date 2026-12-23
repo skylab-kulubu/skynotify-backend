@@ -32,9 +32,10 @@ type Querier interface {
 	// cancelled), nothing tried. A cancelled row of a News send gives up its
 	// source_ref: its recipient never got the record's mail, so a later send of
 	// the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
-	// Not a row put back by hand after an uncertain failure, nor one put back
-	// more than once (only its last failure is known): its first mail may have
-	// gone out, so it keeps its source_ref and nobody gets the record twice.
+	// Not a row whose last attempt, or the one it was put back by hand after, was
+	// uncertain or got no answer ('send failed:', mailer.SendFailedPrefix), nor one
+	// put back more than once (only its last failure is known): a mail of it may
+	// have gone out, so it keeps its source_ref and nobody gets the record twice.
 	CancelClaimedRows(ctx context.Context, arg CancelClaimedRowsParams) (int64, error)
 	// Cancels a send: no more of its rows are taken, and its pending rows are
 	// written failed with 'cancelled' (CancelPendingRows). Rows being sent finish.
@@ -46,7 +47,7 @@ type Querier interface {
 	// tried: at the cancel, and on the reaper's turn for a row a retry or an
 	// expired lease put back to pending since. task_id NULL sweeps every
 	// cancelled send. As CancelClaimedRows, a cancelled row gives up its
-	// source_ref unless its first mail may have gone out.
+	// source_ref unless a mail of it may have gone out.
 	CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error)
 	// Takes the scheduled send longest due for this process to fire: scheduled and
 	// its time come, or firing with the lease of the process that took it run out

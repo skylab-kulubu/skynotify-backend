@@ -316,7 +316,9 @@ SET status        = 'failed',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = CASE
-                     WHEN manual_retries = 0 OR (manual_retries = 1 AND last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     WHEN starts_with(COALESCE(error, ''), 'send failed:') THEN source_ref
+                     WHEN manual_retries = 0 OR (manual_retries = 1 AND last_failure NOT LIKE 'uncertain:%'
+                         AND NOT starts_with(last_failure, 'send failed:')) THEN NULL
                      ELSE source_ref END
 WHERE id = ANY ($1::uuid[])
   AND status = 'processing'
@@ -332,9 +334,10 @@ type CancelClaimedRowsParams struct {
 // cancelled), nothing tried. A cancelled row of a News send gives up its
 // source_ref: its recipient never got the record's mail, so a later send of
 // the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
-// Not a row put back by hand after an uncertain failure, nor one put back
-// more than once (only its last failure is known): its first mail may have
-// gone out, so it keeps its source_ref and nobody gets the record twice.
+// Not a row whose last attempt, or the one it was put back by hand after, was
+// uncertain or got no answer ('send failed:', mailer.SendFailedPrefix), nor one
+// put back more than once (only its last failure is known): a mail of it may
+// have gone out, so it keeps its source_ref and nobody gets the record twice.
 func (q *Queries) CancelClaimedRows(ctx context.Context, arg CancelClaimedRowsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {
@@ -403,7 +406,9 @@ SET status        = 'failed',
     claimed_at = NULL,
     claimed_by = NULL,
     source_ref = CASE
-                     WHEN q.manual_retries = 0 OR (q.manual_retries = 1 AND q.last_failure NOT LIKE 'uncertain:%') THEN NULL
+                     WHEN starts_with(COALESCE(q.error, ''), 'send failed:') THEN q.source_ref
+                     WHEN q.manual_retries = 0 OR (q.manual_retries = 1 AND q.last_failure NOT LIKE 'uncertain:%'
+                         AND NOT starts_with(q.last_failure, 'send failed:')) THEN NULL
                      ELSE q.source_ref END
 FROM mail_tasks mt
 WHERE mt.id = q.task_id
@@ -416,7 +421,7 @@ WHERE mt.id = q.task_id
 // tried: at the cancel, and on the reaper's turn for a row a retry or an
 // expired lease put back to pending since. task_id NULL sweeps every
 // cancelled send. As CancelClaimedRows, a cancelled row gives up its
-// source_ref unless its first mail may have gone out.
+// source_ref unless a mail of it may have gone out.
 func (q *Queries) CancelPendingRows(ctx context.Context, taskID *uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelPendingRows, taskID)
 	if err != nil {
