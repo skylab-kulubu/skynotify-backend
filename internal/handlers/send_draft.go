@@ -461,15 +461,10 @@ func (h *mailHandlerImpl) SendDraft(c fiber.Ctx) error {
 	if !validIdempotencyKey(key) {
 		return errDraftKeyRequired
 	}
-	if done, err := h.replayDraftSend(c, owner, id, key); done || err != nil {
+	draft, done, err := h.draftToSend(c, owner, id, key)
+	if done || err != nil {
 		return err
 	}
-	ctx := c.Context()
-	row, err := h.db.GetMailTaskDraft(ctx, database.GetMailTaskDraftParams{ID: id, OwnerSub: owner})
-	if err != nil {
-		return err
-	}
-	draft := row.MailTaskDraft
 	if draft.Revision != params.Revision {
 		return errDraftChanged.WithParams(map[string]interface{}{"revision": draft.Revision})
 	}
@@ -497,19 +492,31 @@ func (h *mailHandlerImpl) SendDraft(c fiber.Ctx) error {
 	if errors.Is(err, errDraftTaken) || keyTaken {
 		// Another request came first while this one was on its way: this one
 		// sent nothing.
-		if done, err := h.replayDraftSend(c, owner, id, key); done || err != nil {
+		now, done, err := h.draftToSend(c, owner, id, key)
+		if done || err != nil {
 			return err
 		}
-		row, err := h.db.GetMailTaskDraft(ctx, database.GetMailTaskDraftParams{ID: id, OwnerSub: owner})
-		if err != nil {
-			return err
-		}
-		return errDraftChanged.WithParams(map[string]interface{}{"revision": row.MailTaskDraft.Revision})
+		return errDraftChanged.WithParams(map[string]interface{}{"revision": now.Revision})
 	}
 	if err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(SentMailTaskDraft{Tasks: sent})
+}
+
+// draftToSend is the draft, or done when the request is answered already: the
+// draft was sent, or the key was. The draft is read before the record of its
+// send: one that another request sends in between is then seen in one of the
+// two, never missed in both.
+func (h *mailHandlerImpl) draftToSend(c fiber.Ctx, owner string, id uuid.UUID, key string) (draft database.MailTaskDraft, done bool, err error) {
+	row, missing := h.db.GetMailTaskDraft(c.Context(), database.GetMailTaskDraftParams{ID: id, OwnerSub: owner})
+	if missing != nil && !isNotFound(missing) {
+		return draft, false, missing
+	}
+	if done, err := h.replayDraftSend(c, owner, id, key); done || err != nil {
+		return draft, true, err
+	}
+	return row.MailTaskDraft, false, missing
 }
 
 // replayDraftSend answers the send of a draft that was sent: the first answer
