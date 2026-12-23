@@ -212,6 +212,7 @@ tasks: 2
 oldest created_at: 2026-09-18T07:00:00Z
 newest created_at: 2026-09-19T20:00:00Z
 without created_at, counted in: 1
+scheduled before --before, not gone out: 0
 queued at or after --before, left alone: 2
 `
 
@@ -360,6 +361,7 @@ processing: 0
 tasks: 0
 oldest created_at: -
 newest created_at: -
+scheduled before --before, not gone out: 0
 queued at or after --before, left alone: 2
 `
 	code, out = runQueueClose(env, "--before", restoreCutoff, "--apply")
@@ -529,4 +531,52 @@ func mailRow(t *testing.T, pool *pgxpool.Pool, id string) storedMail {
 		t.Fatal(err)
 	}
 	return row
+}
+
+// The scheduled sends the dump held are given up, whatever their time: one may
+// have gone out, been cancelled or been for an erased person since it was
+// taken. One a paused process fired after the restore keeps its rows, closed;
+// one scheduled since goes out at its time.
+func TestQueueCloseRestoredGivesUpTheDumpsSchedules(t *testing.T) {
+	postgres := startRestoredQueue(t)
+	ctx := context.Background()
+	const waiting, taken, fired, since = "a0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000002",
+		"a0000000-0000-4000-8000-000000000003", "a0000000-0000-4000-8000-000000000004"
+	if _, err := postgres.Pool.Exec(ctx, `
+		INSERT INTO mail_tasks (id, sent_by, body_variables, created_at, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fired_at) VALUES
+		    ('`+waiting+`', 'sub', '{}', '2026-09-19T09:00:00Z', now() + interval '1 day', 'scheduled', now() + interval '1 day', NULL, NULL, NULL),
+		    ('`+taken+`',   'sub', '{}', '2026-09-19T09:00:00Z', now(), 'firing', now() + interval '5 minutes', 'dead', now(), NULL),
+		    ('`+fired+`',   'sub', '{}', '2026-09-19T09:00:00Z', now(), 'fired', NULL, NULL, NULL, now()),
+		    ('`+since+`',   'sub', '{}', now(), now() + interval '1 day', 'scheduled', now() + interval '1 day', NULL, NULL, NULL);
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, created_at)
+		VALUES ('`+fired+`', 'Ayşe Kaya', 'ayse@example.com', 'Merhaba', 'Merhaba', 'pending', now())`); err != nil {
+		t.Fatal(err)
+	}
+	const counted = "scheduled before --before, not gone out: 2\nscheduled before --before, fired since: 1 (rows not sent: 1)\n"
+	env := queueCloseEnv(postgres.URL, "paused")
+	if code, out := runQueueClose(env, "--before", restoreCutoff); code != 0 || !strings.Contains(out, counted) {
+		t.Fatalf("dry run: exit %d:\n%s", code, out)
+	}
+	code, out := runQueueClose(env, "--before", restoreCutoff, "--apply")
+	if code != 0 || !strings.Contains(out, counted) {
+		t.Fatalf("--apply: exit %d:\n%s", code, out)
+	}
+	assertPrintsNoPerson(t, out)
+
+	for id, want := range map[string]string{
+		waiting: "fire_failed restored", taken: "fire_failed restored", fired: "fired failed " + restoreNotSentError, since: "scheduled",
+	} {
+		var got string
+		if err := postgres.Pool.QueryRow(ctx, `
+			SELECT concat_ws(' ', t.schedule_state, t.fire_error, q.status, q.error) FROM mail_tasks t LEFT JOIN mail_queue q ON q.task_id = t.id WHERE t.id = $1`, id).
+			Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("send %s is %q, want %q", id, got, want)
+		}
+	}
+	if code, out := runQueueClose(env, "--before", restoreCutoff, "--apply"); code != 0 || !strings.Contains(out, "scheduled before --before, not gone out: 0\n") || strings.Contains(out, "fired since") {
+		t.Errorf("second --apply: exit %d:\n%s", code, out)
+	}
 }

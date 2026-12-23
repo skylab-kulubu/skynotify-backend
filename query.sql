@@ -1116,14 +1116,15 @@ WHERE mt.id = q.task_id
 -- motor 05) needs to know about the send, its row locked: two retries of one
 -- send run one after the other, and the second finds the rows the first put
 -- back pending. A cancel or the content sweep waits for it, or it for them.
--- window_passed: queued more than window_days ago.
+-- window_passed: queued more than window_days ago (a scheduled send, when it
+-- fired).
 -- name: GetMailTaskRetryControl :one
 SELECT mt.id,
        mt.sent_by,
        mt.paused_at,
        mt.cancelled_at,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean    AS content_gone,
-       (mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int))::boolean AS window_passed,
+       (COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(window_days)::int))::boolean AS window_passed,
        EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk
 FROM mail_tasks mt
 WHERE mt.id = sqlc.arg(id)
@@ -1250,7 +1251,7 @@ FROM mail_tasks mt
          CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
              OR mt.content_cleared_at IS NOT NULL
              OR mt.content_masked_at IS NOT NULL
-             OR mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
+             OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
                                     count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
                              FROM mail_queue q
@@ -1375,7 +1376,7 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <=
           AND mt.cancelled_at IS NULL
           AND mt.content_cleared_at IS NULL
           AND mt.content_masked_at IS NULL
-          AND mt.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int)
+          AND COALESCE(mt.fired_at, mt.created_at) >= now() - make_interval(days => sqlc.arg(window_days)::int)
           AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = f.id)
           AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(f.recipient_email)))) AS retryable,
        (SELECT count(*) FROM events WHERE kind = 'throttle')                           AS throttles,
@@ -1475,6 +1476,10 @@ FROM queued;
 -- them. Their class is permanent: never tried again on their own, as the
 -- restore closes them so that nothing the dump held goes out. It counts what
 -- it closed by the status each row had.
+--
+-- before is by the row's own time: a scheduled send the dump held fires after
+-- the restore with rows of its own time, so its schedule is closed instead
+-- (CloseRestoredSchedules).
 -- name: CloseRestoredQueueItems :one
 WITH closing AS (SELECT id, status AS was
                  FROM mail_queue
@@ -1496,6 +1501,59 @@ SELECT count(*) FILTER (WHERE was = 'pending')    AS pending,
        (SELECT created_at FROM closed WHERE created_at IS NOT NULL
         ORDER BY created_at DESC LIMIT 1)          AS newest,
        count(*) FILTER (WHERE created_at IS NULL)  AS undated
+FROM closed;
+
+-- The scheduled sends a restored dump held, set before the restore instant.
+-- waiting: those that would still fire. fired_rows and fired_sends: what a
+-- process that ran since the restore already wrote for them: rows still to go
+-- out, of sends that fired at or after it (the sender is paused through a
+-- restore, but a paused process fires schedules).
+-- name: CountRestoredSchedules :one
+SELECT (SELECT count(*)
+        FROM mail_tasks mt
+        WHERE mt.schedule_state IN ('scheduled', 'firing')
+          AND mt.created_at < sqlc.arg(before)::timestamptz) AS waiting,
+       count(q.id)                                           AS fired_rows,
+       count(DISTINCT q.task_id)                             AS fired_sends
+FROM mail_tasks mt
+         JOIN mail_queue q ON q.task_id = mt.id AND q.status IN ('pending', 'processing')
+WHERE mt.schedule_state = 'fired'
+  AND mt.created_at < sqlc.arg(before)::timestamptz
+  AND mt.fired_at >= sqlc.arg(before)::timestamptz;
+
+-- Closes what CountRestoredSchedules counts: the schedules are given up with
+-- error, and the rows of the fired ones written failed as
+-- CloseRestoredQueueItems writes a restored row. A process firing one of them
+-- right now holds its row: this waits, and then finds it fired or not.
+-- name: CloseRestoredSchedules :one
+WITH closed AS (UPDATE mail_tasks
+    SET schedule_state = 'fire_failed',
+        fire_error = 'restored',
+        schedule_due_at = NULL,
+        schedule_claimed_by = NULL,
+        schedule_claimed_at = NULL
+    WHERE schedule_state IN ('scheduled', 'firing')
+        AND created_at < sqlc.arg(before)::timestamptz
+    RETURNING id),
+     told AS (INSERT INTO mail_task_events (task_id, kind, reason)
+         SELECT id, 'schedule_failed', 'restored'
+         FROM closed)
+SELECT count(*) AS waiting
+FROM closed;
+
+-- name: CloseRestoredScheduleRows :one
+WITH closed AS (UPDATE mail_queue q
+    SET status = 'failed',
+        error = sqlc.arg(error)::text,
+        failure_class = 'permanent'
+    FROM mail_tasks mt
+    WHERE mt.id = q.task_id
+        AND mt.schedule_state = 'fired'
+        AND mt.created_at < sqlc.arg(before)::timestamptz
+        AND mt.fired_at >= sqlc.arg(before)::timestamptz
+        AND q.status IN ('pending', 'processing')
+    RETURNING q.task_id)
+SELECT count(*) AS fired_rows, count(DISTINCT task_id) AS fired_sends
 FROM closed;
 
 -- The three outcomes of a send are written only by the claim that holds the
@@ -1800,7 +1858,7 @@ SELECT q.id,
        q.body,
        q.body_html,
        q.created_at,
-       mt.created_at                               AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mt.content_masked_by,
@@ -1849,7 +1907,11 @@ WHERE task_id = sqlc.arg(task_id);
 -- Empties the content of up to batch_size sends none of whose rows is still to
 -- go out (pending or processing) once they are older than retention_days,
 -- sensitive or not: a sensitive send's content is kept as long as any other's,
--- as sent. Their rows' subject and body become '' and
+-- as sent. A scheduled send counts from when it fired, was given up on or was
+-- cancelled (mail_task_content_since), and one still to fire is never emptied:
+-- it has no row to say it is going out, and its content is what will go. The
+-- one person a scheduled send that never fired was for goes with its content.
+-- Their rows' subject and body become '' and
 -- body_html NULL, as Account erasure leaves a row; the send's body_variables
 -- become {}; content_cleared_at says when. Status, recipient, error and counts
 -- stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -1864,6 +1926,9 @@ WITH due AS (SELECT mt.id
                -- rows exist would keep them.
                AND mt.created_at < now() - INTERVAL '5 minutes'
                AND mt.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+               AND COALESCE(mt.schedule_state, '') NOT IN ('scheduled', 'firing')
+               AND mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)
+                   < now() - make_interval(days => sqlc.arg(retention_days)::int)
                AND NOT EXISTS (SELECT 1
                                FROM mail_queue q
                                WHERE q.task_id = mt.id
@@ -1880,8 +1945,10 @@ WITH due AS (SELECT mt.id
            AND (q.subject <> '' OR q.body <> '' OR q.body_html IS NOT NULL OR q.list_unsubscribe_url IS NOT NULL)
          RETURNING q.task_id)
 UPDATE mail_tasks mt
-SET body_variables     = '{}',
-    content_cleared_at = now()
+SET body_variables           = '{}',
+    content_cleared_at       = now(),
+    schedule_recipient_name  = NULL,
+    schedule_recipient_email = NULL
 FROM due
 WHERE mt.id = due.id
 RETURNING mt.id, (SELECT count(*) FROM rows WHERE rows.task_id = mt.id) AS rows_cleared;
@@ -2098,6 +2165,7 @@ SELECT mt.id,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
        COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
@@ -2264,6 +2332,7 @@ SELECT mt.id,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
        COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
@@ -4075,7 +4144,7 @@ SELECT q.id,
        (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
        q.tracking_skip_reason,
        (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
-       mt.created_at                                             AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mail_task_content_sensitive(mt.id)::boolean               AS content_sensitive,
