@@ -8712,7 +8712,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index",
+                        "description": "End index (at most 100 rows a page)",
                         "in": "query",
                         "name": "_end",
                         "schema": {
