@@ -808,6 +808,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks := api.Group("/mail_tasks")
 	tasks.Post("/", auth.RequireAnyPermission(handlers.SendToLists...), mail.CreateTask)
 	tasks.Post("/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendSingle)
+	// The mail of a send not made yet, to a few addresses its sender names.
+	tasks.Post("/test", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendTest)
 	// The same two for later, at paths of their own: an image from before
 	// scheduling answers 404 instead of sending at once what it was asked to
 	// send later (docs/zamanlanmis-gonderim.md).
@@ -893,7 +895,8 @@ const engineEventRetentionDays = 90
 // 2026-11-24). It runs while the sender is paused too: it touches no row still
 // to go out. Then it deletes the records of who opened a sensitive mail and of
 // who read a mail history (recipient_history_views) or downloaded a CSV file
-// (csv_downloads) older than viewRetentionDays, the bounces older than a year
+// (csv_downloads) or sent a test mail (mail_test_sends) older than
+// viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
 // single mails older than 72 hours, the sender engine's events older than 90
@@ -941,6 +944,13 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if downloads > 0 {
 			log.Info().Int64("downloads", downloads).Msg("deleted the records of CSV downloads past retention")
+		}
+		tests, err := db.DeleteTestMails(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("test mail record sweep failed")
+		}
+		if tests > 0 {
+			log.Info().Int64("tests", tests).Msg("deleted the records of test mails past retention")
 		}
 		bounces, err := db.DeleteMailBounces(ctx, bounce.RetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {

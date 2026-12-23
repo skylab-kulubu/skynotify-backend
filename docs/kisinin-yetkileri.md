@@ -54,7 +54,7 @@ Anahtarların hepsi her zaman gelir.
 | `list.read`, `list.write` | listeleri ve alıcılarını okumak; yazmak |
 | `send.read` | gönderimleri, alıcılarını, içeriği, özeti ve kişi geçmişini okumak |
 | `send.read_content_views` | hassas içeriği kimin açtığını okumak |
-| `send.to_list`, `send.to_people` | listeye ve Forms kitlesine, kişilere onaysız göndermek |
+| `send.to_list`, `send.to_people` | listeye ve Forms kitlesine, kişilere onaysız göndermek; ikincisi [test postasını](test-postasi.md) da açar |
 | `send.control_own`, `send.control_any` | duraklatmak, sürdürmek, iptal etmek: kendi gönderimini, herkesinkini |
 | `send.retry_own`, `send.retry_any` | başarısızları yeniden denemek: kendi gönderiminde, herkesinkinde |
 | `send.retry_uncertain` | postanın gitmiş olabileceği alıcıları da yeniden denemek |

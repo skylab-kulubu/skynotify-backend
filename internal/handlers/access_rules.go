@@ -33,7 +33,8 @@ var (
 	ReadSends = Rule{MailsReadRole}
 	// Who opened a sensitive send's content.
 	ReadContentViews = Rule{AuditReadRole}
-	// A direct send to a list or to Forms respondents, and to named people.
+	// A direct send to a list or to Forms respondents, and to named people (a
+	// test mail as well).
 	SendToLists  = Rule{mailsWriteRole}
 	SendToPeople = Rule{mailsSendRole, mailsWriteRole}
 	// Pause, resume and cancel: their own sends; every send takes DirectSender.

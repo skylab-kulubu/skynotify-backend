@@ -675,3 +675,32 @@ func TestACancelledNewsSendGoesAgainOnlyToWhoDidNotGetIt(t *testing.T) {
 		t.Fatalf("count after the send again = %+v", c)
 	}
 }
+
+// A News record's test counts in the hour's limit of all the person's test
+// mails, is recorded without its address, and is on no list of sends.
+func TestNewsSendTestSharesTheHoursLimit(t *testing.T) {
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	preparer := personBearer(t, yk, "hazirlayan@example.org", "Hazırlayan Kişi", "skynotify:access", "skynotify:mails:write")
+	if _, err := w.store.Conn.Exec(context.Background(), `
+		INSERT INTO mail_test_sends (kind, template_id, recipients, queued, actor_sub, created_at)
+		SELECT 'send', gen_random_uuid(), 1, 0, $1, now() - interval '30 minutes' FROM generate_series(1, $2::int)`,
+		yk, mailer.TestMailsPerHour-1); err != nil {
+		t.Fatal(err)
+	}
+	body := newsSend("kayitlar", "members")
+	if s := w.postTo("/v1/news_sends/test", preparer, body); s.status != fiber.StatusCreated {
+		t.Fatalf("the hour's last: %d %s", s.status, s.raw)
+	}
+	s := w.postTo("/v1/news_sends/test", preparer, body)
+	if s.status != fiber.StatusTooManyRequests || s.error.Code != "mail_test.rate_limited" || s.error.Params["limit"] != float64(mailer.TestMailsPerHour) {
+		t.Fatalf("one more: %d %s", s.status, s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_test_sends WHERE kind = 'news' AND task_id IS NOT NULL AND recipients = 1 AND queued = 1
+		AND actor_sub = $1 AND actor_name = 'Hazırlayan Kişi'`, yk); n != 1 {
+		t.Errorf("%d records of the test, want 1", n)
+	}
+	if n, err := w.store.CountMailTaskSends(context.Background(), database.CountMailTaskSendsParams{}); err != nil || n != 0 {
+		t.Errorf("the send list counts %d (%v), want none", n, err)
+	}
+}

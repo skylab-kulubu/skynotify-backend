@@ -25,6 +25,7 @@ type MailHandler interface {
 	SendFormSource(c fiber.Ctx) error
 	CreateTask(c fiber.Ctx) error
 	SendSingle(c fiber.Ctx) error
+	SendTest(c fiber.Ctx) error
 	ScheduleTask(c fiber.Ctx) error
 	ScheduleSingle(c fiber.Ctx) error
 	GetTasks(c fiber.Ctx) error

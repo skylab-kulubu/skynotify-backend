@@ -274,6 +274,13 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   the send, and the filters; of a search text or a sender only that one was
   given. Written before the file is sent. Kept
   `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it.
+- `mail_test_sends` — who sent a test mail (`POST /v1/mail_tasks/test`, `POST
+  /v1/news_sends/test`): `actor_sub` with `actor_name`, when, of which template
+  version, to how many addresses and how many of them it went to; no address.
+  Written with the mail, and when it went to none. Kept
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it. The
+  mail's own row is emptied once its outcome is written (`erase_after_send`;
+  a News record's test keeps its row as any send does).
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -764,6 +771,7 @@ person is cleared whole, never masked.
 | `recipient_history_views` | `address_sha256` of an address in E | deleted (`history_views_deleted`) |
 | `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `csv_downloads` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `mail_test_sends` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |

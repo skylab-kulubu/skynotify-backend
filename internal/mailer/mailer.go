@@ -316,6 +316,12 @@ type Transactional interface {
 	// CountSkips is how many recipients of a send would get no mail, and
 	// why, before it is sent (skip_count.go): counts only, nothing queued.
 	CountSkips(ctx context.Context, params SkipCountParams) (SkipCount, error)
+	// SendTest sends a test mail (test_mail.go): what one recipient of a send
+	// not made yet would get, to a few addresses its sender picks.
+	// ErrTestMailRate, ErrTestMailVersion, ErrTestMailContent and
+	// ErrPreferenceUnavailable refuse it; pgx.ErrNoRows when the template is
+	// archived or not there.
+	SendTest(ctx context.Context, test TestMail) (TestMailResult, error)
 	// Stop stops sending for shutdown (docs/health-and-shutdown.md): the
 	// dispatcher takes no more rows; the rows it took that no worker has
 	// begun go back to pending at once, so another process sends them

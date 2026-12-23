@@ -68,7 +68,9 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   - `POST /v1/news_sends/test`: postayı yalnız çağıranın token'daki doğrulanmış
     adresine gönderir; konu "[Deneme]" ile başlar, kaynağı yoktur ("bir kez"e
     ve rapora girmez). Örnek çıkış bağlantısı yalnız gövdededir, List-Unsubscribe
-    başlığı yoktur. Kişi başına dakikada en çok 3 (`429`).
+    başlığı yoktur. Kişi başına dakikada en çok 3 (`429`); test postasının
+    saatlik sınırına da sayılır, onun gibi kaydedilir ve gönderim listesinde
+    görünmez ([`test-postasi.md`](test-postasi.md)).
   - `POST /v1/news_sends/count`: core'un yalnız sayıları (`countOnly`, adres
     okunmaz): üyeler, takipçiler, atlananlar; `already_received` kaydın bugüne
     dek ulaştığı posta kutusu sayısı (bu kitleden atlanacakların üst sınırı;
