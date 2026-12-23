@@ -334,6 +334,10 @@
                         "description": "Pause, resume and cancel the sends they made themselves.",
                         "type": "boolean"
                     },
+                    "send.draft": {
+                        "description": "Write drafts of a send, their own (PUT /mail_task_drafts/{id}).",
+                        "type": "boolean"
+                    },
                     "send.read": {
                         "description": "Read every send, its recipients and content, the summary and a person's mail history.",
                         "type": "boolean"
@@ -408,6 +412,7 @@
                     "news.send",
                     "send.control_any",
                     "send.control_own",
+                    "send.draft",
                     "send.read",
                     "send.read_content_views",
                     "send.retry_any",
@@ -1897,6 +1902,160 @@
                     "uncertain": {
                         "description": "Recipients whose mail may have gone out: a bulk send began and its process went away before writing the outcome. Never sent again on their own (failures.uncertain).",
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.MailTaskDraft": {
+                "properties": {
+                    "body_variables": {
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send (club:duyuru, club:haber, team:<group id>:duyuru|haber); null for any other.",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "description": "When it is deleted unless it is written again: 30 days after updated_at.",
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "mail_list_name": {
+                        "description": "The internal list's name; null for a Keycloak group, whose name is Keycloak's.",
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipient_count": {
+                        "description": "How many people it names; 0 with a list, a group or no audience yet.",
+                        "type": "integer"
+                    },
+                    "recipients": {
+                        "items": {
+                            "$ref": "#/components/schemas/requests.MailApprovalRecipient"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "revision": {
+                        "description": "Counts its writes, from 1. Send it back with a write or the send.",
+                        "type": "integer"
+                    },
+                    "scheduled_at": {
+                        "description": "The time it is to be scheduled for once sent; null to go at once.",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "description": "The template's name now, archived or not; null when none is chosen.",
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "type": "boolean"
+                    },
+                    "updated_at": {
+                        "description": "When it was last written.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.MailTaskDraftItem": {
+                "properties": {
+                    "category": {
+                        "description": "core's category of a duyuru send (club:duyuru, club:haber, team:<group id>:duyuru|haber); null for any other.",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "On a duyuru send, the sender's statement that its main purpose is not promotion (a short sponsor thanks or logo is allowed), as given; null when none was given, and on every islem send.",
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "description": "When it is deleted unless it is written again: 30 days after updated_at.",
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "mail_list_id": {
+                        "type": "string"
+                    },
+                    "mail_list_name": {
+                        "description": "The internal list's name; null for a Keycloak group, whose name is Keycloak's.",
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "On a duyuru send to a list or a group, the sender's statement that the mail is about the list's own event or work, kept with the send's sender and time; null otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem or duyuru. Null for a send queued while SkyNotify's purposes were off, or before them: its stream was read by the rule of before (a list, a group, a Forms source, an approved or a tracked send duyuru; any other islem).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipient_count": {
+                        "description": "How many people it names; 0 with a list, a group or no audience yet.",
+                        "type": "integer"
+                    },
+                    "revision": {
+                        "description": "Counts its writes, from 1. Send it back with a write or the send.",
+                        "type": "integer"
+                    },
+                    "scheduled_at": {
+                        "description": "The time it is to be scheduled for once sent; null to go at once.",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "description": "The template's name now, archived or not; null when none is chosen.",
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "true on an islem send whose sender stated that the mail is about the recipient's own application or transaction; null otherwise (a service's mail, a send from an older client, every duyuru send).",
+                        "type": "boolean"
+                    },
+                    "updated_at": {
+                        "description": "When it was last written.",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -3793,6 +3952,19 @@
                 },
                 "type": "object"
             },
+            "handlers.SentMailTaskDraft": {
+                "properties": {
+                    "tasks": {
+                        "description": "The sends: one for a list or a group; for people one each, in the draft's order.",
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.CreatedMailTask"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
             "handlers.SkipCount": {
                 "properties": {
                     "classes": {
@@ -5306,6 +5478,69 @@
                 ],
                 "type": "object"
             },
+            "requests.SaveMailTaskDraft": {
+                "properties": {
+                    "body_variables": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send: club:duyuru, club:haber, team:<Keycloak group id>:duyuru or team:<id>:haber. Required with duyuru, refused with islem. Whether the group is a team is core's to say (a later version).",
+                        "example": "club:duyuru",
+                        "type": "string"
+                    },
+                    "commercial_content_absent": {
+                        "description": "The sender's statement that the mail's main purpose is not promotion (ADR 0072 decision 9): a short thanks to a sponsor or its logo is allowed; a discount code, a company job advert, a sale or a draw makes a mail promotional. false makes a duyuru send promotional while SkyNotify's promotional sends are on (tracking-mode promotional_available): it then goes only to those who consented to promotional mail, each with the link that withdraws that consent. Otherwise, and always with islem, false is refused (400 mail_task.commercial_content_not_allowed). With duyuru, true is kept; a later version requires it. Ignored with islem.",
+                        "type": "boolean"
+                    },
+                    "mail_list_id": {
+                        "description": "An internal mailing list or a Keycloak group; or recipients, never both.",
+                        "type": "string"
+                    },
+                    "own_event_statement": {
+                        "description": "With duyuru to a list or a Keycloak group, while SkyNotify holds a list's addresses without an account to their announcement consent (tracking-mode list_consent_available): the sender's statement that the mail is about the event or the work the list was made for (a changed session time, a cancellation). Then the mail goes to those addresses without asking for the consent, still as a duyuru with its unsubscribe link, and the statement is kept with the send. Ignored otherwise.",
+                        "type": "boolean"
+                    },
+                    "purpose": {
+                        "description": "islem: about the recipient's own application or transaction, only to people one by one (POST /mail_tasks/single, a Mail onayı request to people) or to a Forms source's respondents, with transactional_statement true, never with a category, tracked as any send; it goes out from bilgi@ without List-Unsubscribe and skips the unsubscribe record. duyuru: an announcement to an audience, with a category; it goes out from duyuru@ and follows the preference and the unsubscribe record. A list or a Keycloak group is always duyuru.",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipients": {
+                        "description": "The people, at most 100, each address once (compared case-insensitively); each gets a send of their own.",
+                        "items": {
+                            "$ref": "#/components/schemas/requests.MailApprovalRecipient"
+                        },
+                        "maxItems": 100,
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "revision": {
+                        "description": "The revision you read, or 0 for a new draft. The write is refused when the draft was written since (409 mail_task_draft.changed).",
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "scheduled_at": {
+                        "description": "When it is to go out; null to go at once when it is sent. A draft does not go out on its own: sending it schedules it, and the time is checked then.",
+                        "type": "string"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking, as POST /mail_tasks and /mail_tasks/single take it.",
+                        "type": "boolean"
+                    },
+                    "transactional_statement": {
+                        "description": "With islem, required and true: the sender's statement that the mail is about the recipient's own application or transaction (a changed place or time, a missing document, a result). Ignored with duyuru.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "requests.SaveTemplateDraft": {
                 "properties": {
                     "base_version_id": {
@@ -5528,6 +5763,19 @@
                 "required": [
                     "form_source_id",
                     "template_id"
+                ],
+                "type": "object"
+            },
+            "requests.SendMailTaskDraft": {
+                "properties": {
+                    "revision": {
+                        "description": "The revision you read: what is sent is what you saw (409 mail_task_draft.changed when the draft was written since).",
+                        "minimum": 1,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "revision"
                 ],
                 "type": "object"
             },
@@ -7568,6 +7816,418 @@
                     }
                 ],
                 "summary": "Find the send of a queue row",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_task_drafts": {
+            "get": {
+                "description": "The caller's own drafts, last written first, without their variables or their people (GET /mail_task_drafts/{id}). At most 50, so there are no pages. Nobody sees another's draft. Served with Cache-Control: no-store.",
+                "operationId": "listMailTaskDrafts",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.MailTaskDraftItem"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of drafts",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden; mail_task_draft.person_required: a service's token"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "List my drafts of sends",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_task_drafts/{id}": {
+            "delete": {
+                "description": "Deletes the caller's draft for good, whatever its revision. Another's draft is 404, like one that is not there.",
+                "operationId": "deleteMailTaskDraft",
+                "parameters": [
+                    {
+                        "description": "Draft ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden; mail_task_draft.person_required: a service's token"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such draft of the caller's"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Delete one of my drafts of a send",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            },
+            "get": {
+                "description": "The draft whole, with its people and variables. It stays readable when the caller may no longer send it. Another's draft is 404, like one that is not there. Served with Cache-Control: no-store.",
+                "operationId": "getMailTaskDraft",
+                "parameters": [
+                    {
+                        "description": "Draft ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailTaskDraft"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid: the id is not a UUID"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden; mail_task_draft.person_required: a service's token"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such draft of the caller's"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Get one of my drafts of a send",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            },
+            "put": {
+                "description": "Makes or replaces the caller's draft, whole: a field left out is emptied. The client picks a new draft's id (a random UUID) and writes it with revision 0 (201); after that it sends the revision it read (200, revision one higher). A write at an older revision is refused with 409 mail_task_draft.changed, so two tabs never overwrite each other silently. Repeating a write whose answer was lost is safe: when the draft already says the same, it is answered as it is. Nothing of the send is checked but its shape, so an unfinished one is kept. A draft is deleted 30 days after its last write, and when it is sent. Whoever may send (skynotify:mails:write, skynotify:mails:send) or submit for approval (skynotify:templates:read). Served with Cache-Control: no-store.",
+                "operationId": "saveMailTaskDraft",
+                "parameters": [
+                    {
+                        "description": "Draft ID, the client's own for a new one",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.SaveMailTaskDraft",
+                                "description": "The draft",
+                                "summary": "draft"
+                            }
+                        }
+                    },
+                    "description": "The draft",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailTaskDraft"
+                                }
+                            }
+                        },
+                        "description": "Replaced, or already as sent"
+                    },
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailTaskDraft"
+                                }
+                            }
+                        },
+                        "description": "Made"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid; validation.error: a field's shape, an address named twice, or both a list and people"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden; mail_task_draft.person_required: a service's token"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: with a revision, no such draft of the caller's (deleted meanwhile)"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task_draft.changed: written since revision (params.revision, the current one); mail_task_draft.sent (params.task_ids): already sent; mail_task_draft.too_many (params.limit)"
+                    },
+                    "413": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task_draft.too_large (params.limit, in bytes)"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Write a draft of a send",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_task_drafts/{id}/send": {
+            "post": {
+                "description": "Makes the send the draft describes, as the send routes do and by the same rules (purpose, category, tracking, preferences): to a list or a group as POST /mail_tasks, to people as POST /mail_tasks/single for each of them, all or none; with scheduled_at, as POST /mail_tasks/scheduled/list and /mail_tasks/scheduled/single. The draft is deleted in the same transaction, so it is sent once; when the send is refused the draft stays. The Idempotency-Key is required: after a lost answer the same key gets the first answer again (Idempotent-Replayed: true) and sends nothing, for 72 hours; another key gets 409 mail_task_draft.sent. Unlike a send made at once, a draft that lacks a variable its template uses is refused (schedule.variables_missing). The caller's roles are read now: to a list or a group, or with scheduled_at, skynotify:mails:write; to people skynotify:mails:send or skynotify:mails:write. Whoever may only submit for approval submits the draft's content (POST /mail_approvals) and deletes the draft. Served with Cache-Control: no-store.",
+                "operationId": "sendMailTaskDraft",
+                "parameters": [
+                    {
+                        "description": "Draft ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The client's own key for this send: 1 to 255 visible ASCII characters, the same on every retry",
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.SendMailTaskDraft",
+                                "description": "The revision to send",
+                                "summary": "draft"
+                            }
+                        }
+                    },
+                    "description": "The revision to send",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.SentMailTaskDraft"
+                                }
+                            }
+                        },
+                        "description": "Created",
+                        "headers": {
+                            "Idempotent-Replayed": {
+                                "description": "true when the answer is the first answer to this Idempotency-Key",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "request.id_invalid; mail_task_draft.idempotency_key_required; schedule.too_soon, schedule.too_far; schedule.variables_missing (params.missing); otherwise as the send routes"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden: the caller may not send to this audience (any more); schedule.not_allowed; mail_task_draft.person_required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not Found: no such draft of the caller's"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task_draft.changed: written since revision (params.revision, the current one); mail_task_draft.sent (params.task_ids): already sent under another key"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task_draft.incomplete (params.missing: template_id, audience); mail_task_draft.template_unavailable; mail_task_draft.audience_unavailable; mail.audience_unavailable: the Keycloak group is gone; schedule.content_invalid (params.error); mail_task_draft.idempotency_key_reused"
+                    },
+                    "503": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_task.preference_unavailable (Retry-After): core did not say whom the send may go to; nothing is sent"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Send one of my drafts",
                 "tags": [
                     "Mail gönderimleri"
                 ]
