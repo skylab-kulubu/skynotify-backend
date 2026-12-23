@@ -377,11 +377,15 @@ func TestCSVDownloadsAreListedForTheAuditRole(t *testing.T) {
 		}
 	}
 
-	erasure := database.AccountErasure{RequestID: uuid.New(), Subject: searchOperator, Emails: []string{"ada@ornek.example.net"}}
+	// The operator's own request has no audience in these fixtures, so another
+	// person's account is erased.
+	erased := uuid.NewString()
+	exec(`UPDATE csv_downloads SET actor_sub = $1`, erased)
+	erasure := database.AccountErasure{RequestID: uuid.New(), Subject: erased, Emails: []string{"ada@ornek.example.net"}}
 	if _, err := store.EraseAccount(context.Background(), erasure); err != nil {
 		t.Fatal(err)
 	}
-	if records, _ := list(""); *records[0].Actor.Sub == searchOperator || *records[0].Actor.Name != database.DeletedUserName {
+	if records, _ := list(""); *records[0].Actor.Sub == erased || *records[0].Actor.Name != database.DeletedUserName {
 		t.Errorf("an erased account: %+v", records[0].Actor)
 	}
 }
