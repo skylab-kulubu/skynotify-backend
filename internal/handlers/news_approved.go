@@ -371,7 +371,6 @@ type NewsSendReport struct {
 //	@Failure		404	{object}	apperrors.Problem	"Not Found: unknown, not a News send, or another caller's"
 //	@ID				getNewsSend
 //	@Security		keycloak
-//	@Security		keycloakApp[skynotify:news:send]
 //	@Router			/news_sends/{id} [get]
 func (h *mailHandlerImpl) GetNewsSend(c fiber.Ctx) error {
 	id, err := pathID(c, "id")

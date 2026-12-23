@@ -12424,11 +12424,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "keycloak": []
-                    },
-                    {
-                        "keycloakApp": [
-                            "skynotify:news:send"
-                        ]
                     }
                 ],
                 "summary": "A News send's result",

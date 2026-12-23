@@ -9695,8 +9695,6 @@ paths:
           description: 'Not Found: unknown, not a News send, or another caller''s'
       security:
       - keycloak: []
-      - keycloakApp:
-        - skynotify:news:send
       summary: A News send's result
       tags:
       - Haber gönderimleri
