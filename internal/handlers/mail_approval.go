@@ -384,6 +384,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -614,6 +617,9 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 			return err
 		}
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	return h.act(c, approvalAction{
 		by:    byApprover,
 		from:  []database.MailApprovalState{database.MailApprovalStatePending},
@@ -831,6 +837,9 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	}
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
+	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
 	}
 	send, err := approvalSendOf(params)
 	if err != nil {

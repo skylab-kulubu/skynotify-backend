@@ -25,6 +25,8 @@ type MailHandler interface {
 	SendFormSource(c fiber.Ctx) error
 	CreateTask(c fiber.Ctx) error
 	SendSingle(c fiber.Ctx) error
+	ScheduleTask(c fiber.Ctx) error
+	ScheduleSingle(c fiber.Ctx) error
 	GetTasks(c fiber.Ctx) error
 	GetTask(c fiber.Ctx) error
 	GetTaskQueueItems(c fiber.Ctx) error
@@ -45,6 +47,7 @@ type MailHandler interface {
 	ResumeTask(c fiber.Ctx) error
 	CancelTask(c fiber.Ctx) error
 	RetryFailed(c fiber.Ctx) error
+	EditSchedule(c fiber.Ctx) error
 	CountSkips(c fiber.Ctx) error
 }
 
@@ -118,6 +121,10 @@ type CreatedMailTask struct {
 	EraseAfterSend bool `json:"erase_after_send,omitempty"`
 	// How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.
 	Attachments int `json:"attachments,omitempty"`
+	// scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.
+	Status SendStatus `json:"status,omitempty" enums:"scheduled"`
+	// When a scheduled send goes out; left out on one queued now.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
 // createdMailTask is the answer to a send just queued.
@@ -153,7 +160,7 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 //	@Param			task	body		requests.CreateMailTask	true	"Mail task details"
 //	@Success		201		{object}	handlers.CreatedMailTask
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
-//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone"
+//	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list)"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
 //	@ID				createMailTask
@@ -164,6 +171,14 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
+	if err := sendsAtOnce(params.ScheduledAt, scheduleListEndpoint); err != nil {
+		return err
+	}
+	return h.createTask(c, params, nil)
+}
+
+// createTask sends to a list or a Keycloak group: at once, or, with at, then.
+func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask, at *time.Time) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
@@ -190,6 +205,13 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
 		return apperrors.ErrForbidden
+	}
+
+	if at != nil {
+		return h.scheduleTask(c, mailer.ScheduleParams{
+			At: *at, SentBy: sentBy, TemplateID: params.TemplateID, MailListID: &params.MailListID,
+			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+		})
 	}
 
 	_, err = h.db.GetMailingListById(c.Context(), params.MailListID)
@@ -261,7 +283,7 @@ func (h *mailHandlerImpl) CreateTask(c fiber.Ctx) error {
 //	@Success		201				{object}	handlers.CreatedMailTask
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
 //	@Failure		400				{object}	apperrors.Problem	"Bad Request. A person's purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; mail_task.erase_after_send_not_allowed: a person's token asked for erase_after_send; mail_task.idempotency_key_invalid; mail_task.idempotency_key_not_allowed: a person's token sent an Idempotency-Key; attachment.service_only: a person's token sent attachments; attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
-//	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail"
+//	@Failure		422				{object}	apperrors.Problem	"mail_task.idempotency_key_reused: the key was used for a different mail; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/single)"
 //	@Failure		500				{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503				{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): a person's duyuru mail while every duyuru send obeys the recipient's preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued"
 //	@ID				sendSingleMail
@@ -272,7 +294,15 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
+	if err := sendsAtOnce(params.ScheduledAt, scheduleSingleEndpoint); err != nil {
+		return err
+	}
+	return h.sendSingle(c, params, nil)
+}
 
+// sendSingle sends to one person: at once, or, with at, then (a person's mail
+// only).
+func (h *mailHandlerImpl) sendSingle(c fiber.Ctx, params requests.SendSingleMail, at *time.Time) error {
 	sentBy, ok := c.Locals("user_id").(string)
 	if !ok || sentBy == "" {
 		return apperrors.ErrForbidden
@@ -338,6 +368,13 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 		purpose = purposeOrDefault(purposesOn, mailer.SendPurpose{}, islemByDefault)
 	} else {
 		purpose = purposeOrDefault(purposesOn, purpose, duyuruByDefault)
+	}
+	if at != nil {
+		return h.scheduleSend(c, mailer.ScheduleParams{
+			At: *at, SentBy: sentBy, TemplateID: templateID,
+			Recipient:     &mailer.RecipientInfo{FullName: params.RecipientFullName, Email: params.RecipientEmail},
+			BodyVariables: bodyVarsJson, Tracking: tracking, Purpose: purpose,
+		})
 	}
 	arg := database.CreateSingleMailTaskParams{
 		SentBy:                  sentBy,
@@ -434,18 +471,19 @@ func (h *mailHandlerImpl) SendSingle(c fiber.Ctx) error {
 // values of a sensitive send (a code or a link for Keycloak's mails) are read
 // one recipient's mail at a time, each opening recorded.
 type MailTaskItem struct {
-	ID              uuid.UUID    `json:"id"`
-	SentBy          string       `json:"sent_by"`
-	TemplateID      *uuid.UUID   `json:"template_id"`
-	MailListID      *uuid.UUID   `json:"mail_list_id"`
-	BodyVariables   []byte       `json:"body_variables"`
-	CreatedAt       time.Time    `json:"created_at"`
-	TemplateName    *string      `json:"template_name"`
-	MailListName    *string      `json:"mail_list_name"`
-	TemplateKey     *string      `json:"template_key"`
-	Status          SendStatus   `json:"status"`
-	RecipientCounts QueueTotals  `json:"recipient_counts"`
-	Audience        SendAudience `json:"audience"`
+	ID         uuid.UUID  `json:"id"`
+	SentBy     string     `json:"sent_by"`
+	TemplateID *uuid.UUID `json:"template_id"`
+	MailListID *uuid.UUID `json:"mail_list_id"`
+	// The send's variables, an object; null when they are not listed: the send is sensitive, or its content is gone.
+	BodyVariables   json.RawMessage `json:"body_variables" swaggertype:"object" extensions:"x-nullable"`
+	CreatedAt       time.Time       `json:"created_at"`
+	TemplateName    *string         `json:"template_name"`
+	MailListName    *string         `json:"mail_list_name"`
+	TemplateKey     *string         `json:"template_key"`
+	Status          SendStatus      `json:"status"`
+	RecipientCounts QueueTotals     `json:"recipient_counts"`
+	Audience        SendAudience    `json:"audience"`
 	// bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service's single mail such as a login code, a ticket or a Forms confirmation, a Mail onayı notice; a single send from before 2026-11-24 by its lane) or single (a person's single mail); the kind filter of GET /mail_tasks.
 	Kind string `json:"kind" enums:"bulk,single,system"`
 	// Whether the send's content is kept (GET /mail_tasks/{id}/queue/{itemId}/content), and if not why: whoever reads the send (skynotify:mails:read) reads it, nothing masked. available: as sent; masked: a sensitive send masked by an older release, kept so; expired: past retention; not_kept: a sensitive send emptied (before sensitive content was kept, or not masked for certain). pending and restricted are no longer answered.
@@ -463,6 +501,8 @@ type MailTaskItem struct {
 	PausedReason *string `json:"paused_reason" enums:"operator,failure_rate"`
 	// When the send was cancelled (POST /mail_tasks/{id}/cancel): its pending recipients were skipped; null otherwise.
 	CancelledAt *time.Time `json:"cancelled_at"`
+	// A scheduled send's schedule, also after it went out; null for a send that went out at once.
+	Schedule *SendSchedule `json:"schedule" extensions:"x-nullable"`
 }
 
 // SendPurposeFields is a send's purpose as it was written (ADR 0072 decision
@@ -488,7 +528,7 @@ type SendPurposeFields struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index"
-//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent)"	Enums(failed,sending,sent)
+//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)"

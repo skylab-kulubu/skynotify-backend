@@ -97,6 +97,10 @@ func (*lifecycleMailerStub) EnqueueWithRecipients(context.Context, mailer.Enqueu
 	return uuid.New(), nil
 }
 
+func (*lifecycleMailerStub) Schedule(context.Context, mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return mailer.Scheduled{ID: uuid.New()}, nil
+}
+
 func (lifecycleKeycloakStub) ListGroups(context.Context) ([]*gocloak.Group, error) {
 	return []*gocloak.Group{}, nil
 }
@@ -538,6 +542,14 @@ func TestArchivedInternalListDoesNotFallThroughToKeycloak(t *testing.T) {
 
 func (lifecycleKeycloakStub) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {
 	return []*gocloak.User{}, nil
+}
+
+func (lifecycleKeycloakStub) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return []string{}, nil
+}
+
+func (failingLifecycleKeycloakStub) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return nil, errors.New("unexpected Keycloak role lookup")
 }
 
 func (failingLifecycleKeycloakStub) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {

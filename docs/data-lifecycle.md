@@ -908,6 +908,14 @@ one run.
    ```
 
    See below for what it prints.
+
+   Do this step soon after step 3. A paused SkyNotify still acts on the dump's
+   scheduled sends whose time has come: it gives up one more than 2 hours late
+   and queues its sender the mail that says it could not go out
+   (`mail.schedule-failed`). That mail may be misleading, since the send may
+   have gone out between the dump and the restore. It is queued after the
+   restore instant, so this command leaves it and it goes out at step 6: tell
+   those senders.
 5. **Replay.** Core replays its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0053-erasure-is-replayed-after-a-restore-from-matching-backups.md)) with its own
    tool, `core-backend replay-from-backup` (core #138): every request
    completed after the dump was taken. Core keeps no address of an erased

@@ -502,6 +502,13 @@ func main() {
 	// whose lease ran out: the API, /ready and the erase endpoint serve as
 	// ever, and nothing is sent.
 	mailerService.Start(workers, 3)
+	// The scheduled sends (docs/zamanlanmis-gonderim.md). MAIL_SENDER=paused
+	// does not hold them: a send that fires is queued, as one sent now is.
+	schedulesStopped := make(chan struct{})
+	go func() {
+		defer close(schedulesStopped)
+		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+	}()
 	approvalsStopped := make(chan struct{})
 	go func() {
 		defer close(approvalsStopped)
@@ -560,6 +567,7 @@ func main() {
 		SendCutGrace: sendCutGrace,
 		StopWorkers:  stopWorkers,
 		Wait: append([]stopping{
+			{name: "the scheduled sends", done: schedulesStopped},
 			{name: "the mail approval expiry sweep", done: approvalsStopped},
 			{name: "the mail content sweep", done: contentSweepStopped},
 			{name: "the inbox sweep", done: inboxSweepStopped},
@@ -793,6 +801,11 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks := api.Group("/mail_tasks")
 	tasks.Post("/", auth.RequireAnyPermission(handlers.SendToLists...), mail.CreateTask)
 	tasks.Post("/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendSingle)
+	// The same two for later, at paths of their own: an image from before
+	// scheduling answers 404 instead of sending at once what it was asked to
+	// send later (docs/zamanlanmis-gonderim.md).
+	tasks.Post("/scheduled/list", auth.RequireAnyPermission(handlers.SendToLists...), mail.ScheduleTask)
+	tasks.Post("/scheduled/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.ScheduleSingle)
 	// Forms respondents are a bulk audience like a list: a direct send takes
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).
@@ -823,6 +836,8 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
+	// A send not gone yet: its time, variables and tracking, by the same rule.
+	tasks.Patch("/:id/schedule", control, mail.EditSchedule)
 	// Retrying a send's failures (motor 05): who controls every send is
 	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
 	// caller retry only their own sends, and puts the uncertain recipients
@@ -1284,6 +1299,27 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 		}
 		if unseen > 0 {
 			log.Info().Str("event", "device_sweep").Int64("devices", unseen).Msg("deleted devices not seen for 270 days")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// scheduleInterval is how often each process looks for scheduled sends whose
+// time has come: a send goes out within it of its time.
+const scheduleInterval = 30 * time.Second
+
+// fireScheduledSends fires the scheduled sends that are due, at once and then
+// every interval.
+func fireScheduledSends(ctx context.Context, schedules *handlers.ScheduleRunner, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if _, err := schedules.FireDue(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("could not look for scheduled sends that are due")
 		}
 		select {
 		case <-ctx.Done():

@@ -61,7 +61,7 @@ type SendReportTracking struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index (at most 100 rows a page)"
-//	@Param			status		query		string		false	"Derived send status"	Enums(failed,sending,sent)
+//	@Param			status		query		string		false	"Derived send status"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"

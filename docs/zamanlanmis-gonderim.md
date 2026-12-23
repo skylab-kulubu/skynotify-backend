@@ -5,11 +5,132 @@ gönderim. Gönderim hemen açılır (kimliği, şablon sürümü, değişkenler
 beyanları bellidir) ama kuyruğa satır yazmaz. Zamanı gelince alıcıları **o an**
 okunur ve sıradan bir gönderim gibi kuyruğa girer.
 
-Durumu `mail_tasks.schedule_state`'tedir: `scheduled` (zamanını ya da yeniden
-denemeyi bekliyor), `firing` (bir süreç alıcılarını yazıyor), `fired` (gitti),
-`fire_failed` (gidemedi, artık gitmez; neden `fire_error`'dadır), `cancelled`.
-Hemen giden gönderimde boştur. `mail_task_status()` ilk ikisinde `scheduled`,
-gidemeyende `fire_failed` döner.
+## Uçlar
+
+| Uç | Ne yapar |
+|---|---|
+| `POST /v1/mail_tasks/scheduled/list` | listeye ya da gruba gönderimi zamanlar: `POST /v1/mail_tasks` gövdesi + `scheduled_at` |
+| `POST /v1/mail_tasks/scheduled/single` | tek postayı zamanlar: `POST /v1/mail_tasks/single` gövdesi + `scheduled_at` |
+| `PATCH /v1/mail_tasks/{id}/schedule` | bekleyen gönderimin `scheduled_at`, `body_variables` ya da `tracking`'ini değiştirir; verilmeyen alan aynı kalır |
+| `POST /v1/mail_tasks/{id}/cancel` | bekleyen gönderimi iptal eder; ikinci iptal bir şey değiştirmez |
+| `GET /v1/mail_tasks?status=scheduled` (ya da `fire_failed`, `cancelled`) | bekleyenleri (gidemeyenleri, iptal edilenleri) listeler; rapor ve CSV de aynı değerleri alır |
+
+- Hemen gönderen iki uç (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`)
+  `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
+  `422 schedule.wrong_endpoint` döner, `params.endpoint` zamanlayan uçtur.
+  Zamanlama ayrı uçtadır, çünkü onu bilmeyen eski imaj alanı yok sayıp postayı
+  hemen gönderirdi; ayrı uçta 404 döner.
+- `scheduled_at` zorunludur (`400 validation.error`), RFC 3339'dur ve saat farkını taşır (`2027-01-05T09:00:00+03:00`).
+  En erken 10 dakika, en geç 30 gün sonrası: `400 schedule.too_soon`
+  (`params.earliest`), `400 schedule.too_far` (`params.latest`). Saat
+  veritabanınındır.
+- Yanıt `201 {id, status: "scheduled", scheduled_at, …}`.
+- Gönderim, zamanlandığı andaki yayınlanmış **şablon sürümüyle** gider. Şablon
+  sonra düzenlenirse gidecek posta değişmez.
+- Şablon ve değişkenler zamanlarken ve değiştirirken denenir, listede örnek bir
+  alıcıyla: `422 schedule.content_invalid` (`params.error`). Konunun ve HTML'in
+  kullandığı her değişken `body_variables`'ta olmalıdır; boş bırakılan `""`
+  olarak gönderilir. Bunlardan eksik, `null` ya da Zorunlu olup boş bırakılan
+  `400 schedule.variables_missing` alır (`params.missing`, adları). Gönderimin
+  şablon sürümünde geçmeyen, sonradan eklenmiş Zorunlu değişkene bakılmaz.
+  `Email`, `FullName` ve `UnsubscribeUrl` sayılmaz: onları posta doldurur.
+- Değişiklik zamanına 2 dakika kalana kadar yapılır (`409 schedule.firing_soon`);
+  iptal son ana kadar yapılır. Alıcılar o sırada yazılıyorsa ikisi de
+  `409 schedule.firing` alır. Beklemeyen gönderim `409 schedule.not_scheduled`.
+  Alıcı ve şablon sürümü değişmez: gönderim iptal edilip yenisi yapılır.
+- Değiştirirken `body_variables` bütündür, eskisinin yerine geçer: okunan
+  nesne, değişen alanlarıyla geri gönderilir. Gönderim hassassa değişkenleri
+  `null` okunur, o zaman her alan yeniden yazılır.
+- `schedule.revision` her değişiklikte bir artar. İstek okuduğu değeri
+  `revision` ile gönderirse, arada başkası değiştirdiğinde hiçbir şey değişmez:
+  `409 schedule.changed` (`params.revision`, şimdiki). Gönderilmezse bakılmaz,
+  son yazan kalır.
+- Bekleyen gönderim duraklatılamaz ve sürdürülemez
+  (`409 mail_task.not_started`); gittikten sonra sıradan gönderimdir.
+- `GET /v1/mail_tasks/{id}` ve liste `schedule` döner: `scheduled_at`, `state`
+  (`scheduled`, `firing`, `fired`, `fire_failed`, `cancelled`), `fired_at`,
+  `attempts`, `error`, `next_attempt_at`, `template_version_id`, `revision`.
+  Hemen giden gönderimde `null`. Gönderimin `status`'ü gidene kadar
+  `scheduled`, gidemezse `fire_failed`, gitmeden iptal edilirse `cancelled`;
+  sonuncusu `cancelled_at` taşır ve başarısız sayılmaz. Gittikten sonra iptal
+  edilenin durumunu, her gönderimde olduğu gibi, alıcıları belirler.
+- Öteki kurallar hemen giden gönderiminkidir: amaç, kategori, takip, ekler.
+  Kişinin isteği `Idempotency-Key` alamaz
+  (`400 mail_task.idempotency_key_not_allowed`).
+
+**Kim zamanlar.** Hemen gönderebilen kişi, aynı kitleye. Ayrıca
+`skynotify:mails:write` gerekir (`403 schedule.not_allowed`): zamanlayan,
+gönderimini değiştirip iptal edebilmelidir. Değiştirme ve iptal, görev
+işlemleriyle aynı kurala bağlıdır (kendi gönderimi, ya da doğrudan gönderen).
+
+**Zamanlanamayanlar** `409 schedule.not_supported` alır ve hiçbir şey
+göndermez: servis hesabının postası; `scheduled_at` taşıyan Mail onayı isteği,
+onayı ve yeniden gönderimi, Forms kaynağına gönderim, haber gönderimi. Onay
+isteyen bir gönderim zamanlanarak onaydan kaçamaz.
+
+## Tetikleme
+
+Her süreç 30 saniyede bir zamanı gelmiş gönderimlere bakar
+(`handlers.ScheduleRunner`). Lider yoktur, hangi sürecin alacağına veritabanı
+karar verir:
+
+1. **Alma.** `FOR UPDATE SKIP LOCKED` ile bir gönderim 5 dakikalık kirayla
+   alınır (`firing`). İki süreç aynı gönderimi aynı anda almaz.
+2. **Denetim.** Gönderen Keycloak'tan okunur: hesabı duruyor ve açık mı, bu
+   kitleye gönderen rolü hâlâ taşıyor mu. Sonra liste, grubun üyeleri ve core'un
+   tercih yanıtları okunur. Çıkışlar ve bastırma listesi satırlar yazılırken
+   uygulanır.
+3. **Yazma.** Bütün kuyruk satırları, `fired` işareti ve olay **tek işlemde**
+   yazılır, ancak gönderim hâlâ bu sürecinse.
+
+Bu yüzden:
+
+- Yarıda ölen süreç hiç satır bırakmaz; kira dolunca başka süreç baştan alır.
+- Yavaş kalıp kirasını yitiren süreç hiçbir şey yazamaz.
+- Yanıtı kaybolan bir commit ikinci kez göndermez: gönderim artık `firing` değildir.
+- Sürecin saati yanlışsa etkisi olmaz: zamanı veritabanı ölçer.
+- Kapanan süreç elindeki gönderimi denemesini saymadan hemen bırakır.
+
+`MAIL_SENDER=paused` tetiklemeyi durdurmaz, satırlar kuyrukta bekler.
+
+## Gidemezse
+
+Keycloak ya da core yanıt vermezse hiçbir şey gönderilmez. 1, 2, 5, sonra 10
+dakikada bir, zamanından 2 saat sonrasına kadar yeniden denenir; bu sürede
+`status` `scheduled`, `schedule.error` son hatadır. Yeniden denemekle
+düzelmeyen nedende hemen vazgeçilir. Vazgeçilen gönderim hiç satır yazmamıştır
+ve kendiliğinden gitmez; istenirse yenisi yapılır.
+
+| `schedule.error` | Anlamı | Yeniden denenir mi |
+|---|---|---|
+| `keycloak_unavailable` | Keycloak yanıt vermedi | evet |
+| `preference_unavailable` | core tercihleri vermedi | evet |
+| `internal_error` | başka bir hata | evet |
+| `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
+| `audience_unavailable` | liste arşivlenmiş ya da grup silinmiş | hayır |
+| `audience_empty` | listede ya da grupta kimse yok | hayır |
+| `template_unavailable` | şablon arşivlenmiş | hayır |
+| `content_invalid`, `content_gone` | posta oluşturulamıyor, içeriği silinmiş | hayır |
+| `category_unknown` | kategorinin ekibi artık yok | hayır |
+| `too_late` | zamanının üzerinden 2 saatten çok geçti, hiçbir süreç deneyemedi | hayır |
+| `account_erased` | silinen hesaba gidecekti ya da onu anıyordu | hayır |
+| `restored` | yedekten geri yüklenmişti | hayır |
+
+Vazgeçilince `mail_task_events`'e `schedule_failed`, motorun son 24 saatine
+`schedule_failures` yazılır ve gönderene `mail.schedule-failed` anahtarlı
+**sistem** şablonuyla posta gider. Tetikleme dışında durdurulan iki neden
+ayrılır: `account_erased` ikisine de yazılır, `restored` yalnız
+`mail_task_events`'e; ikisinde de posta gitmez. Şablon yoksa posta gitmez,
+panel ve log yine söyler. Değişkenleri: `TemplateName`, `AudienceName`,
+`ScheduledAt` (İstanbul saati, metin), `Reason` (yukarıdaki kod), `ReasonText`
+(Türkçe cümle), `SendUrl`. Gönderenin hesabı kapalıysa, adresi doğrulanmamışsa ya da Keycloak o
+an yanıt vermiyorsa posta gitmez.
+
+Ölçüler ve özet: [gonderim-motoru.md](gonderim-motoru.md#motorun-durumu-ve-ölçüleri).
+`skynotify_schedules_due` zamanı (`scheduled_at`) gelmiş ama gitmemiş
+gönderimleri sayar, yeniden denenen de içindedir. Birkaç dakika sıfırdan büyük
+kalması, hiçbir sürecin tetiklemediğini ya da Keycloak'ın veya core'un yanıt
+vermediğini gösterir.
 
 ## Saklama, hesap silme, geri yükleme
 
@@ -25,15 +146,24 @@ gidemeyende `fire_failed` döner.
 - Yedekten geri yüklemede `queue-close-restored` yedeğin getirdiği zamanlanmış
   gönderimlerden vazgeçer (`restored`):
   [data-lifecycle.md](data-lifecycle.md#backup-and-restore).
-- İkisinde de gönderimin olaylarına `schedule_failed` yazılır ve gönderene posta
-  gitmez; nedeni gönderimin sayfasında okunur. Motorun olaylarına
-  (`mail_engine_events`) yalnız `account_erased` yazılır.
 
 ## Göç ve geri dönüş
 
-`20261223120000` (sütunlar, yalnız ekleme) ve `20261223120100` (zamanı gelenleri
-bulan kısmi indeks, `CONCURRENTLY`). Eski imaj zamanlanmış gönderimi tetiklemez:
-imaj geri alınırsa gönderimler yeni imajı bekler; 2 saatten çok beklerse
-`too_late` olur. Eski imaj bekleyen gönderimi iptal de edemez
-(`409 mail_task.not_bulk`): gerekiyorsa imajı geri almadan iptal edin. Göçün
-geri alınması bekleyen gönderimleri iptal eder.
+`20261223120000` (sütunlar, yalnız ekleme), `20261223120100` (zamanı gelenleri
+bulan kısmi indeks, `CONCURRENTLY`) ve `20261223120200` (`schedule_revision`
+sütunu ve `mail_task_status()`'ün `cancelled` değeri).
+
+**İmajı geri almadan önce** paneldeki Zamanla düğmesini kapatın, sonra bekleyen
+tek postaları iptal edin (`GET /v1/mail_tasks?status=scheduled&kind=single`).
+Eski imaj:
+
+- zamanlama uçlarını bilmez: yeni zamanlama 404 alır, hiçbir şey gitmez;
+- bekleyeni iptal edemez (`409 mail_task.not_bulk`);
+- hesap silmede bekleyen tek postanın alıcısını bulamaz: yeni imaj dönünce
+  silinen kişiye posta gidebilir;
+- silinen kişiyi anan liste gönderiminin değişkenlerini boşaltır ama gönderimi
+  durdurmaz: içinde kişi adı geçen bekleyen duyuruyu da iptal edin.
+
+Eski imaj zamanlanmış gönderimi tetiklemez. Kalan gönderimler yeni imajı bekler;
+2 saatten çok beklerse `too_late` olur. Göçün geri alınması bekleyen
+gönderimleri iptal eder.

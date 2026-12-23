@@ -25,6 +25,7 @@ type SendNews struct {
 	// Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).
 	Tracking bool `json:"tracking"`
 	NoAttachments
+	ScheduleUnsupported
 }
 
 // CountNewsSend asks how many a News send would reach (POST

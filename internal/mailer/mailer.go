@@ -236,6 +236,12 @@ type Mailer interface {
 	// (finds their account by address, asks core).
 	EnqueueTrackedSingle(ctx context.Context, arg database.CreateSingleMailTaskParams, preferences *TrackingPreferences) (uuid.UUID, error)
 	EnqueueWithRecipients(ctx context.Context, params EnqueueWithRecipientsParams) (uuid.UUID, error)
+	// Schedule writes a send that goes out at params.At (schedule.go): its
+	// template version, its variables and whom it is for, but no queue row.
+	// ErrScheduleTooSoon, ErrScheduleTooFar and ErrScheduleContent refuse it;
+	// pgx.ErrNoRows when the template or the internal list is archived or not
+	// there.
+	Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error)
 }
 
 // Mailer's ways to queue a send pick the lane: Enqueue (a list),
@@ -295,6 +301,12 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
+	// ClaimSchedule, FireSchedule, FailSchedule and ReleaseSchedule fire the
+	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
+	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
+	FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error
+	FailSchedule(ctx context.Context, claim *ScheduleClaim, failure *ScheduleFailure) (ScheduleOutcome, error)
+	ReleaseSchedule(ctx context.Context, claim *ScheduleClaim) error
 	// Wake asks the dispatcher to look at the queue now. Call it after the
 	// transaction a Queue wrote in commits; the dispatcher's tick finds the
 	// rows anyway, only later.
@@ -1045,6 +1057,8 @@ func parseMailTemplates(subject, plainText, html string) (mailTemplates, error) 
 	if err != nil {
 		return mailTemplates{}, &ParseError{Part: PartHTML, Err: err}
 	}
+	printMissingAsNothing(subjectTemplate)
+	printMissingAsNothing(textTemplate)
 	return mailTemplates{subject: subjectTemplate, text: textTemplate, html: htmlTemplate, names: nameFieldsOf(subject, html)}, nil
 }
 
