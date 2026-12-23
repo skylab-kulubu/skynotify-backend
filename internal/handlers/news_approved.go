@@ -46,7 +46,7 @@ var (
 // SendApproved godoc
 //
 //	@Summary		Mail a News record that was approved in core
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; "Devamını oku" opens the record's canonicalUrl. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version is a precondition, not part of the request). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
+//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; "Devamını oku" opens the record's canonicalUrl with SKYNOTIFY_NEWS_READ_MORE=pages. With home the site has no News pages yet, so a summary goes as full; format in the answer is the one that went. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version, approved_by and requested_by are not compared). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
 //	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
@@ -177,7 +177,13 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 
 	options := h.options.mail()
 	options.OwnPage = true
-	variables, err := json.Marshal(news.Variables(record, params.Format, params.Subject, params.Preheader, options))
+	result.Format = params.Format
+	if options.ReadMore != news.ReadMorePages && strings.TrimSpace(record.Body) != "" {
+		// The site has no page to read on: a summary would leave its reader
+		// at the home page.
+		result.Format = news.FormatFull
+	}
+	variables, err := json.Marshal(news.Variables(record, result.Format, params.Subject, params.Preheader, options))
 	if err != nil {
 		return result, err
 	}
@@ -236,11 +242,11 @@ func (k newsKey) params() database.GetNewsSendApprovalByKeyParams {
 	return database.GetNewsSendApprovalByKeyParams{SentBy: k.sentBy, IdempotencyKey: k.key}
 }
 
-// approvedNewsSHA256 is the request as it was understood. expected_version
-// is left out: a retry may name the version published since, and is the same
-// send.
+// approvedNewsSHA256 is the request as it was understood, without what a
+// retry of the same send may say otherwise: expected_version (published
+// again since), approved_by and requested_by (an account erased since).
 func approvedNewsSHA256(params requests.SendApprovedNews) (string, error) {
-	params.ExpectedVersion = 0
+	params.ExpectedVersion, params.ApprovedBy, params.RequestedBy = 0, uuid.Nil, nil
 	canonical, err := json.Marshal(params)
 	if err != nil {
 		return "", err

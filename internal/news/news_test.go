@@ -245,23 +245,25 @@ func TestCoverOnlyFromTheClubsHosts(t *testing.T) {
 	}
 }
 
-// OwnPage (a send approved in core) opens the record's canonicalUrl; without
-// an https one, or without OwnPage, the setting's address stays.
+// OwnPage (a send approved in core) opens the record's canonicalUrl once the
+// site has its pages; without an https one, or without OwnPage, the setting's
+// address stays.
 func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
-	page := "https://yildizskylab.com/haberler/a"
+	page, home, built := "https://sub.yildizskylab.com/a", SiteURL+"/", SiteURL+"/haberler/a"
 	for name, test := range map[string]struct {
-		canonical string
-		ownPage   bool
-		want      string
+		mode, canonical string
+		ownPage         bool
+		want            string
 	}{
-		"own page":          {page, true, page},
-		"a person's send":   {page, false, SiteURL + "/"},
-		"no canonical":      {"", true, SiteURL + "/"},
-		"not https":         {"http://yildizskylab.com/haberler/a", true, SiteURL + "/"},
-		"not a web address": {"javascript:alert(1)", true, SiteURL + "/"},
+		"own page":          {ReadMorePages, page, true, page},
+		"no site pages yet": {ReadMoreHome, page, true, home},
+		"a person's send":   {ReadMorePages, page, false, built},
+		"no canonical":      {ReadMorePages, "", true, built},
+		"not https":         {ReadMorePages, "http://yildizskylab.com/haberler/b", true, built},
+		"not a web address": {ReadMorePages, "javascript:alert(1)", true, built},
 	} {
 		vars := Variables(Record{Slug: "a", Title: "A", Kind: KindNews, CanonicalURL: test.canonical}, FormatSummary, "", "",
-			MailOptions{ReadMore: ReadMoreHome, OwnPage: test.ownPage})
+			MailOptions{ReadMore: test.mode, OwnPage: test.ownPage})
 		if vars["ReadMoreUrl"] != test.want {
 			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], test.want)
 		}

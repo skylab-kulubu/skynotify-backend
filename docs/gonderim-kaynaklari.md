@@ -136,14 +136,17 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
   (`400 news_send.idempotency_key_required`) ve gönderim durdukça saklanır.
   Aynı anahtar ilk cevabı döner (`Idempotent-Replayed: true`), kayıt sonradan
   arşivlenmiş olsa da; başka istekle `422 news_send.idempotency_key_reused`.
-  `expected_version` isteğin parçası sayılmaz.
+  `expected_version`, `approved_by` ve `requested_by` karşılaştırılmaz: hesabı
+  silinen kişi yeniden denemeyi bozmaz.
 - **Sürüm.** Okunan kayıt beklenenden eskiyse 1 ve 2 saniye sonra yeniden
   okunur; hâlâ eskiyse `503 news_send.record_behind` (`Retry-After: 30`).
   Daha yeniyse o sürüm gider: `source.version` giden, `expected_version`
   beklenen sürümdür. Arşivli ya da bilinmeyen kayıt
   `409 news_send.not_published`.
-- **"Devamını oku"** kaydın `canonicalUrl`'una gider (yalnız `https`); yoksa
-  `SKYNOTIFY_NEWS_READ_MORE` geçerlidir.
+- **"Devamını oku"** `SKYNOTIFY_NEWS_READ_MORE=pages` iken kaydın
+  `canonicalUrl`'una gider (yalnız `https`; yoksa sitedeki sayfasına). `home`
+  iken sitede haber sayfası yoktur: `summary` isteği tam metin gider,
+  bağlantı ana sayfadır. Cevaptaki `format` giden biçimdir.
 - **Yeniden deneme.** `503` ve `409 news_send.cancel_finishing` aynı anahtarla
   yeniden denenir; öteki 4xx cevaplar kesindir. `409 news_send.already_sent`
   bu kitleye daha önce giden gönderimin kimliğini verir (`params.task_id`).

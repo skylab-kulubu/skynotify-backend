@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -117,6 +118,18 @@ func member(sub, email, reason string, categories ...string) news.Person {
 const webTeam = "0b000000-0000-4000-8000-0000000000f1"
 
 func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
+	return newNewsWorldReading(t, enabled, news.ReadMoreHome)
+}
+
+// silentKeycloak names no one: every lookup fails.
+type silentKeycloak struct{ noGroups }
+
+func (silentKeycloak) GetUser(context.Context, string) (*gocloak.User, error) {
+	return nil, errors.New("keycloak does not answer")
+}
+
+// newNewsWorldReading is newNewsWorld with SKYNOTIFY_NEWS_READ_MORE.
+func newNewsWorldReading(t *testing.T, enabled bool, readMore string) *newsWorld {
 	t.Helper()
 	ctx := context.Background()
 	postgres := testpostgres.StartDatabase(t)
@@ -148,8 +161,8 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
 	sends := handlers.NewNewsSendHandler(store, m, cms, audiences,
-		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome, RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}})
-	mails := handlers.NewMailHandler(store, m, noGroups{}, handlers.WithNewsSources(cms))
+		handlers.NewsSendOptions{Enabled: enabled, ReadMore: readMore, RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}})
+	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms))
 	registerNewsSendRoutes(api, auth, sends)
 	registerApprovedNewsRoutes(api, auth, sends, mails)
 	registerMailTaskRoutes(api, auth, mails)

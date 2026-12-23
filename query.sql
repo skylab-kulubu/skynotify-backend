@@ -964,6 +964,7 @@ ORDER BY created_at, id;
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,

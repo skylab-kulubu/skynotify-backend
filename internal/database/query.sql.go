@@ -4189,6 +4189,7 @@ const getMailTaskEventFacts = `-- name: GetMailTaskEventFacts :one
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,
@@ -4245,6 +4246,7 @@ type GetMailTaskEventFactsRow struct {
 	ID             uuid.UUID  `json:"id"`
 	SentBy         string     `json:"sent_by"`
 	SentByService  *bool      `json:"sent_by_service"`
+	ApprovedInCore bool       `json:"approved_in_core"`
 	CreatedAt      time.Time  `json:"created_at"`
 	EraseAfterSend bool       `json:"erase_after_send"`
 	PausedAt       *time.Time `json:"paused_at"`
@@ -4284,6 +4286,7 @@ func (q *Queries) GetMailTaskEventFacts(ctx context.Context, id uuid.UUID) (GetM
 		&i.ID,
 		&i.SentBy,
 		&i.SentByService,
+		&i.ApprovedInCore,
 		&i.CreatedAt,
 		&i.EraseAfterSend,
 		&i.PausedAt,

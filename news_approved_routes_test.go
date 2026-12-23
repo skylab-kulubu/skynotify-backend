@@ -127,7 +127,7 @@ func TestOnlyCoreSendsAnApprovedNewsRecord(t *testing.T) {
 // now, each with their own unsubscribe link; the send says who approved it.
 // The same key answers it again, whatever happened to the record since.
 func TestAnApprovedNewsRecordGoesOnceUnderItsKey(t *testing.T) {
-	w := newNewsWorld(t, true)
+	w := newNewsWorldReading(t, true, news.ReadMorePages)
 	w.seedTemplate()
 	page := "https://yildizskylab.com/duyurular/kayitlar"
 	w.edit("kayitlar", func(r *news.Record) { r.CanonicalURL = page })
@@ -153,13 +153,14 @@ func TestAnApprovedNewsRecordGoesOnceUnderItsKey(t *testing.T) {
 	w.cms.mu.Unlock()
 	w.audiences.err = context.DeadlineExceeded
 	again := body
-	again["expected_version"] = 4
+	// Published again since, and both accounts erased.
+	again["expected_version"], again["approved_by"], again["requested_by"] = 4, "00000000-0000-4000-8000-000000000000", nil
 	second := w.approve(token, "news:1:v3:a", again)
 	if second.status != fiber.StatusCreated || second.replayed != "true" || !bytes.Equal(second.raw, first.raw) {
 		t.Fatalf("again: %d %q %s, want the first answer %s", second.status, second.replayed, second.raw, first.raw)
 	}
 	other := maps.Clone(body)
-	other["format"] = "summary"
+	other["subject"] = "Başka konu"
 	if s := w.approve(token, "news:1:v3:a", other); s.status != fiber.StatusUnprocessableEntity || s.error.Code != "news_send.idempotency_key_reused" {
 		t.Fatalf("the key with another request: %d %s", s.status, s.raw)
 	}
@@ -363,5 +364,53 @@ func TestAnApprovedNewsSendLeavesOutWhoGotTheRecordAtAnOldAddress(t *testing.T) 
 	w.audiences.mu.Unlock()
 	if s := w.approve(token, "k2", approvedSend("kayitlar", 3, "members")); s.status != fiber.StatusCreated || s.result.Queued != 1 || s.result.Counts.AlreadyReceived != 2 {
 		t.Fatalf("every Member: %d %s", s.status, s.raw)
+	}
+}
+
+// A summary opens the record's own page once the site has News pages; until
+// then it goes as the whole text, the answer says so, and the link is the
+// site's home page.
+func TestAnApprovedSummaryGoesWholeUntilTheSiteHasNewsPages(t *testing.T) {
+	page := "https://yildizskylab.com/duyurular/kayitlar"
+	for mode, want := range map[string]struct {
+		format, link string
+		body         bool
+	}{
+		news.ReadMoreHome:  {news.FormatFull, "https://yildizskylab.com/", true},
+		news.ReadMorePages: {news.FormatSummary, page, false},
+	} {
+		w := newNewsWorldReading(t, true, mode)
+		w.seedTemplate()
+		w.edit("kayitlar", func(r *news.Record) { r.CanonicalURL, r.Body = page, "Yalnız gövdede" })
+		body := approvedSend("kayitlar", 3, "members")
+		body["format"] = news.FormatSummary
+		s := w.approve(bearer(t, newsService, true, newsServiceRoles...), "k", body)
+		if s.status != fiber.StatusCreated || s.result.Format != want.format {
+			t.Fatalf("%s: %d %s, want format %s", mode, s.status, s.raw, want.format)
+		}
+		if n := w.count(`SELECT count(*) FROM mail_queue WHERE body_html LIKE '%href="' || $1 || '"%'
+			AND (body_html LIKE '%Yalnız gövdede%') = $2`, want.link, want.body); n != s.result.Queued {
+			t.Errorf("%s: %d of %d mails link to %s, whole text %v", mode, n, s.result.Queued, want.link, want.body)
+		}
+	}
+}
+
+// The send's history names core as a service without asking Keycloak.
+func TestAnApprovedNewsSendsHistoryNamesAService(t *testing.T) {
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	sent := w.approve(bearer(t, newsService, true, newsServiceRoles...), "k", approvedSend("kayitlar", 3, "members"))
+	request := httptest.NewRequest(http.MethodGet, "/v1/mail_tasks/"+sent.result.ID.String()+"/events", nil)
+	request.Header.Set("Authorization", "Bearer "+bearer(t, yk, false, "skynotify:access", handlers.MailsReadRole))
+	response, err := w.app.Test(request, fiber.TestConfig{Timeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []handlers.MailTaskEvent
+	if err := json.NewDecoder(response.Body).Decode(&events); err != nil || len(events) == 0 {
+		t.Fatalf("%d %v", response.StatusCode, err)
+	}
+	if e := events[0]; e.Kind != handlers.SendEventCreated || e.Actor == nil || e.Actor.Kind != handlers.SendActorService {
+		t.Fatalf("created: %+v", events[0].Actor)
 	}
 }

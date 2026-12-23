@@ -144,13 +144,14 @@ type MailOptions struct {
 	// ImageHosts are the hosts a cover may come from (SKYNOTIFY_NEWS_IMAGE_HOSTS).
 	ImageHosts []string
 	// OwnPage opens "Devamını oku" on the record's canonicalUrl when it has
-	// an https one, whatever ReadMore says (a send approved in core).
+	// an https one (a send approved in core); only with ReadMorePages, since
+	// until then the site has no such page.
 	OwnPage bool
 }
 
 // readMore is where the mail's "Devamını oku" goes.
 func (o MailOptions) readMore(record Record) string {
-	if o.OwnPage {
+	if o.OwnPage && o.ReadMore == ReadMorePages {
 		if page := webLink(record.CanonicalURL); strings.HasPrefix(page, "https://") {
 			return page
 		}

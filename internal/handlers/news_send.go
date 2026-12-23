@@ -177,6 +177,8 @@ type NewsSendSource struct {
 type NewsSendResult struct {
 	CreatedMailTask
 	Source NewsSendSource `json:"source"`
+	// The format the mail went in, on POST /news_sends/approved only: full, whatever was asked, while SKYNOTIFY_NEWS_READ_MORE is home.
+	Format string `json:"format,omitempty" enums:"full,summary"`
 	// Rows queued to go, and rows written failed at queueing (a suppressed or unsubscribed address, a mail that did not render).
 	Queued int            `json:"queued"`
 	Failed int            `json:"failed"`
