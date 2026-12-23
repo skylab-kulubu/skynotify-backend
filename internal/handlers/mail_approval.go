@@ -257,8 +257,9 @@ type MailApprovalNotification struct {
 // the OpenAPI document, so preview_recipient is described on Get instead.
 type MailApproval struct {
 	MailApprovalItem
-	// How many it would reach now: its people, a list's members, a Keycloak group's members with an address. Null when Keycloak did not say in time.
+	// How many it would reach now: its people, a list's members, a Keycloak group's members a send goes to (group_skipped are the others). Null when Keycloak did not say in time.
 	RecipientCount   *int64                `json:"recipient_count"`
+	GroupSkipped     *GroupSkipped         `json:"group_skipped,omitempty"`
 	PreviewRecipient MailApprovalRecipient `json:"preview_recipient"`
 	// Null when it does not render; preview_error says why.
 	Preview      *MailApprovalPreview `json:"preview"`

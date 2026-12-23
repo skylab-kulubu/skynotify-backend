@@ -796,6 +796,9 @@ const docTemplate = `{
                         "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.",
                         "type": "boolean"
                     },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
                     "id": {
                         "type": "string"
                     },
@@ -1168,6 +1171,23 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.GroupSkipped": {
+                "properties": {
+                    "disabled": {
+                        "description": "Members whose account is disabled.",
+                        "type": "integer"
+                    },
+                    "no_email": {
+                        "description": "Members with an enabled account and no e-mail address.",
+                        "type": "integer"
+                    },
+                    "unverified": {
+                        "description": "Members with an enabled account whose address is not verified.",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.InboxCounts": {
                 "properties": {
                     "unread": {
@@ -1280,6 +1300,9 @@ const docTemplate = `{
                         "description": "Pending or returned past this, it expires.",
                         "type": "string"
                     },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
                     "history": {
                         "items": {
                             "$ref": "#/components/schemas/handlers.MailApprovalEvent"
@@ -1321,7 +1344,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "recipient_count": {
-                        "description": "How many it would reach now: its people, a list's members, a Keycloak group's members with an address. Null when Keycloak did not say in time.",
+                        "description": "How many it would reach now: its people, a list's members, a Keycloak group's members a send goes to (group_skipped are the others). Null when Keycloak did not say in time.",
                         "type": "integer"
                     },
                     "recipients": {
@@ -2224,6 +2247,9 @@ const docTemplate = `{
                     },
                     "failed": {
                         "type": "integer"
+                    },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
                     },
                     "id": {
                         "type": "string"
@@ -3723,6 +3749,9 @@ const docTemplate = `{
                         "description": "The ones that would get no mail by the failure class they would be written with (docs/delivery-failures.md): suppressed (an address on the suppression list), preference (the person said no: a category turned off, an inactive account, the address left the duyuru stream, no contact consent), reserved (an address in a domain reserved for examples and tests), render (the mail does not render for them). Every class is present.",
                         "type": "object"
                     },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
                     "no_consent": {
                         "description": "The part of classes.preference held for want of a contact consent (promotional, or an address without an account with no announcement consent).",
                         "type": "integer"
@@ -3868,6 +3897,9 @@ const docTemplate = `{
                     "display_name": {
                         "$ref": "#/components/schemas/teams.DisplayName"
                     },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
                     "id": {
                         "type": "string"
                     },
@@ -3880,7 +3912,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "recipient_count": {
-                        "description": "Its members and its Sub-teams' members, Leader groups included, who have an e-mail address, each once: no address, no name. Null when Keycloak did not say in time. A person who turned the Team's category off is counted here and skipped at the send.",
+                        "description": "Its members and its Sub-teams' members, Leader groups included, whom a send goes to, each once: no address, no name; group_skipped are the others. Null when Keycloak did not say in time. A person who turned the Team's category off is counted here and skipped at the send.",
                         "type": "integer"
                     }
                 },
@@ -7638,7 +7670,7 @@ const docTemplate = `{
                 ]
             },
             "post": {
-                "description": "Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.",
+                "description": "Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account, no address or an unverified address get no mail; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed.",
                 "operationId": "createMailTask",
                 "requestBody": {
                     "content": {
@@ -7673,6 +7705,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "The template or the list does not exist, or the Keycloak group has no member a send may go to"
                     },
                     "422": {
                         "content": {
@@ -8481,7 +8523,7 @@ const docTemplate = `{
         },
         "/mail_tasks/skip-count": {
             "post": {
-                "description": "Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.",
+                "description": "Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. A Keycloak group's members the send leaves out before it is queued (a disabled account, no address, an unverified address) are in neither recipients nor not_sent: group_skipped counts them, for a group only. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.",
                 "operationId": "countSkips",
                 "requestBody": {
                     "content": {
@@ -10531,7 +10573,7 @@ const docTemplate = `{
         },
         "/mailing_lists/{id}/recipients": {
             "get": {
-                "description": "Get all recipients in a mailing list or Keycloak group with pagination.",
+                "description": "Get all recipients in a mailing list or Keycloak group with pagination. A Keycloak group's are the members a send to it goes to: a disabled account, one without an address and one whose address is not verified are left out (POST /mail_tasks/skip-count group_skipped counts them).",
                 "operationId": "listRecipients",
                 "parameters": [
                     {
@@ -11618,7 +11660,7 @@ const docTemplate = `{
         },
         "/me/team_audiences": {
             "get": {
-                "description": "Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.",
+                "description": "Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an enabled account and a verified address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.",
                 "operationId": "listTeamAudiences",
                 "responses": {
                     "200": {

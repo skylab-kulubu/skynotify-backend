@@ -28,7 +28,8 @@ type SkipCount struct {
 	// The part of classes.preference held for want of a contact consent (promotional, or an address without an account with no announcement consent).
 	NoConsent int `json:"no_consent"`
 	// What core did not answer about, so is not counted: preference, consent. Empty when everything was counted.
-	Unknown []string `json:"unknown"`
+	Unknown      []string      `json:"unknown"`
+	GroupSkipped *GroupSkipped `json:"group_skipped,omitempty"`
 }
 
 // The roles a direct send takes (main.go): a list's, and a person's.
@@ -71,7 +72,7 @@ var errSkipCountUnavailable = apperrors.New("mail_task.skip_count_unavailable",
 // CountSkips godoc
 //
 //	@Summary		Count who a send would not reach
-//	@Description	Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.
+//	@Description	Before a send goes, or is submitted for approval, how many of its recipients would get no mail and why, by the rules the send itself goes by: the suppression list, a domain reserved for examples, the duyuru stream's unsubscribe record and core's preferences (while SKYNOTIFY_BULK_PREFERENCE is on), the contact consents (consent_gate.go), and whether the mail renders. The send is queued through its own path in a transaction that is always rolled back: nothing is written or sent, and the dispatcher is not told. Counts only: no address, name or row is returned. A Keycloak group's members the send leaves out before it is queued (a disabled account, no address, an unverified address) are in neither recipients nor not_sent: group_skipped counts them, for a group only. The body is the send's (as POST /mail_approvals takes it): a template and exactly one of mail_list_id (an internal list or a Keycloak group) and recipients (1..100 people), with its variables and purpose. A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read (as submitting it for approval does); people take skynotify:mails:send or skynotify:mails:write (who sends to them sees the outcome anyway). Core not answering never fails the count: what it did not say is left out and named in unknown. A send the send route would refuse (a promotional mail of an account template, the purpose's own refusals) is refused the same. One process runs two counts at once; one more is 503 skip_count.busy with Retry-After. Each count is logged with the caller, the source (list, group, people) and the numbers, never an address. A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing); past that it is cancelled and answered as an error.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -139,6 +140,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 		BodyVariables: variables, Purpose: purpose}
 
 	source := "people"
+	var skipped *GroupSkipped
 	switch {
 	case params.MailListID == nil:
 		for _, r := range params.Recipients {
@@ -165,6 +167,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 			return err
 		}
 		send.Recipients = groupRecipients(members)
+		skipped = groupSkipped(members)
 		source = "group"
 	}
 
@@ -182,7 +185,7 @@ func (h *mailHandlerImpl) CountSkips(c fiber.Ctx) error {
 	if unknown == nil {
 		unknown = []string{}
 	}
-	return c.JSON(SkipCount{Recipients: count.Recipients, NotSent: count.NotSent, Classes: count.Classes, NoConsent: count.NoConsent, Unknown: unknown})
+	return c.JSON(SkipCount{Recipients: count.Recipients, NotSent: count.NotSent, Classes: count.Classes, NoConsent: count.NoConsent, Unknown: unknown, GroupSkipped: skipped})
 }
 
 // missingOf is which of roles the caller lacks.

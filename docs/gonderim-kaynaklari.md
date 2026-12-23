@@ -118,8 +118,9 @@ hiçbir SkyNotify ucuna giremez. Onaylanan isteğinin sonucunu
 **Kişinin ekipleri.** `GET /v1/me/team_audiences` lider olduğu ekipleri yol
 sırasında verir: `id`, `path`, `code`, `display_name`, ağaç (`parent_id`,
 `depth`), sabit kategori (`team:<id>:duyuru`) ve alıcı sayısı (ekibin ve alt
-ekiplerinin e-postası olan üyeleri, Leader grupları dahil, kişi başı bir; adres
-ve ad yok). Anahtar kapalıyken `404 team_mail.off`.
+ekiplerinin hesabı açık, e-postası doğrulanmış üyeleri, Leader grupları dahil,
+kişi başı bir; adres ve ad yok; atlananlar `group_skipped`'te,
+[gonderim-motoru.md](gonderim-motoru.md#grubun-atlanan-üyeleri)). Anahtar kapalıyken `404 team_mail.off`.
 
 **Onay isteği.** `team_ids` (1..50) `mail_list_id`, `recipients` ve
 `form_source_id` yerine seçilir; `skynotify:lists:read` gerekmez. Her ekip
