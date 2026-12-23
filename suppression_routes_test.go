@@ -218,7 +218,7 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	}
 }
 
-// The bounce rate (login-ux spec §8's "bounce > 5%" threshold) and the NDR
+// The bounce rate (over 5% is the threshold) and the NDR
 // reader's state are read with skynotify:suppressions:manage: of the e-mails
 // sent in the last days, how many a report said did not reach their address,
 // and each mailbox's last poll and counts, without its delta link.

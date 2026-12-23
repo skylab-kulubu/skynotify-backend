@@ -377,7 +377,7 @@ queued at or after --before, left alone: 2
 	}
 }
 
-// Core replays a completed erasure with emails: [] (account erasure spec §8).
+// Core replays a completed erasure with emails: [].
 // Paused, the replay waits (202) on another person's queued mail that names the
 // erased person, since only a sent or failed mail's body is cleared. Once the
 // restored queue is closed, that mail is failed: the replay clears its body by
@@ -464,7 +464,7 @@ func TestErasureReplayFinishesOnceTheRestoredQueueIsClosed(t *testing.T) {
 		t.Errorf("Ayşe's notice after the replay = %+v", ayse)
 	}
 	// Deniz's own mail was never sent, and what it said of him is gone. The
-	// replay has no address to find the row itself by (spec §8).
+	// replay has no address to find the row itself by.
 	deniz := mailRow(t, postgres.Pool, "52000000-0000-4000-8000-0000000000d1")
 	if deniz.status != "failed" || deniz.subject != "" || deniz.body != "" || deniz.html != "" {
 		t.Errorf("Deniz's own mail after the replay = %+v", deniz)

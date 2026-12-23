@@ -1912,7 +1912,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "tracking_skip_reason": {
-                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion), so there is nothing to record an opening on. Null for every other send, tracked or not.",
+                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail), so there is nothing to record an opening on. Null for every other send, tracked or not.",
                         "enum": [
                             "erase_after_send"
                         ],
@@ -2403,7 +2403,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "tracking_skip_reason": {
-                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion), so there is nothing to record an opening on. Null for every other send, tracked or not.",
+                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail), so there is nothing to record an opening on. Null for every other send, tracked or not.",
                         "enum": [
                             "erase_after_send"
                         ],
@@ -5017,7 +5017,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "tracking_skip_reason": {
-                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient. Null for every other send, tracked or not.",
+                        "description": "Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail). Null for every other send, tracked or not.",
                         "enum": [
                             "erase_after_send"
                         ],
@@ -8750,7 +8750,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "End index (at most 100 rows a page)",
+                        "description": "End index (at most 100 rows a page: a longer range is not refused, it is cut to 100)",
                         "in": "query",
                         "name": "_end",
                         "schema": {

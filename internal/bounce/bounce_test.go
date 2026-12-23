@@ -198,7 +198,7 @@ func TestAReportIsRecordedOnce(t *testing.T) {
 	}
 }
 
-// Any other failure, and a delay, is recorded and never suppresses (§4).
+// Any other failure, and a delay, is recorded and never suppresses.
 func TestASoftFailureOrADelayIsOnlyRecorded(t *testing.T) {
 	db := store(t)
 	if got := process(t, db, "remote-mailbox-full.eml", "<ndr-full@uzak.example>"); got != bounce.OutcomeSoft {

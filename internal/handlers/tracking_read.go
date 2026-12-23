@@ -29,7 +29,7 @@ const trackingReadBudget = 2 * time.Second
 type TrackingSummary struct {
 	TrackingAvailable bool `json:"tracking_available"`
 	TrackingRequested bool `json:"tracking_requested"`
-	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient. Null for every other send, tracked or not.
+	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail). Null for every other send, tracked or not.
 	TrackingSkipReason *string            `json:"tracking_skip_reason" enums:"erase_after_send" extensions:"x-nullable"`
 	Retained           bool               `json:"retained"`
 	Withheld           bool               `json:"withheld"`

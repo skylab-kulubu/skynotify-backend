@@ -29,8 +29,8 @@ const MailsSendRole = "skynotify:mails:send"
 // two together to ADMIN and YK only (e-skylab-keycloak
 // config/reconcile-account-center.sh SKYNOTIFY_PRIVILEGED_ROLE_DEFINITIONS;
 // e-skylab ADR-0067: YK sends directly). skynotify:announcements:send, which
-// this used to read, left Keycloak's seed (YETKI-MATRISI §3 D-1: "YK sends
-// directly with mails:write and mails:send") and the reset window removes it.
+// this used to read, left Keycloak's seed (YK sends
+// directly with mails:write and mails:send) and the reset window removes it.
 // A service account never is one: core, the Keycloak mailer and Forms hold
 // mails:send for their single mails, and must not mail everyone or control
 // someone else's send.

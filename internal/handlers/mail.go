@@ -560,7 +560,7 @@ type MailTaskItem struct {
 	ContentExpiresAt *time.Time `json:"content_expires_at"`
 	// Whether the send is tracked: it asked for open and click tracking, and SkyNotify's tracking was on when it was queued; or it is a person's send queued while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); or it is a service's mail queued while SkyNotify tracked system mail (SKYNOTIFY_TRACKING_SYSTEM).
 	Tracking bool `json:"tracking"`
-	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion), so there is nothing to record an opening on. Null for every other send, tracked or not.
+	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail), so there is nothing to record an opening on. Null for every other send, tracked or not.
 	TrackingSkipReason *string `json:"tracking_skip_reason" enums:"erase_after_send" extensions:"x-nullable"`
 	SendPurposeFields
 	// While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.
@@ -601,7 +601,7 @@ type SendPurposeFields struct {
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
-//	@Param			_end		query		int			false	"End index (at most 100 rows a page)"
+//	@Param			_end		query		int			false	"End index (at most 100 rows a page: a longer range is not refused, it is cut to 100)"
 //	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"

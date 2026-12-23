@@ -22,7 +22,7 @@ import (
 //
 // A dump taken before an Account erasure brings back the mail still queued
 // when it was taken, mail to people erased since among it, and core's replay
-// (account erasure spec §8) cannot find that mail: core keeps no addresses.
+// cannot find that mail: core keeps no addresses.
 // So the queue the dump held is closed without sending. Every pending or
 // processing row queued before --before becomes failed with
 // restoreNotSentError; rows queued since are left to go out. The scheduled

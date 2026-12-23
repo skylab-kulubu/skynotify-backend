@@ -1,4 +1,4 @@
--- SkyNotify ad taşıması (ADR 0091, hub bileti skynotify-ad 02): şema geri göçü.
+-- SkyNotify ad taşıması (ADR 0091): şema geri göçü.
 --
 -- db/migrations/20261125090000_rename_to_skynotify.down.sql ile aynı şemayı
 -- kurar ve schema_migrations'ı önceki sürüme (20261124200000, dirty=false)

@@ -138,8 +138,7 @@ func scanAccountErasureReceipt(row pgx.Row) (*AccountErasureReceipt, error) {
 	return &receipt, nil
 }
 
-// EraseAccount erases one person from SkyNotify (ADR-0051; account erasure
-// spec §3.1), in one transaction under an advisory lock on the request id,
+// EraseAccount erases one person from SkyNotify (ADR-0051), in one transaction under an advisory lock on the request id,
 // and writes the receipt in it. A request that already has a receipt is not
 // done again: its receipt is returned. Two calls for one request at once do
 // the work once and return the same receipt.

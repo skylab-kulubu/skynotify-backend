@@ -40,7 +40,7 @@ import (
 )
 
 // PUT /v1/account-erasures/{request_id}: core's Erasure command for
-// SkyNotify (ADR-0051; account erasure spec §2).
+// SkyNotify (ADR-0051).
 
 const (
 	erasureIssuer   = "https://e.yildizskylab.com/realms/e-skylab"
@@ -818,8 +818,8 @@ func countingSMTP(t *testing.T) (mailer.SMTPConfig, *atomic.Int32) {
 // A restore brings the queue back as the dump held it: mail to the person a
 // worker had taken (processing, its lease long run out by the time the dump
 // is restored) and mail still waiting (pending). SkyNotify
-// starts with MAIL_SENDER=paused and core replays the erasure (account erasure
-// spec §8). The replay has to finish with 200 — not wait with 202 on a row no
+// starts with MAIL_SENDER=paused and core replays the erasure.
+// The replay has to finish with 200 — not wait with 202 on a row no
 // worker will ever finish — and nothing may reach the person.
 func TestErasureReplayAfterARestoreCompletesWithTheSenderPaused(t *testing.T) {
 	captureLogs(t)

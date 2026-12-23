@@ -131,7 +131,7 @@ func main() {
 	}
 
 	// JSON lines on stdout with the request's and the trace's ids (the
-	// internal observability contract, §2.1), and the tracer provider from
+	// internal observability contract), and the tracer provider from
 	// OTEL_*: without OTEL_EXPORTER_OTLP_ENDPOINT no span leaves the process
 	// and nothing connects anywhere (README, "Gözlemlenebilirlik").
 	logger := setupLogging(os.Stdout)
@@ -1468,7 +1468,7 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 
 // registerServiceRoutes serves what core calls as a service: public /v1
 // routes guarded by an application permission (Microsoft Graph's model). Each
-// checks its own token locally (account erasure spec §2.5): the calling
+// checks its own token locally: the calling
 // client's service account (client_id = azp, never a person's token whatever
 // its roles), for SkyNotify, with the route's role; then a budget per caller.
 // They take no person's token and have no skynotify:access, so they are

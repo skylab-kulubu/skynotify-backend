@@ -132,7 +132,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   için değişkenle kişiselleşmiş bağlantılar da kaydedilir ve yeniden yazılır;
   `mail_task_links.url` o kişiyi adlandırabilir. Hesap silme, yalnız kişiye
   giden gönderimin bağlantılarını boşaltır.
-- **Her `<a>` ayrı bağlantıdır** (yeniden yazım bileti 22): bağlantının
+- **Her `<a>` ayrı bağlantıdır**: bağlantının
   kimliği "(adres, o adresin postadaki kaçıncı `<a>`'sı)". Aynı adrese giden
   iki düğme iki satır, iki belirteç; `UNIQUE (task_id, url)` kalktı
   (göç `20261206200000`). Bir adresin `<a>` sayısı postadan postaya farklıysa
@@ -264,7 +264,10 @@ açılmasını hiçbir zaman engellemez).
   veren) adlandırsa da o kişi rol olmadan okuyamaz: sistem postasının
   gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin kendi
   gönderimi hangi şeritte olursa olsun, `/v1`'e erişen gönderen onun kişi
-  listesini rol olmadan da okur ("Kim okur").
+  listesini rol olmadan da okur ("Kim okur"). İstisna: 2026-11-24'ten önce
+  kuyruğa girmiş sistem şeridi tekil postasında gönderenin kişi mi servis mi
+  olduğu yazılı değildir; o posta sistem postası sayılır ve kişi listesi yalnız
+  `skynotify:mails:read` ile okunur.
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_SYSTEM=off` + yeniden dağıtım: yeni
   sistem postaları takipsiz. Bilinen sınır: kapatmadan önce kuyruğa girmiş
   (saniyeler içinde giden) sistem postası takipli gider, daha önce gitmiş
@@ -383,8 +386,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   kovası 50 olay denemesi/sn (patlama 50), en çok 8 eşzamanlı DB işlemi,
   işlem başına 500 ms bütçe ve 2048 girdilik/30 sn negatif önbellek vardır.
   Kova dolunca piksel ve kayıtlı yönlendirme yanıtı değişmez, olay atlanır.
-- Sınıflandırıcı sürümü `1`: UA sınıfı ve teslim zamanı sezgileri tasarım
-  notu 07 §3.2'deki gibidir. 5 sn içinde 3 farklı bağlantıya tıklamada aynı
+- Sınıflandırıcı sürümü `1`: UA sınıfı ve teslim zamanı sezgileri
+  `internal/tracking/classifier.go`'dadır. 5 sn içinde 3 farklı bağlantıya tıklamada aynı
   sürümdeki bütün patlama `scanner_likely` olur. IP hiç okunmaz; ham UA ve
   Referer saklanmaz. `/t/o` ve `/t/c` hata/bozuk yol dahil kendi yanıtını
   üretir: günlük yalnız uç adı, sonuç sınıfı ve süre taşır.
@@ -396,7 +399,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   listesini (`GET /v1/mail_tasks/{id}/tracking/recipients`) okur; sayılar,
   kuyruk ve içerik yine `skynotify:mails:read` ister. Uç `/v1`'dedir:
   `skynotify:access` taşımayan ekip postası Leader'ı oraya erişemez, kendi
-  gönderiminin kişilerini de göremez. Sistem şeridindeki gönderimin gönderen
+  gönderiminin kişilerini de göremez. Sistemin gönderdiği postanın gönderen
   kişisi yoktur. `skynotify:mails:tracking:read` ve
   `SKYNOTIFY_SENDER_SEES_RECIPIENTS` bu sürümle kalktı (ortamda kalan
   anahtar okunmaz). Kuyruk (`GET /{id}/queue`) ve içerik uçları

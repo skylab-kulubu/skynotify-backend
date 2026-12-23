@@ -74,9 +74,10 @@ Servis token'ıyla (Keycloak, core, Forms) gelen `/single` her zaman
 `POST /v1/notifications` amaç yazmaz (öncelik kuralı; toplu tür `duyuru`).
 
 **Kuyruk.** Takipsiz `islem` tekil posta sistem şeridine, takipli `islem` ve
-her `duyuru` tekil posta (takipsiz de) toplu şeride girer (takip yalnız toplu
-şeritte planlanır; takipli `islem` yine `bilgi@`'dan çıkar); liste, grup, Forms ve onaylı gönderim her zaman toplu
-şerittedir. Çıkış kaydı (`mail_unsubscribes`) yalnız `duyuru` akışına
+her `duyuru` tekil posta (takipsiz de) toplu şeride girer (takipte
+şablon ve şerit fark etmez, ama bir kişinin takip isteyen tekil postası toplu
+şeride girer; takipli `islem` yine `bilgi@`'dan çıkar); liste, grup, Forms ve
+onaylı gönderim her zaman toplu şerittedir. Çıkış kaydı (`mail_unsubscribes`) yalnız `duyuru` akışına
 uygulanır: işlem amaçlı Forms gönderiminin alıcısı çıkış yapmış olsa da alır.
 
 **Raporda.** `GET /v1/mail_tasks`, `/{id}`, ana sayfanın son gönderimleri ve

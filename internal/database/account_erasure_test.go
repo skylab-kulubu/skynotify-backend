@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Account erasure (ADR-0051; spec §3.1). Deniz Yılmaz is erased: a Keycloak
+// Account erasure (ADR-0051). Deniz Yılmaz is erased: a Keycloak
 // subject and two addresses, one of them stored with capitals. Ayşe Kaya is
 // in the same lists, sends and requests and keeps everything, and so does
 // every row that does not name Deniz — but for another Deniz Yılmaz, whose

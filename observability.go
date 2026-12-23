@@ -18,7 +18,7 @@ import (
 const serviceName = "skynotify-backend"
 
 // setupLogging points both of SkyNotify's loggers at w (stdout) with the
-// internal observability contract's fields (§2.1): zerolog's global logger,
+// internal observability contract's fields: zerolog's global logger,
 // which SkyNotify's own code writes with, and slog's default, which
 // skykit-go's packages (the access line, the events consumer) write with.
 // Both write time (UTC, ms), level (lower case), msg and service, and

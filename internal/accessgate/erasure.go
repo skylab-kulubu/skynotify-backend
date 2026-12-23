@@ -6,7 +6,7 @@ import (
 )
 
 // Erasing is whether core is erasing a person, as the Erasure command needs
-// to know before it erases anything (account erasure spec §5 rule 2): a
+// to know before it erases anything: a
 // stolen core-erasure secret must not erase someone who never asked.
 type Erasing int
 
