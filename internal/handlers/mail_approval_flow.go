@@ -619,18 +619,18 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 			return err
 		}
 		if tracked && prepared.groupMembers != nil {
-			prepared.tracking = h.mailer.ResolveTracking(ctx, view.MailApproval.TemplateID, view.MailApproval.MailListID, prepared.groupMembers)
+			prepared.tracking = h.mailer.ResolveTracking(ctx, prepared.groupMembers)
 		}
 	}
 	// People named one by one: their accounts are found by address, and core
 	// asked, before the lock too.
 	if action.sends && tracked && view.MailApproval.MailListID == nil && view.MailApproval.FormSourceID == nil {
-		prepared.tracking = h.mailer.ResolvePeopleTracking(ctx, view.MailApproval.TemplateID, recipientsOfView(view))
+		prepared.tracking = h.mailer.ResolvePeopleTracking(ctx, recipientsOfView(view))
 	}
 	// A Forms source's respondents, the same way, while SkyNotify tracks every
 	// person's send.
 	if action.sends && view.MailApproval.FormSourceID != nil {
-		prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *view.MailApproval.FormSourceID, view.MailApproval.SubmitterSub, view.MailApproval.TemplateID, false)
+		prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *view.MailApproval.FormSourceID, view.MailApproval.SubmitterSub, false)
 	}
 	if action.check != nil {
 		if prepared.checked, err = action.check(ctx, view, caller); err != nil {
@@ -1092,7 +1092,7 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 	// A Forms source's send is tracked only while SkyNotify tracks every
 	// person's send: it has no box.
 	tracked := (send.formSourceID == nil || h.mailer.OperatorTrackingAlways()) &&
-		operatorTracking(ctx, h.mailer, send.tracking, checked.template.ID, send.mailListID)
+		operatorTracking(h.mailer, send.tracking)
 	if _, err := q.ResubmitMailApproval(ctx, database.ResubmitMailApprovalParams{
 		TemplateID:              checked.template.ID,
 		TemplateVersionID:       checked.versionID,

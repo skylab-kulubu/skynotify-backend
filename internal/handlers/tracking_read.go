@@ -27,8 +27,10 @@ const trackingReadBudget = 2 * time.Second
 // send's people (GET /mail_tasks/{id}/tracking/recipients), so a screen asks
 // for them only then.
 type TrackingSummary struct {
-	TrackingAvailable  bool               `json:"tracking_available"`
-	TrackingRequested  bool               `json:"tracking_requested"`
+	TrackingAvailable bool `json:"tracking_available"`
+	TrackingRequested bool `json:"tracking_requested"`
+	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient. Null for every other send, tracked or not.
+	TrackingSkipReason *string            `json:"tracking_skip_reason" enums:"erase_after_send" extensions:"x-nullable"`
 	Retained           bool               `json:"retained"`
 	Withheld           bool               `json:"withheld"`
 	RecipientsReadable bool               `json:"recipients_readable"`
@@ -194,7 +196,7 @@ func (h *mailHandlerImpl) GetTracking(c fiber.Ctx) error {
 			aggregate.ClicksByLink[i].TrackingLinkName = link.name
 		}
 	}
-	return c.JSON(TrackingSummary{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingRequested: task.TrackingRequested, Retained: retained, RecipientsReadable: mayReadTrackingPeople(c, task), Report: aggregate})
+	return c.JSON(TrackingSummary{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingRequested: task.TrackingRequested, TrackingSkipReason: trackingSkipReason(task.EraseAfterSend), Retained: retained, RecipientsReadable: mayReadTrackingPeople(c, task), Report: aggregate})
 }
 
 // trackingReportOf is a send's counts as GET /mail_tasks/{id}/tracking reads
@@ -243,7 +245,7 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 	if caller.has(MailsReadRole) {
 		return true
 	}
-	return caller.sub != "" && caller.sub == task.SentBy && !service && !task.SystemLane
+	return caller.sub != "" && caller.sub == task.SentBy && !service && !task.SystemMail
 }
 
 // GetTrackingRecipients godoc

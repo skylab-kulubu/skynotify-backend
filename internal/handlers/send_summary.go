@@ -545,12 +545,13 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 				CommercialContentAbsent: send.CommercialContentAbsent,
 				OwnEventStatement:       send.OwnEventStatement,
 			},
-			Schedule:     sendSchedule(send),
-			PausedAt:     send.PausedAt,
-			PausedReason: send.PausedReason,
-			CancelledAt:  send.CancelledAt,
-			Source:       sendSource(send),
-			Channels:     send.Channels,
+			TrackingSkipReason: trackingSkipReason(send.EraseAfterSend),
+			Schedule:           sendSchedule(send),
+			PausedAt:           send.PausedAt,
+			PausedReason:       send.PausedReason,
+			CancelledAt:        send.CancelledAt,
+			Source:             sendSource(send),
+			Channels:           send.Channels,
 		}
 		if counts := inboxOf[mailer.InboxCounts](send.InboxCounts); counts != nil {
 			items[i].InboxWritten = counts.Written

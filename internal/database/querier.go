@@ -78,10 +78,6 @@ type Querier interface {
 	// went to before; none for a request to a list. emails and full_names pair up
 	// by index.
 	ClearMailApprovalRecipients(ctx context.Context, approvalID uuid.UUID) error
-	// A send that asked for tracking but can never be tracked (single mail, a
-	// System or sensitive template) says it is not tracked: no token, no row
-	// reasons, tracking_requested false, as TrackingApplies told the caller.
-	ClearMailTaskTracking(ctx context.Context, taskID uuid.UUID) error
 	// A tracked row whose mail goes out while SKYNOTIFY_TRACKING is off: it goes
 	// out clean and its token is closed, so nothing is recorded for it should the
 	// flag be turned on again.
@@ -430,6 +426,13 @@ type Querier interface {
 	// request names them (Silinmiş kullanıcı once erased). No row: a direct send.
 	GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUID) (GetMailTaskApprovalSourceRow, error)
 	GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTaskByIdRow, error)
+	// Whether a tracked send's links may be counted: whether its template is a
+	// System template, and whether its content is sensitive by the one definition
+	// the content panel uses (mail_task_content_sensitive: the
+	// template says so now or said so when the send was queued, or its key is
+	// locked sensitive). The pixel does not depend on it. A send without a
+	// template counts as both.
+	GetMailTaskClickExclusion(ctx context.Context, taskID uuid.UUID) (GetMailTaskClickExclusionRow, error)
 	// What the task controls (pause, resume, cancel) need to know about a send:
 	// whether it is one (bulk: its rows are in the bulk lane), who sent it, and
 	// whether any of its rows are still to be sent.
@@ -468,12 +471,6 @@ type Querier interface {
 	// together say whether it is account mail (mailer.AccountMail), and the
 	// send's purpose, which says its stream (mailer.LaneOf).
 	GetMailTaskTemplateKey(ctx context.Context, taskID uuid.UUID) (GetMailTaskTemplateKeyRow, error)
-	// Whether a send is never tracked, whatever was asked: its template is a
-	// System template, or its content is sensitive by the one definition the
-	// content panel uses (mail_task_content_sensitive: the
-	// template says so now or said so when the send was queued, or its key is
-	// locked sensitive). A send without a template is never tracked.
-	GetMailTaskTrackingExclusion(ctx context.Context, taskID uuid.UUID) (GetMailTaskTrackingExclusionRow, error)
 	// A list's addresses, for the bulk preference check before its send is
 	// queued (mailer, preference_gate.go): the send's insert reads the list
 	// again, in its transaction.
@@ -532,12 +529,6 @@ type Querier interface {
 	GetTemplateById(ctx context.Context, id uuid.UUID) (Template, error)
 	GetTemplateByIdIncludingArchived(ctx context.Context, id uuid.UUID) (Template, error)
 	GetTemplateByKey(ctx context.Context, key *string) (Template, error)
-	// Whether a send of a template would never be tracked, asked before the send
-	// exists so core is not asked about its people for nothing: a System
-	// template, or content sensitive as mail_task_content_sensitive() reads it
-	// for a send to many (bulk) or to one. GetMailTaskTrackingExclusion, in the
-	// send's transaction, decides.
-	GetTemplateTrackingExclusion(ctx context.Context, arg GetTemplateTrackingExclusionParams) (GetTemplateTrackingExclusionRow, error)
 	// One version of one template, whole. A version of another template is not
 	// found here.
 	GetTemplateVersion(ctx context.Context, arg GetTemplateVersionParams) (GetTemplateVersionRow, error)
@@ -1243,11 +1234,12 @@ type Querier interface {
 	// send: no row when another request sent, changed or deleted it first.
 	TakeMailTaskDraft(ctx context.Context, arg TakeMailTaskDraftParams) (int64, error)
 	TrackingHasOpen(ctx context.Context, queueID uuid.UUID) (bool, error)
-	// system_lane: a row of the send is in the system lane (priority > 0, as
-	// ProcessSystemQueueItems reads it). A tracked mail there is always one the
-	// system sends (a service's single mail, SkyNotify's own approval notice): a
-	// person's tracked send is in the bulk lane, and the system lane is never
-	// tracked as a person asks. Its people are read with the role only.
+	// system_mail: a mail the system sends (a service's single mail, SkyNotify's
+	// own approval notice, core's notification): a row of the send is in the
+	// system lane (priority > 0, as ProcessSystemQueueItems reads it) and no person
+	// queued it (sent_by_service false). Its people are read with the role only.
+	// erase_after_send: the send keeps no record of its recipient, so it is never
+	// tracked.
 	TrackingTaskAccess(ctx context.Context, id uuid.UUID) (TrackingTaskAccessRow, error)
 	// TrackingTaskAccess for several sends at once (an approved Mail onayı
 	// request's, GET /mail_approvals/{id} result), in no order.

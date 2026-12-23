@@ -280,10 +280,10 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 		duyuru, statement := mailer.PurposeDuyuru, true
 		purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
 	}
-	tracking := (inbox == nil || !inbox.Only) && operatorTracking(ctx, h.mailer, params.Tracking, template.ID, nil)
+	tracking := (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, params.Tracking)
 	var preferences *mailer.TrackingPreferences
 	if tracking && len(recipients) > 0 {
-		preferences = h.mailer.ResolveTracking(ctx, template.ID, nil, mailer.Addressed(recipients))
+		preferences = h.mailer.ResolveTracking(ctx, mailer.Addressed(recipients))
 	}
 
 	result := NewsSendResult{Source: NewsSendSource{Ref: sourceRef, Slug: record.Slug, Version: record.Version, Kind: record.Kind}}

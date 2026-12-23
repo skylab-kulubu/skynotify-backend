@@ -336,7 +336,7 @@ func TestASendInATransactionTracksWhomCoreWasNotAskedAbout(t *testing.T) {
 
 	// Asked about Ayşe and the member without an id only, before the
 	// transaction; Mehmet and Zeynep are in the send but not in the answer.
-	asked := m.ResolveTracking(ctx, announcementTemplate, &announcementList, []mailer.RecipientInfo{group[0], group[3]})
+	asked := m.ResolveTracking(ctx, []mailer.RecipientInfo{group[0], group[3]})
 	if len(prefs.openTx) != 1 || prefs.openTx[0] != 0 {
 		t.Fatalf("ResolveTracking asked core %d times with %v transactions open", len(prefs.openTx), prefs.openTx)
 	}
@@ -377,40 +377,42 @@ func TestASendInATransactionTracksWhomCoreWasNotAskedAbout(t *testing.T) {
 	}
 }
 
-// Single mail (the system lane), a System template, a sensitive template and
-// a template whose key is locked sensitive are never tracked, the flag on and
-// tracking asked for: no token, no link, core not asked, and the send says it
-// is not tracked (tracking_requested false, no row reasons), as
-// TrackingApplies told the caller beforehand.
-func TestNoTokenWhereTrackingNeverGoes(t *testing.T) {
+// Tracking asked for, neither the lane nor the template keeps a send from it:
+// a mail in the system lane has its token and its links, core asked with no
+// transaction open; one of a System template, a sensitive one or one whose key
+// is locked sensitive has a token for whom core allows and no link at all, so
+// no one-time link of it goes through a redirect.
+func TestEveryLaneAndTemplateIsTrackedAsAsked(t *testing.T) {
 	captureMailerLogs(t)
 	db := trackingQueue(t)
 	prefs := coreSays()
-	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn, trackingOn(prefs))
+	prefs.db = db
+	accounts := ayseHasAnAccount(db)
+	relay := startAnsweringRelay(t, "", "")
+	m := mailer.NewMailer(db, answeringConfig(relay), mailer.SenderOn, operatorTracking(tracking.ModeOff, prefs, accounts))
+	plainSMTP(m)
 	ctx := context.Background()
 
-	for template, applies := range map[uuid.UUID]bool{
-		announcementTemplate: true, systemTemplate: false, sensitiveTemplate: false, lockedKeyTemplate: false,
-	} {
-		if got := m.TrackingApplies(ctx, template, &announcementList); got != applies {
-			t.Errorf("TrackingApplies(%s) = %v, want %v", template, got, applies)
-		}
-	}
-	if m.TrackingApplies(ctx, uuid.New(), &announcementList) {
-		t.Error("TrackingApplies of a template that is not there")
-	}
-
-	var tasks []uuid.UUID
 	single := announcementTemplate
-	task, err := m.EnqueueSingle(ctx, database.CreateSingleMailTaskParams{
+	inLane, err := m.EnqueueSingle(ctx, database.CreateSingleMailTaskParams{
 		SentBy: laneSender, TemplateID: &single, BodyVariables: []byte(`{}`),
 		RecipientFullName: "Ayşe Yılmaz", RecipientEmail: "ayse@example.com", TrackingRequested: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks = append(tasks, task)
-	for _, template := range []uuid.UUID{systemTemplate, sensitiveTemplate, lockedKeyTemplate} {
+	row := trackedRows(t, db, inLane)["ayse@example.com"]
+	if !trackingRequested(t, db, inLane) || laneOfTask(t, db, inLane) != mailer.PrioritySystem || len(row.token) != tracking.RecipientTokenBytes {
+		t.Errorf("system lane: requested %v, lane %d, token %x; want tracked there", trackingRequested(t, db, inLane), laneOfTask(t, db, inLane), row.token)
+	}
+	if links := linksOf(t, db, inLane); len(links) == 0 {
+		t.Error("system lane: no link registered")
+	}
+	if len(prefs.asked()) != 1 || len(accounts.asked) != 1 || prefs.openTx[0] != 0 || accounts.openTx[0] != 0 {
+		t.Errorf("system lane: core asked %d times (%v transactions open), Keycloak %d (%v); want once each, none open", len(prefs.asked()), prefs.openTx, len(accounts.asked), accounts.openTx)
+	}
+
+	for name, template := range map[string]uuid.UUID{"System": systemTemplate, "sensitive": sensitiveTemplate, "locked key": lockedKeyTemplate} {
 		task, err := m.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
 			SentBy: laneSender, TemplateID: template, BodyVariables: []byte(`{}`),
 			Recipients: groupOf(), Tracking: true,
@@ -418,24 +420,39 @@ func TestNoTokenWhereTrackingNeverGoes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tasks = append(tasks, task)
-	}
-
-	for i, task := range tasks {
-		if trackingRequested(t, db, task) {
-			t.Errorf("send %d says it is tracked", i)
-		}
-		for email, row := range trackedRows(t, db, task) {
-			if row.token != nil || row.reason != "" {
-				t.Errorf("send %d, %s: token %x, reason %q; want neither", i, email, row.token, row.reason)
-			}
+		rows := trackedRows(t, db, task)
+		if !trackingRequested(t, db, task) || len(rows["ayse@example.com"].token) != tracking.RecipientTokenBytes ||
+			rows["mehmet@example.com"].token != nil || rows["mehmet@example.com"].reason != tracking.SkipPreferenceOff {
+			t.Errorf("%s: requested %v, rows %+v; want tracked as core says", name, trackingRequested(t, db, task), rows)
 		}
 		if links := linksOf(t, db, task); len(links) != 0 {
-			t.Errorf("send %d registered links %+v", i, links)
+			t.Errorf("%s: registered links %+v", name, links)
 		}
 	}
-	if asked := prefs.asked(); len(asked) != 0 {
-		t.Errorf("core was asked %v; a send never tracked asks no one", asked)
+
+	// Through the relay a sensitive mail is the kept one with the pixel, and
+	// every link in it goes to its own address.
+	reset, err := m.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
+		SentBy: laneSender, TemplateID: sensitiveTemplate, BodyVariables: []byte(`{}`),
+		Recipients: groupOf()[:1], Tracking: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendAll(t, db, m, relay, reset)
+	sent := trackedRows(t, db, reset)["ayse@example.com"]
+	pixel := tracking.PixelHTML(tracking.PixelURL(trackingBase, sent.token))
+	found := false
+	for _, raw := range relay.taken() {
+		if mail := parseRelayed(t, raw); strings.Contains(mail.html, pixel) {
+			found = true
+			if restored := strings.Replace(mail.html, pixel, "", 1); restored != sent.bodyHTML {
+				t.Errorf("the sensitive mail is more than the kept mail and the pixel:\n got %q\nwant %q", restored, sent.bodyHTML)
+			}
+		}
+	}
+	if !found {
+		t.Error("no mail went out with the sensitive mail's pixel")
 	}
 }
 

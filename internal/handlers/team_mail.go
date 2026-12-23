@@ -274,8 +274,7 @@ func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.G
 	if tracked {
 		for i := range plan.sends {
 			if len(plan.sends[i].recipients) > 0 {
-				id := plan.sends[i].id
-				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, a.TemplateID, &id, plan.sends[i].recipients)
+				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, plan.sends[i].recipients)
 			}
 		}
 	}

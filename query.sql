@@ -1751,36 +1751,18 @@ INSERT INTO mail_queue (
     sqlc.arg(failure_class)::text
 );
 
--- Whether a send is never tracked, whatever was asked: its template is a
--- System template, or its content is sensitive by the one definition the
--- content panel uses (mail_task_content_sensitive: the
+-- Whether a tracked send's links may be counted: whether its template is a
+-- System template, and whether its content is sensitive by the one definition
+-- the content panel uses (mail_task_content_sensitive: the
 -- template says so now or said so when the send was queued, or its key is
--- locked sensitive). A send without a template is never tracked.
--- name: GetMailTaskTrackingExclusion :one
+-- locked sensitive). The pixel does not depend on it. A send without a
+-- template counts as both.
+-- name: GetMailTaskClickExclusion :one
 SELECT COALESCE(t.system, true)::boolean                                       AS system_template,
        (t.id IS NULL OR mail_task_content_sensitive(mt.id))::boolean AS content_sensitive
 FROM mail_tasks mt
          LEFT JOIN templates t ON t.id = mt.template_id
 WHERE mt.id = sqlc.arg(task_id);
-
--- Whether a send of a template would never be tracked, asked before the send
--- exists so core is not asked about its people for nothing: a System
--- template, or content sensitive as mail_task_content_sensitive() reads it
--- for a send to many (bulk) or to one. GetMailTaskTrackingExclusion, in the
--- send's transaction, decides.
--- name: GetTemplateTrackingExclusion :one
-SELECT t.system::boolean                                                                            AS system_template,
-       (template_key_content_locked(t.key) OR COALESCE(t.content_sensitive, NOT sqlc.arg(bulk)::boolean))::boolean AS content_sensitive
-FROM templates t
-WHERE t.id = sqlc.arg(template_id);
-
--- A send that asked for tracking but can never be tracked (single mail, a
--- System or sensitive template) says it is not tracked: no token, no row
--- reasons, tracking_requested false, as TrackingApplies told the caller.
--- name: ClearMailTaskTracking :exec
-UPDATE mail_tasks
-SET tracking_requested = false
-WHERE id = sqlc.arg(task_id);
 
 -- A tracked send's links that are the same for every recipient, each with
 -- its own token (open and click tracking), its label and role (one row per
@@ -2447,7 +2429,8 @@ SELECT mt.id,
        mt.source_counts,
        mt.channels,
        mt.inbox,
-       mt.inbox_counts
+       mt.inbox_counts,
+       mt.erase_after_send
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2635,7 +2618,8 @@ SELECT mt.id,
        mt.source_counts,
        mt.channels,
        mt.inbox,
-       mt.inbox_counts
+       mt.inbox_counts,
+       mt.erase_after_send
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -3224,16 +3208,19 @@ WHERE e.queue_id = sqlc.arg(queue_id) AND e.kind = 'click'
          AND b.classifier_version = sqlc.arg(classifier_version)
          AND b.occurred_at BETWEEN sqlc.arg(at)::timestamptz - interval '5 seconds' AND sqlc.arg(at)) >= 3;
 
--- system_lane: a row of the send is in the system lane (priority > 0, as
--- ProcessSystemQueueItems reads it). A tracked mail there is always one the
--- system sends (a service's single mail, SkyNotify's own approval notice): a
--- person's tracked send is in the bulk lane, and the system lane is never
--- tracked as a person asks. Its people are read with the role only.
+-- system_mail: a mail the system sends (a service's single mail, SkyNotify's
+-- own approval notice, core's notification): a row of the send is in the
+-- system lane (priority > 0, as ProcessSystemQueueItems reads it) and no person
+-- queued it (sent_by_service false). Its people are read with the role only.
+-- erase_after_send: the send keeps no record of its recipient, so it is never
+-- tracked.
 -- name: TrackingTaskAccess :one
 SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
        COALESCE((SELECT max(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS sent_at,
        COALESCE((SELECT min(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS started_at,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0) AS system_lane
+       (t.sent_by_service IS NOT FALSE
+           AND EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0))::boolean AS system_mail,
+       t.erase_after_send
 FROM mail_tasks t WHERE t.id = $1;
 
 -- TrackingTaskAccess for several sends at once (an approved Mail onayı
@@ -3242,7 +3229,9 @@ FROM mail_tasks t WHERE t.id = $1;
 SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
        COALESCE((SELECT max(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS sent_at,
        COALESCE((SELECT min(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS started_at,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0) AS system_lane
+       (t.sent_by_service IS NOT FALSE
+           AND EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0))::boolean AS system_mail,
+       t.erase_after_send
 FROM mail_tasks t WHERE t.id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- Aggregates remain inside PostgreSQL: a report never loads raw events or

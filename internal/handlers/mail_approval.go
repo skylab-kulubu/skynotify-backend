@@ -211,7 +211,7 @@ type MailApprovalItem struct {
 	TeamIDs []uuid.UUID `json:"team_ids"`
 	// What happened to it last.
 	LastEvent *MailApprovalEvent `json:"last_event"`
-	// The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
+	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved, as submitted. Null for a request submitted while SkyNotify's purposes were off: approved while they are on, it goes as duyuru, club:duyuru.
 	SendPurposeFields
@@ -435,7 +435,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			BodyVariables:            send.variables,
 			At:                       now,
 			DeadlineAt:               now.Add(mailApprovalDeadline),
-			TrackingRequested:        operatorTracking(c.Context(), h.mailer, send.tracking, checked.template.ID, send.mailListID),
+			TrackingRequested:        operatorTracking(h.mailer, send.tracking),
 			Purpose:                  send.purpose.Purpose,
 			Category:                 send.purpose.Category,
 			TransactionalStatement:   send.purpose.TransactionalStatement,

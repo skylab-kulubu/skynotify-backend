@@ -28,8 +28,8 @@ func (m *mailerImpl) EnqueuePeople(ctx context.Context, sends []database.CreateS
 			people[i] = RecipientInfo{FullName: send.RecipientFullName, Email: send.RecipientEmail}
 		}
 		first := sends[0]
-		if first.TrackingRequested && first.TemplateID != nil {
-			preferences = m.ResolvePeopleTracking(ctx, *first.TemplateID, people)
+		if first.TrackingRequested {
+			preferences = m.ResolvePeopleTracking(ctx, people)
 		}
 		var err error
 		if verdicts, err = m.ResolvePreferences(ctx, SendPurpose{Purpose: first.Purpose, Category: first.Category}, people); err != nil {

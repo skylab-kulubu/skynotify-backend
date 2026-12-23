@@ -62,16 +62,16 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 - **Kim takip edilir (gönderim kuyruğa yazılırken sabitlenir):** bayrak açık;
   gönderim `tracking: true` istedi (`POST /v1/mail_tasks`, bir kişinin
   `POST /v1/mail_tasks/single` gönderimi, listeye ya da kişilere Mail onayı
-  isteği); satır toplu şeritte; şablon System değil ve hassas değil
+  isteği). Şablon ve şerit fark etmez: System ya da hassas şablon
   (`mail_task_content_sensitive()`, içerik panelinin tek tanımı; kişilere
   giden gönderimde içeriği hakkında bir şey söylemeyen şablon hassas
-  sayılır). Servislerin postaları bu kurala değil `SKYNOTIFY_TRACKING_SYSTEM`'e
-  bağlıdır (aşağıda, "Sistem postaları"); `SKYNOTIFY_TRACKING_OPERATOR=on`
+  sayılır) yalnız piksel alır, hiçbir bağlantısı yeniden yazılmaz: tek
+  kullanımlık bağlantı yönlendirmeden geçmez. Servislerin postaları bu
+  kurala değil `SKYNOTIFY_TRACKING_SYSTEM`'e bağlıdır (aşağıda, "Sistem postaları"); `SKYNOTIFY_TRACKING_OPERATOR=on`
   iken bir kişinin her gönderimi istese de istemese de takip edilir ve bu
-  paragrafın şablon ve bağlantı kuralı yerine sistem postalarınınki geçer
-  (aşağıda, "Operatör postaları"). Bayrak kapalıyken ya da şablon
-  System/hassasken alan yok sayılır: yanıt, gönderim ve onay isteği `tracking: false` der, satırlara
-  neden yazılmaz. Sonra alıcının Keycloak `sub`'ı biliniyor
+  paragrafın bağlantı kuralı yerine "Operatör postaları"ndaki geçer
+  (aşağıda). Bayrak kapalıyken alan yok sayılır: yanıt, gönderim ve onay
+  isteği `tracking: false` der, satırlara neden yazılmaz. Sonra alıcının Keycloak `sub`'ı biliniyor
   (`recipient_sub`: Keycloak grubu üyeleri ve kişilere tek tek gönderimde
   adresten bulunan hesap, aşağıda) ve core izin veriyor.
   core'a gönderimin veritabanı işlemi **başlamadan önce** sorulur (Mail
@@ -106,8 +106,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   ona grup üyeleri gibi sorulur; geri alma ve hesap silme bu satırları da
   kapsar. Servis hesabı Keycloak'ta kullanıcı okuyabilmeli (`view-users`;
   `GET /users/{id}` için zaten gerekiyor). Takip isteyen ve alabilen
-  `/single` gönderimi toplu şeride girer (operatör postası); sistem şeridi
-  istekle hiçbir zaman takip edilmez. Bir servisin token'ıyla gelen
+  `/single` gönderimi toplu şeride girer (operatör postası). Bir servisin token'ıyla gelen
   `/single` (Keycloak, core, Forms: hesap ve işlem postaları) takip isteyemez:
   alan yok sayılır, posta sistem şeridinde kalır ve yalnız
   `SKYNOTIFY_TRACKING_SYSTEM=on` iken takip edilir (aşağıda). Forms kaynağı
@@ -117,9 +116,9 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   gönderimde herkes takip edilir, gönderim durmaz.
   Uyarı satırı `"event":"tracking_preferences_unavailable"` (`"cause":"core"`
   ya da sorulmadıysa `"not_asked"`) gönderim kimliğini ve kişi sayısını yazar,
-  kimseyi adlandırmaz. System ya da hassas şablonun gönderiminde core'a hiç
-  sorulmaz.
-- **Bağlantılar:** takip edilen satırı olan gönderimde, bütün alıcıların
+  kimseyi adlandırmaz.
+- **Bağlantılar:** takip edilen satırı olan, şablonu System ya da hassas
+  olmayan gönderimde, bütün alıcıların
   postasında aynı olan `http`/`https` bağlantıları (sırayla, en çok 100)
   kendi 8 baytlık belirteçleriyle `mail_task_links`'e yazılır. Değişkenle
   kişiselleşmiş bağlantı (alıcıdan alıcıya değişen), `mailto:`, `tel:`, `#…`,
@@ -184,6 +183,15 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   `mails:read`'i olmayan, yalnız onaya sunan kişi de görür); gönderim
   satırları, Mail onayı isteği ve `POST /v1/mail_tasks/single` yanıtı
   `tracking` alanı taşır.
+- **Hiç takip edilemeyen gönderim:** alıcısının kaydını tutmayan posta
+  (`erase_after_send`, [hesap-silme-ve-tek-posta](hesap-silme-ve-tek-posta.md)).
+  Satır posta gidince silinir, açılmanın yazılacağı bir kayıt kalmaz. Yanıt
+  nedeni `tracking_skip_reason: "erase_after_send"` ile söyler:
+  `POST /v1/mail_tasks/single` (öteki gönderimlerde alan yoktur),
+  `GET /v1/mail_tasks`, `GET /v1/mail_tasks/{id}` ve
+  `GET /v1/mail_tasks/{id}/tracking` (öteki gönderimlerde `null`). Bir
+  alıcının `tracking_skip_reason`'ı ayrıdır: o, takipli bir gönderimde o
+  kişinin neden takip edilmediğidir.
 - **Hesap silme** kişiye giden satırların olaylarını siler, belirteçlerini
   siler (`tracking_token` NULL), kişiyi adlandıran (yazıldığı gibi ya da URL çözülmüş) ya da yalnız
   ona giden gönderimin bağlantılarının adresini boşaltır; sayaçlar
@@ -249,13 +257,14 @@ açılmasını hiçbir zaman engellemez).
   `POST /v1/mail_tasks/single` yanıtı alıcı gerçekten takip ediliyorsa
   (belirteç aldıysa) `tracking: true`, core hayır dediği için edilmiyorsa
   `tracking: false` der. Satır nedenleri, raporlar, geri alma, hesap silme ve saklama aynıdır.
-- **Kişi raporu:** sistem şeridindeki gönderimin (`mail_queue.priority > 0`:
-  servis tekil postası, SkyNotify'ın Mail onayı bildirimi) kişileri
+- **Kişi raporu:** sistemin gönderdiği postanın (sistem şeridinde,
+  `mail_queue.priority > 0`, ve bir kişi göndermedi: servis tekil postası,
+  SkyNotify'ın Mail onayı bildirimi) kişileri
   `GET /v1/mail_tasks/{id}/tracking/recipients`'te `skynotify:mails:read`
   ile okunur; `sent_by` bir kişiyi (bildirimi doğuran isteyen ya da karar
   veren) adlandırsa da o kişi rol olmadan okuyamaz: sistem postasının
-  gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin takipli
-  gönderimi her zaman toplu şerittedir; `/v1`'e erişen gönderen onun kişi
+  gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin kendi
+  gönderimi hangi şeritte olursa olsun, `/v1`'e erişen gönderen onun kişi
   listesini rol olmadan da okur ("Kim okur").
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_SYSTEM=off` + yeniden dağıtım: yeni
   sistem postaları takipsiz. Bilinen sınır: kapatmadan önce kuyruğa girmiş
@@ -344,12 +353,11 @@ kalabilir, ayrı ayrı geri alınır.
   `duyuru`); bayrak kapalıyken kutusuz giden tekil posta sistem şeridine
   (`bilgi`) giderdi. `SKYNOTIFY_MAIL_PURPOSE=on` iken `islem` amaçlı
   operatör gönderimi de takiplidir, toplu şeritte bekler ve `bilgi@`'dan
-  çıkar (yukarıda "Gönderim amacı ve kategori"). Sistem şeridindeki bir posta bu bayrakla hiçbir zaman
-  takip edilmez (kişi raporu kuralı buna dayanır, yukarıda).
+  çıkar (yukarıda "Gönderim amacı ve kategori").
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_OPERATOR=off` + yeniden dağıtım: form
   kutuyu yeniden gösterir, yeni gönderim yalnız isterse takip edilir.
   Bayrak açıkken gönderilmiş, henüz onaylanmamış onay isteği `tracking: true`
-  taşır ve onaylanınca istemiş gibi gider (System/hassas şablonda takipsiz;
+  taşır ve onaylanınca istemiş gibi gider (System/hassas şablonda yalnız pikselle;
   Forms kaynağı takipsiz).
   Kuyrukta bekleyen takipli satır için ve tam geri dönüş için yukarıdaki
   `SKYNOTIFY_TRACKING=off`.

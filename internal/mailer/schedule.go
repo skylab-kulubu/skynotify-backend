@@ -426,9 +426,9 @@ func (m *mailerImpl) FireSchedule(ctx context.Context, claim *ScheduleClaim, int
 
 func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) (queueResult, error) {
 	// As a send that goes out now decides them (handlers: operatorTracking,
-	// SendSingle): with the flags and the template of now.
+	// SendSingle): with the flags of now.
 	tracked := !slices.Equal(claim.Channels, []string{ChannelInbox}) &&
-		(m.OperatorTrackingAlways() || (claim.tracking && m.TrackingApplies(ctx, claim.TemplateID, claim.MailListID)))
+		(m.OperatorTrackingAlways() || (claim.tracking && m.TrackingAvailable()))
 	priority := PriorityBulk
 	audience := members
 	if claim.Recipient != nil {
@@ -447,12 +447,12 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		verdicts, err = m.listVerdicts(ctx, database.CreateMailTaskParams{MailListID: claim.MailListID, Purpose: claim.purpose.Purpose, Category: claim.purpose.Category})
 	case claim.Recipient != nil:
 		if tracked {
-			preferences = m.ResolvePeopleTracking(ctx, claim.TemplateID, audience)
+			preferences = m.ResolvePeopleTracking(ctx, audience)
 		}
 		verdicts, err = m.ResolvePreferences(ctx, claim.purpose, audience)
 	default:
 		if tracked && m.TrackingAvailable() {
-			preferences = m.ResolveTracking(ctx, claim.TemplateID, claim.MailListID, Addressed(audience))
+			preferences = m.ResolveTracking(ctx, Addressed(audience))
 		}
 		verdicts, err = m.ResolvePreferences(ctx, claim.purpose, audience)
 	}
@@ -504,8 +504,6 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 			}
 		}
 		kind := q.tracking.trackingOf(tracked, false)
-		// Fired first: queueing may take the send's tracking back, by the
-		// rule of any send (planTracking).
 		if marked, err := db.SetScheduleFired(ctx, database.SetScheduleFiredParams{
 			ID: claim.ID, ClaimedBy: m.claimant, ClaimedAt: claim.at, TrackingRequested: kind != trackNone,
 		}); err != nil {

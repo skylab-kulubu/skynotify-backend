@@ -264,12 +264,7 @@ func (h *mailHandlerImpl) EditSchedule(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// Before the transaction, which holds the send: what a template says of
-	// tracking is read on another connection.
-	var tracking bool
-	if params.Tracking != nil && task.TemplateID != nil {
-		tracking = operatorTracking(ctx, h.mailer, *params.Tracking, *task.TemplateID, task.MailListID)
-	}
+	tracking := params.Tracking != nil && operatorTracking(h.mailer, *params.Tracking)
 	name := localText(c, "user_name")
 	if err := h.db.InTx(ctx, func(q *database.Queries) error {
 		send, err := q.LockMailTaskSchedule(ctx, id)

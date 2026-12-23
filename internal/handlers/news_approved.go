@@ -200,10 +200,10 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 		duyuru, statement := mailer.PurposeDuyuru, true
 		purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
 	}
-	tracking := operatorTracking(ctx, h.mailer, params.Tracking, template.ID, nil)
+	tracking := operatorTracking(h.mailer, params.Tracking)
 	var preferences *mailer.TrackingPreferences
 	if tracking && len(recipients) > 0 {
-		preferences = h.mailer.ResolveTracking(ctx, template.ID, nil, recipients)
+		preferences = h.mailer.ResolveTracking(ctx, recipients)
 	}
 
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
