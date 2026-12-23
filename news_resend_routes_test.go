@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 )
 
@@ -507,9 +508,9 @@ func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, token := resendWorld(t)
-			w.joins(newMember("51"))
+			w.joins(newMember("51"), newMember("52"), newMember("53"))
 			s := w.post(token, newsSend("kayitlar", "members"))
-			if s.status != fiber.StatusCreated || s.result.Queued != 4 {
+			if s.status != fiber.StatusCreated || s.result.Queued != 6 {
 				t.Fatalf("first send: %d %s", s.status, s.raw)
 			}
 			first := s.result
@@ -518,6 +519,11 @@ func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
 			// Put back once after an uncertain failure, then failed for a while.
 			w.fails(first.ID, "yeni51@example.org", "smtp_deferred: 421 4.3.2", "transient")
 			w.exec(`UPDATE mail_queue SET manual_retries = 1, last_failure = 'uncertain: lease_expired' WHERE task_id = $1 AND recipient_email = 'yeni51@example.org'`, first.ID)
+			// Graph's answer never came, the last time or the time before: it
+			// may have taken the mail.
+			w.fails(first.ID, "yeni52@example.org", mailer.SendFailedPrefix+" graph: context deadline exceeded", "transient")
+			w.fails(first.ID, "yeni53@example.org", "smtp_deferred: 421 4.3.2", "transient")
+			w.exec(`UPDATE mail_queue SET manual_retries = 1, last_failure = $2 WHERE task_id = $1 AND recipient_email = 'yeni53@example.org'`, first.ID, mailer.SendFailedPrefix+" graph: EOF")
 			w.finish(first.ID)
 			if nobody := w.resend(token, first.ID); nobody.status != fiber.StatusUnprocessableEntity {
 				t.Fatalf("while they can be retried: %d %s", nobody.status, nobody.raw)
@@ -525,7 +531,7 @@ func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
 			over(w, first.ID)
 
 			extra := w.resend(token, first.ID)
-			if extra.status != fiber.StatusCreated || extra.result.Queued != 1 || extra.result.Counts.AlreadyReceived != 3 {
+			if extra.status != fiber.StatusCreated || extra.result.Queued != 1 || extra.result.Counts.AlreadyReceived != 5 {
 				t.Fatalf("resend: %d %s", extra.status, extra.raw)
 			}
 			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'zeynep@example.org' AND status = 'pending'`, extra.result.ID); n != 1 {
@@ -544,7 +550,7 @@ func TestResendMissingReachesFailuresNoRetryTakesBack(t *testing.T) {
 			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'zeynep@example.org' AND status = 'failed'`, first.ID); n != 1 {
 				t.Fatal("a late retry put back a row whose recipient has the extra send")
 			}
-			// It put back the row that kept the record, whose person the extra
+			// It put back the rows that kept the record, whose people the extra
 			// send left out.
 			w.finish(first.ID)
 			w.finish(extra.result.ID)

@@ -130,8 +130,15 @@ claim): what it sends is the second copy MK5 accepted.
 
 A row put back goes through the dispatcher's checks again as it is taken:
 the bulk preference check, contact consents and unsubscribes (SKYNOTIFY_BULK_PREFERENCE,
-consent_gate.go, unsubscribe.go). A News send's row keeps its `source_ref`
-(only a cancel gives it up), so the once-per-mailbox index sees the same row.
+consent_gate.go, unsubscribe.go). A News send's row keeps its `source_ref`, so
+the once-per-mailbox index sees the same row. Two things take it: a cancel, and
+a later send of the record ("Eksik kalanlara gönder" included), which takes it
+from a transient failure no retry can put back any more: its send was
+cancelled, or queued more than 7 days ago. The person then gets the record from
+that send, so a row it was taken from is never put back. No later send takes it
+from an uncertain row, from one failed with `send failed:` (the relay's or
+Graph's answer was lost, the mail may have been taken), or from a transient one
+put back by hand after either.
 
 **The answer.** `200 {requeued, left, round, paused}`. `left` counts every
 failed row the retry left once: by class, except the retried classes' rows it

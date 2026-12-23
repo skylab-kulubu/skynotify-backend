@@ -4371,19 +4371,24 @@ FROM mail_queue q
 WHERE q.source_ref = sqlc.arg(source_ref)::text
   AND NOT (q.status = 'failed'
     AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
-    AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+    AND NOT starts_with(COALESCE(q.error, ''), sqlc.arg(maybe_sent_prefix)::text)
+    AND (q.manual_retries = 0 OR (q.manual_retries = 1
+        AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+        AND NOT starts_with(COALESCE(q.last_failure, ''), sqlc.arg(maybe_sent_prefix)::text)))
     AND (mt.cancelled_at IS NOT NULL
         OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(retry_window_days)::int)));
 
 -- Takes its source_ref from every row of a News record that failed for a
 -- while (transient) and that no retry can put back any more: its send was
--- cancelled, or queued more than retry_window_days ago. Nothing went out, so
--- its recipient is missing the record as a cancelled row's is
--- (CancelPendingRows), under the same rule: a row put back by hand keeps it
--- when an earlier failure may have sent the mail or is not known. Run under
--- LockNewsSource before the record is queued again; RequeueFailedRows leaves
--- such a row, so a retry that read the window just before it closed mails
--- nobody twice.
+-- cancelled, or queued more than retry_window_days ago. The relay, Graph or
+-- core said no for now, or was not reached, so its recipient is missing the
+-- record as a cancelled row's is (CancelPendingRows). A row whose failure may
+-- hide a mail that went out keeps it: maybe_sent_prefix
+-- (mailer.SendFailedPrefix), an answer that never came; and so does a row put
+-- back by hand whose earlier failure is one of those, uncertain or not known.
+-- Run under LockNewsSource before the record is queued again;
+-- RequeueFailedRows leaves a row it was taken from, so a retry that read the
+-- window just before it closed mails nobody twice.
 -- name: ReleaseNewsFailedRows :execrows
 UPDATE mail_queue q
 SET source_ref = NULL
@@ -4392,7 +4397,10 @@ WHERE mt.id = q.task_id
   AND q.source_ref = sqlc.arg(source_ref)::text
   AND q.status = 'failed'
   AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
-  AND (q.manual_retries = 0 OR (q.manual_retries = 1 AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'))
+  AND NOT starts_with(COALESCE(q.error, ''), sqlc.arg(maybe_sent_prefix)::text)
+  AND (q.manual_retries = 0 OR (q.manual_retries = 1
+      AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+      AND NOT starts_with(COALESCE(q.last_failure, ''), sqlc.arg(maybe_sent_prefix)::text)))
   AND (mt.cancelled_at IS NOT NULL
     OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(retry_window_days)::int));
 

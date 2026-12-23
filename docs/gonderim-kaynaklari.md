@@ -60,8 +60,9 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   - Geçici hatayla kalan kişi, o satır artık yeniden denenemiyorsa eksik
     sayılır: gönderimi iptal edilmişse ya da kuyruğa alınalı (zamanlanmışsa
     başlayalı) 7 günü geçmişse. Satır kaydı bırakır (`source_ref` boşalır) ve
-    bir daha kuyruğa dönmez, böylece ikinci posta doğmaz. Elle yeniden
-    denenmiş satır, önceki hatalarından biri belirsizse ya da artık
+    bir daha kuyruğa dönmez, böylece ikinci posta doğmaz. Sunucunun yanıtı
+    hiç gelmemiş satır (`send failed:`) bırakmaz: posta gitmiş olabilir. Elle
+    yeniden denenmiş satır da, önceki hatası böyleyse, belirsizse ya da artık
     bilinmiyorsa bırakmaz.
   - Gönderimin gidecek satırı varken (sürüyor, duraklatılmış, iptali bitiyor)
     `409 news_send.still_sending`. Aynı kitleye süren bir ek gönderim varsa
