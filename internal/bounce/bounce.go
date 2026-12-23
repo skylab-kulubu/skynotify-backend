@@ -74,6 +74,62 @@ const (
 // content sweep deletes older ones.
 const RetentionDays = 365
 
+// refusalsRecordedSince is the day SkyNotify began to record the relay's
+// permanent refusals (mail_bounces): the mailer writes them itself while
+// sending, whether the NDR reader runs or not.
+var refusalsRecordedSince = time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)
+
+// RefusalsKnown says SkyNotify still knows which addresses the relay refused
+// for good as a send went out: they were recorded at firstSent, when its
+// first mail went out, and are not yet deleted.
+func RefusalsKnown(firstSent, now time.Time) bool {
+	return !firstSent.Before(refusalsRecordedSince) && kept(firstSent, now)
+}
+
+// kept says the bounces of mail sent at firstSent are not yet deleted.
+func kept(firstSent, now time.Time) bool {
+	return firstSent.After(now.AddDate(0, 0, -RetentionDays))
+}
+
+// readerStopped is how long after its last poll the NDR reader (every five
+// minutes) is taken to have stopped. A bounce comes back within a day as a
+// rule.
+const readerStopped = 24 * time.Hour
+
+// Reader is what the NDR reader has recorded: every report that came back
+// from Since on, up to its last poll. The zero Reader has recorded nothing:
+// it is off, only counted (dry-run) or has not read a mailbox to the end.
+type Reader struct {
+	Since      time.Time
+	LastPolled time.Time
+}
+
+// ReadReader reads what the NDR reader has recorded (mail_bounce_reader_state).
+func ReadReader(ctx context.Context, q interface {
+	GetBounceReaderRecord(ctx context.Context) (database.GetBounceReaderRecordRow, error)
+}) (Reader, error) {
+	row, err := q.GetBounceReaderRecord(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Reader{}, nil
+	}
+	if err != nil {
+		return Reader{}, err
+	}
+	return Reader{Since: row.RecordsSince, LastPolled: row.LastPolledAt}, nil
+}
+
+// Known says SkyNotify knows every bounce of a send whose first mail went out
+// at firstSent: the reader has recorded reports since before it, has not
+// stopped before they came, and they are not yet deleted. Without it no
+// bounce is known, which is not to say none came.
+func (r Reader) Known(firstSent, now time.Time) bool {
+	if r.Since.IsZero() || firstSent.Before(r.Since) || !kept(firstSent, now) {
+		return false
+	}
+	running := now.Sub(r.LastPolled) < readerStopped
+	return running || firstSent.Before(r.LastPolled.Add(-readerStopped))
+}
+
 // sentAtSlack is how much earlier than the row's sent_at a report may say it
 // arrived: Graph's receivedDateTime has whole seconds and Exchange's clock is
 // not SkyNotify's. Exchange Online's own report of a recipient it has no

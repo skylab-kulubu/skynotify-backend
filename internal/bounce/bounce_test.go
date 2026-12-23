@@ -468,3 +468,51 @@ func TestAReportThatCannotBeReadIsErrUnreadable(t *testing.T) {
 		t.Errorf("the error quotes the report: %v", err)
 	}
 }
+
+// The bounces of a send are known from where the NDR reader began to record
+// them until the first of them may be deleted, and not past a reader that
+// stopped.
+func TestABouncesRecordHasABeginningAndAnEnd(t *testing.T) {
+	now := time.Date(2030, time.May, 1, 12, 0, 0, 0, time.UTC)
+	since, stopped := now.AddDate(0, 0, -100), now.AddDate(0, 0, -10)
+	running := bounce.Reader{Since: since, LastPolled: now.Add(-5 * time.Minute)}
+	years := bounce.Reader{Since: now.AddDate(-3, 0, 0), LastPolled: now}
+	for _, tc := range []struct {
+		name   string
+		reader bounce.Reader
+		first  time.Time
+		want   bool
+	}{
+		{"never on", bounce.Reader{}, now, false},
+		{"before it recorded", running, since.Add(-time.Second), false},
+		{"as it began", running, since, true},
+		{"now", running, now, true},
+		{"kept", years, now.AddDate(0, 0, -bounce.RetentionDays).Add(time.Second), true},
+		{"deleted", years, now.AddDate(0, 0, -bounce.RetentionDays), false},
+		{"a day before it stopped", bounce.Reader{Since: since, LastPolled: stopped}, stopped.Add(-25 * time.Hour), true},
+		{"as it stopped", bounce.Reader{Since: since, LastPolled: stopped}, stopped, false},
+		{"after it stopped", bounce.Reader{Since: since, LastPolled: stopped}, now, false},
+	} {
+		if got := tc.reader.Known(tc.first, now); got != tc.want {
+			t.Errorf("%s: Known = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The relay's refusals are the mailer's own record: known without the reader,
+// from the day they were first written until they are deleted.
+func TestTheRelaysRefusalsAreKnownWithoutTheReader(t *testing.T) {
+	first := time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		first, now time.Time
+		want       bool
+	}{
+		{first.Add(-time.Second), first.AddDate(0, 0, 1), false},
+		{first, first.AddDate(0, 0, 1), true},
+		{first, first.AddDate(0, 0, bounce.RetentionDays), false},
+	} {
+		if got := bounce.RefusalsKnown(tc.first, tc.now); got != tc.want {
+			t.Errorf("RefusalsKnown(%s, %s) = %v, want %v", tc.first, tc.now, got, tc.want)
+		}
+	}
+}

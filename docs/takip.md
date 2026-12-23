@@ -422,6 +422,23 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
   kuralında kalır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
   kişisiz toplamı 1 yıl sonra silinir).
+- **Gönderimleri karşılaştırma:** `GET /v1/mail_tasks/report`
+  (`skynotify:mails:read`) gönderim listesinin satırlarını aynı süzgeç
+  (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `q`, `status`)
+  ve sırayla döner, her birinin toplamlarıyla; sayfa en çok 100 satır, toplam
+  `X-Total-Count`'ta. Yalnız sayı döner; SkyNotify'ın artık bilmediği sayı `0`
+  değil `null`'dır:
+
+  | Alan | Anlamı | Ne zaman `null` |
+  |---|---|---|
+  | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
+  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu raporları kaydetmiyorsa, ilk posta okuyucunun açılmasından 30 günden daha önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
+  | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
+  | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
+
+  Çıkış bağlantısı gönderimi taşımaz, bu yüzden çıkış, adresin çıkmadan önce
+  aldığı son duyuru postasına yazılır. Geri alınan çıkış sayılmaz.
 - **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
   döner; isteyen `skynotify:mails:read` olmadan da okur (erişim kuralı aynı:
