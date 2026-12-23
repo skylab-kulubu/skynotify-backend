@@ -185,6 +185,7 @@ type Querier interface {
 	CountTemplateContentSensitiveEvents(ctx context.Context, templateID uuid.UUID) (int64, error)
 	CountTemplateVersions(ctx context.Context, arg CountTemplateVersionsParams) (int64, error)
 	CountTemplates(ctx context.Context, search *string) (int64, error)
+	CountTestMails(ctx context.Context, arg CountTestMailsParams) (int64, error)
 	CountUnsubscribeReactivations(ctx context.Context) (int64, error)
 	// A recipient whose mail did not render, say a template that slices an empty
 	// full name, is written failed, with the render error the send's page shows:
@@ -766,6 +767,8 @@ type Querier interface {
 	// render. A NULL published lists every version; true only published ones,
 	// false only drafts, discarded ones included.
 	ListTemplateVersions(ctx context.Context, arg ListTemplateVersionsParams) ([]TemplateVersionSummary, error)
+	// Who sent a test mail, newest first (idx_mail_test_sends_created).
+	ListTestMails(ctx context.Context, arg ListTestMailsParams) ([]ListTestMailsRow, error)
 	// A send's links as the tracking reports show them: each link's position,
 	// its target and label (null once emptied), why they were emptied, where the
 	// label came from and the link's role.

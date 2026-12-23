@@ -278,7 +278,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - `mail_test_sends` — who sent a test mail (`POST /v1/mail_tasks/test`, `POST
   /v1/news_sends/test`): `actor_sub` with `actor_name`, when, of which template
   version, to how many addresses and how many of them it went to; no address.
-  Written with the mail, and when it went to none. Kept
+  Written with the mail, and when it went to none. Read with
+  `skynotify:audit:read` alone (`GET /v1/mail_test_sends`). Kept
   `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it. The
   mail's own row is emptied once its outcome is written (`erase_after_send`;
   a News record's test keeps its row as any send does).

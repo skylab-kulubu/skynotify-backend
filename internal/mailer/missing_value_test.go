@@ -26,8 +26,13 @@ func TestAMissingVariablePrintsNothing(t *testing.T) {
 	if got.Subject != want || got.PlainText != want {
 		t.Errorf("subject %q, text %q, want %q", got.Subject, got.PlainText, want)
 	}
-	if got.HTML != "<p></p>" {
-		t.Errorf("html %q", got.HTML)
+	if got.HTML != "<p></p>" || got.SubjectEmpty {
+		t.Errorf("html %q, subject empty %v", got.HTML, got.SubjectEmpty)
+	}
+	for subject, empty := range map[string]bool{"{{.Yok}}": true, " {{.Null}}\t": true, "{{.Yok}}.": false, "": true} {
+		if got, err := Render(subject, "x", "<p>x</p>", variables, to); err != nil || got.SubjectEmpty != empty {
+			t.Errorf("%q came out as %q, empty %v (%v)", subject, got.Subject, got.SubjectEmpty, err)
+		}
 	}
 	// What a template prints that is there is as it was.
 	got, err = Render(`{{.Sayi}} {{.Dogru}} {{printf "%s-%v" .Metin .Sayi}} {{len .Metin}} {{.Metin | printf "%q"}} {{.FullName}}`, `{{.Bos}}`, `<p></p>`,

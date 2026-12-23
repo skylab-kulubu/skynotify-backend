@@ -113,24 +113,7 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 		out.filter.Search = search
 	}
 
-	zone := summaryLocation()
-	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
-		if from, ok := parseSearchInstant(raw, zone, false); ok {
-			out.filter.CreatedFrom = &from
-		} else {
-			invalid["from"] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
-		}
-	}
-	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
-		if before, ok := parseSearchInstant(raw, zone, true); ok {
-			out.filter.CreatedBefore = &before
-		} else {
-			invalid["to"] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
-		}
-	}
-	if out.filter.CreatedFrom != nil && out.filter.CreatedBefore != nil && !out.filter.CreatedFrom.Before(*out.filter.CreatedBefore) {
-		invalid["to"] = "must not be before from"
-	}
+	out.filter.CreatedFrom, out.filter.CreatedBefore = createdRange(c, invalid)
 
 	if kinds, ok := sendKindsParam(c); ok {
 		out.filter.Kinds = kinds
@@ -223,6 +206,29 @@ func searchParam(raw string) (*string, bool) {
 		return nil, false
 	}
 	return &q, true
+}
+
+// createdRange reads from and to, both optional, as the first instant asked for
+// and the first one after the last; what is not valid is named in invalid.
+func createdRange(c fiber.Ctx, invalid map[string]interface{}) (from, before *time.Time) {
+	zone := summaryLocation()
+	read := func(name string, end bool) *time.Time {
+		raw := strings.TrimSpace(c.Query(name))
+		if raw == "" {
+			return nil
+		}
+		at, ok := parseSearchInstant(raw, zone, end)
+		if !ok {
+			invalid[name] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
+			return nil
+		}
+		return &at
+	}
+	from, before = read("from", false), read("to", true)
+	if from != nil && before != nil && !from.Before(*before) {
+		invalid["to"] = "must not be before from"
+	}
+	return from, before
 }
 
 // parseSearchInstant reads from or to: a calendar day in zone, or an RFC 3339

@@ -54,7 +54,7 @@ var accessProfiles = map[string]struct {
 		"suppression.read_reactivations", "suppression.remove", "suppression.reactivate"}},
 	// Reads everything, writes nothing.
 	"dk": {chainStaff, dkRoles, "roles", []string{
-		"template.read", "list.read", "send.read", "send.read_content_views", "csv_download.read", "approval.read_own",
+		"template.read", "list.read", "send.read", "send.read_content_views", "csv_download.read", "test_mail.read", "approval.read_own",
 		"approval.read_any", "suppression.read", "suppression.read_bounces", "suppression.read_reactivations"}},
 	"leader":             {chainCaptain, leaderRoles, "roles", []string{"template.read", "approval.read_own", "approval.submit"}},
 	"team seat, no role": {chainLeader, nil, "team_seat", []string{"approval.read_own"}},
@@ -86,6 +86,7 @@ var accessRoutes = map[string][3]string{
 	"send.read":               {fiber.MethodGet, "/v1/mail_tasks"},
 	"send.read_content_views": {fiber.MethodGet, "/v1/mail_tasks/:id/content-views"},
 	"csv_download.read":       {fiber.MethodGet, "/v1/csv_downloads"},
+	"test_mail.read":          {fiber.MethodGet, "/v1/mail_test_sends"},
 	"send.to_list":            {fiber.MethodPost, "/v1/mail_tasks", "{}"},
 	"send.to_people":          {fiber.MethodPost, "/v1/mail_tasks/single", "{}"},
 	"send.control_own":        {fiber.MethodPost, "/v1/mail_tasks/:id/pause"},

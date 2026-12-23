@@ -42,13 +42,20 @@ Yanıt `201`:
   "recipients": [
     {"queued": true, "skip_reason": null},
     {"queued": false, "skip_reason": "suppressed"}
-  ]
+  ],
+  "missing": ["Heading"]
 }
 ```
 
 `recipients` istekteki sırayladır, adresi tekrarlamaz. `remaining` kişinin bu
 saat içinde kalan hakkıdır. Hiçbir adrese gitmeyen test de `201` döner ve
 haktan sayılır.
+
+`missing` postanın eksik alanlarıdır: konunun ya da HTML'in kullandığı ama
+`body_variables`'ta olmayan ya da `null` olan, bir de Zorunlu olup boş
+bırakılan. Test yine gider, yerleri boş çıkar. Aynı gönderim zamanlanırsa bu
+alanlar yüzünden reddedilir (`400 schedule.variables_missing`). Eksik yoksa
+`[]`.
 
 | `skip_reason` | |
 |---|---|
@@ -89,7 +96,7 @@ olursa olsun gitmez. Gerçek gönderimde bu kurallara girmeyen işlem ve hesap
 postası testte girer, çünkü test alıcının kendi işlemi değildir. core'un
 tercihi ve tanıtım izni gönderimdeki gibi uygulanır. Hesapsız alıcının duyuru
 rızası aranmaz: adresi gönderen elle yazmıştır. Dağıtıcı satırı alırken
-hepsine yeniden bakar.
+bastırma listesi dışında hepsine yeniden bakar.
 
 ## Sınır ve kayıt
 
@@ -99,6 +106,10 @@ hepsine yeniden bakar.
 - Her test `mail_test_sends`'e yazılır: kim, ne zaman, hangi şablon sürümü,
   kaç adres, kaçına gitti. Adres yazılmaz. Saklaması ve hesap silme:
   [`data-lifecycle.md`](data-lifecycle.md).
+- `GET /v1/mail_test_sends` kayıtları yeniden eskiye listeler (`kind`: `send`
+  ya da `news`, `from`, `to`, `_start`, `_end`; `X-Total-Count`). Yalnız
+  `skynotify:audit:read` okur, `skynotify:mails:read` yetmez
+  (`/v1/me/access`'te `test_mail.read`).
 - Günlükte yalnız sayılar ve kimlikler vardır (`mail_test_queued`).
 - Kuyruktaki satır, postanın gidip gitmediği belli olunca boşaltılır
   (`erase_after_send`): adres ve içerik kalmaz. Bu yüzden testin sonradan dönen postası adresi bastırma

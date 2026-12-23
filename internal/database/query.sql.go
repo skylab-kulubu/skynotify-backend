@@ -1705,6 +1705,27 @@ func (q *Queries) CountTemplates(ctx context.Context, search *string) (int64, er
 	return count, err
 }
 
+const countTestMails = `-- name: CountTestMails :one
+SELECT count(*)
+FROM mail_test_sends
+WHERE ($1::text IS NULL OR kind = $1::text)
+  AND ($2::timestamptz IS NULL OR created_at >= $2::timestamptz)
+  AND ($3::timestamptz IS NULL OR created_at < $3::timestamptz)
+`
+
+type CountTestMailsParams struct {
+	Kind          *string    `json:"kind"`
+	CreatedFrom   *time.Time `json:"created_from"`
+	CreatedBefore *time.Time `json:"created_before"`
+}
+
+func (q *Queries) CountTestMails(ctx context.Context, arg CountTestMailsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTestMails, arg.Kind, arg.CreatedFrom, arg.CreatedBefore)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUnsubscribeReactivations = `-- name: CountUnsubscribeReactivations :one
 SELECT count(*)
 FROM mail_unsubscribe_reactivations
@@ -8793,6 +8814,82 @@ func (q *Queries) ListTemplateVersions(ctx context.Context, arg ListTemplateVers
 			&i.IsCurrent,
 			&i.DiscardedAt,
 			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTestMails = `-- name: ListTestMails :many
+SELECT s.id, s.kind, s.template_id, t.key AS template_key, t.name AS template_name, s.template_version_id,
+       v.seq AS template_version_seq, s.recipients, s.queued, s.actor_sub, s.actor_name, s.created_at
+FROM mail_test_sends s
+         LEFT JOIN templates t ON t.id = s.template_id
+         LEFT JOIN template_versions v ON v.id = s.template_version_id
+WHERE ($1::text IS NULL OR s.kind = $1::text)
+  AND ($2::timestamptz IS NULL OR s.created_at >= $2::timestamptz)
+  AND ($3::timestamptz IS NULL OR s.created_at < $3::timestamptz)
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListTestMailsParams struct {
+	Kind          *string    `json:"kind"`
+	CreatedFrom   *time.Time `json:"created_from"`
+	CreatedBefore *time.Time `json:"created_before"`
+	RowOffset     int32      `json:"row_offset"`
+	RowLimit      int32      `json:"row_limit"`
+}
+
+type ListTestMailsRow struct {
+	ID                 int64      `json:"id"`
+	Kind               string     `json:"kind"`
+	TemplateID         uuid.UUID  `json:"template_id"`
+	TemplateKey        *string    `json:"template_key"`
+	TemplateName       *string    `json:"template_name"`
+	TemplateVersionID  *uuid.UUID `json:"template_version_id"`
+	TemplateVersionSeq *int       `json:"template_version_seq"`
+	Recipients         int        `json:"recipients"`
+	Queued             int        `json:"queued"`
+	ActorSub           string     `json:"actor_sub"`
+	ActorName          *string    `json:"actor_name"`
+	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// Who sent a test mail, newest first (idx_mail_test_sends_created).
+func (q *Queries) ListTestMails(ctx context.Context, arg ListTestMailsParams) ([]ListTestMailsRow, error) {
+	rows, err := q.db.Query(ctx, listTestMails,
+		arg.Kind,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTestMailsRow
+	for rows.Next() {
+		var i ListTestMailsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.TemplateID,
+			&i.TemplateKey,
+			&i.TemplateName,
+			&i.TemplateVersionID,
+			&i.TemplateVersionSeq,
+			&i.Recipients,
+			&i.Queued,
+			&i.ActorSub,
+			&i.ActorName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -362,6 +362,10 @@ const docTemplate = `{
                     "template.write": {
                         "description": "Create, edit, publish, archive and restore templates.",
                         "type": "boolean"
+                    },
+                    "test_mail.read": {
+                        "description": "Read who sent a test mail.",
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -390,7 +394,8 @@ const docTemplate = `{
                     "suppression.read_reactivations",
                     "suppression.remove",
                     "template.read",
-                    "template.write"
+                    "template.write",
+                    "test_mail.read"
                 ],
                 "type": "object"
             },
@@ -597,17 +602,6 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
-            "handlers.CSVDownloadActor": {
-                "properties": {
-                    "name": {
-                        "type": "string"
-                    },
-                    "sub": {
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
             "handlers.CSVDownloadFilters": {
                 "properties": {
                     "before": {
@@ -670,7 +664,7 @@ const docTemplate = `{
             "handlers.CSVDownloadRecord": {
                 "properties": {
                     "actor": {
-                        "$ref": "#/components/schemas/handlers.CSVDownloadActor"
+                        "$ref": "#/components/schemas/handlers.RecordActor"
                     },
                     "created_at": {
                         "type": "string"
@@ -1620,6 +1614,10 @@ const docTemplate = `{
                     },
                     "subject": {
                         "type": "string"
+                    },
+                    "subject_empty": {
+                        "description": "The subject came out empty: a variable it prints is empty or was not given. The mail would go out without one.",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -3047,6 +3045,17 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.RecordActor": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "sub": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.RetryFailedRequest": {
                 "properties": {
                     "include_uncertain": {
@@ -4131,6 +4140,14 @@ const docTemplate = `{
             },
             "handlers.TestMail": {
                 "properties": {
+                    "missing": {
+                        "description": "The variables the mail lacks: one its subject or HTML uses that body_variables does not have, or a Required one of them left empty. The test went all the same; a scheduled send would be refused (400 schedule.variables_missing). [] for none.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "queued": {
                         "description": "How many of the addresses it goes to.",
                         "type": "integer"
@@ -4149,6 +4166,7 @@ const docTemplate = `{
                     }
                 },
                 "required": [
+                    "missing",
                     "queued",
                     "recipients",
                     "remaining"
@@ -4179,6 +4197,53 @@ const docTemplate = `{
                 "required": [
                     "queued"
                 ],
+                "type": "object"
+            },
+            "handlers.TestMailRecord": {
+                "properties": {
+                    "actor": {
+                        "$ref": "#/components/schemas/handlers.RecordActor"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "description": "send (POST /mail_tasks/test) or news (a News record's, POST /news_sends/test).",
+                        "enum": [
+                            "send",
+                            "news"
+                        ],
+                        "type": "string"
+                    },
+                    "queued": {
+                        "description": "How many of them it went to; the others were skipped (POST /mail_tasks/test, skip_reason).",
+                        "type": "integer"
+                    },
+                    "recipients": {
+                        "description": "How many addresses it was for.",
+                        "type": "integer"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "description": "The template as it is named now.",
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    },
+                    "template_version_id": {
+                        "description": "The version that was sent, a draft too, and its number in the template's history.",
+                        "type": "string"
+                    },
+                    "template_version_seq": {
+                        "type": "integer"
+                    }
+                },
                 "type": "object"
             },
             "handlers.TrackingAggregate": {
@@ -4518,6 +4583,10 @@ const docTemplate = `{
                     },
                     "subject": {
                         "type": "string"
+                    },
+                    "subject_empty": {
+                        "description": "The subject came out empty: a variable it prints is empty or was not given. The mail would go out without one.",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -9970,6 +10039,120 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Recipient opening and click observations",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_test_sends": {
+            "get": {
+                "description": "Every test mail (POST /mail_tasks/test, POST /news_sends/test), newest first: who, when, of which template version, to how many addresses and how many of them it went to. The addresses are not kept, so none is here. Takes skynotify:audit:read, which skynotify:mails:read does not give (DK holds both). An erased account reads as Silinmiş kullanıcı. Records older than SENT_CONTENT_VIEWS_RETENTION_DAYS are gone. Never cached.",
+                "operationId": "listTestMails",
+                "parameters": [
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Only these tests",
+                        "in": "query",
+                        "name": "kind",
+                        "schema": {
+                            "enum": [
+                                "send",
+                                "news"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sent on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B)",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sent on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.TestMailRecord"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of test mails matching the filter",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "A filter is not valid"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "List who sent a test mail",
                 "tags": [
                     "Mail gönderimleri"
                 ]

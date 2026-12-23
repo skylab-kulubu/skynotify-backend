@@ -231,6 +231,8 @@ type MailApprovalRecipient struct {
 // were on it.
 type MailApprovalPreview struct {
 	Subject string `json:"subject"`
+	// The subject came out empty: a variable it prints is empty or was not given. The mail would go out without one.
+	SubjectEmpty bool `json:"subject_empty"`
 	// The whole mail as HTML: operators' template markup with the submitted values. Show it only in a sandboxed iframe (sandbox with no allow-scripts or allow-same-origin), never in the page itself.
 	HTML        string                `json:"html"`
 	PlainText   string                `json:"plain_text"`
