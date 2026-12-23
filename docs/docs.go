@@ -2171,6 +2171,11 @@ const docTemplate = `{
                     "processing": {
                         "type": "integer"
                     },
+                    "refused": {
+                        "description": "The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
                     "sent": {
                         "type": "integer"
                     },
@@ -2183,8 +2188,9 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "undelivered": {
-                        "description": "Sent, then a delivery status notification said the address does not exist (in sent too).",
-                        "type": "integer"
+                        "description": "The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
+                        "type": "integer",
+                        "x-nullable": true
                     },
                     "unsubscribed": {
                         "description": "Skipped, never sent: the address left SkyNotify's duyuru stream through its own link (in suppressed and failed too).",
@@ -2990,6 +2996,100 @@ const docTemplate = `{
                     },
                     "uncertain_recipients": {
                         "description": "Recipients of the last 7 days whose mail may have gone out: nobody sends them again unless someone retries their send's failures with include_uncertain.",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.SendReportItem": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/handlers.SendAudience"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "delivered": {
+                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "bulk",
+                            "single",
+                            "system"
+                        ],
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "recipients": {
+                        "description": "Every recipient, skipped ones included.",
+                        "type": "integer"
+                    },
+                    "refused": {
+                        "description": "The recipients the relay refused for good while sending (in undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "sent": {
+                        "description": "The recipients whose mail went out.",
+                        "type": "integer"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus"
+                    },
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "template_key": {
+                        "type": "string"
+                    },
+                    "template_name": {
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "$ref": "#/components/schemas/handlers.SendReportTracking",
+                        "description": "Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send).",
+                        "x-nullable": true
+                    },
+                    "undelivered": {
+                        "description": "The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "unsubscribed": {
+                        "description": "The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.",
+                        "type": "integer",
+                        "x-nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.SendReportTracking": {
+                "properties": {
+                    "retained": {
+                        "description": "True 90 days after the last mail went out: the counts without people, kept after the events are deleted.",
+                        "type": "boolean"
+                    },
+                    "tracked_recipients": {
+                        "type": "integer"
+                    },
+                    "unique_clickers": {
+                        "description": "Recipients who clicked one of the mail's own links; null for a send with links none of which has a role.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "unique_likely_human_opens": {
                         "type": "integer"
                     }
                 },
@@ -6727,6 +6827,198 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Send to an immutable Forms audience",
+                "tags": [
+                    "Mail gönderimleri"
+                ]
+            }
+        },
+        "/mail_tasks/report": {
+            "get": {
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, of a send from more than 30 days before it was turned on and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "operationId": "getMailTaskReport",
+                "parameters": [
+                    {
+                        "description": "Start index",
+                        "in": "query",
+                        "name": "_start",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "End index (at most 100 rows a page)",
+                        "in": "query",
+                        "name": "_end",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Derived send status",
+                        "in": "query",
+                        "name": "status",
+                        "schema": {
+                            "enum": [
+                                "failed",
+                                "sending",
+                                "sent"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Text to find (at most 200 characters)",
+                        "in": "query",
+                        "name": "q",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends of any of these kinds",
+                        "in": "query",
+                        "name": "kind",
+                        "schema": {
+                            "items": {
+                                "enum": [
+                                    "bulk",
+                                    "single",
+                                    "system"
+                                ],
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        "style": "form"
+                    },
+                    {
+                        "description": "Sends of this template",
+                        "in": "query",
+                        "name": "template_id",
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends to this list or Keycloak group (mail_list_id)",
+                        "in": "query",
+                        "name": "list_id",
+                        "schema": {
+                            "format": "uuid",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Sends by this sender",
+                        "in": "query",
+                        "name": "sent_by",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Order",
+                        "in": "query",
+                        "name": "_sort",
+                        "schema": {
+                            "default": "created_at",
+                            "enum": [
+                                "created_at",
+                                "open_rate"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Direction",
+                        "in": "query",
+                        "name": "_order",
+                        "schema": {
+                            "default": "desc",
+                            "enum": [
+                                "asc",
+                                "desc"
+                            ],
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.SendReportItem"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "X-Total-Count": {
+                                "description": "Number of sends matching the filter",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Compare sends: what came of each",
                 "tags": [
                     "Mail gönderimleri"
                 ]

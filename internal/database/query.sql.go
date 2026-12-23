@@ -2805,6 +2805,31 @@ func (q *Queries) GetBounceReaderDeltaLink(ctx context.Context, arg GetBounceRea
 	return delta_link, err
 }
 
+const getBounceReaderRecord = `-- name: GetBounceReaderRecord :one
+SELECT (min(created_at) - interval '30 days')::timestamptz AS records_since,
+       COALESCE(max(last_polled_at), min(created_at))::timestamptz AS last_polled_at
+FROM mail_bounce_reader_state
+WHERE mode = 'on'
+  AND delta_link IS NOT NULL
+HAVING count(*) > 0
+`
+
+type GetBounceReaderRecordRow struct {
+	RecordsSince time.Time `json:"records_since"`
+	LastPolledAt time.Time `json:"last_polled_at"`
+}
+
+// Since when the NDR reader records reports (mode on), and when it last polled;
+// no row when it never read a mailbox to the end in that mode. A mailbox keeps
+// a report 30 days and the first poll reads all of it: what came up to 30 days
+// before is recorded too.
+func (q *Queries) GetBounceReaderRecord(ctx context.Context) (GetBounceReaderRecordRow, error) {
+	row := q.db.QueryRow(ctx, getBounceReaderRecord)
+	var i GetBounceReaderRecordRow
+	err := row.Scan(&i.RecordsSince, &i.LastPolledAt)
+	return i, err
+}
+
 const getConsentGateClaimedRows = `-- name: GetConsentGateClaimedRows :many
 SELECT q.id,
        q.recipient_email,
@@ -6276,6 +6301,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -6292,7 +6318,8 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -6309,11 +6336,16 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -6368,6 +6400,7 @@ type ListMailTaskSendsRow struct {
 	Ambiguous               int64      `json:"ambiguous"`
 	SuppressedButSent       int64      `json:"suppressed_but_sent"`
 	Undelivered             int64      `json:"undelivered"`
+	Refused                 int64      `json:"refused"`
 	SingleRecipientFullName *string    `json:"single_recipient_full_name"`
 	SingleRecipientEmail    *string    `json:"single_recipient_email"`
 	Bulk                    bool       `json:"bulk"`
@@ -6385,6 +6418,7 @@ type ListMailTaskSendsRow struct {
 	CancelledAt             *time.Time `json:"cancelled_at"`
 	Cancelled               int64      `json:"cancelled"`
 	Kind                    string     `json:"kind"`
+	FirstSentAt             time.Time  `json:"first_sent_at"`
 }
 
 // A send as every screen shows it — the home screen, the send list and a
@@ -6401,7 +6435,11 @@ type ListMailTaskSendsRow struct {
 // the index, filtered on mail_tasks alone (every other table is asked through
 // EXISTS), and cut before anything is counted, so the first page costs as
 // little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
-// orders, with the same filters and columns.
+// orders, with the same filters and columns. refused is the recipients
+// the relay refused for good while sending (in failed, and in undelivered).
+// first_sent_at is when the send's first mail went out, or when the send was
+// made while none has: whether undelivered and refused are known hangs on it
+// (bounce.Reader.Known, bounce.RefusalsKnown).
 func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsParams) ([]ListMailTaskSendsRow, error) {
 	rows, err := q.db.Query(ctx, listMailTaskSends,
 		arg.Limit,
@@ -6451,6 +6489,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.Ambiguous,
 			&i.SuppressedButSent,
 			&i.Undelivered,
+			&i.Refused,
 			&i.SingleRecipientFullName,
 			&i.SingleRecipientEmail,
 			&i.Bulk,
@@ -6468,6 +6507,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.CancelledAt,
 			&i.Cancelled,
 			&i.Kind,
+			&i.FirstSentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -6580,6 +6620,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -6596,7 +6637,8 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -6613,11 +6655,16 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -6678,6 +6725,7 @@ type ListMailTaskSendsSortedRow struct {
 	Ambiguous               int64      `json:"ambiguous"`
 	SuppressedButSent       int64      `json:"suppressed_but_sent"`
 	Undelivered             int64      `json:"undelivered"`
+	Refused                 int64      `json:"refused"`
 	SingleRecipientFullName *string    `json:"single_recipient_full_name"`
 	SingleRecipientEmail    *string    `json:"single_recipient_email"`
 	Bulk                    bool       `json:"bulk"`
@@ -6695,6 +6743,7 @@ type ListMailTaskSendsSortedRow struct {
 	CancelledAt             *time.Time `json:"cancelled_at"`
 	Cancelled               int64      `json:"cancelled"`
 	Kind                    string     `json:"kind"`
+	FirstSentAt             time.Time  `json:"first_sent_at"`
 }
 
 // ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or
@@ -6755,6 +6804,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.Ambiguous,
 			&i.SuppressedButSent,
 			&i.Undelivered,
+			&i.Refused,
 			&i.SingleRecipientFullName,
 			&i.SingleRecipientEmail,
 			&i.Bulk,
@@ -6772,6 +6822,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.CancelledAt,
 			&i.Cancelled,
 			&i.Kind,
+			&i.FirstSentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -7215,6 +7266,157 @@ func (q *Queries) ListRecipientHistory(ctx context.Context, arg ListRecipientHis
 			&i.TemplateKey,
 			&i.MailListID,
 			&i.MailListName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSendReportTotals = `-- name: ListSendReportTotals :many
+WITH people AS (SELECT q.id,
+                       q.task_id,
+                       q.status,
+                       q.sent_at,
+                       lower(q.recipient_email) AS address,
+                       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL) AS tracked,
+                       (mt.purpose = 'duyuru'
+                           OR (mt.purpose IS NULL AND NOT COALESCE(t.system, false) AND q.priority <= 0)) AS duyuru
+                FROM mail_queue q
+                         JOIN mail_tasks mt ON mt.id = q.task_id
+                         LEFT JOIN templates t ON t.id = mt.template_id
+                WHERE q.task_id = ANY ($1::uuid[])),
+     bounced AS (SELECT DISTINCT b.queue_id
+                 FROM mail_bounces b
+                 WHERE b.queue_id IN (SELECT id FROM people)
+                   AND b.kind = 'hard'
+                   AND b.recipient_matched),
+     counts AS (SELECT p.task_id,
+                       count(*) FILTER (WHERE p.status = 'sent' AND b.queue_id IS NULL) AS delivered,
+                       count(b.queue_id)                AS undelivered,
+                       count(*) FILTER (WHERE p.tracked) AS tracked,
+                       bool_or(p.duyuru)                AS duyuru,
+                       max(p.sent_at)                   AS last_sent_at
+                FROM people p
+                         LEFT JOIN bounced b ON b.queue_id = p.id
+                GROUP BY p.task_id),
+     links AS (SELECT l.task_id, bool_or(l.role IS NOT NULL) AS known
+               FROM mail_task_links l
+               WHERE l.task_id = ANY ($1::uuid[])
+               GROUP BY l.task_id),
+     events AS (SELECT e.task_id,
+                       count(DISTINCT e.queue_id) FILTER (WHERE NOT e.automated_likely) AS opened,
+                       count(DISTINCT e.queue_id) FILTER (WHERE e.kind = 'click' AND l.role = 'content') AS clicked
+                FROM mail_tracking_events e
+                         JOIN people p ON p.id = e.queue_id
+                         LEFT JOIN mail_task_links l ON l.id = e.link_id
+                WHERE p.sent_at > now() - interval '90 days'
+                GROUP BY e.task_id),
+     unsubscribes AS (SELECT p.task_id, count(DISTINCT u.id) AS unsubscribed
+                      FROM people p
+                               JOIN mail_unsubscribes u ON u.address = btrim(p.address)
+                          AND u.stream = 'duyuru'
+                          AND u.created_at >= p.sent_at
+                      WHERE p.duyuru
+                        AND p.status = 'sent'
+                        AND NOT EXISTS (SELECT 1
+                                        FROM mail_queue n
+                                                 JOIN mail_tasks nt ON nt.id = n.task_id
+                                                 LEFT JOIN templates t ON t.id = nt.template_id
+                                        WHERE lower(n.recipient_email) = p.address
+                                          AND n.status = 'sent'
+                                          AND n.sent_at > p.sent_at
+                                          AND n.sent_at <= u.created_at
+                                          AND (nt.purpose = 'duyuru'
+                                            OR (nt.purpose IS NULL AND NOT COALESCE(t.system, false) AND n.priority <= 0)))
+                      GROUP BY p.task_id),
+     sends AS (SELECT mt.id,
+                      mt.tracking_requested,
+                      (mt.content_cleared_at IS NULL AND COALESCE(c.duyuru, false)) AS unsubscribes_known,
+                      mt.tracking_closed_at IS NOT NULL
+                          OR COALESCE(c.last_sent_at, mt.created_at) <= now() - interval '90 days' AS retained,
+                      COALESCE(l.known, true) AS clicks_known
+               FROM mail_tasks mt
+                        LEFT JOIN counts c ON c.task_id = mt.id
+                        LEFT JOIN links l ON l.task_id = mt.id
+               WHERE mt.id = ANY ($1::uuid[]))
+SELECT s.id,
+       COALESCE(c.delivered, 0)::bigint                AS delivered,
+       COALESCE(c.undelivered, 0)::bigint              AS undelivered,
+       (s.tracking_requested AND (NOT s.retained OR tt.task_id IS NOT NULL))::boolean AS tracking_known,
+       s.retained::boolean                             AS retained,
+       (CASE WHEN s.retained THEN COALESCE(tt.tracked_recipients, 0) ELSE COALESCE(c.tracked, 0) END)::bigint AS tracked,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_likely_human_opens, 0) ELSE COALESCE(e.opened, 0) END)::bigint AS opened,
+       s.clicks_known::boolean                         AS clicks_known,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_clickers, 0) ELSE COALESCE(e.clicked, 0) END)::bigint AS clicked,
+       s.unsubscribes_known::boolean                   AS unsubscribes_known,
+       COALESCE(u.unsubscribed, 0)::bigint             AS unsubscribed
+FROM sends s
+         LEFT JOIN counts c ON c.task_id = s.id
+         LEFT JOIN events e ON e.task_id = s.id
+         LEFT JOIN unsubscribes u ON u.task_id = s.id
+         LEFT JOIN mail_task_tracking_totals tt ON tt.task_id = s.id
+`
+
+type ListSendReportTotalsRow struct {
+	ID                uuid.UUID `json:"id"`
+	Delivered         int64     `json:"delivered"`
+	Undelivered       int64     `json:"undelivered"`
+	TrackingKnown     bool      `json:"tracking_known"`
+	Retained          bool      `json:"retained"`
+	Tracked           int64     `json:"tracked"`
+	Opened            int64     `json:"opened"`
+	ClicksKnown       bool      `json:"clicks_known"`
+	Clicked           int64     `json:"clicked"`
+	UnsubscribesKnown bool      `json:"unsubscribes_known"`
+	Unsubscribed      int64     `json:"unsubscribed"`
+}
+
+// What came of each of the sends ids names (GET /mail_tasks/report), in no
+// order; the send list's own query gives the rest of the row. Each record is
+// read in one pass over the sends asked for.
+//
+// delivered and undelivered: the recipients whose mail went out and never came
+// back with a hard bounce, and those with one (the send list's undelivered).
+// Whether they are known is the caller's to say (bounce.Reader.Known).
+//
+// tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
+// live events for 90 days after the last mail and the counts without people
+// after (retained). Not known (tracking_known) when the send was not tracked or
+// kept no counts; clicked also not (clicks_known) when none of its links has a
+// role.
+//
+// unsubscribed: the recipients whose address left the duyuru stream after
+// this mail and before any later duyuru mail. The unsubscribe link names no
+// send, so it is the last mail the address had before leaving; a reversed
+// unsubscribe no longer counts. Not known (unsubscribes_known) for a send with
+// no mail in the duyuru stream (GetDailySentCounts' rule), and once the send's
+// content is cleared, when its recipients' addresses may go too.
+func (q *Queries) ListSendReportTotals(ctx context.Context, ids []uuid.UUID) ([]ListSendReportTotalsRow, error) {
+	rows, err := q.db.Query(ctx, listSendReportTotals, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSendReportTotalsRow
+	for rows.Next() {
+		var i ListSendReportTotalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Delivered,
+			&i.Undelivered,
+			&i.TrackingKnown,
+			&i.Retained,
+			&i.Tracked,
+			&i.Opened,
+			&i.ClicksKnown,
+			&i.Clicked,
+			&i.UnsubscribesKnown,
+			&i.Unsubscribed,
 		); err != nil {
 			return nil, err
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
@@ -127,9 +128,9 @@ type QueueCounts struct {
 // QueueTotals is a send's recipients by status, and how many of them the
 // suppression list touched: suppressed (written failed, never sent: their
 // address is suppressed; counted in failed too), suppressed_but_sent (account
-// mail sent to a suppressed address anyway, flagged; counted in their status)
-// and undelivered (sent, then a delivery status notification said the
-// address does not exist; counted in sent).
+// mail sent to a suppressed address anyway, flagged; counted in their status),
+// undelivered (the address does not take the mail, refused while sending or
+// reported so later) and refused (the ones refused while sending).
 type QueueTotals struct {
 	QueueCounts
 	// Written failed, never sent, skipped: the address is suppressed — a bounce, an unsubscribe, a missing contact consent (in failed too).
@@ -144,8 +145,10 @@ type QueueTotals struct {
 	Ambiguous int64 `json:"ambiguous"`
 	// Account mail sent to a suppressed address anyway, flagged (in its status too).
 	SuppressedButSent int64 `json:"suppressed_but_sent"`
-	// Sent, then a delivery status notification said the address does not exist (in sent too).
-	Undelivered int64 `json:"undelivered"`
+	// The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or was turned on more than 30 days later), it has stopped since, or the first mail is more than a year old and they are deleted.
+	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
+	// The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.
+	Refused *int64 `json:"refused" extensions:"x-nullable"`
 	// Skipped, never sent: the send was cancelled while the recipient was still pending (in failed too).
 	Cancelled int64 `json:"cancelled"`
 }
@@ -427,6 +430,11 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		return err
 	}
 
+	recentSends, err := h.mailTaskItems(c.Context(), sends)
+	if err != nil {
+		return err
+	}
+
 	return c.JSON(SendSummary{
 		TimeZone: summaryTimeZone,
 		QueueCounts: QueueCounts{
@@ -448,13 +456,17 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 			Sent:    sendCounts.Sent,
 		},
 		DailySent:   dailySent,
-		RecentSends: h.mailTaskItems(c.Context(), sends),
+		RecentSends: recentSends,
 	})
 }
 
 // mailTaskItems shapes sends the one way every screen shows them, naming the
 // Keycloak groups among them in one bounded lookup.
-func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) []MailTaskItem {
+func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) ([]MailTaskItem, error) {
+	reader, err := bounce.ReadReader(ctx, h.db)
+	if err != nil {
+		return nil, err
+	}
 	groupNames := h.keycloakGroupNames(ctx, sends)
 	items := make([]MailTaskItem, len(sends))
 	for i, send := range sends {
@@ -485,7 +497,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			MailListName:     send.MailListName,
 			TemplateKey:      send.TemplateKey,
 			Status:           SendStatus(send.Status),
-			RecipientCounts:  recipientCounts(send),
+			RecipientCounts:  recipientCounts(send, reader),
 			Audience:         sendAudience(send, groupNames),
 			Kind:             send.Kind,
 			Tracking:         send.TrackingRequested,
@@ -501,10 +513,11 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			CancelledAt:  send.CancelledAt,
 		}
 	}
-	return items
+	return items, nil
 }
 
-func recipientCounts(send database.ListMailTaskSendsRow) QueueTotals {
+func recipientCounts(send database.ListMailTaskSendsRow, reader bounce.Reader) QueueTotals {
+	now := time.Now()
 	return QueueTotals{
 		QueueCounts: QueueCounts{
 			Pending:    send.Pending,
@@ -518,7 +531,8 @@ func recipientCounts(send database.ListMailTaskSendsRow) QueueTotals {
 		Inactive:          send.Inactive,
 		Ambiguous:         send.Ambiguous,
 		SuppressedButSent: send.SuppressedButSent,
-		Undelivered:       send.Undelivered,
+		Undelivered:       knownCount(reader.Known(send.FirstSentAt, now), send.Undelivered),
+		Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
 		Cancelled:         send.Cancelled,
 	}
 }

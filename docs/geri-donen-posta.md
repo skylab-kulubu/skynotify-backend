@@ -119,8 +119,18 @@ reddidir (aşağıda).
   şeridinde Forms ve Mail onayı bildirimleri de var.
 - **Sayılar**: `GET /v1/mail_tasks` ve `/{id}` `recipient_counts`'ta
   `suppressed` (kuyruğa alırken bastırılan, `failed` içinde de),
-  `suppressed_but_sent` ve `undelivered` (gönderildi, sonra rapor adresin
-  olmadığını söyledi; `sent` içinde de) döner. `GET
+  `suppressed_but_sent`, `undelivered` (adres postayı almıyor: gönderirken
+  reddedildi ya da sonradan rapor geldi) ve `refused` (gönderirken
+  reddedilenler; `failed` ve `undelivered` içinde de) döner. `undelivered`
+  yalnız okuyucu raporları kaydederken bilinir; bilinmiyorsa `0` değil
+  `null`'dır: okuyucu kapalı, `dry-run`'da ya da bir günden uzun süredir
+  durmuşsa, gönderimin ilk postası okuyucunun açılmasından 30 günden daha
+  önceyse (kutu raporu 30 gün tutar, açılan okuyucu hepsini okur) ya da 1
+  yıldan eskiyse (kayıtlar silinir). Duran okuyucu, durmasından bir gün
+  öncesine kadarki gönderimleri bilinmez yapmaz. `refused` okuyucuya bağlı
+  değildir; yalnız 21 Ekim 2026'dan önceki (kayıt o gün başladı) ve 1
+  yıldan eski gönderimde `null`'dır. Hiç postası çıkmamış gönderimde
+  oluşturulma zamanına bakılır. `GET
   /v1/mail_tasks/{id}/queue` her satırda `suppressed_but_sent` ve
   `undelivered` döner.
 - **Operatör uçları** (`skynotify:suppressions:manage`, `skynotify` istemci
