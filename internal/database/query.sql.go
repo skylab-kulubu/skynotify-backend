@@ -401,6 +401,9 @@ WITH due AS (SELECT mt.id
                -- rows exist would keep them.
                AND mt.created_at < now() - INTERVAL '5 minutes'
                AND mt.created_at < now() - make_interval(days => $1::int)
+               AND COALESCE(mt.schedule_state, '') NOT IN ('scheduled', 'firing')
+               AND mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)
+                   < now() - make_interval(days => $1::int)
                AND NOT EXISTS (SELECT 1
                                FROM mail_queue q
                                WHERE q.task_id = mt.id
@@ -417,8 +420,10 @@ WITH due AS (SELECT mt.id
            AND (q.subject <> '' OR q.body <> '' OR q.body_html IS NOT NULL OR q.list_unsubscribe_url IS NOT NULL)
          RETURNING q.task_id)
 UPDATE mail_tasks mt
-SET body_variables     = '{}',
-    content_cleared_at = now()
+SET body_variables           = '{}',
+    content_cleared_at       = now(),
+    schedule_recipient_name  = NULL,
+    schedule_recipient_email = NULL
 FROM due
 WHERE mt.id = due.id
 RETURNING mt.id, (SELECT count(*) FROM rows WHERE rows.task_id = mt.id) AS rows_cleared
@@ -437,7 +442,11 @@ type ClearDueMailContentRow struct {
 // Empties the content of up to batch_size sends none of whose rows is still to
 // go out (pending or processing) once they are older than retention_days,
 // sensitive or not: a sensitive send's content is kept as long as any other's,
-// as sent. Their rows' subject and body become ” and
+// as sent. A scheduled send counts from when it fired, was given up on or was
+// cancelled (mail_task_content_since), and one still to fire is never emptied:
+// it has no row to say it is going out, and its content is what will go. The
+// one person a scheduled send that never fired was for goes with its content.
+// Their rows' subject and body become ” and
 // body_html NULL, as Account erasure leaves a row; the send's body_variables
 // become {}; content_cleared_at says when. Status, recipient, error and counts
 // stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -554,6 +563,10 @@ type CloseRestoredQueueItemsRow struct {
 // them. Their class is permanent: never tried again on their own, as the
 // restore closes them so that nothing the dump held goes out. It counts what
 // it closed by the status each row had.
+//
+// before is by the row's own time: a scheduled send the dump held fires after
+// the restore with rows of its own time, so its schedule is closed instead
+// (CloseRestoredSchedules).
 func (q *Queries) CloseRestoredQueueItems(ctx context.Context, arg CloseRestoredQueueItemsParams) (CloseRestoredQueueItemsRow, error) {
 	row := q.db.QueryRow(ctx, closeRestoredQueueItems, arg.Before, arg.Error)
 	var i CloseRestoredQueueItemsRow
@@ -566,6 +579,67 @@ func (q *Queries) CloseRestoredQueueItems(ctx context.Context, arg CloseRestored
 		&i.Undated,
 	)
 	return i, err
+}
+
+const closeRestoredScheduleRows = `-- name: CloseRestoredScheduleRows :one
+WITH closed AS (UPDATE mail_queue q
+    SET status = 'failed',
+        error = $1::text,
+        failure_class = 'permanent'
+    FROM mail_tasks mt
+    WHERE mt.id = q.task_id
+        AND mt.schedule_state = 'fired'
+        AND mt.created_at < $2::timestamptz
+        AND mt.fired_at >= $2::timestamptz
+        AND q.status IN ('pending', 'processing')
+    RETURNING q.task_id)
+SELECT count(*) AS fired_rows, count(DISTINCT task_id) AS fired_sends
+FROM closed
+`
+
+type CloseRestoredScheduleRowsParams struct {
+	Error  string    `json:"error"`
+	Before time.Time `json:"before"`
+}
+
+type CloseRestoredScheduleRowsRow struct {
+	FiredRows  int64 `json:"fired_rows"`
+	FiredSends int64 `json:"fired_sends"`
+}
+
+func (q *Queries) CloseRestoredScheduleRows(ctx context.Context, arg CloseRestoredScheduleRowsParams) (CloseRestoredScheduleRowsRow, error) {
+	row := q.db.QueryRow(ctx, closeRestoredScheduleRows, arg.Error, arg.Before)
+	var i CloseRestoredScheduleRowsRow
+	err := row.Scan(&i.FiredRows, &i.FiredSends)
+	return i, err
+}
+
+const closeRestoredSchedules = `-- name: CloseRestoredSchedules :one
+WITH closed AS (UPDATE mail_tasks
+    SET schedule_state = 'fire_failed',
+        fire_error = 'restored',
+        schedule_due_at = NULL,
+        schedule_claimed_by = NULL,
+        schedule_claimed_at = NULL
+    WHERE schedule_state IN ('scheduled', 'firing')
+        AND created_at < $1::timestamptz
+    RETURNING id),
+     told AS (INSERT INTO mail_task_events (task_id, kind, reason)
+         SELECT id, 'schedule_failed', 'restored'
+         FROM closed)
+SELECT count(*) AS waiting
+FROM closed
+`
+
+// Closes what CountRestoredSchedules counts: the schedules are given up with
+// error, and the rows of the fired ones written failed as
+// CloseRestoredQueueItems writes a restored row. A process firing one of them
+// right now holds its row: this waits, and then finds it fired or not.
+func (q *Queries) CloseRestoredSchedules(ctx context.Context, before time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, closeRestoredSchedules, before)
+	var waiting int64
+	err := row.Scan(&waiting)
+	return waiting, err
 }
 
 const consumeMailFormSource = `-- name: ConsumeMailFormSource :one
@@ -1160,6 +1234,38 @@ func (q *Queries) CountRestoredQueueItems(ctx context.Context, before time.Time)
 	return i, err
 }
 
+const countRestoredSchedules = `-- name: CountRestoredSchedules :one
+SELECT (SELECT count(*)
+        FROM mail_tasks mt
+        WHERE mt.schedule_state IN ('scheduled', 'firing')
+          AND mt.created_at < $1::timestamptz) AS waiting,
+       count(q.id)                                           AS fired_rows,
+       count(DISTINCT q.task_id)                             AS fired_sends
+FROM mail_tasks mt
+         JOIN mail_queue q ON q.task_id = mt.id AND q.status IN ('pending', 'processing')
+WHERE mt.schedule_state = 'fired'
+  AND mt.created_at < $1::timestamptz
+  AND mt.fired_at >= $1::timestamptz
+`
+
+type CountRestoredSchedulesRow struct {
+	Waiting    int64 `json:"waiting"`
+	FiredRows  int64 `json:"fired_rows"`
+	FiredSends int64 `json:"fired_sends"`
+}
+
+// The scheduled sends a restored dump held, set before the restore instant.
+// waiting: those that would still fire. fired_rows and fired_sends: what a
+// process that ran since the restore already wrote for them: rows still to go
+// out, of sends that fired at or after it (the sender is paused through a
+// restore, but a paused process fires schedules).
+func (q *Queries) CountRestoredSchedules(ctx context.Context, before time.Time) (CountRestoredSchedulesRow, error) {
+	row := q.db.QueryRow(ctx, countRestoredSchedules, before)
+	var i CountRestoredSchedulesRow
+	err := row.Scan(&i.Waiting, &i.FiredRows, &i.FiredSends)
+	return i, err
+}
+
 const countRetryLeft = `-- name: CountRetryLeft :one
 WITH f AS (SELECT COALESCE(q.failure_class, mail_failure_class(q.error))                       AS class,
                   (q.recipient_email = '' OR q.subject = '')                                    AS content_gone,
@@ -1660,7 +1766,7 @@ WITH active_source AS (
                $8::boolean, $9::boolean,
                $10::boolean
         FROM active_source
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -1771,7 +1877,7 @@ WITH active_template AS (
                $9::boolean, $10::boolean,
                $11::boolean, $12::boolean
         FROM active_template
-        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds
+        RETURNING id, sent_by, template_id, mail_list_id, body_variables, created_at, content_cleared_at, content_sensitive_at_send, content_masked_at, content_masked_by, content_masked_variables, content_mask_due, content_mask_failures, content_mask_retry_at, content_mask_unconfirmed, content_mask_failing_since, tracking_requested, tracking_closed_at, form_source_id, notification_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, source_kind, source_ref, source_version, source_snapshot, source_audience, source_counts, self_test, paused_at, paused_reason, paused_by, send_failures, cancelled_at, cancelled_by, erase_after_send, recipient_retention_at, sent_by_service, retry_rounds, scheduled_at, schedule_state, schedule_due_at, schedule_claimed_by, schedule_claimed_at, fire_attempts, fire_error, fired_at, template_version_id, schedule_recipient_name, schedule_recipient_email
 )
 SELECT it.id               AS task_id,
        it.body_variables,
@@ -3252,7 +3358,7 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <=
           AND mt.cancelled_at IS NULL
           AND mt.content_cleared_at IS NULL
           AND mt.content_masked_at IS NULL
-          AND mt.created_at >= now() - make_interval(days => $1::int)
+          AND COALESCE(mt.fired_at, mt.created_at) >= now() - make_interval(days => $1::int)
           AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = f.id)
           AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(f.recipient_email)))) AS retryable,
        (SELECT count(*) FROM events WHERE kind = 'throttle')                           AS throttles,
@@ -3320,7 +3426,7 @@ SELECT q.id,
        q.body,
        q.body_html,
        q.created_at,
-       mt.created_at                               AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mt.content_masked_by,
@@ -3347,7 +3453,7 @@ type GetMailQueueItemContentRow struct {
 	Body                   string              `json:"body"`
 	BodyHtml               *string             `json:"body_html"`
 	CreatedAt              *time.Time          `json:"created_at"`
-	TaskCreatedAt          time.Time           `json:"task_created_at"`
+	TaskContentSince       time.Time           `json:"task_content_since"`
 	ContentClearedAt       *time.Time          `json:"content_cleared_at"`
 	ContentMaskedAt        *time.Time          `json:"content_masked_at"`
 	ContentMaskedBy        *string             `json:"content_masked_by"`
@@ -3370,7 +3476,7 @@ func (q *Queries) GetMailQueueItemContent(ctx context.Context, arg GetMailQueueI
 		&i.Body,
 		&i.BodyHtml,
 		&i.CreatedAt,
-		&i.TaskCreatedAt,
+		&i.TaskContentSince,
 		&i.ContentClearedAt,
 		&i.ContentMaskedAt,
 		&i.ContentMaskedBy,
@@ -3413,7 +3519,7 @@ SELECT q.id,
        (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
        q.tracking_skip_reason,
        (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
-       mt.created_at                                             AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mail_task_content_sensitive(mt.id)::boolean               AS content_sensitive,
@@ -3451,7 +3557,7 @@ type GetMailQueueItemDetailRow struct {
 	Tracked            bool                `json:"tracked"`
 	TrackingSkipReason *string             `json:"tracking_skip_reason"`
 	BodyGone           bool                `json:"body_gone"`
-	TaskCreatedAt      time.Time           `json:"task_created_at"`
+	TaskContentSince   time.Time           `json:"task_content_since"`
 	ContentClearedAt   *time.Time          `json:"content_cleared_at"`
 	ContentMaskedAt    *time.Time          `json:"content_masked_at"`
 	ContentSensitive   bool                `json:"content_sensitive"`
@@ -3490,7 +3596,7 @@ func (q *Queries) GetMailQueueItemDetail(ctx context.Context, arg GetMailQueueIt
 		&i.Tracked,
 		&i.TrackingSkipReason,
 		&i.BodyGone,
-		&i.TaskCreatedAt,
+		&i.TaskContentSince,
 		&i.ContentClearedAt,
 		&i.ContentMaskedAt,
 		&i.ContentSensitive,
@@ -3627,7 +3733,7 @@ func (q *Queries) GetMailTaskApprovalSource(ctx context.Context, taskID uuid.UUI
 }
 
 const getMailTaskById = `-- name: GetMailTaskById :one
-SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds,
+SELECT mt.id, mt.sent_by, mt.template_id, mt.mail_list_id, mt.body_variables, mt.created_at, mt.content_cleared_at, mt.content_sensitive_at_send, mt.content_masked_at, mt.content_masked_by, mt.content_masked_variables, mt.content_mask_due, mt.content_mask_failures, mt.content_mask_retry_at, mt.content_mask_unconfirmed, mt.content_mask_failing_since, mt.tracking_requested, mt.tracking_closed_at, mt.form_source_id, mt.notification_id, mt.purpose, mt.category, mt.transactional_statement, mt.commercial_content_absent, mt.own_event_statement, mt.source_kind, mt.source_ref, mt.source_version, mt.source_snapshot, mt.source_audience, mt.source_counts, mt.self_test, mt.paused_at, mt.paused_reason, mt.paused_by, mt.send_failures, mt.cancelled_at, mt.cancelled_by, mt.erase_after_send, mt.recipient_retention_at, mt.sent_by_service, mt.retry_rounds, mt.scheduled_at, mt.schedule_state, mt.schedule_due_at, mt.schedule_claimed_by, mt.schedule_claimed_at, mt.fire_attempts, mt.fire_error, mt.fired_at, mt.template_version_id, mt.schedule_recipient_name, mt.schedule_recipient_email,
        t.name  AS template_name,
        ml.name AS mail_list_name
 FROM mail_tasks mt
@@ -3679,6 +3785,17 @@ type GetMailTaskByIdRow struct {
 	RecipientRetentionAt    *time.Time `json:"-"`
 	SentByService           *bool      `json:"sent_by_service"`
 	RetryRounds             int16      `json:"retry_rounds"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	ScheduleState           *string    `json:"schedule_state"`
+	ScheduleDueAt           *time.Time `json:"schedule_due_at"`
+	ScheduleClaimedBy       *string    `json:"schedule_claimed_by"`
+	ScheduleClaimedAt       *time.Time `json:"schedule_claimed_at"`
+	FireAttempts            int        `json:"fire_attempts"`
+	FireError               *string    `json:"fire_error"`
+	FiredAt                 *time.Time `json:"fired_at"`
+	TemplateVersionID       *uuid.UUID `json:"template_version_id"`
+	ScheduleRecipientName   *string    `json:"schedule_recipient_name"`
+	ScheduleRecipientEmail  *string    `json:"schedule_recipient_email"`
 	TemplateName            *string    `json:"template_name"`
 	MailListName            *string    `json:"mail_list_name"`
 }
@@ -3729,6 +3846,17 @@ func (q *Queries) GetMailTaskById(ctx context.Context, id uuid.UUID) (GetMailTas
 		&i.RecipientRetentionAt,
 		&i.SentByService,
 		&i.RetryRounds,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.ScheduleClaimedBy,
+		&i.ScheduleClaimedAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.TemplateVersionID,
+		&i.ScheduleRecipientName,
+		&i.ScheduleRecipientEmail,
 		&i.TemplateName,
 		&i.MailListName,
 	)
@@ -3923,7 +4051,7 @@ SELECT mt.id,
        mt.paused_at,
        mt.cancelled_at,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean    AS content_gone,
-       (mt.created_at < now() - make_interval(days => $1::int))::boolean AS window_passed,
+       (COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $1::int))::boolean AS window_passed,
        EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk
 FROM mail_tasks mt
 WHERE mt.id = $2
@@ -3949,7 +4077,8 @@ type GetMailTaskRetryControlRow struct {
 // motor 05) needs to know about the send, its row locked: two retries of one
 // send run one after the other, and the second finds the rows the first put
 // back pending. A cancel or the content sweep waits for it, or it for them.
-// window_passed: queued more than window_days ago.
+// window_passed: queued more than window_days ago (a scheduled send, when it
+// fired).
 func (q *Queries) GetMailTaskRetryControl(ctx context.Context, arg GetMailTaskRetryControlParams) (GetMailTaskRetryControlRow, error) {
 	row := q.db.QueryRow(ctx, getMailTaskRetryControl, arg.WindowDays, arg.ID)
 	var i GetMailTaskRetryControlRow
@@ -3973,7 +4102,7 @@ FROM mail_tasks mt
          CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
              OR mt.content_cleared_at IS NOT NULL
              OR mt.content_masked_at IS NOT NULL
-             OR mt.created_at < now() - make_interval(days => $1::int)) AS now) refused
+             OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => $1::int)) AS now) refused
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
                                     count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
                              FROM mail_queue q
@@ -6416,6 +6545,7 @@ SELECT mt.id,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
        COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
@@ -6517,6 +6647,7 @@ type ListMailTaskSendsRow struct {
 	Cancelled               int64      `json:"cancelled"`
 	Kind                    string     `json:"kind"`
 	FirstSentAt             time.Time  `json:"first_sent_at"`
+	ContentSince            time.Time  `json:"content_since"`
 	LastSentAt              time.Time  `json:"last_sent_at"`
 }
 
@@ -6607,6 +6738,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.Cancelled,
 			&i.Kind,
 			&i.FirstSentAt,
+			&i.ContentSince,
 			&i.LastSentAt,
 		); err != nil {
 			return nil, err
@@ -6739,6 +6871,7 @@ SELECT mt.id,
        rc.cancelled,
        mail_task_kind(mt.id)        AS kind,
        COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
        COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
@@ -6846,6 +6979,7 @@ type ListMailTaskSendsSortedRow struct {
 	Cancelled               int64      `json:"cancelled"`
 	Kind                    string     `json:"kind"`
 	FirstSentAt             time.Time  `json:"first_sent_at"`
+	ContentSince            time.Time  `json:"content_since"`
 	LastSentAt              time.Time  `json:"last_sent_at"`
 }
 
@@ -6926,6 +7060,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.Cancelled,
 			&i.Kind,
 			&i.FirstSentAt,
+			&i.ContentSince,
 			&i.LastSentAt,
 		); err != nil {
 			return nil, err

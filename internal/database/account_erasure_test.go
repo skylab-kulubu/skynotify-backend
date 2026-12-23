@@ -375,6 +375,8 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureAttachmentsDeleted:        2,
 		AccountErasureHistoryViewsDeleted:       0,
 		AccountErasureDevicesDeleted:            2,
+		AccountErasureSchedulesStopped:          0,
+		AccountErasureScheduleRecipientsCleared: 0,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)

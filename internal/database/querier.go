@@ -45,7 +45,11 @@ type Querier interface {
 	// Empties the content of up to batch_size sends none of whose rows is still to
 	// go out (pending or processing) once they are older than retention_days,
 	// sensitive or not: a sensitive send's content is kept as long as any other's,
-	// as sent. Their rows' subject and body become '' and
+	// as sent. A scheduled send counts from when it fired, was given up on or was
+	// cancelled (mail_task_content_since), and one still to fire is never emptied:
+	// it has no row to say it is going out, and its content is what will go. The
+	// one person a scheduled send that never fired was for goes with its content.
+	// Their rows' subject and body become '' and
 	// body_html NULL, as Account erasure leaves a row; the send's body_variables
 	// become {}; content_cleared_at says when. Status, recipient, error and counts
 	// stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -69,7 +73,17 @@ type Querier interface {
 	// them. Their class is permanent: never tried again on their own, as the
 	// restore closes them so that nothing the dump held goes out. It counts what
 	// it closed by the status each row had.
+	//
+	// before is by the row's own time: a scheduled send the dump held fires after
+	// the restore with rows of its own time, so its schedule is closed instead
+	// (CloseRestoredSchedules).
 	CloseRestoredQueueItems(ctx context.Context, arg CloseRestoredQueueItemsParams) (CloseRestoredQueueItemsRow, error)
+	CloseRestoredScheduleRows(ctx context.Context, arg CloseRestoredScheduleRowsParams) (CloseRestoredScheduleRowsRow, error)
+	// Closes what CountRestoredSchedules counts: the schedules are given up with
+	// error, and the rows of the fired ones written failed as
+	// CloseRestoredQueueItems writes a restored row. A process firing one of them
+	// right now holds its row: this waits, and then finds it fired or not.
+	CloseRestoredSchedules(ctx context.Context, before time.Time) (int64, error)
 	ConsumeMailFormSource(ctx context.Context, arg ConsumeMailFormSourceParams) (MailFormSource, error)
 	CountAllMailingListsIncludingArchived(ctx context.Context, search *string) (int64, error)
 	CountAllTemplatesIncludingArchived(ctx context.Context, search *string) (int64, error)
@@ -121,6 +135,12 @@ type Querier interface {
 	// only the dump can hold such a row. left_queued is the rest of the queue,
 	// queued since, which is never touched. Counts and times only.
 	CountRestoredQueueItems(ctx context.Context, before time.Time) (CountRestoredQueueItemsRow, error)
+	// The scheduled sends a restored dump held, set before the restore instant.
+	// waiting: those that would still fire. fired_rows and fired_sends: what a
+	// process that ran since the restore already wrote for them: rows still to go
+	// out, of sends that fired at or after it (the sender is paused through a
+	// restore, but a paused process fires schedules).
+	CountRestoredSchedules(ctx context.Context, before time.Time) (CountRestoredSchedulesRow, error)
 	// The failed rows a retry left, each counted once: by class, except the rows
 	// of a retried class (transient, and uncertain when asked) that it could not
 	// put back, counted by why (content_gone, attachment_gone, exhausted, in that
@@ -388,7 +408,8 @@ type Querier interface {
 	// motor 05) needs to know about the send, its row locked: two retries of one
 	// send run one after the other, and the second finds the rows the first put
 	// back pending. A cancel or the content sweep waits for it, or it for them.
-	// window_passed: queued more than window_days ago.
+	// window_passed: queued more than window_days ago (a scheduled send, when it
+	// fired).
 	GetMailTaskRetryControl(ctx context.Context, arg GetMailTaskRetryControlParams) (GetMailTaskRetryControlRow, error)
 	// What GET /mail_tasks/{id} tells of a retry: the rounds so far, and the
 	// recipients a retry would put back now: retryable without the uncertain

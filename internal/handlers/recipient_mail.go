@@ -242,7 +242,7 @@ func (h *mailHandlerImpl) recipientMailOf(row database.GetMailQueueItemDetailRow
 	}
 	mail.Content, mail.ContentExpiresAt = h.contentAccess(sendContent{
 		sensitive: row.ContentSensitive,
-		createdAt: row.TaskCreatedAt,
+		since:     row.TaskContentSince,
 		clearedAt: row.ContentClearedAt,
 		maskedAt:  row.ContentMaskedAt,
 	})
