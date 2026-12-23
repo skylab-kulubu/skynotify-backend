@@ -24,6 +24,7 @@ type SubmitMailApproval struct {
 	// The purpose of the send once approved (as POST /mail_tasks takes it): islem only to people or to a Forms source.
 	SendPurpose
 	NoAttachments
+	ScheduleUnsupported
 }
 
 // MailApprovalRecipient is one person a request goes to.
@@ -41,6 +42,7 @@ type ApproveMailApproval struct {
 	BodyVariables map[string]interface{} `json:"body_variables"`
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
+	ScheduleUnsupported
 }
 
 // ReturnMailApproval hands an approver's edit of a pending request back to

@@ -247,7 +247,7 @@ func TestTheEngineSeriesAreWellFormedAndNameNobody(t *testing.T) {
 		}
 		for _, label := range metricLabel.FindAllStringSubmatch(line, -1) {
 			switch label[1] {
-			case "lane", "channel", "class", "reason", "window":
+			case "lane", "channel", "class", "reason", "window", "state":
 			default:
 				t.Errorf("label %s in %q", label[1], line)
 			}

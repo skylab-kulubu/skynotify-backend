@@ -52,6 +52,15 @@ const (
 	SendStatusSending SendStatus = "sending"
 	// SendStatusSent: none failed, none queued, at least one sent.
 	SendStatusSent SendStatus = "sent"
+	// SendStatusScheduled: a scheduled send that has not gone out yet, its
+	// recipients not read.
+	SendStatusScheduled SendStatus = "scheduled"
+	// SendStatusFireFailed: a scheduled send that could not go out and will
+	// not: it reached nobody (SendSchedule.Error says why).
+	SendStatusFireFailed SendStatus = "fire_failed"
+	// SendStatusCancelled: a scheduled send cancelled before its time: it
+	// reached nobody. One cancelled after it went out reads by its recipients.
+	SendStatusCancelled SendStatus = "cancelled"
 )
 
 const (
@@ -89,12 +98,12 @@ func parseSendStatusFilter(raw string) (*string, error) {
 	switch status {
 	case "":
 		return nil, nil
-	case SendStatusFailed, SendStatusSending, SendStatusSent:
+	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed, SendStatusCancelled:
 		value := string(status)
 		return &value, nil
 	default:
 		return nil, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"status": "must be one of failed, sending, sent",
+			"status": "must be one of failed, sending, sent, scheduled, fire_failed, cancelled",
 		})
 	}
 }
@@ -159,6 +168,12 @@ type SendCounts struct {
 	Failed  int64 `json:"failed"`
 	Sending int64 `json:"sending"`
 	Sent    int64 `json:"sent"`
+	// Scheduled for later and not gone out yet.
+	Scheduled int64 `json:"scheduled"`
+	// Scheduled sends that could not go out.
+	FireFailed int64 `json:"fire_failed"`
+	// Scheduled sends cancelled before their time.
+	Cancelled int64 `json:"cancelled"`
 }
 
 // DailySent is the mail sent on one calendar day in the summary's time zone.
@@ -241,8 +256,10 @@ type SendEngine struct {
 	// Recipients of the last 7 days whose mail may have gone out: nobody sends them again unless someone retries their send's failures with include_uncertain.
 	UncertainRecipients int64 `json:"uncertain_recipients"`
 	// Failed recipients of the last 7 days a retry of their send's failures would put back now (retryable, over every send).
-	RetryableRecipients int64             `json:"retryable_recipients"`
-	Last24Hours         EngineLast24Hours `json:"last_24_hours"`
+	RetryableRecipients int64 `json:"retryable_recipients"`
+	// The scheduled sends that have not gone out yet.
+	Schedules   EngineSchedules   `json:"schedules"`
+	Last24Hours EngineLast24Hours `json:"last_24_hours"`
 }
 
 // EngineLanes are the queue's two lanes: bulk (lists, groups, approved and
@@ -290,6 +307,16 @@ type EnginePausedSends struct {
 	FailureRate int64 `json:"failure_rate"`
 }
 
+// EngineSchedules is the scheduled sends still to go out.
+type EngineSchedules struct {
+	// How many wait for their time, or for another attempt.
+	Waiting int64 `json:"waiting"`
+	// How many of them go out within 7 days.
+	Next7Days int64 `json:"next_7_days"`
+	// When the next one is due; null with none waiting. Of one that could not go out yet it is the next attempt, of one going out now the time another process may take it over. More than a minute in the past: no process fires them.
+	NextAt *time.Time `json:"next_at"`
+}
+
 // EngineLast24Hours counts what the engine lived through in the last 24
 // hours.
 type EngineLast24Hours struct {
@@ -301,6 +328,10 @@ type EngineLast24Hours struct {
 	RetryRequests int64 `json:"retry_requests"`
 	// Recipients whose mail may have gone out, written so.
 	Uncertain int64 `json:"uncertain"`
+	// Scheduled sends that went out at their time.
+	SchedulesFired int64 `json:"schedules_fired"`
+	// Scheduled sends given up on: they reached nobody.
+	ScheduleFailures int64 `json:"schedule_failures"`
 }
 
 func sendEngine(state mailer.EngineState) SendEngine {
@@ -318,6 +349,7 @@ func sendEngine(state mailer.EngineState) SendEngine {
 		PausedSends:         EnginePausedSends{Operator: state.PausedByOperator, FailureRate: state.PausedByFailureRate},
 		UncertainRecipients: state.Uncertain,
 		RetryableRecipients: state.Retryable,
+		Schedules:           EngineSchedules{Waiting: state.Schedules.Waiting, Next7Days: state.Schedules.NextWeek, NextAt: state.Schedules.Next},
 		Last24Hours:         EngineLast24Hours(state.Last24Hours),
 	}
 }
@@ -356,7 +388,7 @@ func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
 // GetSummary godoc
 //
 //	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand and uncertain recipients. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
+//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not), cancelled (one cancelled before its time).
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
@@ -451,9 +483,12 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		BulkHeldUntil:        heldUntil,
 		Engine:               sendEngine(engine),
 		SendCounts: SendCounts{
-			Failed:  sendCounts.Failed,
-			Sending: sendCounts.Sending,
-			Sent:    sendCounts.Sent,
+			Failed:     sendCounts.Failed,
+			Sending:    sendCounts.Sending,
+			Sent:       sendCounts.Sent,
+			Scheduled:  sendCounts.Scheduled,
+			FireFailed: sendCounts.FireFailed,
+			Cancelled:  sendCounts.Cancelled,
 		},
 		DailySent:   dailySent,
 		RecentSends: recentSends,
@@ -508,6 +543,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 				CommercialContentAbsent: send.CommercialContentAbsent,
 				OwnEventStatement:       send.OwnEventStatement,
 			},
+			Schedule:     sendSchedule(send),
 			PausedAt:     send.PausedAt,
 			PausedReason: send.PausedReason,
 			CancelledAt:  send.CancelledAt,
@@ -537,6 +573,15 @@ func recipientCounts(send database.ListMailTaskSendsRow, reader bounce.Reader) Q
 	}
 }
 
+// orElse is a, or b without it: a scheduled single mail has no recipient row
+// until it goes out, and says itself whom it is for.
+func orElse(a, b *string) *string {
+	if a == nil {
+		return b
+	}
+	return a
+}
+
 func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*string) SendAudience {
 	switch {
 	case send.FormSourceID != nil:
@@ -546,8 +591,8 @@ func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*
 	case send.MailListID == nil:
 		return SendAudience{
 			Kind:              audienceSingle,
-			RecipientFullName: send.SingleRecipientFullName,
-			RecipientEmail:    send.SingleRecipientEmail,
+			RecipientFullName: orElse(send.SingleRecipientFullName, send.ScheduleRecipientName),
+			RecipientEmail:    orElse(send.SingleRecipientEmail, send.ScheduleRecipientEmail),
 		}
 	case send.InternalMailList:
 		source := sourceInternal

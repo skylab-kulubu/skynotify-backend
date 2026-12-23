@@ -27,6 +27,8 @@ type engineMetrics struct {
 	sentMails map[laneLabel]int64
 	failures  map[laneLabel]int64
 	throttles int64
+	// scheduleFailures counts the scheduled sends this process gave up.
+	scheduleFailures int64
 
 	// reading lets one read of the state run at a time.
 	reading sync.Mutex
@@ -72,6 +74,12 @@ func (e *engineMetrics) throttled() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.throttles++
+}
+
+func (e *engineMetrics) scheduleFailed() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.scheduleFailures++
 }
 
 // cachedState is read's answer, at most engineStateTTL old; false when the
@@ -124,6 +132,8 @@ func (m *mailerImpl) Prometheus() string {
 	}
 	family("skynotify_throttle_events_total", "counter", "Throttling replies of the relay on which this process held the bulk lane.")
 	fmt.Fprintf(&b, "skynotify_throttle_events_total %d\n", m.metrics.throttles)
+	family("skynotify_schedule_fire_failures_total", "counter", "Scheduled sends this process gave up: they did not go out.")
+	fmt.Fprintf(&b, "skynotify_schedule_fire_failures_total %d\n", m.metrics.scheduleFailures)
 	m.metrics.mu.Unlock()
 
 	state, ok := m.metrics.cachedState(m.EngineState, func(err error) {
@@ -187,6 +197,11 @@ func (m *mailerImpl) Prometheus() string {
 	fmt.Fprintf(&b, "skynotify_uncertain_rows %d\n", state.Uncertain)
 	family("skynotify_retryable_rows", "gauge", "Failed bulk rows of the last 7 days a retry by hand would put back now.")
 	fmt.Fprintf(&b, "skynotify_retryable_rows %d\n", state.Retryable)
+	family("skynotify_schedules", "gauge", "Scheduled sends still to go out: scheduled, or being fired.")
+	fmt.Fprintf(&b, "skynotify_schedules{state=\"firing\"} %d\n", state.Schedules.Firing)
+	fmt.Fprintf(&b, "skynotify_schedules{state=\"scheduled\"} %d\n", state.Schedules.Waiting)
+	family("skynotify_schedules_due", "gauge", "Scheduled sends whose time has come and that have not gone out, one waiting for another attempt included: more than none for longer than a few minutes says no process fires them, or Keycloak or core does not answer.")
+	fmt.Fprintf(&b, "skynotify_schedules_due %d\n", state.Schedules.Due)
 	return b.String()
 }
 

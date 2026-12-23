@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -555,7 +556,7 @@ func TestSendListFiltersByDerivedStatus(t *testing.T) {
 	}
 }
 
-func TestSendListAndDetailKeepTheFieldsTheOldPanelReads(t *testing.T) {
+func TestSendListAndDetailKeepTheFieldsThePanelReads(t *testing.T) {
 	db := lifecycleHandlerStore(t)
 	ctx := context.Background()
 	now := istanbulTime(2026, time.September, 22, 12, 0, 0)
@@ -585,7 +586,7 @@ func TestSendListAndDetailKeepTheFieldsTheOldPanelReads(t *testing.T) {
 		t.Fatalf("detail = %d %s", status, body)
 	}
 
-	// The old panel's list and detail pages read these, exactly so.
+	// The panel's list and detail pages read these, exactly so.
 	want := map[string]any{
 		"id":             id.String(),
 		"sent_by":        "31ef736f-72da-4a40-8791-d523199cf9f0",
@@ -593,13 +594,13 @@ func TestSendListAndDetailKeepTheFieldsTheOldPanelReads(t *testing.T) {
 		"template_name":  "Bülten",
 		"mail_list_id":   list.ID.String(),
 		"mail_list_name": "WebLab",
-		"body_variables": "e30=", // the JSONB {} as bytes, exactly as it has always been encoded
+		"body_variables": map[string]any{}, // an object, not its bytes in base64
 	}
-	// Only additions besides them: the old panel ignores what it does not know.
+	// Only additions besides them: the panel ignores what it does not know.
 	known := map[string]bool{"created_at": true, "status": true, "recipient_counts": true, "template_key": true, "audience": true,
 		"content_access": true, "content_sensitive": true, "content_expires_at": true, "tracking": true,
 		"purpose": true, "category": true, "transactional_statement": true, "commercial_content_absent": true, "own_event_statement": true,
-		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true,
+		"paused_at": true, "paused_reason": true, "cancelled_at": true, "kind": true, "schedule": true,
 		// The detail's failed recipients by class (motor 04) and its retry (motor 05).
 		"failures": true, "uncertain": true, "retryable": true, "retryable_uncertain": true, "retry_rounds": true}
 	for field := range want {
@@ -607,12 +608,15 @@ func TestSendListAndDetailKeepTheFieldsTheOldPanelReads(t *testing.T) {
 	}
 	for name, row := range map[string]map[string]any{"list row": rows[0], "detail": detail} {
 		for field, value := range want {
-			if row[field] != value {
+			if !reflect.DeepEqual(row[field], value) {
 				t.Errorf("%s: %s = %#v, want %#v", name, field, row[field], value)
 			}
 		}
 		if row["kind"] != SendKindBulk {
 			t.Errorf("%s: kind = %#v, want bulk (a list send)", name, row["kind"])
+		}
+		if schedule, there := row["schedule"]; !there || schedule != nil {
+			t.Errorf("%s: schedule = %#v, want null (it went out at once)", name, schedule)
 		}
 		createdAt, err := time.Parse(time.RFC3339Nano, fmt.Sprint(row["created_at"]))
 		if err != nil || !createdAt.Equal(now.Add(-time.Hour)) {

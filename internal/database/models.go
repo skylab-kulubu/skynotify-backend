@@ -622,6 +622,8 @@ type MailTask struct {
 	ScheduleRecipientName *string    `json:"schedule_recipient_name"`
 	// The one recipient of a scheduled single send until it fires (then its queue row has it).
 	ScheduleRecipientEmail *string `json:"schedule_recipient_email"`
+	// How many times a scheduled send was written, its edits included: what PATCH /mail_tasks/{id}/schedule compares revision with.
+	ScheduleRevision int `json:"schedule_revision"`
 }
 
 // A send's schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
