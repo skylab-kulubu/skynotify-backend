@@ -176,7 +176,7 @@ type Querier interface {
 	// (template_key_content_locked) whatever the template says, else the
 	// template's content_sensitive ('unset' for NULL). It never changes after:
 	// mail_task_content_sensitive() reads it first (20261020120000).
-	CreateMailTask(ctx context.Context, arg CreateMailTaskParams) ([]CreateMailTaskRow, error)
+	CreateMailTask(ctx context.Context, arg CreateMailTaskParams) (CreateMailTaskRow, error)
 	// A tracked send's links that are the same for every recipient, each with
 	// its own token (open and click tracking), its label and role (one row per
 	// <a>: two anchors to one address are two rows, in the mail's order).
@@ -605,6 +605,9 @@ type Querier interface {
 	// its events are gone), sends with no rate last. Every matching send is
 	// read to order them; the default order uses ListMailTaskSends.
 	ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskSendsSortedParams) ([]ListMailTaskSendsSortedRow, error)
+	// Everyone on an internal list, as a send to it reads them when it queues
+	// its rows.
+	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
 	// The mailboxes a row of a News record was queued to go to, lower-cased:
 	// every send of the record leaves them out ("zaten aldı"). A row written
 	// failed at queueing, or cancelled, has no source_ref: not among them.
