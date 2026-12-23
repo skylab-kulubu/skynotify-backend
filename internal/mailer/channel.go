@@ -179,21 +179,21 @@ func (m *mailerImpl) newXOAUTH2Client() (*mail.Client, error) {
 // Send sends job from its lane's mailbox the way the lane says; with every
 // lane off, as SkyNotify always has, without reading the send's template.
 func (s *emailSender) Send(ctx context.Context, job database.MailQueue) error {
-	lane, config, err := s.laneOf(ctx, job)
+	route, err := s.laneOf(ctx, job)
 	if err != nil {
 		return err
 	}
-	if job, err = s.withUnsubscribeFooter(ctx, lane, job); err != nil {
+	if job, err = s.withUnsubscribeFooter(ctx, route.lane, job); err != nil {
 		return err
 	}
-	unsubscribe := s.listUnsubscribe(lane, config, job)
+	unsubscribe := s.listUnsubscribe(route.lane, route.config, job)
 	// A Mail attachment (attachment.go): read for every row, as a row does
 	// not say whether it has one; failing to read it is tried again later.
 	attachments, err := s.attachments(ctx, job.ID)
 	if err != nil {
 		return fmt.Errorf("read the row's attachments: %w", err)
 	}
-	if err = s.sendWith(ctx, job, lane, config, unsubscribe, attachments); err == nil && len(attachments) > 0 {
+	if err = s.sendWith(ctx, job, route, unsubscribe, attachments); err == nil && len(attachments) > 0 {
 		// The count and the size, never a name or a file.
 		s.logger.Info().Str("event", "mail_attachments_sent").Str("job_id", job.ID.String()).
 			Int("attachments", len(attachments)).Int("bytes", AttachmentBytes(attachments)).Msg("sent a mail with attachments")
@@ -202,7 +202,8 @@ func (s *emailSender) Send(ctx context.Context, job database.MailQueue) error {
 }
 
 // sendWith sends job the way its lane says, with its attachments.
-func (s *emailSender) sendWith(ctx context.Context, job database.MailQueue, lane Lane, config LaneConfig, unsubscribe string, attachments []Attachment) error {
+func (s *emailSender) sendWith(ctx context.Context, job database.MailQueue, route mailRoute, unsubscribe string, attachments []Attachment) error {
+	lane, config := route.lane, route.config
 	switch config.Transport {
 	case TransportGraph:
 		if s.graphTokens == nil || config.From == nil {
@@ -211,7 +212,7 @@ func (s *emailSender) sendWith(ctx context.Context, job database.MailQueue, lane
 		if unsubscribe != "" {
 			return s.sendGraphMIME(ctx, job, lane, config, unsubscribe, attachments)
 		}
-		return s.sendGraph(ctx, job, lane, config, attachments)
+		return s.sendGraph(ctx, job, route, attachments)
 	case TransportXOAUTH2:
 		if s.exchangeTokens == nil || s.xoauth2 == nil || config.From == nil {
 			return fmt.Errorf("send failed: the %s lane is xoauth2 without the application's credentials", lane)
@@ -226,27 +227,35 @@ func (s *emailSender) sendWith(ctx context.Context, job database.MailQueue, lane
 	}
 }
 
+// Keep the template that picked the lane so Graph can choose the body
+// without a second lookup.
+type mailRoute struct {
+	lane     Lane
+	config   LaneConfig
+	template sendLane
+}
+
 // laneOf is job's sender lane and its configuration. The send's template is
 // read only while a lane is on; failing to read it is tried again later.
-func (s *emailSender) laneOf(ctx context.Context, job database.MailQueue) (Lane, LaneConfig, error) {
+func (s *emailSender) laneOf(ctx context.Context, job database.MailQueue) (mailRoute, error) {
 	if !s.lanes.anyOn() {
-		return "", LaneConfig{Transport: TransportOff}, nil
+		return mailRoute{config: LaneConfig{Transport: TransportOff}}, nil
 	}
-	lane, err := s.streamOf(ctx, job)
+	lane, template, err := s.streamOf(ctx, job)
 	if err != nil {
-		return "", LaneConfig{}, err
+		return mailRoute{}, err
 	}
-	return lane, s.lanes.Lane(lane), nil
+	return mailRoute{lane: lane, config: s.lanes.Lane(lane), template: template}, nil
 }
 
 // streamOf is job's sender lane: its send's template and purpose read
 // (LaneOf; the purpose only while SKYNOTIFY_MAIL_PURPOSE is on).
-func (s *emailSender) streamOf(ctx context.Context, job database.MailQueue) (Lane, error) {
+func (s *emailSender) streamOf(ctx context.Context, job database.MailQueue) (Lane, sendLane, error) {
 	send, err := s.templateKey(ctx, job.TaskID)
 	if err != nil {
-		return "", fmt.Errorf("read the send's template for its sender lane: %w", err)
+		return "", sendLane{}, fmt.Errorf("read the send's template for its sender lane: %w", err)
 	}
-	return LaneOf(s.lanes.purposeOf(send.Purpose), send.Key, send.System, Priority(job.Priority)), nil
+	return LaneOf(s.lanes.purposeOf(send.Purpose), send.Key, send.System, Priority(job.Priority)), send, nil
 }
 
 // message is job's mail from from. queueHeader adds X-SkyNotify-Queue-Id, which

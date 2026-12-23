@@ -258,6 +258,9 @@ type Querier interface {
 	// keeps the time it was. The caller holds the template row's lock and has
 	// checked that the version is a draft of this template.
 	DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateDraftParams) error
+	// Ends a notification's inbox items now: what they were about is over. The
+	// inbox shows none of them any more, and its sweep deletes them.
+	EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (int64, error)
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
@@ -672,6 +675,11 @@ type Querier interface {
 	// lock is held while the send is queued, and a wait would hold a connection
 	// that send needs.
 	LockMailApproval(ctx context.Context, id uuid.UUID) (MailApproval, error)
+	// Lets one writer of a Mail onayı request's inbox items on at a time until the
+	// transaction ends: the one that tells the approvers and the one that takes
+	// their items back once the request is decided. The request's own row lock is
+	// not used: someone deciding it would be refused as busy (LockMailApproval).
+	LockMailApprovalInbox(ctx context.Context, approvalID uuid.UUID) error
 	LockMailFormSource(ctx context.Context, id uuid.UUID) (MailFormSource, error)
 	// Holds a News record's sends back from each other until the transaction
 	// ends: the send that checks who already got the record's mail and queues
@@ -702,6 +710,9 @@ type Querier interface {
 	LockTrackingRecipient(ctx context.Context, trackingToken []byte) (LockTrackingRecipientRow, error)
 	// The unsubscribe the operator API names by id, locked until it is removed.
 	LockUnsubscribe(ctx context.Context, id uuid.UUID) (LockUnsubscribeRow, error)
+	// Whether a request still waits for an approver as it was submitted at
+	// submitted_at: not decided, expired or resubmitted since.
+	MailApprovalWaits(ctx context.Context, arg MailApprovalWaitsParams) (bool, error)
 	// Every item of the person's inbox (archived ones left out) not yet seen, or
 	// with read not yet read, marked so.
 	MarkAllInboxItems(ctx context.Context, arg MarkAllInboxItemsParams) (int64, error)

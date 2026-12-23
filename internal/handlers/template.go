@@ -34,6 +34,13 @@ var errSystemTemplateKey = apperrors.New(
 	fiber.StatusConflict,
 )
 
+// A Template key names one template, archived ones included.
+var errTemplateKeyTaken = apperrors.New(
+	"template.key_taken",
+	"Another template, current or archived, already has this key.",
+	fiber.StatusConflict,
+)
+
 // TemplatesSystemRole marks a template as a system template, or takes the mark
 // away (PUT /templates/by-key/{key}): the Template seed's service account
 // holds it, no person. Being a system template is a privilege — an account.* or
@@ -155,6 +162,7 @@ func getPaginationParams(c fiber.Ctx) (int32, int32) {
 //	@Param			template	body		requests.CreateTemplate	true	"Template details"
 //	@Success		201			{object}	handlers.Template
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
+//	@Failure		409			{object}	apperrors.Problem	"template.key_taken: another template, current or archived, has the key"
 //	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part)"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				createTemplate
@@ -266,7 +274,7 @@ func (h *templateHandlerImpl) GetTemplates(c fiber.Ctx) error {
 //	@Security		keycloak
 //	@Router			/templates/{id} [get]
 func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -304,14 +312,14 @@ func (h *templateHandlerImpl) GetTemplate(c fiber.Ctx) error {
 //	@Success		200			{object}	handlers.Template
 //	@Failure		400			{object}	apperrors.Problem	"Bad Request"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found"
-//	@Failure		409			{object}	apperrors.Problem	"template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed"
+//	@Failure		409			{object}	apperrors.Problem	"template.system_key_immutable or template.sensitive_key_immutable: the key of a system template, or of one whose mail carries a credential, cannot be changed or removed; template.key_taken: another template, current or archived, has the key"
 //	@Failure		422			{object}	apperrors.Problem	"The subject, plain text or HTML content does not parse (template.unparseable, params.part) or the HTML drops a Required variable (template.required_variables_missing, params.missing names each with its set and reason)"
 //	@Failure		500			{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				updateTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id} [patch]
 func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -381,7 +389,7 @@ func (h *templateHandlerImpl) UpdateTemplate(c fiber.Ctx) error {
 //	@Security		keycloak
 //	@Router			/templates/{id} [delete]
 func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
@@ -411,13 +419,14 @@ func (h *templateHandlerImpl) DeleteTemplate(c fiber.Ctx) error {
 //	@Produce		json
 //	@Param			id	path		string	true	"Template ID"
 //	@Success		200	{object}	handlers.Template
+//	@Failure		400	{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
 //	@Failure		409	{object}	apperrors.Problem	"Conflict"
 //	@ID				restoreTemplate
 //	@Security		keycloak
 //	@Router			/templates/{id}/restore [post]
 func (h *templateHandlerImpl) RestoreTemplate(c fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}

@@ -56,6 +56,10 @@ func (a *routeTestAuth) AuthenticatePerson(c fiber.Ctx) error {
 	return c.Next()
 }
 
+func (a *routeTestAuth) AuthenticatePersonWithRoles(c fiber.Ctx) error {
+	return a.AuthenticatePerson(c)
+}
+
 func (a *routeTestAuth) AuthenticateTeamSender(c fiber.Ctx) error {
 	a.authCalls++
 	*a.order = append(*a.order, "team sender")

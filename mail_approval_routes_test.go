@@ -92,6 +92,9 @@ type approverDirectory struct {
 	lookupErr error
 	groups    map[string][]*gocloak.User
 	roleCalls []string
+	// onRole, when set, runs at each question who holds a role, before the
+	// answer.
+	onRole func()
 	// users is Keycloak's exact e-mail search: the users it gives for an
 	// address (lower-cased); accountsErr fails every search; accountAsks
 	// counts them.
@@ -150,6 +153,9 @@ func (d *approverDirectory) GetGroupMembers(_ context.Context, id string) ([]*go
 }
 
 func (d *approverDirectory) ClientRoleMembers(_ context.Context, clientID, role string) ([]*gocloak.User, error) {
+	if d.onRole != nil {
+		d.onRole()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.roleCalls = append(d.roleCalls, clientID+" "+role)
@@ -428,11 +434,15 @@ func newApprovalWorldWith(t *testing.T, poolSize int, handlerOpts []handlers.Mai
 	w.group = uuid.New()
 	w.directory.groups[w.group.String()] = []*gocloak.User{baska.user(), elif.user()}
 
-	w.handler = handlers.NewMailApprovalHandler(store, w.mail, w.directory, handlers.MailApprovalOptions{
-		ClientID: "skynotify",
-		UIURL:    "https://notify.yildizskylab.com/",
-		Now:      w.now,
-	})
+	w.serve(handlers.MailApprovalOptions{}, handlerOpts...)
+	return w
+}
+
+// serve makes w's handler and app, with opts beside what every world has.
+func (w *approvalWorld) serve(opts handlers.MailApprovalOptions, handlerOpts ...handlers.MailHandlerOption) {
+	t, store := w.t, w.store
+	opts.ClientID, opts.UIURL, opts.Now = "skynotify", "https://notify.yildizskylab.com/", w.now
+	w.handler = handlers.NewMailApprovalHandler(store, w.mail, w.directory, opts)
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	api := app.Group("/v1")
 	api.Use(func(c fiber.Ctx) error {
@@ -455,7 +465,6 @@ func newApprovalWorldWith(t *testing.T, poolSize int, handlerOpts []handlers.Mai
 	registerMailApprovalRoutes(api, auth, w.handler)
 	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(store, w.mail, w.directory, handlerOpts...))
 	w.app = app
-	return w
 }
 
 func (w *approvalWorld) seedTemplate(key, name, subject, html, plain, contract string) database.Template {

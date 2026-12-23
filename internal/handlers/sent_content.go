@@ -174,11 +174,11 @@ const viewMaskedByNone = "none"
 //	@Router			/mail_tasks/{id}/queue/{itemId}/content [get]
 func (h *mailHandlerImpl) GetQueueItemContent(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	taskID, err := uuid.Parse(c.Params("id"))
+	taskID, err := pathID(c, "id")
 	if err != nil {
 		return err
 	}
-	rowID, err := uuid.Parse(c.Params("itemId"))
+	rowID, err := pathID(c, "itemId")
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ type SentContentView struct {
 //	@Param			_end	query		int		false	"End index"
 //	@Success		200		{array}		handlers.SentContentView
 //	@Header			200		{integer}	X-Total-Count		"Number of openings"
-//	@Failure		400		{object}	apperrors.Problem	"Bad Request"
+//	@Failure		400		{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"

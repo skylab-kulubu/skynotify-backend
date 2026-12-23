@@ -89,6 +89,36 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
 - Yanıtta `channels.inbox`: `queued` yazılan öğeler, `failed` render
   edilemeyenler, `task_id` her zaman `null`.
 
+## Mail onayı (`SKYNOTIFY_APPROVAL_INBOX`)
+
+`off` (varsayılan) ya da `on`. Açıkken Mail onayının iki bildirimi postanın
+yanında kutuya da yazılır. SkyNotify öğeyi kendisi yazar
+(`notifications.sent_by = skynotify`, kaynak `mail_approval`); metin, postayla
+aynı anahtarlı Bildirim türünün kutu metnidir.
+
+| Tür | Kime | Ne zaman gider | Metnin değişkenleri |
+|---|---|---|---|
+| `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin), en geç süresi dolunca | `RequestId`, `TemplateName` |
+| `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`) |
+
+- **Rolünü sonradan kaybeden** onaycı öğeyi karara ya da süre dolana kadar
+  görmeye devam eder.
+- **Ayar kapatılınca** yeni öğe yazılmaz; açıkken yazılmış bekleme öğeleri
+  karar verilince yine kalkar.
+- **Adres gerekmez.** Adresi olmayan ya da doğrulanmamış onaycı ve gönderen
+  postayı alamaz, öğeyi alır.
+- **Metinde kişi, adres ve not yoktur.** `Decision` bir koddur, metin onu
+  `{{if eq .Decision "approved"}}` ile cümleye çevirir.
+- **Bağlantı her zaman vardır.** Türün metni vermezse istek sayfası
+  (`<SKYNOTIFY_UI_URL>/mail-approvals/show/<id>`) yazılır.
+- **Tür hazır değilse** (yazılmamış, arşivli, kanallarında `inbox` yok ya da
+  metin render edilmiyor) öğe yazılmaz, posta aynen gider; log
+  `"event":"mail_approval_inbox_skipped"`.
+- **Bir kez.** İsteğin her sunuluşunda bir kişiye bir bekleme, bir sonuç öğesi.
+  Öğe yazılmadan karara bağlanan istek için bekleme öğesi yazılmaz.
+- Posta gibi en iyi çaba: öğe yazılamazsa onay işlemi etkilenmez, API yanıtı
+  (`notification`) yalnız postayı anlatır.
+
 ## Kişinin kendi uçları
 
 Yalnız kişinin kendi token'ı: yerelde doğrulanmalı (realm'in anahtarlarıyla
@@ -127,6 +157,8 @@ kapısıdır, kutunun değil. Hesap erişim kapısı (`ACCOUNT_ACCESS_GATE_MODE`
 }
 ```
 
+- **Bağlantısız öğe `"link": null` taşır** (boş metin değil, alan da eksik
+  değil): her okuyan bunu kabul etmeli ve öğeyi bağlantısız göstermeli.
 - **Sayfalama:** `limit` 1–100, varsayılan 50. Sıra `created_at`, eşitlikte
   `id`, ikisi de azalan; `next_cursor` sonraki sayfanın `cursor`'ıdır (opak),
   son sayfada `null`. Aynı anda yazılan öğeler de kaybolmaz, iki kez gelmez.
