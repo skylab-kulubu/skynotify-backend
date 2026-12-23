@@ -142,12 +142,13 @@ func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view data
 		requester = deref(view.MailApproval.SubmitterEmail)
 	}
 	link := h.requestURL(view)
+	count, _ := h.recipientCount(ctx, view)
 	return h.notify(ctx, approvalRequestedKey, notice.by, approvers, map[string]interface{}{
 		"RequesterName":  requester,
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
-		"RecipientCount": countText(h.recipientCount(ctx, view)),
+		"RecipientCount": countText(count),
 		"PreviewUrl":     link + "#preview",
 		"ApproveUrl":     link,
 	})
@@ -213,7 +214,8 @@ func countText(n *int64) string {
 // it would reach now, as mail.approval-requested says it.
 func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, view database.GetMailApprovalRow) string {
 	if view.MailApproval.State != database.MailApprovalStateApproved || view.MailApproval.MailListID == nil || len(view.TaskIds) != 1 {
-		return countText(h.recipientCount(ctx, view))
+		count, _ := h.recipientCount(ctx, view)
+		return countText(count)
 	}
 	queued, err := h.db.CountMailQueueItemsByTaskId(ctx, database.CountMailQueueItemsByTaskIdParams{TaskID: view.TaskIds[0]})
 	if err != nil {

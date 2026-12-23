@@ -111,27 +111,69 @@ func userSub(u *gocloak.User) *uuid.UUID {
 	return &sub
 }
 
-// groupRecipients are a Keycloak group's members a send goes to: those with
-// an address, by name (their username without one), with their subject.
-func groupRecipients(members []*gocloak.User) []mailer.RecipientInfo {
-	return groupAudience(members, false)
+// GroupSkipped is how many of a Keycloak group's members a send to the group
+// leaves out, each counted once by the first reason that holds. They get no
+// queue row, so no other count holds them.
+type GroupSkipped struct {
+	// Members whose account is disabled.
+	Disabled int `json:"disabled"`
+	// Members with an enabled account and no e-mail address; 0 of a send with the inbox among its channels, which reaches them there.
+	NoEmail int `json:"no_email"`
+	// Members with an enabled account whose address is not verified.
+	Unverified int `json:"unverified"`
 }
 
-// groupAudience is groupRecipients, and for a send that goes to the inbox too
-// also the members without an address: their account is enough for that.
-func groupAudience(members []*gocloak.User, inbox bool) []mailer.RecipientInfo {
-	recipients := make([]mailer.RecipientInfo, 0, len(members))
+// audienceMembers parts a Keycloak group's members into those a send to the
+// group goes to and how many it leaves out: a disabled account and an
+// unverified address on every channel, no address only where there is no inbox
+// (inbox), as an account is enough for that. Every reader of a group's
+// recipients (the send, its counts, an approval, Team mail) goes by it. Only
+// an explicit false leaves a member out: Keycloak's members answer always
+// carries enabled and emailVerified, brief or not, and one without them says
+// nothing against the person.
+func audienceMembers(members []*gocloak.User, inbox bool) ([]*gocloak.User, GroupSkipped) {
+	reached := make([]*gocloak.User, 0, len(members))
+	var skipped GroupSkipped
 	for _, m := range members {
-		if gocloak.PString(m.Email) == "" && !inbox {
-			continue
+		switch {
+		case m.Enabled != nil && !*m.Enabled:
+			skipped.Disabled++
+		case gocloak.PString(m.Email) == "" && inbox:
+			// There is no address to be unverified.
+			reached = append(reached, m)
+		case gocloak.PString(m.Email) == "":
+			skipped.NoEmail++
+		case m.EmailVerified != nil && !*m.EmailVerified:
+			skipped.Unverified++
+		default:
+			reached = append(reached, m)
 		}
-		name := strings.TrimSpace(gocloak.PString(m.FirstName) + " " + gocloak.PString(m.LastName))
-		if name == "" {
-			name = gocloak.PString(m.Username)
-		}
-		recipients = append(recipients, mailer.RecipientInfo{FullName: name, Email: gocloak.PString(m.Email), Sub: userSub(m)})
 	}
+	return reached, skipped
+}
+
+// groupRecipients are a Keycloak group's members a mail to it goes to.
+func groupRecipients(members []*gocloak.User) []mailer.RecipientInfo {
+	recipients, _ := groupAudience(members, false)
 	return recipients
+}
+
+// groupAudience are a Keycloak group's members a send goes to
+// (audienceMembers), by name (their username without one), with their subject,
+// and how many it leaves out.
+func groupAudience(members []*gocloak.User, inbox bool) ([]mailer.RecipientInfo, *GroupSkipped) {
+	reached, skipped := audienceMembers(members, inbox)
+	recipients := make([]mailer.RecipientInfo, 0, len(reached))
+	for _, m := range reached {
+		recipients = append(recipients, mailer.RecipientInfo{FullName: userFullName(m), Email: gocloak.PString(m.Email), Sub: userSub(m)})
+	}
+	return recipients, &skipped
+}
+
+// groupSkipped is how many of a Keycloak group's members a mail leaves out.
+func groupSkipped(members []*gocloak.User) *GroupSkipped {
+	_, skipped := audienceMembers(members, false)
+	return &skipped
 }
 
 func userFullName(u *gocloak.User) string {
@@ -471,7 +513,7 @@ func (h *listHandlerImpl) RemoveRecipient(c fiber.Ctx) error {
 // GetRecipients godoc
 //
 //	@Summary		List recipients of a mailing list
-//	@Description	Get all recipients in a mailing list or Keycloak group with pagination.
+//	@Description	Get all recipients in a mailing list or Keycloak group with pagination. A Keycloak group's are the members a send to it goes to: a disabled account, one without an address and one whose address is not verified are left out (POST /mail_tasks/skip-count group_skipped counts them).
 //	@Tags			Listeler
 //	@Produce		json
 //	@Param			id			path		string	true	"List ID"
@@ -571,12 +613,10 @@ func (h *listHandlerImpl) getKeycloakGroupRecipients(c fiber.Ctx, groupID string
 		return err
 	}
 
-	recipients := make([]database.Recipient, 0, len(members))
+	mailable, _ := audienceMembers(members, false)
+	recipients := make([]database.Recipient, 0, len(mailable))
 	now := time.Now()
-	for _, m := range members {
-		if gocloak.PString(m.Email) == "" {
-			continue
-		}
+	for _, m := range mailable {
 		uid, err := uuid.Parse(gocloak.PString(m.ID))
 		if err != nil {
 			continue

@@ -486,15 +486,6 @@ func main() {
 	httpObs := obs.NewHTTP(obs.HTTPOptions{Logger: logger})
 	app := newApp(vld, trustedProxies, httpObs)
 
-	/*
-		app.Use(cors.New(cors.Config{
-			AllowOrigins:     []string{"*"},
-			AllowHeaders:     []string{"*", "Authorization", "Retry-After"},
-			ExposeHeaders:    []string{"X-Total-Count"},
-			AllowCredentials: false,
-		}))
-	*/
-
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
@@ -735,6 +726,8 @@ type apiHandlers struct {
 // each in its own chain, then /v1 behind skynotify:access. Order matters:
 // a route of the earlier chains ends its chain, so /v1's never runs for it.
 func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader, leaders teams.Reader, h apiHandlers) {
+	app.Use("/v1", exposeHeaders)
+
 	// Before protectedAPI: /v1/me is a person's own, with no role, and must
 	// not go through /v1's skynotify:access chain.
 	registerInboxRoutes(app, auth, gate, h.inbox)
@@ -1509,6 +1502,21 @@ func registerMetricsRoute(app *fiber.App, prometheus ...interface{ Prometheus() 
 		c.Set(fiber.HeaderContentType, "text/plain; version=0.0.4; charset=utf-8")
 		return c.SendString(body.String())
 	})
+}
+
+// exposedHeaders are the answers' own headers a page on another origin (the
+// panel) reads: a list's total, a download's file name, when to try again.
+const exposedHeaders = "X-Total-Count, " + fiber.HeaderContentDisposition + ", " + fiber.HeaderRetryAfter
+
+// exposeHeaders names exposedHeaders on every answer of the routes people's
+// tokens reach, refusals too: without it a browser hides them from the page.
+// The edge answers the rest of CORS (which origins, the preflight) and sends
+// no Access-Control-Expose-Headers. It is sent whatever the request's Origin,
+// as the edge's own middleware would: only a page the edge let in can use it,
+// and the answer does not vary by Origin for a cache.
+func exposeHeaders(c fiber.Ctx) error {
+	c.Set(fiber.HeaderAccessControlExposeHeaders, exposedHeaders)
+	return c.Next()
 }
 
 func protectedAPI(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader) fiber.Router {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ const (
 	kutuCan    = "1b000000-0000-4000-8000-000000000006"
 )
 
-func groupMember(sub, name, email string) *gocloak.User {
+func inboxMember(sub, name, email string) *gocloak.User {
 	return &gocloak.User{ID: &sub, FirstName: &name, Email: &email}
 }
 
@@ -44,9 +45,9 @@ func inboxGroupWorld(t *testing.T, on bool, extra ...mailer.Option) *scheduleWor
 	t.Helper()
 	w := newScheduleWorldWith(t, []handlers.MailHandlerOption{handlers.WithManualInbox(on)}, extra...)
 	w.directory.groups[w.group.String()] = []*gocloak.User{
-		groupMember(kutuAyse, "Ayşe", "ayse@example.com"), groupMember(kutuMehmet, "Mehmet", "mehmet@example.com"),
-		groupMember(kutuZeynep, "Zeynep", "zeynep@example.com"), groupMember(kutuVeli, "Veli", ""),
-		groupMember(kutuDeniz, "Deniz", "deniz@example.com"), groupMember(kutuCan, "Can", "can@example.com"),
+		inboxMember(kutuAyse, "Ayşe", "ayse@example.com"), inboxMember(kutuMehmet, "Mehmet", "mehmet@example.com"),
+		inboxMember(kutuZeynep, "Zeynep", "zeynep@example.com"), inboxMember(kutuVeli, "Veli", ""),
+		inboxMember(kutuDeniz, "Deniz", "deniz@example.com"), inboxMember(kutuCan, "Can", "can@example.com"),
 	}
 	w.suppress("mehmet@example.com")
 	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source) VALUES ('can@example.com', 'duyuru', 'link')`)
@@ -168,7 +169,7 @@ func TestASendToTheInboxAlone(t *testing.T) {
 	}
 	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/"+task.String()+"/cancel", nil, fiber.StatusConflict, "mail_task.finished")
 
-	w.directory.groups[w.group.String()] = []*gocloak.User{groupMember(kutuZeynep, "Zeynep", "zeynep@example.com")}
+	w.directory.groups[w.group.String()] = []*gocloak.User{inboxMember(kutuZeynep, "Zeynep", "zeynep@example.com")}
 	sends := w.count(`SELECT count(*) FROM mail_tasks`)
 	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", send, fiber.StatusUnprocessableEntity, "send.inbox_no_recipients")
 	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != sends {
@@ -254,7 +255,7 @@ func TestAScheduledSendWritesItsInboxItemsWhenItFires(t *testing.T) {
 
 	// Nobody left who wants it: it does not go out, and says so.
 	w.kc.set(func(k *scheduleKeycloak) {
-		k.groups[w.group.String()] = []*gocloak.User{groupMember(kutuDeniz, "Deniz", "deniz@example.com")}
+		k.groups[w.group.String()] = []*gocloak.User{inboxMember(kutuDeniz, "Deniz", "deniz@example.com")}
 	})
 	nobody := w.schedule(scheduleListPath, w.groupSend("inbox"))
 	w.elapse(nobody, 11*time.Minute)
@@ -451,5 +452,83 @@ func TestANewsSendToTheInboxAlone(t *testing.T) {
 	w.postTo("/v1/news_sends/test", personBearer(t, yk, "yk@example.org", "YK", announcerRoles...), send)
 	if n := w.count(`SELECT count(*) FROM inbox_items`); n != 5 {
 		t.Errorf("%d items after a test mail", n)
+	}
+}
+
+// Whom a group leaves out, by channel: a disabled account and an unverified
+// address on every one, no address of the mail alone. Every path of a group's
+// send goes by it.
+func TestAnInboxSendLeavesOutDisabledAndUnverifiedMembers(t *testing.T) {
+	w := draftsOf(inboxGroupWorld(t, true), handlers.WithManualInbox(true))
+	members := mixedGroup()
+	ids := func(members ...*gocloak.User) []string {
+		subs := []string{}
+		for _, m := range members {
+			subs = append(subs, *m.ID)
+		}
+		slices.Sort(subs)
+		return subs
+	}
+	w.core.set(func(f *routeVerdicts) {
+		for _, m := range members {
+			f.reasons[*m.ID] = ""
+		}
+	})
+	w.directory.groups[w.group.String()] = members
+	reached := ids(members[0], members[1], members[5])
+	skipped := handlers.GroupSkipped{Disabled: 2, Unverified: 1}
+	me := draftPerson{uuid.NewString(), canSend}
+
+	for name, tc := range map[string]struct {
+		channels []string
+		mailed   []string
+	}{
+		"both":            {[]string{"email", "inbox"}, mixedMailed},
+		"the inbox alone": {[]string{"inbox"}, nil},
+	} {
+		status, count := w.countSkips("yusuf", w.groupSend(tc.channels...))
+		if status != fiber.StatusOK || count.Recipients != len(tc.mailed) || count.Inbox == nil || *count.Inbox != (mailer.InboxCounts{Written: 3}) ||
+			count.GroupSkipped == nil || *count.GroupSkipped != skipped {
+			t.Errorf("%s: the count = %d %+v", name, status, count)
+		}
+
+		var created groupSkippedAnswer
+		if status, raw := w.call("yusuf", http.MethodPost, "/v1/mail_tasks", w.groupSend(tc.channels...), &created); status != fiber.StatusCreated ||
+			created.GroupSkipped == nil || *created.GroupSkipped != skipped {
+			t.Fatalf("%s: send = %d %s", name, status, raw)
+		}
+		drafted := w.send(me, w.save(me, w.groupSend(tc.channels...)), "taslak:"+strings.ReplaceAll(name, " ", "-"), 1)
+		if drafted.status != fiber.StatusCreated || !strings.Contains(drafted.raw, `"group_skipped":{"disabled":2,"no_email":0,"unverified":1}`) {
+			t.Fatalf("%s: the draft's send = %d %s", name, drafted.status, drafted.raw)
+		}
+		scheduled := w.schedule(scheduleListPath, w.groupSend(tc.channels...))
+		w.elapse(scheduled, 11*time.Minute)
+		if fired := w.fire(w.first); fired != 1 {
+			t.Fatalf("%s: %d sends fired", name, fired)
+		}
+		for path, task := range map[string]uuid.UUID{"send": created.ID, "draft": drafted.Tasks[0].ID, "schedule": scheduled} {
+			if to := w.queuedTo(task); !slices.Equal(to, tc.mailed) {
+				t.Errorf("%s, %s: queued to %v, want %v", name, path, to, tc.mailed)
+			}
+			if got := inboxPeople(t, w.store, task); !slices.Equal(got, reached) {
+				t.Errorf("%s, %s: items to %v, want %v", name, path, got, reached)
+			}
+		}
+	}
+
+	// Empty is what is left for the send's channels, not the group.
+	sends := w.sends()
+	w.directory.groups[w.group.String()] = members[2:5]
+	for _, channels := range [][]string{{"email", "inbox"}, {"inbox"}, {"email"}} {
+		w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", w.groupSend(channels...), fiber.StatusNotFound, "server.not_found")
+	}
+	w.want("a draft to nobody", w.send(me, w.save(me, w.groupSend("inbox")), "kimse", 1), 422, "mail_task_draft.audience_unavailable")
+	w.directory.groups[w.group.String()] = members[2:]
+	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", w.groupSend("email"), fiber.StatusNotFound, "server.not_found")
+	if n := w.sends() - sends; n != 0 {
+		t.Errorf("%d sends were made to nobody", n)
+	}
+	if got := inboxPeople(t, w.store, w.sendNow(w.groupSend("email", "inbox"))); !slices.Equal(got, ids(members[5])) {
+		t.Errorf("items to %v, want the member without an address", got)
 	}
 }

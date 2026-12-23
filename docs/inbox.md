@@ -191,6 +191,7 @@ eskisi gibidir (`channels: ["sms"]` bile yok sayılır).
 |---|---|---|
 | hesabı ve adresi olan | gider | yazılır |
 | adresi bastırılmış, ayrılmış ya da hiç yok | gitmez | yazılır |
+| grubun kapalı ya da adresi doğrulanmamış üyesi | gitmez | yazılmaz (`group_skipped`) |
 | kategoriyi kapatmış ya da duyuru akışından çıkmış | gitmez | yazılmaz (`preference`) |
 | hesabı kapalı ya da siliniyor | gitmez | yazılmaz (`disabled`) |
 | kaydın öğesini başka bir gönderimden almış (haber) | "bir kez" kuralı | yazılmaz (`already_received`) |

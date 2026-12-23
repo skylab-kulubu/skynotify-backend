@@ -222,6 +222,32 @@ başlık yazmaz, `off` yolu (eski `SMTP_FROM`) da yazmaz.
 Gönderim bütçesi (`SKYNOTIFY_RATE_PER_MINUTE`) şeritlerden bağımsız, hepsi için
 ortaktır; Exchange'in dakikada 30 ileti sınırı kutu başınadır.
 
+## Grubun atlanan üyeleri
+
+Keycloak grubuna giden posta (`POST /v1/mail_tasks`, zamanlanmış gönderim,
+onaylı gönderim, ekip postası) hesabı kapalı, e-posta adresi olmayan ya da adresi doğrulanmamış üyeye
+gitmez. Kutuya da giden gönderimde ([inbox.md](inbox.md#elle-gönderim-manual_inbox_channel)) kapalı ve doğrulanmamış üye
+kutudan da düşer; adresi olmayan üye öğesini alır, atlanmış sayılmaz.
+Atlanan üyelere kuyrukta satır açılmaz; kaç kişi oldukları yanıtın
+`group_skipped` alanındadır: `disabled`, `no_email`, `unverified`. Bir üye bir
+kez, bu sıradaki ilk nedeniyle sayılır; ad ve adres yazılmaz.
+
+- Alan şu yanıtlarda var: `POST /v1/mail_tasks`, `POST /v1/mail_tasks/skip-count`,
+  `GET /v1/mail_approvals/{id}` ve `GET /v1/me/team_audiences`. Alıcı sayıları
+  (`recipients`, `recipient_count`) ve `GET /v1/mailing_lists/{id}/recipients`
+  atlananları içermez. İç listede ve kişilere gönderimde alan yoktur.
+- Sayı okunduğu andaki üyeliğe göredir, gönderimin kaydında tutulmaz: rapor, CSV
+  ve gönderimin alıcı sayıları yalnız kuyruk satırlarını sayar. Zamanlanmış
+  gönderimde kural gönderim anında uygulanır; sayı yalnız günlüktedir
+  (`event=group_skipped`).
+- Keycloak'ın üye yanıtı `enabled` ve `emailVerified`'ı her zaman taşır. Alan
+  gelmezse üye atlanmaz; yalnız açıkça `false` olan atlanır.
+- Gönderilebilecek üyesi kalmayan grup boş grup gibidir: doğrudan gönderim
+  `404`, onay `mail_approval.audience_empty`, zamanlanmış gönderim
+  `audience_empty`.
+- Tekil posta (`POST /v1/mail_tasks/single`: giriş kodu, e-posta doğrulama,
+  sertifika) bu kurala girmez; doğrulama postası doğrulanmamış adrese gider.
+
 ## Mail kuyruğu kirası (`MAIL_QUEUE_LEASE`)
 
 Dağıtıcı bir kuyruk satırını, kanalı ne olursa olsun, aldığında satır o

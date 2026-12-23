@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	beforeNotificationTypeRevisions = uint(20261219024500)
+	beforeNotificationTypeRevisions = uint(20261223120200)
 	notificationTypeRevisions       = uint(20261223130000)
 )
 

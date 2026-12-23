@@ -136,7 +136,8 @@ type CreatedMailTask struct {
 	// scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.
 	Status SendStatus `json:"status,omitempty" enums:"scheduled"`
 	// When a scheduled send goes out; left out on one queued now.
-	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	ScheduledAt  *time.Time    `json:"scheduled_at,omitempty"`
+	GroupSkipped *GroupSkipped `json:"group_skipped,omitempty"`
 }
 
 // createdMailTask is the answer to a send just queued.
@@ -165,13 +166,14 @@ func operatorTracking(ctx context.Context, m mailer.Mailer, asked bool, template
 // CreateTask godoc
 //
 //	@Summary		Create a new mail task
-//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode inbox_available) says where the send goes: email (the default), inbox or both. With inbox each member of a Keycloak group gets one item in the in-app inbox, inbox.title, summary and link as written: also who has no address or a suppressed one, not who turned the category off, left the duyuru stream or has no active account. Of inbox alone no mail is queued.
+//	@Description	Create a new mail task and queue emails for all recipients. Supports both internal mailing lists and Keycloak groups. A Keycloak group's members with a disabled account or an unverified address are left out of every channel, one without an address of the mail alone; the answer's group_skipped says how many, by why (left out for an internal list). With tracking, each member of a Keycloak group whom core lets be tracked gets a pixel and tracked links; while SkyNotify's tracking is off, or for a System or sensitive template (never tracked), the field is ignored and the answer says tracking false. While SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always) the field is ignored too and every send is tracked, of any template: a sensitive one with the pixel only, any other with a click address on the links every recipient gets alike (written in the template or in the send's own variables, such as a free body), never on one made from the recipient (.Email, .FullName). Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"); a list or a Keycloak group is always duyuru with core's category (club:duyuru by default), islem is refused with 400 mail_task.purpose_not_allowed. channels (docs/inbox.md; tracking-mode inbox_available) says where the send goes: email (the default), inbox or both. With inbox each member of a Keycloak group gets one item in the in-app inbox, inbox.title, summary and link as written: also who has no address or a suppressed one, not who turned the category off, left the duyuru stream or has no active account. Of inbox alone no mail is queued.
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			task	body		requests.CreateMailTask	true	"Mail task details"
 //	@Success		201		{object}	handlers.CreatedMailTask
 //	@Failure		400		{object}	apperrors.Problem	"Bad Request. attachment.not_allowed: a send to a list or a group takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (an internal list), send.inbox_promotional"
+//	@Failure		404		{object}	apperrors.Problem	"The template or the list does not exist, or the Keycloak group has no member a send may go to"
 //	@Failure		422		{object}	apperrors.Problem	"mail.audience_unavailable: the Keycloak group is unknown or gone; schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /mail_tasks/scheduled/list); send.inbox_no_recipients (params.counts): of a send to the inbox alone nobody would get an item, and nothing was sent"
 //	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@Failure		503		{object}	apperrors.Problem	"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE; README, \"Toplu	postada	tercih\"), core did not say whom the send may go to; nothing is queued"
@@ -239,10 +241,17 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		}, done)
 	}
 
+	// Of a Keycloak group, whom the send leaves out.
+	var skipped *GroupSkipped
+	answer := func(id uuid.UUID) CreatedMailTask {
+		created := createdMailTask(id, tracking, purpose)
+		created.GroupSkipped = skipped
+		return created
+	}
 	ctx := c.Context()
 	if done != nil {
 		ctx = mailer.WithSendHook(ctx, func(ctx context.Context, q *database.Queries, sent mailer.Sent) error {
-			return done(ctx, q, []CreatedMailTask{createdMailTask(sent.TaskID, tracking, purpose)})
+			return done(ctx, q, []CreatedMailTask{answer(sent.TaskID)})
 		})
 	}
 
@@ -262,11 +271,12 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		if err != nil {
 			return CreatedMailTask{}, err
 		}
-		if len(members) == 0 {
+		// A group with no one the send may go to is refused as an empty one is.
+		recipients, left := groupAudience(members, inbox != nil)
+		if len(recipients) == 0 {
 			return CreatedMailTask{}, fiber.ErrNotFound
 		}
-
-		recipients := groupAudience(members, inbox != nil)
+		skipped = left
 
 		mailListID := params.MailListID
 		taskID, err := h.mailer.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
@@ -282,7 +292,7 @@ func (h *mailHandlerImpl) createTask(c fiber.Ctx, params requests.CreateMailTask
 		if err != nil {
 			return CreatedMailTask{}, err
 		}
-		return createdMailTask(taskID, tracking, purpose), nil
+		return answer(taskID), nil
 	}
 	if inbox != nil {
 		return CreatedMailTask{}, errInboxNeedsAccounts

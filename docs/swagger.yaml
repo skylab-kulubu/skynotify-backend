@@ -619,6 +619,8 @@ components:
             is written. Left out on every other send, and by an image from before
             it.'
           type: boolean
+        group_skipped:
+          $ref: '#/components/schemas/handlers.GroupSkipped'
         id:
           type: string
         purpose:
@@ -919,6 +921,19 @@ components:
             or nothing, for them. The send page says how many.
           type: integer
       type: object
+    handlers.GroupSkipped:
+      properties:
+        disabled:
+          description: Members whose account is disabled.
+          type: integer
+        no_email:
+          description: Members with an enabled account and no e-mail address; 0 of
+            a send with the inbox among its channels, which reaches them there.
+          type: integer
+        unverified:
+          description: Members with an enabled account whose address is not verified.
+          type: integer
+      type: object
     handlers.InboxCounts:
       properties:
         unread:
@@ -1002,6 +1017,8 @@ components:
         deadline_at:
           description: Pending or returned past this, it expires.
           type: string
+        group_skipped:
+          $ref: '#/components/schemas/handlers.GroupSkipped'
         history:
           items:
             $ref: '#/components/schemas/handlers.MailApprovalEvent'
@@ -1039,8 +1056,8 @@ components:
           type: string
         recipient_count:
           description: 'How many it would reach now: its people, a list''s members,
-            a Keycloak group''s members with an address. Null when Keycloak did not
-            say in time.'
+            a Keycloak group''s members a send goes to (group_skipped are the others).
+            Null when Keycloak did not say in time.'
           type: integer
         recipients:
           description: 'The people it goes to, in the order submitted; empty when
@@ -2135,6 +2152,8 @@ components:
           type: boolean
         failed:
           type: integer
+        group_skipped:
+          $ref: '#/components/schemas/handlers.GroupSkipped'
         id:
           type: string
         inbox_counts:
@@ -3498,6 +3517,8 @@ components:
             consent), reserved (an address in a domain reserved for examples and tests),
             render (the mail does not render for them). Every class is present.'
           type: object
+        group_skipped:
+          $ref: '#/components/schemas/handlers.GroupSkipped'
         inbox:
           $ref: '#/components/schemas/mailer.InboxCounts'
           description: 'How many inbox items the send would write, and who would get
@@ -3632,6 +3653,8 @@ components:
           type: integer
         display_name:
           $ref: '#/components/schemas/teams.DisplayName'
+        group_skipped:
+          $ref: '#/components/schemas/handlers.GroupSkipped'
         id:
           type: string
         parent_id:
@@ -3643,9 +3666,9 @@ components:
           type: string
         recipient_count:
           description: 'Its members and its Sub-teams'' members, Leader groups included,
-            who have an e-mail address, each once: no address, no name. Null when
-            Keycloak did not say in time. A person who turned the Team''s category
-            off is counted here and skipped at the send.'
+            whom a send goes to, each once: no address, no name; group_skipped are
+            the others. Null when Keycloak did not say in time. A person who turned
+            the Team''s category off is counted here and skipped at the send.'
           type: integer
       type: object
     handlers.TeamAudiences:
@@ -7445,7 +7468,10 @@ paths:
       - Mail gönderimleri
     post:
       description: 'Create a new mail task and queue emails for all recipients. Supports
-        both internal mailing lists and Keycloak groups. With tracking, each member
+        both internal mailing lists and Keycloak groups. A Keycloak group''s members
+        with a disabled account or an unverified address are left out of every channel,
+        one without an address of the mail alone; the answer''s group_skipped says
+        how many, by why (left out for an internal list). With tracking, each member
         of a Keycloak group whom core lets be tracked gets a pixel and tracked links;
         while SkyNotify''s tracking is off, or for a System or sensitive template
         (never tracked), the field is ignored and the answer says tracking false.
@@ -7496,6 +7522,13 @@ paths:
             send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused,
             send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
             (an internal list), send.inbox_promotional'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: The template or the list does not exist, or the Keycloak group
+            has no member a send may go to
         "422":
           content:
             application/json:
@@ -9071,21 +9104,24 @@ paths:
         is on), the contact consents (consent_gate.go), and whether the mail renders.
         The send is queued through its own path in a transaction that is always rolled
         back: nothing is written or sent, and the dispatcher is not told. Counts only:
-        no address, name or row is returned. The body is the send''s (as POST /mail_approvals
-        takes it): a template and exactly one of mail_list_id (an internal list or
-        a Keycloak group) and recipients (1..100 people), with its variables and purpose.
-        A list takes skynotify:mails:write, or skynotify:templates:read with skynotify:lists:read
-        (as submitting it for approval does); people take skynotify:mails:send or
-        skynotify:mails:write (who sends to them sees the outcome anyway). Core not
-        answering never fails the count: what it did not say is left out and named
-        in unknown. A send the send route would refuse (a promotional mail of an account
-        template, the purpose''s own refusals) is refused the same. One process runs
-        two counts at once; one more is 503 skip_count.busy with Retry-After. Each
-        count is logged with the caller, the source (list, group, people) and the
-        numbers, never an address. A count takes at most 20 seconds in all (Keycloak,
-        core, the rolled-back queueing); past that it is cancelled and answered as
-        an error. With inbox among the channels (a Keycloak group) inbox counts its
-        inbox items the same way.'
+        no address, name or row is returned. A Keycloak group''s members the send
+        leaves out before it is queued (a disabled account, an unverified address,
+        and no address unless the inbox is among the channels) are in neither recipients
+        nor not_sent: group_skipped counts them, for a group only. The body is the
+        send''s (as POST /mail_approvals takes it): a template and exactly one of
+        mail_list_id (an internal list or a Keycloak group) and recipients (1..100
+        people), with its variables and purpose. A list takes skynotify:mails:write,
+        or skynotify:templates:read with skynotify:lists:read (as submitting it for
+        approval does); people take skynotify:mails:send or skynotify:mails:write
+        (who sends to them sees the outcome anyway). Core not answering never fails
+        the count: what it did not say is left out and named in unknown. A send the
+        send route would refuse (a promotional mail of an account template, the purpose''s
+        own refusals) is refused the same. One process runs two counts at once; one
+        more is 503 skip_count.busy with Retry-After. Each count is logged with the
+        caller, the source (list, group, people) and the numbers, never an address.
+        A count takes at most 20 seconds in all (Keycloak, core, the rolled-back queueing);
+        past that it is cancelled and answered as an error. With inbox among the channels
+        (a Keycloak group) inbox counts its inbox items the same way.'
       operationId: countSkips
       requestBody:
         content:
@@ -9651,7 +9687,10 @@ paths:
       - Listeler
   /mailing_lists/{id}/recipients:
     get:
-      description: Get all recipients in a mailing list or Keycloak group with pagination.
+      description: 'Get all recipients in a mailing list or Keycloak group with pagination.
+        A Keycloak group''s are the members a send to it goes to: a disabled account,
+        one without an address and one whose address is not verified are left out
+        (POST /mail_tasks/skip-count group_skipped counts them).'
       operationId: listRecipients
       parameters:
       - description: List ID
@@ -10361,10 +10400,11 @@ paths:
         the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER)
         they are directly in, and every Sub-team below it — in path order, the tree
         in parent_id and depth, each with how many it would reach (its and its Sub-teams''
-        members with an address, Leader groups included, each once; never an address
-        or a name) and its fixed category. Core''s answer may be up to a minute old;
-        submitting asks again. A Leader without skynotify:access reaches this route;
-        anyone else without it gets 403. An empty list means the caller leads no Team.'
+        members with an enabled account and a verified address, Leader groups included,
+        each once; never an address or a name) and its fixed category. Core''s answer
+        may be up to a minute old; submitting asks again. A Leader without skynotify:access
+        reaches this route; anyone else without it gets 403. An empty list means the
+        caller leads no Team.'
       operationId: listTeamAudiences
       responses:
         "200":

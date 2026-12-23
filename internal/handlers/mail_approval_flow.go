@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -787,7 +786,7 @@ func lockError(err error) error {
 	return err
 }
 
-// groupRecipients asks Keycloak for a group's members with an address, as a
+// groupRecipients asks Keycloak for the group's members a send goes to, as a
 // send to a Keycloak group does.
 func (h *mailApprovalHandlerImpl) groupRecipients(ctx context.Context, groupID uuid.UUID) (approvalPrepared, error) {
 	prepared := approvalPrepared{groupID: &groupID}
@@ -806,20 +805,8 @@ func (h *mailApprovalHandlerImpl) groupRecipients(ctx context.Context, groupID u
 	if err != nil {
 		return prepared, err
 	}
-	prepared.groupMembers = membersWithAddress(members)
+	prepared.groupMembers = groupRecipients(members)
 	return prepared, nil
-}
-
-// membersWithAddress is a Keycloak group's members as a send to it addresses
-// them: those with an e-mail address, each by name and Keycloak subject.
-func membersWithAddress(members []*gocloak.User) []mailer.RecipientInfo {
-	recipients := []mailer.RecipientInfo{}
-	for _, m := range members {
-		if email := gocloak.PString(m.Email); email != "" {
-			recipients = append(recipients, mailer.RecipientInfo{FullName: userFullName(m), Email: email, Sub: userSub(m)})
-		}
-	}
-	return recipients
 }
 
 // edit applies an approver's edit of the variables to a request, locked: it
@@ -1276,9 +1263,11 @@ func (h *mailApprovalHandlerImpl) approval(ctx context.Context, view database.Ge
 		last = &history[len(history)-1]
 	}
 
+	count, skipped := h.recipientCount(ctx, view)
 	answer := MailApproval{
 		MailApprovalItem: approvalItem(view, h.approvalGroupNames(ctx, []database.GetMailApprovalRow{view}), last, h.now()),
-		RecipientCount:   h.recipientCount(ctx, view),
+		RecipientCount:   count,
+		GroupSkipped:     skipped,
 		History:          history,
 	}
 	version, err := h.db.GetTemplateVersion(ctx, database.GetTemplateVersionParams{TemplateID: view.MailApproval.TemplateID, ID: view.MailApproval.TemplateVersionID})
@@ -1439,9 +1428,11 @@ func (h *mailApprovalHandlerImpl) approvalGroupNames(ctx context.Context, views 
 }
 
 // recipientCount is how many a request would reach now; nil when Keycloak
-// cannot say within its budget.
-func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view database.GetMailApprovalRow) *int64 {
+// cannot say within its budget. A Keycloak group's and Team mail's also says
+// how many members it leaves out; nil otherwise.
+func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view database.GetMailApprovalRow) (*int64, *GroupSkipped) {
 	var count int64
+	var skipped *GroupSkipped
 	switch {
 	case len(view.MailApproval.TeamIds) > 0:
 		return h.teamRecipientCount(ctx, view.MailApproval.TeamIds)
@@ -1451,7 +1442,7 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 		n, err := h.db.CountRecipientsByMailingListId(ctx, *view.MailApproval.MailListID)
 		if err != nil {
 			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's list")
-			return nil
+			return nil, nil
 		}
 		count = n
 	default:
@@ -1460,9 +1451,10 @@ func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view datab
 		members, err := h.kc.GetGroupMembers(ctx, view.MailApproval.MailListID.String())
 		if err != nil {
 			log.Warn().Ctx(ctx).Err(err).Str("approval_id", view.MailApproval.ID.String()).Msg("could not count an approval request's Keycloak group")
-			return nil
+			return nil, nil
 		}
-		count = int64(len(membersWithAddress(members)))
+		count = int64(len(groupRecipients(members)))
+		skipped = groupSkipped(members)
 	}
-	return &count
+	return &count, skipped
 }
