@@ -89,9 +89,11 @@ COMMENT ON COLUMN mail_task_events.scheduled_at IS
     'scheduled and rescheduled: the time the send was set to go out.';
 
 ALTER TABLE mail_task_events
+    -- squawk-ignore ban-drop-constraint -- the same statement adds it back wider: the five old kinds still pass
     DROP CONSTRAINT mail_task_events_kind,
     ADD CONSTRAINT mail_task_events_kind CHECK (kind IN ('paused', 'resumed', 'cancelled', 'retried', 'retry_requested',
                                                          'scheduled', 'rescheduled', 'schedule_failed')) NOT VALID,
+    -- squawk-ignore ban-drop-constraint -- the same statement adds it back: every reason the five old kinds could carry still passes
     DROP CONSTRAINT mail_task_events_reason,
     ADD CONSTRAINT mail_task_events_reason CHECK (
         (kind = 'paused' AND reason IS NOT NULL AND reason IN ('operator', 'failure_rate'))
@@ -103,6 +105,7 @@ COMMENT ON TABLE mail_task_events IS
     'A send''s schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer''s retries (counted by the hour); GET /v1/mail_tasks/{id}/events.';
 
 ALTER TABLE mail_engine_events
+    -- squawk-ignore ban-drop-constraint -- the same statement adds it back wider: the four old kinds still pass
     DROP CONSTRAINT mail_engine_events_kind,
     ADD CONSTRAINT mail_engine_events_kind CHECK (kind IN ('throttle', 'failure_pause', 'retry_requested', 'uncertain',
                                                            'schedule_fired', 'schedule_fire_failed')) NOT VALID;
