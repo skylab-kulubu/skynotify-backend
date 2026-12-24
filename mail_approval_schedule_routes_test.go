@@ -476,6 +476,13 @@ func TestTeamLeadershipIsCheckedAgainWhenTheRequestGoesOut(t *testing.T) {
 		!strings.Contains(notices[1].variables["DecisionNote"].(string), "gönderimden çıkarıldı") {
 		t.Errorf("the submitter is told %+v, want the approval and the Team left out", notices)
 	}
+	// The first says when it goes; the second, after it went, gives no time,
+	// and names who approved it.
+	if len(notices) == 2 && (notices[0].variables["ScheduledAt"] == "" || notices[1].variables["ScheduledAt"] != "" ||
+		notices[0].variables["DecidedBy"] == "Notify" || notices[1].variables["DecidedBy"] != notices[0].variables["DecidedBy"]) {
+		t.Errorf("told %v by %v, then %v by %v", notices[0].variables["ScheduledAt"], notices[0].variables["DecidedBy"],
+			notices[1].variables["ScheduledAt"], notices[1].variables["DecidedBy"])
+	}
 
 	w.leaders.led[lider.sub] = []teams.Team{weblab, algolab}
 	none := team()

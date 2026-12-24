@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/Nerzal/gocloak/v13"
@@ -551,7 +552,22 @@ func (h *mailApprovalHandlerImpl) tellDroppedTeams(ctx context.Context, id uuid.
 			Msg("a scheduled request's submitter is not told which of its Teams were left out: it could not be read")
 		return
 	}
-	h.deliver(ctx, view, approvalNotice{kind: noticeResolved, by: skynotifySender, decision: decisionApproved, decidedBy: "Notify", note: droppedTeamsNote(plan)})
+	h.deliver(ctx, view, approvalNotice{kind: noticeResolved, by: skynotifySender, decision: decisionApproved, decidedBy: h.approvedBy(ctx, id), note: droppedTeamsNote(plan)})
+}
+
+// approvedBy names who approved a request, as its history does; "Notify" when
+// it does not say.
+func (h *mailApprovalHandlerImpl) approvedBy(ctx context.Context, id uuid.UUID) string {
+	events, err := h.db.ListMailApprovalEvents(ctx, id)
+	if err != nil {
+		log.Err(err).Str("component", "scheduled sends").Str("approval_id", id.String()).Msg("who approved a request could not be read")
+	}
+	for _, event := range slices.Backward(events) {
+		if event.Kind == database.MailApprovalEventKindApproved && deref(event.ActorName) != "" {
+			return *event.ActorName
+		}
+	}
+	return "Notify"
 }
 
 // approvalFailure is why a due request did not go out, as its schedule says it.

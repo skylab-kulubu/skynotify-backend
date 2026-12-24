@@ -207,9 +207,9 @@ func (h *mailApprovalHandlerImpl) notifySubmitter(ctx context.Context, view data
 }
 
 // scheduledText is the two mails' ScheduledAt: when a request goes out, empty
-// for at its approval.
+// for at its approval and for one that has gone: a time says it is still to go.
 func scheduledText(a database.MailApproval) string {
-	if a.ScheduledAt == nil {
+	if a.ScheduledAt == nil || (a.State == database.MailApprovalStateApproved && sent(a)) {
 		return ""
 	}
 	return mailTime(*a.ScheduledAt)

@@ -169,8 +169,10 @@ Onaylayanın gördüğü sürüm ve isteği geri çekme zamana bağlı değildir
 - Zaman burada sürecin saatiyle ölçülür (Mail onayının öteki süreleri gibi).
 - Vazgeçilen ya da iptal edilen istek `resubmit` ile yeniden sunulabilir.
 - `mail.approval-requested` ve `mail.approval-resolved` şablonları `ScheduledAt`
-  alır (İstanbul saati; onaylanınca giden istekte boş). İptalde `Decision`
-  `cancelled`'dır.
+  alır (İstanbul saati). Doluysa gönderim daha gitmemiştir; onaylanınca giden ve
+  zamanı gelip gitmiş istekte boştur. Bu yüzden çıkarılan ekibi yazan ikinci
+  `approved` haberinde boş gelir, `DecidedBy` isteği onaylayan kişidir. İptalde
+  `Decision` `cancelled`'dır.
 
 ### Onaylanan sürüm ve geri çekme
 
