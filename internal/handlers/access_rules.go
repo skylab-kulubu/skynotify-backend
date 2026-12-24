@@ -31,17 +31,27 @@ var (
 
 	// The sends, their recipients and content, and a person's mail history.
 	ReadSends = Rule{MailsReadRole}
+	// Who downloaded a CSV file.
+	ReadCSVDownloads = Rule{AuditReadRole}
+	// Who sent a test mail.
+	ReadTestMails = Rule{AuditReadRole}
 	// Who opened a sensitive send's content.
 	ReadContentViews = Rule{AuditReadRole}
-	// A direct send to a list or to Forms respondents, and to named people.
+	// A direct send to a list or to Forms respondents, and to named people (a
+	// test mail as well).
 	SendToLists  = Rule{mailsWriteRole}
 	SendToPeople = Rule{mailsSendRole, mailsWriteRole}
+	// Writing a draft of a send, their own: whoever may send it, or submit it
+	// for approval. Reading and deleting their own takes no role, so that a
+	// person who lost one still gets at what they wrote.
+	WriteDrafts = Rule{mailsWriteRole, mailsSendRole, templatesReadRole}
 	// Pause, resume and cancel: their own sends; every send takes DirectSender.
 	ControlOwnSends = Rule{mailsWriteRole}
 	// Retrying failures: their own sends; every send takes retriesEverySend.
 	RetryOwnSends = Rule{mailsWriteRole, MailApproverRole}
 
-	// A News send's preview, test mail and count; sending it takes DirectSender.
+	// A News send's preview, test mail and count; sending it, to its
+	// audience or to who was missing from it, takes DirectSender.
 	PrepareNews = Rule{mailsWriteRole}
 
 	// Deciding the requests of Mail onayı, and putting back recipients the

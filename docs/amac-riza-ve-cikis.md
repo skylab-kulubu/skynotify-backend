@@ -22,6 +22,7 @@ Arayüz bayrağı `GET /v1/mail_tasks/tracking-mode` ve `/summary`'nin
 `purpose_available` alanından okur.
 
 **İstek alanları** (`POST /v1/mail_tasks`, `/single`, `/form-source`,
+`/scheduled/list`, `/scheduled/single`,
 `POST /v1/mail_approvals`, `POST /v1/mail_approvals/{id}/resubmit`):
 
 | Alan | |
@@ -73,9 +74,10 @@ Servis token'ıyla (Keycloak, core, Forms) gelen `/single` her zaman
 `POST /v1/notifications` amaç yazmaz (öncelik kuralı; toplu tür `duyuru`).
 
 **Kuyruk.** Takipsiz `islem` tekil posta sistem şeridine, takipli `islem` ve
-her `duyuru` tekil posta (takipsiz de) toplu şeride girer (takip yalnız toplu
-şeritte planlanır; takipli `islem` yine `bilgi@`'dan çıkar); liste, grup, Forms ve onaylı gönderim her zaman toplu
-şerittedir. Çıkış kaydı (`mail_unsubscribes`) yalnız `duyuru` akışına
+her `duyuru` tekil posta (takipsiz de) toplu şeride girer (takipte
+şablon ve şerit fark etmez, ama bir kişinin takip isteyen tekil postası toplu
+şeride girer; takipli `islem` yine `bilgi@`'dan çıkar); liste, grup, Forms ve
+onaylı gönderim her zaman toplu şerittedir. Çıkış kaydı (`mail_unsubscribes`) yalnız `duyuru` akışına
 uygulanır: işlem amaçlı Forms gönderiminin alıcısı çıkış yapmış olsa da alır.
 
 **Raporda.** `GET /v1/mail_tasks`, `/{id}`, ana sayfanın son gönderimleri ve
@@ -133,7 +135,7 @@ izni olan kişiye gider:
   olan alıcı bu kurala girmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
-  (`self_test`) de girmez. Gönderen liste ya da grup postasının listenin
+  (`self_test`) ile [test postası](test-postasi.md) de girmez. Gönderen liste ya da grup postasının listenin
   kendi etkinliği ya da çalışmasıyla ilgili olduğunu beyan ettiyse
   (`own_event_statement: true`) rıza aranmaz: posta
   bütün liste alıcılarına, yine duyuru akışında ve çıkış bağlantısıyla
@@ -257,7 +259,9 @@ bağlantısız duyuru satırı da böyle düşer: bayrak kuyruk boşken açılı
 Zorunlu bildirim türünün satırı (bilet, sertifika) bağlantı taşıyamaz, bu
 kurala girmez. Gönderenin yalnız kendi doğrulanmış adresine giden deneme postası
 (`mail_tasks.self_test`; haberden gönderimin deneme postası, List-Unsubscribe
-taşımaz) ne sorulur ne bu kurala girer: kimseye ulaşmaz. Toplu
+taşımaz) ne sorulur ne bu kurala girer: kimseye ulaşmaz. [Test
+postası](test-postasi.md) (`mail_tasks.test_send`) sorulur ama bağlantı
+aranmaz: List-Unsubscribe'ı hiç yoktur. Toplu
 şeritli isteğe bağlı bildirim türünde e-postası gidecek alıcının
 `unsubscribe_url`'i yoksa `400 notification.unsubscribe_url_required`.
 

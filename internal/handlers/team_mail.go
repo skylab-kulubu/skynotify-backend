@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -19,8 +20,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 )
 
-// Team mail (ADR-0067 addendum of 2026-11-08; hub tickets ekip-postasi 03
-// and 04): a Leader mails their own Team, or Sub-teams below it, through
+// Team mail (ADR-0067 addendum of 2026-11-08): a Leader mails their own Team, or Sub-teams below it, through
 // Mail onayı, YK approving. The rules:
 //
 //   - core says which Teams a person leads (teams.Reader); SkyNotify reads
@@ -273,8 +273,7 @@ func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.G
 	if tracked {
 		for i := range plan.sends {
 			if len(plan.sends[i].recipients) > 0 {
-				id := plan.sends[i].id
-				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, a.TemplateID, &id, plan.sends[i].recipients)
+				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, plan.sends[i].recipients)
 			}
 		}
 	}
@@ -463,12 +462,13 @@ func queueToTeams(ctx context.Context, h *mailApprovalHandlerImpl, q *database.Q
 }
 
 // teamRecipientCount is how many people a Team mail request would reach now:
-// the picked Teams' members with an address, each person once. Nil when
-// Keycloak does not say within its budget.
-func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []uuid.UUID) *int64 {
+// the picked Teams' members a send goes to, each person once, and how many it
+// leaves out, each once too. Nil when Keycloak does not say within its budget.
+func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []uuid.UUID) (*int64, *GroupSkipped) {
 	ctx, cancel := context.WithTimeout(ctx, approvalKeycloakBudget)
 	defer cancel()
-	people := map[string]bool{}
+	seen := map[string]bool{}
+	var all []*gocloak.User
 	for _, id := range ids {
 		members, err := h.kc.GetGroupMembers(ctx, id.String())
 		if errors.Is(err, keycloak.ErrGroupNotFound) {
@@ -476,14 +476,17 @@ func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []
 		}
 		if err != nil {
 			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not count a Team mail request's Team")
-			return nil
+			return nil, nil
 		}
-		for _, r := range membersWithAddress(members) {
-			people[personKey(r)] = true
+		for _, m := range members {
+			if key := gocloak.PString(m.ID); !seen[key] {
+				seen[key] = true
+				all = append(all, m)
+			}
 		}
 	}
-	count := int64(len(people))
-	return &count
+	count := int64(len(groupRecipients(all)))
+	return &count, groupSkipped(all)
 }
 
 // TeamAudience is one Team the caller may send Team mail to.
@@ -498,8 +501,9 @@ type TeamAudience struct {
 	Depth int `json:"depth"`
 	// The category its send goes with, fixed: team:<id>:duyuru.
 	Category string `json:"category" example:"team:6d3c9f8e-2a4b-4c1d-8e7f-1a2b3c4d5e6f:duyuru"`
-	// Its members and its Sub-teams' members, Leader groups included, who have an e-mail address, each once: no address, no name. Null when Keycloak did not say in time. A person who turned the Team's category off is counted here and skipped at the send.
-	RecipientCount *int64 `json:"recipient_count"`
+	// Its members and its Sub-teams' members, Leader groups included, whom a send goes to, each once: no address, no name; group_skipped are the others. Null when Keycloak did not say in time. A person who turned the Team's category off is counted here and skipped at the send.
+	RecipientCount *int64        `json:"recipient_count"`
+	GroupSkipped   *GroupSkipped `json:"group_skipped,omitempty"`
 }
 
 // TeamAudiences is the Teams the caller leads, in path order.
@@ -529,7 +533,7 @@ const teamCountWorkers = 4
 // Audiences godoc
 //
 //	@Summary		The Teams the caller may send Team mail to
-//	@Description	Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.
+//	@Description	Team mail (ADR-0067 addendum of 2026-11-08): the Teams core says the caller leads — each Team whose Leader group (LIDERLER or KOORDINATORLER) they are directly in, and every Sub-team below it — in path order, the tree in parent_id and depth, each with how many it would reach (its and its Sub-teams' members with an enabled account and a verified address, Leader groups included, each once; never an address or a name) and its fixed category. Core's answer may be up to a minute old; submitting asks again. A Leader without skynotify:access reaches this route; anyone else without it gets 403. An empty list means the caller leads no Team.
 //	@Tags			Ekip postası
 //	@Produce		json
 //	@Success		200	{object}	handlers.TeamAudiences
@@ -585,7 +589,8 @@ func (h *teamMailHandlerImpl) count(ctx context.Context, rows []TeamAudience) {
 					continue
 				}
 				people := map[string]bool{}
-				for _, r := range membersWithAddress(members) {
+				rows[i].GroupSkipped = groupSkipped(members)
+				for _, r := range groupRecipients(members) {
 					people[personKey(r)] = true
 				}
 				n := int64(len(people))

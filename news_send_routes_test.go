@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -39,11 +40,24 @@ type fakeCMS struct {
 	mu      sync.Mutex
 	records map[string]news.Record
 	down    bool
+	// hangs answers nothing until the caller gives up.
+	hangs bool
+	asked int
+	// catchUp runs before each read, with the lock held.
+	catchUp func(*fakeCMS)
 }
 
-func (f *fakeCMS) Get(_ context.Context, slug string) (news.Record, error) {
+func (f *fakeCMS) Get(ctx context.Context, slug string) (news.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked++
+	if f.catchUp != nil {
+		f.catchUp(f)
+	}
+	if f.hangs {
+		<-ctx.Done()
+		return news.Record{}, ctx.Err()
+	}
 	if f.down {
 		return news.Record{}, errors.New("cms did not answer")
 	}
@@ -60,12 +74,17 @@ type fakeAudiences struct {
 	err     error
 	asked   []news.AudienceRequest
 	counted int
+	// during, when set, runs while core is asked, before it answers.
+	during func()
 }
 
 func (f *fakeAudiences) Resolve(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, asked)
+	if f.during != nil {
+		f.during()
+	}
 	if f.err != nil {
 		return news.Audience{}, f.err
 	}
@@ -98,7 +117,19 @@ func member(sub, email, reason string, categories ...string) news.Person {
 
 const webTeam = "0b000000-0000-4000-8000-0000000000f1"
 
-func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
+// silentKeycloak names no one: every lookup fails.
+type silentKeycloak struct{ noGroups }
+
+func (silentKeycloak) GetUser(context.Context, string) (*gocloak.User, error) {
+	return nil, errors.New("keycloak does not answer")
+}
+
+// newNewsWorldReading is newNewsWorld with SKYNOTIFY_NEWS_READ_MORE.
+func newNewsWorldReading(t *testing.T, enabled bool, readMore string) *newsWorld {
+	return newNewsWorld(t, enabled, func(o *handlers.NewsSendOptions) { o.ReadMore = readMore })
+}
+
+func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOptions)) *newsWorld {
 	t.Helper()
 	ctx := context.Background()
 	postgres := testpostgres.StartDatabase(t)
@@ -129,8 +160,16 @@ func newNewsWorld(t *testing.T, enabled bool) *newsWorld {
 	auth := middlewares.NewAuthMiddleware("skynotify", newsUserinfo(t), middlewares.AudienceOff)
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
-	registerNewsSendRoutes(api, auth, handlers.NewNewsSendHandler(store, m, cms, audiences,
-		handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome}))
+	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome,
+		RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}}
+	for _, change := range with {
+		change(&options)
+	}
+	sends := handlers.NewNewsSendHandler(store, m, cms, audiences, options)
+	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox))
+	registerNewsSendRoutes(api, auth, sends)
+	registerApprovedNewsRoutes(api, auth, sends, mails)
+	registerMailTaskRoutes(api, auth, mails)
 	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
 }
 
@@ -337,6 +376,8 @@ func TestNewsSendRefusals(t *testing.T) {
 	teamsWithout := newsSend("kayitlar", "teams")
 	badFormat := newsSend("kayitlar", "members")
 	badFormat["format"] = "html"
+	later := newsSend("kayitlar", "members")
+	later["scheduled_at"] = time.Now().Add(time.Hour).Format(time.RFC3339)
 
 	for name, test := range map[string]struct {
 		token  string
@@ -354,6 +395,7 @@ func TestNewsSendRefusals(t *testing.T) {
 		"members with teams": {token, membersWithTeams, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"teams without":      {token, teamsWithout, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"format":             {token, badFormat, fiber.StatusBadRequest, "validation.error"},
+		"a time":             {token, later, fiber.StatusConflict, "schedule.not_supported"},
 		"unknown record":     {token, newsSend("yok", "members"), fiber.StatusNotFound, "news_send.not_found"},
 		"private record":     {token, newsSend("ozel", "teams", "/UYELER/ARGE/WEBLAB"), fiber.StatusConflict, "news_send.private_record"},
 	} {
@@ -400,7 +442,7 @@ func TestNewsSendPreviewIsTheSendsMail(t *testing.T) {
 	if err := json.Unmarshal(preview.raw, &rendered); err != nil {
 		t.Fatal(err)
 	}
-	if rendered.Subject != "Duyuru: Kayıtlar açıldı" || !strings.Contains(rendered.HTML, "WEBLAB ekibinde olduğun için · WEBLAB · Duyurular") ||
+	if rendered.Subject != "Duyuru: Kayıtlar açıldı" || rendered.SubjectEmpty || !strings.Contains(rendered.HTML, "WEBLAB ekibinde olduğun için · WEBLAB · Duyurular") ||
 		!strings.Contains(rendered.HTML, `href="https://my.yildizskylab.com/communication-preferences"`) || strings.Contains(rendered.HTML, "<script") {
 		t.Fatalf("preview = %+v", rendered)
 	}
@@ -452,7 +494,7 @@ func TestNewsSendTestGoesToTheCallerOnly(t *testing.T) {
 		AND list_unsubscribe_url IS NULL AND body_html LIKE '%href="https://my.yildizskylab.com/communication-preferences"%'`); n != handlers.NewsTestsPerMinute {
 		t.Fatalf("test rows with the sample link in the body and no List-Unsubscribe = %d", n)
 	}
-	// The bulk preference check leaves a test mail be (abonelik-cikisi 09):
+	// The bulk preference check leaves a test mail be:
 	// it goes to its own sender and carries no List-Unsubscribe.
 	if n := w.count(`SELECT count(*) FROM mail_tasks WHERE self_test`); n != handlers.NewsTestsPerMinute {
 		t.Fatalf("test sends marked self_test = %d", n)
@@ -588,7 +630,7 @@ func TestNewsSendSuppressedAddressAndLongSlug(t *testing.T) {
 	}
 }
 
-// A send cancelled half way (review duyuru-haber B3): its cancelled rows are
+// A send cancelled half way: its cancelled rows are
 // nobody's "zaten aldı"; the record to the same audience again waits for the
 // rows being sent to finish (409 news_send.cancel_finishing), then goes only
 // to who never got it, once; after that the audience's send is the new one.
@@ -670,5 +712,34 @@ func TestACancelledNewsSendGoesAgainOnlyToWhoDidNotGetIt(t *testing.T) {
 	}
 	if c := count(); c.AlreadySentTaskID == nil || *c.AlreadySentTaskID != again.result.ID || c.Counts.AlreadyReceived != 3 {
 		t.Fatalf("count after the send again = %+v", c)
+	}
+}
+
+// A News record's test counts in the hour's limit of all the person's test
+// mails, is recorded without its address, and is on no list of sends.
+func TestNewsSendTestSharesTheHoursLimit(t *testing.T) {
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	preparer := personBearer(t, yk, "hazirlayan@example.org", "Hazırlayan Kişi", "skynotify:access", "skynotify:mails:write")
+	if _, err := w.store.Conn.Exec(context.Background(), `
+		INSERT INTO mail_test_sends (kind, template_id, recipients, queued, actor_sub, created_at)
+		SELECT 'send', gen_random_uuid(), 1, 0, $1, now() - interval '30 minutes' FROM generate_series(1, $2::int)`,
+		yk, mailer.TestMailsPerHour-1); err != nil {
+		t.Fatal(err)
+	}
+	body := newsSend("kayitlar", "members")
+	if s := w.postTo("/v1/news_sends/test", preparer, body); s.status != fiber.StatusCreated {
+		t.Fatalf("the hour's last: %d %s", s.status, s.raw)
+	}
+	s := w.postTo("/v1/news_sends/test", preparer, body)
+	if s.status != fiber.StatusTooManyRequests || s.error.Code != "mail_test.rate_limited" || s.error.Params["limit"] != float64(mailer.TestMailsPerHour) {
+		t.Fatalf("one more: %d %s", s.status, s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_test_sends WHERE kind = 'news' AND task_id IS NOT NULL AND recipients = 1 AND queued = 1
+		AND actor_sub = $1 AND actor_name = 'Hazırlayan Kişi'`, yk); n != 1 {
+		t.Errorf("%d records of the test, want 1", n)
+	}
+	if n, err := w.store.CountMailTaskSends(context.Background(), database.CountMailTaskSendsParams{}); err != nil || n != 0 {
+		t.Errorf("the send list counts %d (%v), want none", n, err)
 	}
 }

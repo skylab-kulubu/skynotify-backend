@@ -112,7 +112,7 @@ func TestPlainTextHandlesAnEmptyBody(t *testing.T) {
 }
 
 // A preformatted block keeps its lines in the plain-text part, and a rule
-// parts what is before it from what is after (duyuru-haber 06).
+// parts what is before it from what is after.
 func TestPlainTextKeepsPreformattedLinesAndRules(t *testing.T) {
 	got := plainTextFromHTML("<p>Önce</p><pre>satır 1\nsatır 2</pre><hr><p>Sonra</p>")
 	want := "Önce\n\nsatır 1\nsatır 2\n\nSonra"

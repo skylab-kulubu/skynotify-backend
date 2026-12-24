@@ -31,7 +31,7 @@ import (
 //     an approved send; a list's queued before purposes too), to an address
 //     that is no account's (core's recipients:resolve), goes only to an
 //     address in core's event_invitations audience on a text that covers
-//     announcements (not davet-v1, core #289 review B6), and not to one due
+//     announcements (not davet-v1), and not to one due
 //     its renewal question. The switch keeps its name from its first scope,
 //     the list. A Keycloak group's members and a News send's recipients are
 //     accounts, and a row that knows its recipient's account is not held.
@@ -43,8 +43,7 @@ import (
 // The check is made where the dispatcher takes the bulk rows, in the same
 // transaction and before the send budget counts them, every turn: a consent
 // withdrawn after the send was queued holds the mail too. Core is never
-// asked inside that transaction or under the budget's lock (abonelik-cikisi
-// 09): the gate reads what core said from a cache (consentCacheTTL), and
+// asked inside that transaction or under the budget's lock: the gate reads what core said from a cache (consentCacheTTL), and
 // what it does not know yet is fetched after the transaction, in the
 // background (at most consentRoundTimeout), while the dispatcher goes on.
 //
@@ -79,7 +78,7 @@ const (
 const clubAnnouncements = "club:duyuru"
 
 const (
-	// consentRoundTimeout bounds one fetch from core (abonelik-cikisi 09: a
+	// consentRoundTimeout bounds one fetch from core (a
 	// turn waits at most 5 seconds).
 	consentRoundTimeout = 5 * time.Second
 	// consentCacheTTL is how long an answer is used: a consent withdrawn
@@ -256,14 +255,16 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		return nil, fmt.Errorf("read the sends contact consents apply to: %w", err)
 	}
 	var promotional, announcements []gatedRow
+	tests := map[uuid.UUID]bool{}
 	for _, row := range found {
+		tests[row.ID] = row.TestSend
 		gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.consentCache.now()}
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
 		switch m.consentNeedOf(consentFacts{
 			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, purpose: row.Purpose,
-			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, selfTest: row.SelfTest, priority: Priority(row.Priority),
+			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
 		}) {
 		case consentPromotional:
 			promotional = append(promotional, gated)
@@ -281,6 +282,13 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 	}
 	if err := m.writeWaiting(ctx, q, logger, v.waiting); err != nil {
 		return nil, err
+	}
+	// A test mail carries no one's own link: its sample link is in its body
+	// (test_mail.go).
+	for id := range v.links {
+		if tests[id] {
+			delete(v.links, id)
+		}
 	}
 	if len(v.links) > 0 {
 		linkIDs := make([]uuid.UUID, 0, len(v.links))
@@ -336,7 +344,8 @@ type consentFacts struct {
 	// ownEvent: a list's or a group's send stated to be about the list's
 	// own event or work.
 	ownEvent bool
-	selfTest bool
+	// test: a test mail, to its own sender or to addresses they picked.
+	test     bool
 	priority Priority
 }
 
@@ -353,11 +362,11 @@ func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
 	// the row knows no account for. A list's or a group's mail stated
 	// to be about the list's own event or work goes without the consent
 	// (the query counts the statement on no other send), in the duyuru
-	// stream still; a test mail goes to its own
-	// sender alone. A send without a purpose to no list (queued before
-	// purposes) is not read at all.
+	// stream still; a test mail goes to its own sender or to addresses they
+	// picked (test_mail.go). A send without a purpose to no list (queued
+	// before purposes) is not read at all.
 	case m.consents.ListConsent && (f.toList || isDuyuruPurpose(f.purpose)) && !f.hasAccount &&
-		!f.ownEvent && !f.selfTest &&
+		!f.ownEvent && !f.test &&
 		LaneOf(m.lanes.purposeOf(f.purpose), f.key, f.system, f.priority) == LaneDuyuru:
 		return consentAnnouncement
 	}

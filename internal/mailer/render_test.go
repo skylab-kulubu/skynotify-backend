@@ -182,7 +182,7 @@ func TestParseMailTemplatesReturnsAllThreeWhenValid(t *testing.T) {
 
 // A recipient's own variables (a News send's AudienceReason, core's words for
 // why the person gets it) render over the send's, and never over the
-// recipient's address, name or unsubscribe link (duyuru-haber 06).
+// recipient's address, name or unsubscribe link.
 func TestRecipientVariablesRenderOverTheSends(t *testing.T) {
 	rendered, err := Render("{{.Title}}", "{{.AudienceReason}} {{.Email}}",
 		`<p>{{.AudienceReason}} · {{.CategoryLabel}} · {{.FullName}} · {{.UnsubscribeUrl}}</p>`,

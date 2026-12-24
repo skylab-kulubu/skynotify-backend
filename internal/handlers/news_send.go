@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -28,8 +29,8 @@ const MailsSendRole = "skynotify:mails:send"
 // two together to ADMIN and YK only (e-skylab-keycloak
 // config/reconcile-account-center.sh SKYNOTIFY_PRIVILEGED_ROLE_DEFINITIONS;
 // e-skylab ADR-0067: YK sends directly). skynotify:announcements:send, which
-// this used to read, left Keycloak's seed (YETKI-MATRISI §3 D-1: "YK sends
-// directly with mails:write and mails:send") and the reset window removes it.
+// this used to read, left Keycloak's seed (YK sends
+// directly with mails:write and mails:send) and the reset window removes it.
 // A service account never is one: core, the Keycloak mailer and Forms hold
 // mails:send for their single mails, and must not mail everyone or control
 // someone else's send.
@@ -104,6 +105,13 @@ type NewsSendOptions struct {
 	// ImageHosts are SKYNOTIFY_NEWS_IMAGE_HOSTS: the hosts a record's cover
 	// may come from; a cover from anywhere else is left out.
 	ImageHosts []string
+	// Inbox is MANUAL_INBOX_CHANNEL=on: a send may name the inbox channel.
+	Inbox bool
+	// InboxMetrics counts the inbox items the sends write; nil counts none.
+	InboxMetrics *InboxMetrics
+	// RecordWaits are the waits before a record older than an approved send
+	// expects is read again (POST /v1/news_sends/approved).
+	RecordWaits []time.Duration
 }
 
 func (o NewsSendOptions) mail() news.MailOptions {
@@ -116,6 +124,8 @@ type NewsSendHandler interface {
 	Preview(c fiber.Ctx) error
 	Test(c fiber.Ctx) error
 	Count(c fiber.Ctx) error
+	SendApproved(c fiber.Ctx) error
+	ResendMissing(c fiber.Ctx) error
 }
 
 type newsSendHandlerImpl struct {
@@ -151,9 +161,11 @@ type NewsSendCounts struct {
 	Members   int `json:"members"`
 	Followers int `json:"followers"`
 	Total     int `json:"total"`
-	// Recipients left out because a row of this record already went to their mailbox (from an earlier send of it to another audience).
+	// Recipients left out because a row of this record already went to their mailbox, or to them at an address they have since changed (from an earlier send of it).
 	AlreadyReceived int             `json:"already_received"`
 	Skipped         NewsSendSkipped `json:"skipped"`
+	// On an extra send (POST /news_sends/{id}/resend-missing), the send it completes; absent on any other.
+	ResendOf *uuid.UUID `json:"resend_of,omitempty"`
 }
 
 // NewsSendSource is the record a send was made of.
@@ -169,22 +181,26 @@ type NewsSendSource struct {
 type NewsSendResult struct {
 	CreatedMailTask
 	Source NewsSendSource `json:"source"`
+	// The format the mail went in, on POST /news_sends/approved only: full, whatever was asked, while SKYNOTIFY_NEWS_READ_MORE is home.
+	Format string `json:"format,omitempty" enums:"full,summary"`
 	// Rows queued to go, and rows written failed at queueing (a suppressed or unsubscribed address, a mail that did not render).
 	Queued int            `json:"queued"`
 	Failed int            `json:"failed"`
 	Counts NewsSendCounts `json:"counts"`
+	// The send's inbox items: how many it wrote, and who of its people got none, by why. Left out without the inbox channel.
+	InboxCounts *mailer.InboxCounts `json:"inbox_counts,omitempty"`
 }
 
 // Send godoc
 //
 //	@Summary		Mail a published News record to an audience
-//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).
+//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SendNews	true	"The record, the audience and the mail"
 //	@Success		201		{object}	handlers.NewsSendResult
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason)"
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found: unknown or archived"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
@@ -208,6 +224,9 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
 	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
 		return errNewsCommercialStatement
 	}
@@ -225,6 +244,10 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	inbox, err := newsInbox(h.options.Inbox, params.SendChannels, record, h.options.ReadMore)
+	if err != nil {
+		return err
+	}
 	sourceRef := "news:" + record.Slug
 	audienceKey := news.AudienceKey(params.Audience.Type, teams)
 	if existing, err := h.db.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: sourceRef, SourceAudience: audienceKey}); err == nil {
@@ -235,20 +258,14 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 
 	// core is asked before the transaction: SkyNotify never waits for it
 	// holding one.
-	audience, err := h.audiences.Resolve(ctx, news.AudienceRequest{
+	audience, err := h.resolve(ctx, news.AudienceRequest{
 		Type: params.Audience.Type, Teams: teams, NewsKind: record.Kind, Visibility: record.Audience,
 	})
-	switch {
-	case errors.Is(err, news.ErrTeamUnknown):
-		return errNewsTeamUnknown
-	case errors.Is(err, news.ErrVisibilityNotEnabled):
-		return errNewsPrivate
-	case err != nil:
-		log.Error().Ctx(c.Context()).Err(err).Msg("news send: core did not answer the audience")
-		return errNewsAudienceUnavailable
+	if err != nil {
+		return err
 	}
 	counts := countsOf(audience)
-	recipients, category := newsRecipients(audience.People, record.Kind, &counts)
+	recipients, category := newsRecipients(audience.People, record.Kind, inbox != nil, &counts)
 
 	variables, err := json.Marshal(news.Variables(record, params.Format, params.Subject, params.Preheader, h.options.mail()))
 	if err != nil {
@@ -263,10 +280,10 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 		duyuru, statement := mailer.PurposeDuyuru, true
 		purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
 	}
-	tracking := operatorTracking(ctx, h.mailer, params.Tracking, template.ID, nil)
+	tracking := (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, params.Tracking)
 	var preferences *mailer.TrackingPreferences
 	if tracking && len(recipients) > 0 {
-		preferences = h.mailer.ResolveTracking(ctx, template.ID, nil, recipients)
+		preferences = h.mailer.ResolveTracking(ctx, mailer.Addressed(recipients))
 	}
 
 	result := NewsSendResult{Source: NewsSendSource{Ref: sourceRef, Slug: record.Slug, Version: record.Version, Kind: record.Kind}}
@@ -281,38 +298,11 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		received, err := q.ListNewsSourceAddresses(ctx, sourceRef)
-		if err != nil {
-			return err
-		}
-		pending := withoutReceived(recipients, received, &counts)
-		if len(pending) == 0 {
-			return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": counts})
-		}
-		taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
-			SentBy: sentBy, TemplateID: template.ID, BodyVariables: variables, Recipients: pending,
-			Tracking: tracking, Preferences: preferences, Purpose: purpose, SourceRef: &sourceRef,
-		})
-		if err != nil {
-			return err
-		}
-		stored, err := json.Marshal(counts)
-		if err != nil {
-			return err
-		}
-		if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
-			ID: taskID, SourceRef: sourceRef, SourceVersion: record.Version, SourceSnapshot: snapshot,
-			SourceAudience: audienceKey, SourceCounts: stored,
-		}); err != nil {
-			return err
-		}
-		rows, err := q.CountMailTaskRows(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		result.CreatedMailTask = createdMailTask(taskID, tracking, purpose)
-		result.Queued, result.Failed = int(rows.Queued), int(rows.Failed)
-		return nil
+		return h.queueMissing(ctx, q, newsQueueing{
+			sentBy: sentBy, templateID: template.ID, variables: variables, snapshot: snapshot,
+			sourceRef: sourceRef, version: record.Version, audienceKey: audienceKey,
+			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
+		}, &counts, &result)
 	})
 	if err != nil {
 		return err
@@ -321,8 +311,124 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if result.Queued > 0 {
 		h.mailer.Wake()
 	}
+	h.wroteInbox(result)
 	logNewsSend(c.Context(), result, params.Audience.Type)
 	return c.Status(fiber.StatusCreated).JSON(result)
+}
+
+// wroteInbox counts the send's inbox items, once its transaction committed.
+func (h *newsSendHandlerImpl) wroteInbox(result NewsSendResult) {
+	if result.InboxCounts != nil {
+		h.options.InboxMetrics.WroteSend(result.InboxCounts.Written)
+	}
+}
+
+// resolve asks core who a record goes to.
+func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error) {
+	audience, err := h.audiences.Resolve(ctx, asked)
+	switch {
+	case errors.Is(err, news.ErrTeamUnknown):
+		return news.Audience{}, errNewsTeamUnknown
+	case errors.Is(err, news.ErrVisibilityNotEnabled):
+		return news.Audience{}, errNewsPrivate
+	case err != nil:
+		log.Error().Ctx(ctx).Err(err).Msg("news send: core did not answer the audience")
+		return news.Audience{}, errNewsAudienceUnavailable
+	}
+	return audience, nil
+}
+
+// newsQueueing is a News send about to be queued.
+type newsQueueing struct {
+	sentBy      string
+	templateID  uuid.UUID
+	variables   []byte
+	snapshot    []byte
+	sourceRef   string
+	version     int
+	audienceKey string
+	recipients  []mailer.RecipientInfo
+	tracking    bool
+	preferences *mailer.TrackingPreferences
+	purpose     mailer.SendPurpose
+	inbox       *mailer.InboxSend
+}
+
+// queueMissing queues the send to the recipients whom no row of the record
+// went to, and writes what it was made of. The caller holds LockNewsSource:
+// no other send of the record reads or writes its rows meanwhile
+// (idx_mail_queue_news_once is the net).
+func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Queries, send newsQueueing, counts *NewsSendCounts, result *NewsSendResult) error {
+	if _, err := q.ReleaseNewsFailedRows(ctx, database.ReleaseNewsFailedRowsParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix}); err != nil {
+		return err
+	}
+	received, err := q.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
+	if err != nil {
+		return err
+	}
+	people, err := q.ListNewsSourcePeople(ctx, send.sourceRef)
+	if err != nil {
+		return err
+	}
+	if send.inbox != nil {
+		items, err := q.ListNewsInboxPeople(ctx, send.sourceRef)
+		if err != nil {
+			return err
+		}
+		if send.inbox.Only {
+			// Nothing but an item goes to them: who has the record's is done.
+			people = append(people, items...)
+		}
+		inbox := *send.inbox
+		inbox.Received = make(map[uuid.UUID]bool, len(items))
+		for _, sub := range items {
+			inbox.Received[sub] = true
+		}
+		send.inbox = &inbox
+	}
+	pending := withoutReceived(send.recipients, received, people, counts)
+	if len(pending) == 0 {
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts})
+	}
+	taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
+		SentBy: send.sentBy, TemplateID: send.templateID, BodyVariables: send.variables, Recipients: pending,
+		Tracking: send.tracking, Preferences: send.preferences, Purpose: send.purpose, SourceRef: &send.sourceRef,
+		Inbox: send.inbox,
+	})
+	if err != nil {
+		return err
+	}
+	stored, err := json.Marshal(*counts)
+	if err != nil {
+		return err
+	}
+	if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
+		ID: taskID, SourceRef: send.sourceRef, SourceVersion: send.version, SourceSnapshot: send.snapshot,
+		SourceAudience: send.audienceKey, SourceCounts: stored,
+	}); err != nil {
+		return err
+	}
+	rows, err := q.CountMailTaskRows(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if send.inbox != nil {
+		stored, err := q.GetMailTaskInboxCounts(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		result.InboxCounts = inboxOf[mailer.InboxCounts](stored)
+	}
+	nothing := rows.Queued == 0 && (result.InboxCounts == nil || result.InboxCounts.Written == 0)
+	if nothing && (counts.ResendOf != nil || (send.inbox != nil && send.inbox.Only)) {
+		// Everyone missing was held back: the extra send, or the send to the
+		// inbox alone, is not made, or each try would leave an empty one
+		// behind.
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts, "failed": rows.Failed})
+	}
+	result.CreatedMailTask = createdMailTask(taskID, send.tracking, send.purpose)
+	result.Queued, result.Failed = int(rows.Queued), int(rows.Failed)
+	return nil
 }
 
 // heldBack is the 409 of the send that holds the record to the audience
@@ -374,30 +480,33 @@ func countsOf(audience news.Audience) NewsSendCounts {
 // once, each with their own unsubscribe link and core's words for why they
 // get the mail; and the send's category: core's for every Member
 // (club:<kind>), or the first team category core answered. A person without
-// a valid link is never queued (counts.skipped.no_unsubscribe_url).
-func newsRecipients(people []news.Person, kind string, counts *NewsSendCounts) ([]mailer.RecipientInfo, string) {
+// a valid link is never queued (counts.skipped.no_unsubscribe_url). With
+// inbox, the people no mail can go to stay, for their inbox item alone.
+func newsRecipients(people []news.Person, kind string, inbox bool, counts *NewsSendCounts) ([]mailer.RecipientInfo, string) {
 	category := "club:" + kind
 	teamCategory := ""
 	recipients := make([]mailer.RecipientInfo, 0, len(people))
 	seen := make(map[string]bool, len(people))
 	for _, p := range people {
 		address := strings.ToLower(strings.TrimSpace(p.Email))
+		noMail := true
 		switch {
 		case address == "":
 			counts.Skipped.NoEmail++
-			continue
 		case seen[address]:
 			// core leaves a shared address to the lower user id within one
 			// snapshot; pages read across two snapshots may not.
 			counts.Skipped.DuplicateEmail++
-			continue
-		}
-		if !mailer.ValidUnsubscribeURL(p.UnsubscribeURL) {
+		case !mailer.ValidUnsubscribeURL(p.UnsubscribeURL):
 			counts.Skipped.NoUnsubscribeURL++
+		default:
+			noMail = false
+			seen[address] = true
+		}
+		if noMail && !inbox {
 			continue
 		}
-		seen[address] = true
-		info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.Name), Email: strings.TrimSpace(p.Email), UnsubscribeURL: p.UnsubscribeURL,
+		info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.Name), Email: strings.TrimSpace(p.Email), UnsubscribeURL: p.UnsubscribeURL, InboxOnly: noMail,
 			Variables: map[string]string{"AudienceReason": p.Reason, "CategoryLabel": p.CategoryLabel}}
 		if sub, err := uuid.Parse(p.UserID); err == nil {
 			info.Sub = &sub
@@ -415,19 +524,24 @@ func newsRecipients(people []news.Person, kind string, counts *NewsSendCounts) (
 	return recipients, category
 }
 
-// withoutReceived leaves out the recipients whose mailbox a row of the
-// record already went to, counting them.
-func withoutReceived(recipients []mailer.RecipientInfo, received []string, counts *NewsSendCounts) []mailer.RecipientInfo {
-	if len(received) == 0 {
+// withoutReceived leaves out the recipients a row of the record already went
+// to, counting them: at the same mailbox (received), or at the address the
+// account (people) had then.
+func withoutReceived(recipients []mailer.RecipientInfo, received []string, people []uuid.UUID, counts *NewsSendCounts) []mailer.RecipientInfo {
+	if len(received) == 0 && len(people) == 0 {
 		return recipients
 	}
 	got := make(map[string]bool, len(received))
 	for _, address := range received {
 		got[address] = true
 	}
+	person := make(map[uuid.UUID]bool, len(people))
+	for _, sub := range people {
+		person[sub] = true
+	}
 	pending := make([]mailer.RecipientInfo, 0, len(recipients))
 	for _, r := range recipients {
-		if got[strings.ToLower(r.Email)] {
+		if got[strings.ToLower(r.Email)] || (r.Sub != nil && person[*r.Sub]) {
 			counts.AlreadyReceived++
 			continue
 		}
@@ -447,8 +561,10 @@ func logNewsSend(ctx context.Context, result NewsSendResult, audienceType string
 		Str("audience", audienceType).
 		Int("queued", result.Queued).
 		Int("failed", result.Failed).
+		Int("inbox_written", inboxWritten(result.InboxCounts)).
 		Int("already_received", result.Counts.AlreadyReceived).
 		Int("opted_out", result.Counts.Skipped.OptedOut).
 		Int("no_unsubscribe_url", result.Counts.Skipped.NoUnsubscribeURL).
+		Bool("resend", result.Counts.ResendOf != nil).
 		Msg("news send queued")
 }

@@ -55,3 +55,40 @@ func TestRequireServiceAccountRefusesAPersonsToken(t *testing.T) {
 		})
 	}
 }
+
+// Only the named client's service account passes RequireServiceAccountOf.
+func TestRequireServiceAccountOfRefusesAnotherService(t *testing.T) {
+	realm := oidctest.NewRealm(t, "e-skylab")
+	app := fiber.New(fiber.Config{ErrorHandler: testErrorHandler})
+	app.Use(NewAuthMiddleware("skynotify", realm.URL, AudienceOff).Authenticate)
+	app.Post("/approved", RequireServiceAccountOf("core"), func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
+	for name, test := range map[string]struct {
+		azp, clientID string
+		status        int
+		code          string
+	}{
+		"core":            {"core", "core", fiber.StatusNoContent, ""},
+		"another service": {"forms", "forms", fiber.StatusForbidden, "server.forbidden"},
+		"a person":        {"core", "", fiber.StatusForbidden, "auth.service_account_required"},
+	} {
+		claims := map[string]any{"sub": uuid.NewString(), "azp": test.azp, "aud": []string{"skynotify"},
+			"resource_access": map[string]any{"skynotify": map[string]any{"roles": []any{"skynotify:news:send"}}}}
+		if test.clientID != "" {
+			claims["client_id"] = test.clientID
+		}
+		req := httptest.NewRequest(http.MethodPost, "/approved", nil)
+		req.Header.Set("Authorization", "Bearer "+realm.Token(t, claims))
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Code string `json:"code"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != test.status || body.Code != test.code {
+			t.Errorf("%s: %d %q, want %d %q", name, resp.StatusCode, body.Code, test.status, test.code)
+		}
+	}
+}

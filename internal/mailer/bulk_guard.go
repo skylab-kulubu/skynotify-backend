@@ -119,7 +119,7 @@ func throttled(err error) bool {
 	if errors.As(err, &graph) {
 		return graph.status == 429 || graph.status == 503
 	}
-	return strings.HasPrefix(err.Error(), "send failed: ") && throttleText.MatchString(err.Error())
+	return strings.HasPrefix(err.Error(), SendFailedPrefix) && throttleText.MatchString(err.Error())
 }
 
 // holdBulkLane holds every process's bulk lane for delay from now, or keeps
@@ -135,6 +135,8 @@ func (m *mailerImpl) holdBulkLane(ctx context.Context, logger *zerolog.Logger, d
 		logger.Err(err).Dur("hold", delay).Msg("The relay throttled the account and the bulk lane's hold could not be written")
 		return
 	}
+	m.metrics.throttled()
+	m.recordEngineEvent(ctx, logger, EngineThrottle)
 	logger.Warn().Str("reason", reason).Time("held_until", until).Str("event", "bulk_lane_throttled").
 		Msg("The relay throttled the account: the bulk lane waits")
 }
@@ -221,6 +223,7 @@ func (m *mailerImpl) countSendFailure(ctx context.Context, logger *zerolog.Logge
 		}); err != nil {
 			logger.Err(err).Str("task_id", job.TaskID.String()).Msg("Failed to record a send's pause by its failure rate")
 		}
+		m.recordEngineEvent(ctx, logger, EngineFailurePause)
 		if _, err := m.db.ParkPendingRows(ctx, job.TaskID); err != nil {
 			logger.Err(err).Str("task_id", job.TaskID.String()).Msg("Failed to park a paused send's pending rows; the take hands them back one by one")
 		}

@@ -866,7 +866,9 @@ SELECT mt.id,
        mt.sent_by,
        mt.paused_at,
        mt.cancelled_at,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk,
+       mt.schedule_state,
+       (EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)
+           OR 'inbox' = ANY (mt.channels))::boolean AS bulk,
        EXISTS (SELECT 1
                FROM mail_queue q
                WHERE q.task_id = mt.id
@@ -931,18 +933,20 @@ SET cancelled_at  = now(),
 WHERE id = sqlc.arg(id)
   AND cancelled_at IS NULL;
 
--- Writes one of a send's own events (mail_task_events): a pause, a resume, a
--- cancel or a retry of its failures (retry_requested), with who did it (null
--- for SkyNotify: a send its failure rate paused). count is a cancel's skipped
--- recipients, a retry's rows put back.
+-- Writes one of a send's own events (mail_task_events): a schedule set,
+-- changed or given up (scheduled, rescheduled, schedule_failed), a pause, a
+-- resume, a cancel or a retry of its failures (retry_requested), with who did
+-- it (null for SkyNotify: a send its failure rate paused, a schedule given
+-- up). count is a cancel's skipped recipients, a retry's rows put back;
+-- scheduled_at the time a schedule was set to.
 -- name: RecordMailTaskEvent :exec
-INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count)
+INSERT INTO mail_task_events (task_id, kind, reason, actor_sub, actor_name, count, scheduled_at)
 VALUES (sqlc.arg(task_id), sqlc.arg(kind)::text, sqlc.narg(reason)::text, sqlc.narg(actor_sub)::text,
-        sqlc.narg(actor_name)::text, sqlc.narg(count)::int);
+        sqlc.narg(actor_name)::text, sqlc.narg(count)::int, sqlc.narg(scheduled_at)::timestamptz);
 
 -- A send's own events, oldest first (GET /mail_tasks/{id}/events).
 -- name: ListMailTaskEvents :many
-SELECT id, kind, reason, actor_sub, actor_name, count, created_at, last_at
+SELECT id, kind, reason, actor_sub, actor_name, count, created_at, last_at, scheduled_at
 FROM mail_task_events
 WHERE task_id = sqlc.arg(task_id)
 ORDER BY created_at, id;
@@ -961,6 +965,7 @@ ORDER BY created_at, id;
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,
@@ -968,6 +973,8 @@ SELECT mt.id,
        mt.paused_by,
        mt.cancelled_at,
        mt.cancelled_by,
+       mt.schedule_state,
+       mt.fired_at,
        rc.recipients,
        rc.first_queued_at,
        rc.unfinished,
@@ -1081,6 +1088,10 @@ WHERE mt.id = q.task_id
 -- cancelled), nothing tried. A cancelled row of a News send gives up its
 -- source_ref: its recipient never got the record's mail, so a later send of
 -- the record goes to them (ListNewsSourceAddresses, idx_mail_queue_news_once).
+-- Not a row whose last attempt, or the one it was put back by hand after, was
+-- uncertain or got no answer ('send failed:', mailer.SendFailedPrefix), nor one
+-- put back more than once (only its last failure is known): a mail of it may
+-- have gone out, so it keeps its source_ref and nobody gets the record twice.
 -- name: CancelClaimedRows :execrows
 UPDATE mail_queue
 SET status        = 'failed',
@@ -1088,7 +1099,11 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN starts_with(COALESCE(error, ''), 'send failed:') THEN source_ref
+                     WHEN manual_retries = 0 OR (manual_retries = 1 AND last_failure NOT LIKE 'uncertain:%'
+                         AND NOT starts_with(last_failure, 'send failed:')) THEN NULL
+                     ELSE source_ref END
 WHERE id = ANY (sqlc.arg(ids)::uuid[])
   AND status = 'processing'
   AND claimed_by = sqlc.arg(claimed_by)::text;
@@ -1097,7 +1112,7 @@ WHERE id = ANY (sqlc.arg(ids)::uuid[])
 -- tried: at the cancel, and on the reaper's turn for a row a retry or an
 -- expired lease put back to pending since. task_id NULL sweeps every
 -- cancelled send. As CancelClaimedRows, a cancelled row gives up its
--- source_ref.
+-- source_ref unless a mail of it may have gone out.
 -- name: CancelPendingRows :execrows
 UPDATE mail_queue q
 SET status        = 'failed',
@@ -1105,25 +1120,30 @@ SET status        = 'failed',
     failure_class = 'cancelled',
     claimed_at = NULL,
     claimed_by = NULL,
-    source_ref = NULL
+    source_ref = CASE
+                     WHEN starts_with(COALESCE(q.error, ''), 'send failed:') THEN q.source_ref
+                     WHEN q.manual_retries = 0 OR (q.manual_retries = 1 AND q.last_failure NOT LIKE 'uncertain:%'
+                         AND NOT starts_with(q.last_failure, 'send failed:')) THEN NULL
+                     ELSE q.source_ref END
 FROM mail_tasks mt
 WHERE mt.id = q.task_id
   AND mt.cancelled_at IS NOT NULL
   AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
   AND q.status = 'pending';
 
--- What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed,
--- motor 05) needs to know about the send, its row locked: two retries of one
+-- What a retry of a send's failures (POST /mail_tasks/{id}/retry-failed)
+-- needs to know about the send, its row locked: two retries of one
 -- send run one after the other, and the second finds the rows the first put
 -- back pending. A cancel or the content sweep waits for it, or it for them.
--- window_passed: queued more than window_days ago.
+-- window_passed: queued more than window_days ago (a scheduled send, when it
+-- fired).
 -- name: GetMailTaskRetryControl :one
 SELECT mt.id,
        mt.sent_by,
        mt.paused_at,
        mt.cancelled_at,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean    AS content_gone,
-       (mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int))::boolean AS window_passed,
+       (COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(window_days)::int))::boolean AS window_passed,
        EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = mt.id AND q.priority <= 0)::boolean AS bulk
 FROM mail_tasks mt
 WHERE mt.id = sqlc.arg(id)
@@ -1131,13 +1151,15 @@ WHERE mt.id = sqlc.arg(id)
 
 -- Puts a send's failed bulk rows worth another try back to pending: the
 -- transient ones, and the uncertain ones when asked (the mail may have gone
--- out; motor 05, MK5). Never a row refused for good, suppressed, said no to,
+-- out). Never a row refused for good, suppressed, said no to,
 -- reserved, unrendered or cancelled. Not a row put back max_manual_retries
 -- times already, nor one whose mail is gone (Account erasure emptied its
 -- address or its body) or whose Mail attachment is (its file is emptied when
 -- it fails: it would go without it), nor one to an address suppressed since
 -- it failed (SuppressRetryRows writes it so, once a retry put something
--- back). Each starts its automatic attempts afresh, due now or, its send
+-- back). Nor a News send's row that gave up its source_ref
+-- (ReleaseNewsFailedRows): its recipient gets the record from another send.
+-- Each starts its automatic attempts afresh, due now or, its send
 -- paused, parked until it is resumed; the claim and the send start of the
 -- attempt that failed it go, its error is kept in last_failure.
 -- name: RequeueFailedRows :execrows
@@ -1164,7 +1186,9 @@ WHERE q.task_id = sqlc.arg(task_id)
   AND q.recipient_email <> ''
   AND q.subject <> ''
   AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = q.id)
-  AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)));
+  AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(q.recipient_email)))
+  AND (q.source_ref IS NOT NULL
+    OR NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.source_ref IS NOT NULL));
 
 -- Writes suppressed the transient rows a retry left only because their
 -- address was suppressed since they failed (a hard bounce, a refusal for
@@ -1250,7 +1274,7 @@ FROM mail_tasks mt
          CROSS JOIN LATERAL (SELECT (mt.cancelled_at IS NOT NULL
              OR mt.content_cleared_at IS NOT NULL
              OR mt.content_masked_at IS NOT NULL
-             OR mt.created_at < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
+             OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(window_days)::int)) AS now) refused
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient') AS transient,
                                     count(*) FILTER (WHERE COALESCE(q.failure_class, mail_failure_class(q.error)) = 'uncertain') AS uncertain
                              FROM mail_queue q
@@ -1316,13 +1340,105 @@ SET claimed_at = NOW()
 WHERE status = 'processing'
   AND claimed_at IS NULL;
 
+-- Writes one of the engine's events: throttle, failure_pause,
+-- retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
+-- writes uncertain).
+-- name: RecordMailEngineEvent :exec
+INSERT INTO mail_engine_events (kind)
+VALUES (sqlc.arg(kind)::text);
+
+-- Deletes up to batch_size of the engine's events older than retention_days.
+-- name: DeleteOldMailEngineEvents :execrows
+DELETE
+FROM mail_engine_events
+WHERE id IN (SELECT e.id
+             FROM mail_engine_events e
+             WHERE e.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY e.created_at
+             LIMIT sqlc.arg(batch_size)::int);
+
+-- The engine as it stands (GET /mail_tasks/summary, /v1/metrics): each lane's
+-- rows still to go out, for how long its longest waiting row has been due (-1
+-- when none is; a paused send's rows are parked, never due), the sends paused by reason,
+-- the bulk rows of the last window_days made uncertain, those a retry of
+-- their send's failures would put back now (GetMailTaskRetryState's rule, the
+-- uncertain ones apart), the scheduled sends still to go out and when the first
+-- of them is due (a failed attempt's retry included), and the engine's events
+-- of the last 24 hours. Counts and times only. Each part reads an index of its
+-- own rows.
+-- name: GetMailEngineState :one
+WITH failed AS (SELECT q.id,
+                       q.task_id,
+                       COALESCE(q.failure_class, mail_failure_class(q.error)) AS class,
+                       q.recipient_email,
+                       (q.manual_retries < sqlc.arg(max_manual_retries)::int
+                           AND q.recipient_email <> ''
+                           AND q.subject <> '')                               AS kept
+                FROM mail_queue q
+                WHERE q.status = 'failed'
+                  AND q.priority <= 0
+                  AND q.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int)
+                  AND NOT EXISTS (SELECT 1 FROM mail_tasks t WHERE t.id = q.task_id AND t.test_send)),
+     events AS (SELECT kind
+                FROM mail_engine_events
+                WHERE created_at >= now() - interval '24 hours')
+SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <= 0)    AS bulk_pending,
+       (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority > 0)     AS system_pending,
+       (SELECT count(*) FROM mail_queue WHERE status = 'processing' AND priority <= 0) AS bulk_processing,
+       (SELECT count(*) FROM mail_queue WHERE status = 'processing' AND priority > 0)  AS system_processing,
+       COALESCE((SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(next_attempt_at))
+                 FROM mail_queue
+                 WHERE status = 'pending' AND priority <= 0 AND next_attempt_at <= now()), -1)::float8 AS bulk_oldest_seconds,
+       COALESCE((SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(next_attempt_at))
+                 FROM mail_queue
+                 WHERE status = 'pending' AND priority > 0 AND next_attempt_at <= now()), -1)::float8  AS system_oldest_seconds,
+       (SELECT count(*) FROM mail_tasks WHERE paused_at IS NOT NULL AND paused_reason = 'operator')     AS paused_operator,
+       (SELECT count(*) FROM mail_tasks WHERE paused_at IS NOT NULL AND paused_reason = 'failure_rate') AS paused_failure_rate,
+       (SELECT count(*) FROM failed WHERE class = 'uncertain')                         AS uncertain,
+       (SELECT count(*)
+        FROM failed f
+                 JOIN mail_tasks mt ON mt.id = f.task_id
+        WHERE f.class = 'transient'
+          AND f.kept
+          AND mt.cancelled_at IS NULL
+          AND mt.content_cleared_at IS NULL
+          AND mt.content_masked_at IS NULL
+          AND COALESCE(mt.fired_at, mt.created_at) >= now() - make_interval(days => sqlc.arg(window_days)::int)
+          AND NOT EXISTS (SELECT 1 FROM mail_attachments a WHERE a.queue_id = f.id)
+          AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.address = lower(btrim(f.recipient_email)))) AS retryable,
+       (SELECT count(*) FROM events WHERE kind = 'throttle')                           AS throttles,
+       (SELECT count(*) FROM events WHERE kind = 'failure_pause')                      AS failure_pauses,
+       (SELECT count(*) FROM events WHERE kind = 'retry_requested')                    AS retry_requests,
+       (SELECT count(*) FROM events WHERE kind = 'uncertain')                          AS uncertain_events,
+       (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')            AS schedules_waiting,
+       (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'firing')               AS schedules_firing,
+       -- By its time, not schedule_due_at: that moves on with every attempt and
+       -- every process that takes it, and a send Keycloak or core keeps waiting
+       -- would never count.
+       (SELECT count(*)
+        FROM mail_tasks
+        WHERE schedule_state IN ('scheduled', 'firing')
+          AND scheduled_at <= now())                                                   AS schedules_due,
+       (SELECT count(*)
+        FROM mail_tasks
+        WHERE schedule_state IN ('scheduled', 'firing')
+          AND schedule_due_at < now() + interval '7 days')                             AS schedules_next_week,
+       (SELECT schedule_due_at
+        FROM mail_tasks
+        WHERE schedule_state IN ('scheduled', 'firing')
+        ORDER BY schedule_due_at
+        LIMIT 1)                                                                       AS next_schedule_at,
+       (SELECT count(*) FROM events WHERE kind = 'schedule_fired')                     AS schedules_fired,
+       (SELECT count(*) FROM events WHERE kind = 'schedule_fire_failed')               AS schedule_failures;
+
 -- Puts back to pending the processing rows whose lease has run out: the
 -- process that took them is gone, or a restored dump holds them so. A row
 -- another process took within the lease is left to it. A bulk row whose send
 -- began (send_started_at) is not put back: the mail may have gone out, so it
 -- is written failed, uncertain, and keeps its claim, so that the claim's own
 -- late outcome of sent still lands (SetMailQueueItemSent). The system lane is
--- put back as ever: a login code is worth a second mail.
+-- put back as ever: a login code is worth a second mail. Each row made
+-- uncertain is one of the engine's events (mail_engine_events).
 -- name: ResetDeadJobs :one
 WITH reset AS (
     UPDATE mail_queue
@@ -1339,7 +1455,10 @@ WITH reset AS (
             claimed_by    = CASE WHEN priority <= 0 AND send_started_at IS NOT NULL THEN claimed_by END
         WHERE status = 'processing'
             AND claimed_at < NOW() - (sqlc.arg(lease_seconds)::int * INTERVAL '1 second')
-        RETURNING status)
+        RETURNING status),
+     event AS (
+         INSERT INTO mail_engine_events (kind)
+             SELECT 'uncertain' FROM reset WHERE reset.status = 'failed')
 SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
        count(*) FILTER (WHERE status = 'failed')  AS uncertain
 FROM reset;
@@ -1404,6 +1523,10 @@ FROM queued;
 -- them. Their class is permanent: never tried again on their own, as the
 -- restore closes them so that nothing the dump held goes out. It counts what
 -- it closed by the status each row had.
+--
+-- before is by the row's own time: a scheduled send the dump held fires after
+-- the restore with rows of its own time, so its schedule is closed instead
+-- (CloseRestoredSchedules).
 -- name: CloseRestoredQueueItems :one
 WITH closing AS (SELECT id, status AS was
                  FROM mail_queue
@@ -1425,6 +1548,59 @@ SELECT count(*) FILTER (WHERE was = 'pending')    AS pending,
        (SELECT created_at FROM closed WHERE created_at IS NOT NULL
         ORDER BY created_at DESC LIMIT 1)          AS newest,
        count(*) FILTER (WHERE created_at IS NULL)  AS undated
+FROM closed;
+
+-- The scheduled sends a restored dump held, set before the restore instant.
+-- waiting: those that would still fire. fired_rows and fired_sends: what a
+-- process that ran since the restore already wrote for them: rows still to go
+-- out, of sends that fired at or after it (the sender is paused through a
+-- restore, but a paused process fires schedules).
+-- name: CountRestoredSchedules :one
+SELECT (SELECT count(*)
+        FROM mail_tasks mt
+        WHERE mt.schedule_state IN ('scheduled', 'firing')
+          AND mt.created_at < sqlc.arg(before)::timestamptz) AS waiting,
+       count(q.id)                                           AS fired_rows,
+       count(DISTINCT q.task_id)                             AS fired_sends
+FROM mail_tasks mt
+         JOIN mail_queue q ON q.task_id = mt.id AND q.status IN ('pending', 'processing')
+WHERE mt.schedule_state = 'fired'
+  AND mt.created_at < sqlc.arg(before)::timestamptz
+  AND mt.fired_at >= sqlc.arg(before)::timestamptz;
+
+-- Closes what CountRestoredSchedules counts: the schedules are given up with
+-- error, and the rows of the fired ones written failed as
+-- CloseRestoredQueueItems writes a restored row. A process firing one of them
+-- right now holds its row: this waits, and then finds it fired or not.
+-- name: CloseRestoredSchedules :one
+WITH closed AS (UPDATE mail_tasks
+    SET schedule_state = 'fire_failed',
+        fire_error = 'restored',
+        schedule_due_at = NULL,
+        schedule_claimed_by = NULL,
+        schedule_claimed_at = NULL
+    WHERE schedule_state IN ('scheduled', 'firing')
+        AND created_at < sqlc.arg(before)::timestamptz
+    RETURNING id),
+     told AS (INSERT INTO mail_task_events (task_id, kind, reason)
+         SELECT id, 'schedule_failed', 'restored'
+         FROM closed)
+SELECT count(*) AS waiting
+FROM closed;
+
+-- name: CloseRestoredScheduleRows :one
+WITH closed AS (UPDATE mail_queue q
+    SET status = 'failed',
+        error = sqlc.arg(error)::text,
+        failure_class = 'permanent'
+    FROM mail_tasks mt
+    WHERE mt.id = q.task_id
+        AND mt.schedule_state = 'fired'
+        AND mt.created_at < sqlc.arg(before)::timestamptz
+        AND mt.fired_at >= sqlc.arg(before)::timestamptz
+        AND q.status IN ('pending', 'processing')
+    RETURNING q.task_id)
+SELECT count(*) AS fired_rows, count(DISTINCT task_id) AS fired_sends
 FROM closed;
 
 -- The three outcomes of a send are written only by the claim that holds the
@@ -1496,7 +1672,7 @@ FROM retried;
 -- (template_key_content_locked) whatever the template says, else the
 -- template's content_sensitive ('unset' for NULL). It never changes after:
 -- mail_task_content_sensitive() reads it first (20261020120000).
--- name: CreateMailTask :many
+-- name: CreateMailTask :one
 WITH active_source AS (
     SELECT t.id AS template_id, ml.id AS mail_list_id,
            CASE WHEN template_key_content_locked(t.key) THEN 'true' ELSE COALESCE(t.content_sensitive::text, 'unset') END AS content_sensitive
@@ -1521,13 +1697,17 @@ SELECT it.id               AS task_id,
        t.name              AS template_name,
        t.subject           AS template_subject,
        t.html_content,
-       t.plain_text_content,
-       r.full_name         AS recipient_full_name,
-       r.email             AS recipient_email
+       t.plain_text_content
 FROM inserted_task it
-         JOIN templates t ON it.template_id = t.id
-         JOIN mailing_list_recipients mlr ON it.mail_list_id = mlr.mail_list_id
-         JOIN recipients r ON mlr.recipient_id = r.id;
+         JOIN templates t ON it.template_id = t.id;
+
+-- Everyone on an internal list, as a send to it reads them when it queues
+-- its rows.
+-- name: ListMailingListAudience :many
+SELECT r.full_name, r.email
+FROM mailing_list_recipients mlr
+         JOIN recipients r ON r.id = mlr.recipient_id
+WHERE mlr.mail_list_id = $1;
 
 -- A send's rows. Every row queued here is an e-mail: the channel is left to
 -- its default ('email'); a channel that queues its own rows names it.
@@ -1571,36 +1751,18 @@ INSERT INTO mail_queue (
     sqlc.arg(failure_class)::text
 );
 
--- Whether a send is never tracked, whatever was asked: its template is a
--- System template, or its content is sensitive by the one definition the
--- content panel uses (mail_task_content_sensitive: the
+-- Whether a tracked send's links may be counted: whether its template is a
+-- System template, and whether its content is sensitive by the one definition
+-- the content panel uses (mail_task_content_sensitive: the
 -- template says so now or said so when the send was queued, or its key is
--- locked sensitive). A send without a template is never tracked.
--- name: GetMailTaskTrackingExclusion :one
+-- locked sensitive). The pixel does not depend on it. A send without a
+-- template counts as both.
+-- name: GetMailTaskClickExclusion :one
 SELECT COALESCE(t.system, true)::boolean                                       AS system_template,
        (t.id IS NULL OR mail_task_content_sensitive(mt.id))::boolean AS content_sensitive
 FROM mail_tasks mt
          LEFT JOIN templates t ON t.id = mt.template_id
 WHERE mt.id = sqlc.arg(task_id);
-
--- Whether a send of a template would never be tracked, asked before the send
--- exists so core is not asked about its people for nothing: a System
--- template, or content sensitive as mail_task_content_sensitive() reads it
--- for a send to many (bulk) or to one. GetMailTaskTrackingExclusion, in the
--- send's transaction, decides.
--- name: GetTemplateTrackingExclusion :one
-SELECT t.system::boolean                                                                            AS system_template,
-       (template_key_content_locked(t.key) OR COALESCE(t.content_sensitive, NOT sqlc.arg(bulk)::boolean))::boolean AS content_sensitive
-FROM templates t
-WHERE t.id = sqlc.arg(template_id);
-
--- A send that asked for tracking but can never be tracked (single mail, a
--- System or sensitive template) says it is not tracked: no token, no row
--- reasons, tracking_requested false, as TrackingApplies told the caller.
--- name: ClearMailTaskTracking :exec
-UPDATE mail_tasks
-SET tracking_requested = false
-WHERE id = sqlc.arg(task_id);
 
 -- A tracked send's links that are the same for every recipient, each with
 -- its own token (open and click tracking), its label and role (one row per
@@ -1725,7 +1887,7 @@ SELECT q.id,
        q.body,
        q.body_html,
        q.created_at,
-       mt.created_at                               AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mt.content_masked_by,
@@ -1774,7 +1936,11 @@ WHERE task_id = sqlc.arg(task_id);
 -- Empties the content of up to batch_size sends none of whose rows is still to
 -- go out (pending or processing) once they are older than retention_days,
 -- sensitive or not: a sensitive send's content is kept as long as any other's,
--- as sent. Their rows' subject and body become '' and
+-- as sent. A scheduled send counts from when it fired, was given up on or was
+-- cancelled (mail_task_content_since), and one still to fire is never emptied:
+-- it has no row to say it is going out, and its content is what will go. The
+-- one person a scheduled send that never fired was for goes with its content.
+-- Their rows' subject and body become '' and
 -- body_html NULL, as Account erasure leaves a row; the send's body_variables
 -- become {}; content_cleared_at says when. Status, recipient, error and counts
 -- stay. SKIP LOCKED lets a second replica's sweep take other sends. Returns
@@ -1789,6 +1955,9 @@ WITH due AS (SELECT mt.id
                -- rows exist would keep them.
                AND mt.created_at < now() - INTERVAL '5 minutes'
                AND mt.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+               AND COALESCE(mt.schedule_state, '') NOT IN ('scheduled', 'firing')
+               AND mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)
+                   < now() - make_interval(days => sqlc.arg(retention_days)::int)
                AND NOT EXISTS (SELECT 1
                                FROM mail_queue q
                                WHERE q.task_id = mt.id
@@ -1805,8 +1974,11 @@ WITH due AS (SELECT mt.id
            AND (q.subject <> '' OR q.body <> '' OR q.body_html IS NOT NULL OR q.list_unsubscribe_url IS NOT NULL)
          RETURNING q.task_id)
 UPDATE mail_tasks mt
-SET body_variables     = '{}',
-    content_cleared_at = now()
+SET body_variables           = '{}',
+    content_cleared_at       = now(),
+    schedule_recipient_name  = NULL,
+    schedule_recipient_email = NULL,
+    inbox                    = NULL
 FROM due
 WHERE mt.id = due.id
 RETURNING mt.id, (SELECT count(*) FROM rows WHERE rows.task_id = mt.id) AS rows_cleared;
@@ -1819,12 +1991,13 @@ RETURNING mt.id, (SELECT count(*) FROM rows WHERE rows.task_id = mt.id) AS rows_
 -- name: InsertMailTask :one
 INSERT INTO mail_tasks (sent_by, template_id, mail_list_id, form_source_id, body_variables, content_sensitive_at_send,
                         tracking_requested, purpose, category, transactional_statement, commercial_content_absent,
-                        own_event_statement, self_test)
+                        own_event_statement, self_test, test_send, erase_after_send)
 SELECT sqlc.arg(sent_by), sqlc.arg(template_id), sqlc.narg(mail_list_id), sqlc.narg(form_source_id), sqlc.arg(body_variables),
        CASE WHEN template_key_content_locked(templates.key) THEN 'true' ELSE COALESCE(templates.content_sensitive::text, 'unset') END,
        sqlc.arg(tracking_requested)::boolean, sqlc.narg(purpose)::text, sqlc.narg(category)::text,
        sqlc.narg(transactional_statement)::boolean, sqlc.narg(commercial_content_absent)::boolean,
-       sqlc.narg(own_event_statement)::boolean, sqlc.arg(self_test)::boolean
+       sqlc.narg(own_event_statement)::boolean, sqlc.arg(self_test)::boolean, sqlc.arg(test_send)::boolean,
+       sqlc.arg(erase_after_send)::boolean
 FROM templates
 WHERE templates.id = sqlc.arg(template_id)
   AND archived_at IS NULL
@@ -1867,11 +2040,220 @@ SELECT it.id               AS task_id,
 FROM inserted_task it
          JOIN templates t ON it.template_id = t.id;
 
+-- Turns a send just opened, in the transaction that opened it, into a
+-- scheduled one: it goes out at scheduled_at with the version its template
+-- publishes now, whatever is published later. The caller holds the template
+-- (ShareLockTemplate), so that version is the one it checked. recipient_* is
+-- the one person a single mail goes to, NULL for a list or a group.
+-- name: ScheduleMailTask :one
+UPDATE mail_tasks mt
+SET scheduled_at             = sqlc.arg(at)::timestamptz,
+    schedule_state           = 'scheduled',
+    schedule_due_at          = sqlc.arg(at)::timestamptz,
+    template_version_id      = sqlc.arg(template_version_id)::uuid,
+    schedule_recipient_name  = sqlc.narg(recipient_name)::text,
+    schedule_recipient_email = sqlc.narg(recipient_email)::text
+WHERE mt.id = sqlc.arg(id)
+  AND mt.schedule_state IS NULL
+RETURNING mt.id, mt.scheduled_at::timestamptz AS scheduled_at;
+
+-- A scheduled send as an edit reads it (PATCH /mail_tasks/{id}/schedule), its
+-- row locked: a process taking it to fire skips it meanwhile, and one that took
+-- it first makes this wait and then read firing. seconds_left is until its
+-- time, by the database's clock.
+-- name: LockMailTaskSchedule :one
+SELECT mt.id,
+       mt.sent_by,
+       mt.template_id,
+       mt.mail_list_id,
+       mt.body_variables,
+       mt.tracking_requested,
+       mt.purpose,
+       mt.category,
+       mt.template_version_id,
+       mt.schedule_state,
+       mt.scheduled_at,
+       mt.schedule_recipient_name,
+       mt.schedule_recipient_email,
+       mt.schedule_revision,
+       COALESCE(EXTRACT(EPOCH FROM mt.scheduled_at - statement_timestamp()), 0)::float8 AS seconds_left
+FROM mail_tasks mt
+WHERE mt.id = sqlc.arg(id)
+    FOR UPDATE OF mt;
+
+-- An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
+-- Each edit is a revision, which a later one may name as what it was made from.
+-- name: SetMailTaskSchedule :execrows
+UPDATE mail_tasks
+SET scheduled_at       = sqlc.arg(at)::timestamptz,
+    schedule_due_at    = sqlc.arg(at)::timestamptz,
+    body_variables     = sqlc.arg(body_variables),
+    tracking_requested = sqlc.arg(tracking_requested)::boolean,
+    schedule_revision  = schedule_revision + 1
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'scheduled';
+
+-- Cancels a send that was scheduled and has not fired: nothing goes out. A
+-- cancel of one being fired matches no row.
+-- name: CancelMailTaskSchedule :execrows
+UPDATE mail_tasks
+SET schedule_state  = 'cancelled',
+    schedule_due_at = NULL,
+    cancelled_at    = now(),
+    cancelled_by    = sqlc.arg(cancelled_by)::text
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'scheduled'
+  AND cancelled_at IS NULL;
+
+-- Takes the scheduled send longest due for this process to fire: scheduled and
+-- its time come, or firing with the lease of the process that took it run out
+-- (it died, or hangs). SKIP LOCKED lets a second process take another one. The
+-- claim is claimed_by and schedule_claimed_at together: whatever fires, retries or
+-- gives up on the send later matches both, so a process whose lease ran out
+-- writes nothing once another took it, itself included. Every time is the
+-- database's, so processes whose clocks differ agree on what is due.
+--
+-- fire_attempts counts the claim, not the failure: a process that dies while
+-- firing is counted too. too_late: so long after its time that no attempt is
+-- made any more (no process ran, or each died firing it).
+-- name: ClaimDueSchedule :one
+WITH due AS (SELECT d.id
+             FROM mail_tasks d
+             WHERE d.schedule_state IN ('scheduled', 'firing')
+               AND d.schedule_due_at <= statement_timestamp()
+             ORDER BY d.schedule_due_at
+             LIMIT 1 FOR UPDATE SKIP LOCKED)
+UPDATE mail_tasks mt
+SET schedule_state      = 'firing',
+    schedule_claimed_by = sqlc.arg(claimed_by)::text,
+    schedule_claimed_at = statement_timestamp(),
+    schedule_due_at     = statement_timestamp() + make_interval(secs => sqlc.arg(lease_seconds)::int),
+    fire_attempts       = mt.fire_attempts + 1
+FROM due
+WHERE mt.id = due.id
+RETURNING mt.id,
+    mt.sent_by,
+    mt.sent_by_service,
+    mt.template_id,
+    mt.mail_list_id,
+    mt.tracking_requested,
+    mt.purpose,
+    mt.category,
+    mt.schedule_recipient_name,
+    mt.schedule_recipient_email,
+    mt.scheduled_at::timestamptz AS scheduled_at,
+    mt.fire_attempts,
+    mt.channels,
+    mt.schedule_claimed_at::timestamptz AS claimed_at,
+    (statement_timestamp() > mt.scheduled_at + make_interval(secs => sqlc.arg(too_late_seconds)::int))::boolean AS too_late;
+
+-- The send this process claimed, its row locked, as it is to go out: the
+-- version of its template it was scheduled with. No row once the claim is not
+-- this process's any more.
+-- name: LockFiringSchedule :one
+SELECT mt.id,
+       mt.template_id,
+       mt.mail_list_id,
+       mt.body_variables,
+       mt.purpose,
+       mt.category,
+       mt.schedule_recipient_name,
+       mt.schedule_recipient_email,
+       v.subject,
+       v.html_content,
+       v.plain_text_content,
+       (t.archived_at IS NOT NULL)::boolean        AS template_archived,
+       (mt.content_cleared_at IS NOT NULL)::boolean AS content_cleared,
+       mt.channels,
+       mt.inbox
+FROM mail_tasks mt
+         JOIN templates t ON t.id = mt.template_id
+         JOIN template_versions v ON v.id = mt.template_version_id
+WHERE mt.id = sqlc.arg(id)
+  AND mt.schedule_state = 'firing'
+  AND mt.schedule_claimed_by = sqlc.arg(claimed_by)::text
+  AND mt.schedule_claimed_at = sqlc.arg(claimed_at)::timestamptz
+    FOR UPDATE OF mt;
+
+-- Records that the claimed send fired, in the transaction that wrote its rows,
+-- so the two are one: a process that dies before it commits wrote neither. The
+-- one person a single mail went to is on its row now, not here.
+-- name: SetScheduleFired :execrows
+UPDATE mail_tasks
+SET schedule_state           = 'fired',
+    fired_at                 = now(),
+    fire_error               = NULL,
+    schedule_due_at          = NULL,
+    schedule_claimed_by      = NULL,
+    schedule_claimed_at      = NULL,
+    schedule_recipient_name  = NULL,
+    schedule_recipient_email = NULL,
+    tracking_requested       = sqlc.arg(tracking_requested)::boolean
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'firing'
+  AND schedule_claimed_by = sqlc.arg(claimed_by)::text
+  AND schedule_claimed_at = sqlc.arg(claimed_at)::timestamptz;
+
+-- Puts the claimed send back for another attempt delay_seconds from now, or at
+-- the end of its time (give_up_seconds after it was to go out) when that is
+-- sooner, so the last attempt is made then. No row when its time is up already
+-- (GiveUpSchedule), or the claim is not this process's any more.
+-- name: RetrySchedule :one
+UPDATE mail_tasks
+SET schedule_state      = 'scheduled',
+    schedule_due_at     = LEAST(statement_timestamp() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+                                scheduled_at + make_interval(secs => sqlc.arg(give_up_seconds)::int)),
+    fire_error          = sqlc.arg(fire_error)::text,
+    schedule_claimed_by = NULL,
+    schedule_claimed_at = NULL
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'firing'
+  AND schedule_claimed_by = sqlc.arg(claimed_by)::text
+  AND schedule_claimed_at = sqlc.arg(claimed_at)::timestamptz
+  AND statement_timestamp() < scheduled_at + make_interval(secs => sqlc.arg(give_up_seconds)::int)
+RETURNING schedule_due_at::timestamptz AS next_attempt_at;
+
+-- Gives the claimed send up: it will not go out, and no row was written.
+-- name: GiveUpSchedule :execrows
+UPDATE mail_tasks
+SET schedule_state      = 'fire_failed',
+    schedule_due_at     = NULL,
+    fire_error          = sqlc.arg(fire_error)::text,
+    schedule_claimed_by = NULL,
+    schedule_claimed_at = NULL
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'firing'
+  AND schedule_claimed_by = sqlc.arg(claimed_by)::text
+  AND schedule_claimed_at = sqlc.arg(claimed_at)::timestamptz;
+
+-- Gives back a send this process claimed and stopped firing because it is
+-- shutting down: due at once, the attempt not counted, so another process
+-- takes it without waiting out the lease.
+-- name: ReleaseSchedule :execrows
+UPDATE mail_tasks
+SET schedule_state      = 'scheduled',
+    schedule_due_at     = statement_timestamp(),
+    fire_attempts       = fire_attempts - 1,
+    schedule_claimed_by = NULL,
+    schedule_claimed_at = NULL
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'firing'
+  AND schedule_claimed_by = sqlc.arg(claimed_by)::text
+  AND schedule_claimed_at = sqlc.arg(claimed_at)::timestamptz;
+
 -- name: CountMailQueueByStatus :one
-SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending')    AS pending,
-       (SELECT count(*) FROM mail_queue WHERE status = 'processing') AS processing,
-       (SELECT count(*) FROM mail_queue WHERE status = 'sent')       AS sent,
-       (SELECT count(*) FROM mail_queue WHERE status = 'failed')     AS failed;
+WITH tests AS (SELECT q.status
+               FROM mail_tasks mt
+                        JOIN mail_queue q ON q.task_id = mt.id
+               WHERE mt.test_send)
+SELECT ((SELECT count(*) FROM mail_queue WHERE status = 'pending')
+    - (SELECT count(*) FROM tests WHERE status = 'pending'))::bigint    AS pending,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'processing')
+           - (SELECT count(*) FROM tests WHERE status = 'processing'))::bigint AS processing,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'sent')
+           - (SELECT count(*) FROM tests WHERE status = 'sent'))::bigint       AS sent,
+       ((SELECT count(*) FROM mail_queue WHERE status = 'failed')
+           - (SELECT count(*) FROM tests WHERE status = 'failed'))::bigint     AS failed;
 
 -- A queue row has no sent time of its own. created_at — when that recipient's
 -- mail was queued — stands in for it: the dispatcher is woken on enqueue, so a
@@ -1903,6 +2285,7 @@ WITH today AS (SELECT (sqlc.arg(as_of)::timestamptz AT TIME ZONE sqlc.arg(time_z
                        JOIN mail_tasks mt ON mt.id = q.task_id
                        LEFT JOIN templates t ON t.id = mt.template_id
               WHERE q.status = 'sent'
+                AND NOT mt.test_send
                 AND q.created_at >= ((SELECT min(day) FROM days)::timestamp AT TIME ZONE sqlc.arg(time_zone)::text)
                 AND (sqlc.narg(kinds)::text[] IS NULL
                     OR q.task_id IN (SELECT k.task_id
@@ -1929,19 +2312,25 @@ ORDER BY d.day;
 -- lists every send and a NULL filter keeps every send (GET /mail_tasks):
 -- search matches the template's name, key or subject, the list's name, the
 -- Forms form's title, an approved send's requester, or, on a send to people
--- (no list, no Forms source, not a News send), a recipient's address or name,
--- as skynotify_search_fold() compares them; created_from and created_before
+-- (no list, no Forms source, not a News send), a recipient's address or name
+-- (a scheduled one's before it fires too), as skynotify_search_fold() compares
+-- them; created_from and created_before
 -- bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
 -- system, single) is one of them. Newest
 -- first, the order idx_mail_tasks_created_at_id keeps: the page is read down
 -- the index, filtered on mail_tasks alone (every other table is asked through
 -- EXISTS), and cut before anything is counted, so the first page costs as
 -- little with 50,000 sends as with 50. ListMailTaskSendsSorted is the other
--- orders, with the same filters and columns.
+-- orders, with the same filters and columns. refused is the recipients
+-- the relay refused for good while sending (in failed, and in undelivered).
+-- first_sent_at and last_sent_at are when the send's first and last mail went
+-- out, or when the send was made while none has: whether undelivered and refused are known hangs on it
+-- (bounce.Reader.Known, bounce.RefusalsKnown).
 -- name: ListMailTaskSends :many
 WITH page AS (SELECT mt.id
               FROM mail_tasks mt
-              WHERE (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
+              WHERE NOT mt.test_send
+                AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
                 AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
                 AND (sqlc.narg(search)::text IS NULL
                     OR EXISTS (SELECT 1
@@ -1968,13 +2357,16 @@ WITH page AS (SELECT mt.id
                                     FROM mail_queue q
                                     WHERE q.task_id = mt.id
                                       AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-                                          OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
+                                          OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
+                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
                 AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
                 AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
                 AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
                 AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
                 AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
                 AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+                AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text)
               ORDER BY mt.created_at DESC, mt.id DESC
               LIMIT $1 OFFSET $2)
 SELECT mt.id,
@@ -2000,6 +2392,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -2016,7 +2409,28 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at,
+       mt.scheduled_at,
+       mt.schedule_state,
+       mt.schedule_due_at,
+       mt.fire_attempts,
+       mt.fire_error,
+       mt.fired_at,
+       mt.template_version_id,
+       mt.schedule_revision,
+       mt.schedule_recipient_name,
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts,
+       mt.channels,
+       mt.inbox,
+       mt.inbox_counts,
+       mt.erase_after_send
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2033,11 +2447,17 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -2065,7 +2485,8 @@ WITH matching AS (SELECT mt.id,
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
-                  WHERE (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
+                  WHERE NOT mt.test_send
+                    AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
                     AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
   AND (sqlc.narg(search)::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
@@ -2083,13 +2504,16 @@ WITH matching AS (SELECT mt.id,
                        FROM mail_queue q
                        WHERE q.task_id = mt.id
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-                              OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
+                              OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
-  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)),
+  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+  AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text)),
      -- The open rate is read only for sort open_rate, and only for the
      -- matching sends that were tracked (tracking_requested is set on every
      -- tracked send), in one pass each over their rows and their events:
@@ -2157,6 +2581,7 @@ SELECT mt.id,
        rc.ambiguous,
        rc.suppressed_but_sent,
        rc.undelivered,
+       rc.refused,
        single.recipient_full_name   AS single_recipient_full_name,
        single.recipient_email       AS single_recipient_email,
        mail_task_bulk(mt.id)::boolean              AS bulk,
@@ -2173,7 +2598,28 @@ SELECT mt.id,
        mt.paused_reason,
        mt.cancelled_at,
        rc.cancelled,
-       mail_task_kind(mt.id)        AS kind
+       mail_task_kind(mt.id)        AS kind,
+       COALESCE(rc.first_sent_at, mt.created_at)::timestamptz AS first_sent_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS content_since,
+       COALESCE(rc.last_sent_at, mt.created_at)::timestamptz  AS last_sent_at,
+       mt.scheduled_at,
+       mt.schedule_state,
+       mt.schedule_due_at,
+       mt.fire_attempts,
+       mt.fire_error,
+       mt.fired_at,
+       mt.template_version_id,
+       mt.schedule_revision,
+       mt.schedule_recipient_name,
+       mt.schedule_recipient_email,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_audience,
+       mt.source_counts,
+       mt.channels,
+       mt.inbox,
+       mt.inbox_counts,
+       mt.erase_after_send
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -2190,11 +2636,17 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: ambiguous') AS ambiguous,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'cancelled') AS cancelled,
                                     count(*) FILTER (WHERE q.suppressed_but_sent) AS suppressed_but_sent,
+                                    min(q.sent_at) FILTER (WHERE q.status = 'sent') AS first_sent_at,
+                                    max(q.sent_at) FILTER (WHERE q.status = 'sent') AS last_sent_at,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
                                                                      AND b.kind = 'hard'
-                                                                     AND b.recipient_matched)) AS undelivered
+                                                                     AND b.recipient_matched)) AS undelivered,
+                                    count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                                   FROM mail_bounces b
+                                                                   WHERE b.queue_id = q.id
+                                                                     AND b.source = 'smtp')) AS refused
                              FROM mail_queue q
                              WHERE q.task_id = mt.id) rc
          LEFT JOIN mail_queue single
@@ -2210,17 +2662,175 @@ ORDER BY CASE WHEN sqlc.arg(ascending)::boolean THEN page.open_rate END ASC NULL
          CASE WHEN sqlc.arg(ascending)::boolean THEN page.id END,
          page.created_at DESC, page.id DESC;
 
+-- What came of each of the sends ids names (GET /mail_tasks/report), in no
+-- order; the send list's own query gives the rest of the row. Each record is
+-- read in one pass over the sends asked for.
+--
+-- delivered and undelivered: the recipients whose mail went out and never came
+-- back with a hard bounce, and those with one (the send list's undelivered).
+-- Whether they are known is the caller's to say (bounce.Reader.Known).
+--
+-- tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the
+-- live events for 90 days after the last mail and the counts without people
+-- after (retained). Not known (tracking_known) when the send was not tracked or
+-- kept no counts; clicked also not (clicks_known) when none of its links has a
+-- role.
+--
+-- unsubscribed: the recipients whose address left the duyuru stream after
+-- this mail and before any later duyuru mail. The unsubscribe link names no
+-- send, so it is the last mail the address had before leaving; a reversed
+-- unsubscribe no longer counts. Not known (unsubscribes_known) for a send with
+-- no mail in the duyuru stream (GetDailySentCounts' rule), and once the send's
+-- content is cleared, when its recipients' addresses may go too.
+-- name: ListSendReportTotals :many
+WITH people AS (SELECT q.id,
+                       q.task_id,
+                       q.status,
+                       q.sent_at,
+                       lower(q.recipient_email) AS address,
+                       (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL) AS tracked,
+                       (mt.purpose = 'duyuru'
+                           OR (mt.purpose IS NULL AND NOT COALESCE(t.system, false) AND q.priority <= 0)) AS duyuru
+                FROM mail_queue q
+                         JOIN mail_tasks mt ON mt.id = q.task_id
+                         LEFT JOIN templates t ON t.id = mt.template_id
+                WHERE q.task_id = ANY (sqlc.arg(ids)::uuid[])),
+     bounced AS (SELECT DISTINCT b.queue_id
+                 FROM mail_bounces b
+                 WHERE b.queue_id IN (SELECT id FROM people)
+                   AND b.kind = 'hard'
+                   AND b.recipient_matched),
+     counts AS (SELECT p.task_id,
+                       count(*) FILTER (WHERE p.status = 'sent' AND b.queue_id IS NULL) AS delivered,
+                       count(b.queue_id)                AS undelivered,
+                       count(*) FILTER (WHERE p.tracked) AS tracked,
+                       bool_or(p.duyuru)                AS duyuru,
+                       max(p.sent_at)                   AS last_sent_at
+                FROM people p
+                         LEFT JOIN bounced b ON b.queue_id = p.id
+                GROUP BY p.task_id),
+     links AS (SELECT l.task_id, bool_or(l.role IS NOT NULL) AS known
+               FROM mail_task_links l
+               WHERE l.task_id = ANY (sqlc.arg(ids)::uuid[])
+               GROUP BY l.task_id),
+     events AS (SELECT e.task_id,
+                       count(DISTINCT e.queue_id) FILTER (WHERE NOT e.automated_likely) AS opened,
+                       count(DISTINCT e.queue_id) FILTER (WHERE e.kind = 'click' AND l.role = 'content') AS clicked
+                FROM mail_tracking_events e
+                         JOIN people p ON p.id = e.queue_id
+                         LEFT JOIN mail_task_links l ON l.id = e.link_id
+                WHERE p.sent_at > now() - interval '90 days'
+                GROUP BY e.task_id),
+     unsubscribes AS (SELECT p.task_id, count(DISTINCT u.id) AS unsubscribed
+                      FROM people p
+                               JOIN mail_unsubscribes u ON u.address = btrim(p.address)
+                          AND u.stream = 'duyuru'
+                          AND u.created_at >= p.sent_at
+                      WHERE p.duyuru
+                        AND p.status = 'sent'
+                        AND NOT EXISTS (SELECT 1
+                                        FROM mail_queue n
+                                                 JOIN mail_tasks nt ON nt.id = n.task_id
+                                                 LEFT JOIN templates t ON t.id = nt.template_id
+                                        WHERE lower(n.recipient_email) = p.address
+                                          AND n.status = 'sent'
+                                          AND NOT nt.test_send
+                                          AND n.sent_at > p.sent_at
+                                          AND n.sent_at <= u.created_at
+                                          AND (nt.purpose = 'duyuru'
+                                            OR (nt.purpose IS NULL AND NOT COALESCE(t.system, false) AND n.priority <= 0)))
+                      GROUP BY p.task_id),
+     sends AS (SELECT mt.id,
+                      mt.tracking_requested,
+                      (mt.content_cleared_at IS NULL AND COALESCE(c.duyuru, false)) AS unsubscribes_known,
+                      mt.tracking_closed_at IS NOT NULL
+                          OR COALESCE(c.last_sent_at, mt.created_at) <= now() - interval '90 days' AS retained,
+                      COALESCE(l.known, true) AS clicks_known
+               FROM mail_tasks mt
+                        LEFT JOIN counts c ON c.task_id = mt.id
+                        LEFT JOIN links l ON l.task_id = mt.id
+               WHERE mt.id = ANY (sqlc.arg(ids)::uuid[]))
+SELECT s.id,
+       COALESCE(c.delivered, 0)::bigint                AS delivered,
+       COALESCE(c.undelivered, 0)::bigint              AS undelivered,
+       (s.tracking_requested AND (NOT s.retained OR tt.task_id IS NOT NULL))::boolean AS tracking_known,
+       s.retained::boolean                             AS retained,
+       (CASE WHEN s.retained THEN COALESCE(tt.tracked_recipients, 0) ELSE COALESCE(c.tracked, 0) END)::bigint AS tracked,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_likely_human_opens, 0) ELSE COALESCE(e.opened, 0) END)::bigint AS opened,
+       s.clicks_known::boolean                         AS clicks_known,
+       (CASE WHEN s.retained THEN COALESCE(tt.unique_clickers, 0) ELSE COALESCE(e.clicked, 0) END)::bigint AS clicked,
+       s.unsubscribes_known::boolean                   AS unsubscribes_known,
+       COALESCE(u.unsubscribed, 0)::bigint             AS unsubscribed
+FROM sends s
+         LEFT JOIN counts c ON c.task_id = s.id
+         LEFT JOIN events e ON e.task_id = s.id
+         LEFT JOIN unsubscribes u ON u.task_id = s.id
+         LEFT JOIN mail_task_tracking_totals tt ON tt.task_id = s.id;
+
+-- One page of a send's recipients for its CSV file (GET
+-- /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
+-- page never repeats or skips one while the send goes on. undelivered and
+-- failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+-- ListTrackingRecipients does (a likely human opening or click; a click on the
+-- mail's own links). opens_known is false for a mail not tracked, not sent or
+-- past its 90 days, clicks_known also for a send with links none of which has
+-- a role. The send's rows are found by task_id first (OFFSET 0), never by
+-- walking every send's rows in id order.
+-- name: ListSendRecipientsCSV :many
+WITH page AS (SELECT r.id
+              FROM (SELECT m.id FROM mail_queue m WHERE m.task_id = sqlc.arg(task_id) OFFSET 0) r
+              WHERE r.id > sqlc.arg(after)::uuid
+              ORDER BY r.id
+              LIMIT sqlc.arg(row_limit)::int)
+SELECT q.id,
+       q.recipient_full_name,
+       q.recipient_email,
+       COALESCE(q.status, 'pending')::text AS status,
+       q.suppressed_but_sent,
+       (CASE
+            WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
+            ELSE '' END)::text AS failure_class,
+       EXISTS (SELECT 1
+               FROM mail_bounces b
+               WHERE b.queue_id = q.id
+                 AND b.kind = 'hard'
+                 AND b.recipient_matched)::boolean AS undelivered,
+       observed.known::boolean AS opens_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                   WHERE e.queue_id = q.id
+                                     AND NOT e.automated_likely))::boolean AS opened,
+       (observed.known
+           AND (NOT EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id)
+               OR EXISTS (SELECT 1 FROM mail_task_links l WHERE l.task_id = q.task_id AND l.role IS NOT NULL)))::boolean AS clicks_known,
+       (observed.known AND EXISTS (SELECT 1
+                                   FROM mail_tracking_events e
+                                            JOIN mail_task_links l ON l.id = e.link_id
+                                   WHERE e.queue_id = q.id
+                                     AND e.kind = 'click'
+                                     AND l.role = 'content'))::boolean AS clicked
+FROM page
+         JOIN mail_queue q ON q.id = page.id
+         CROSS JOIN LATERAL (SELECT COALESCE((q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)
+                                                 AND q.status = 'sent'
+                                                 AND q.sent_at > now() - interval '90 days', false) AS known) observed
+ORDER BY q.id;
+
 -- Sends by the status mail_task_status derives, over every send whose
 -- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 -- numbers CountMailTaskSends gives for each status filter with those kinds.
 -- name: CountMailTasksByStatus :one
-SELECT count(*) FILTER (WHERE s.status = 'failed')  AS failed,
-       count(*) FILTER (WHERE s.status = 'sending') AS sending,
-       count(*) FILTER (WHERE s.status = 'sent')    AS sent
+SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
+       count(*) FILTER (WHERE s.status = 'sending')     AS sending,
+       count(*) FILTER (WHERE s.status = 'sent')        AS sent,
+       count(*) FILTER (WHERE s.status = 'scheduled')   AS scheduled,
+       count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed,
+       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
 FROM (SELECT mail_task_status(mt.id) AS status
       FROM mail_tasks mt
-      WHERE sqlc.narg(kinds)::text[] IS NULL
-         OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[])) s;
+      WHERE NOT mt.test_send
+        AND (sqlc.narg(kinds)::text[] IS NULL
+          OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))) s;
 
 -- The sends ListMailTaskSends lists under the same filters, every page. It
 -- joins the other tables rather than asking them through EXISTS, as the page
@@ -2232,7 +2842,8 @@ FROM mail_tasks mt
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
-WHERE (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
+WHERE NOT mt.test_send
+  AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
   AND (sqlc.narg(search)::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
@@ -2249,13 +2860,16 @@ WHERE (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(st
                        FROM mail_queue q
                        WHERE q.task_id = mt.id
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-                              OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0))))
+                              OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
   AND (sqlc.narg(template_id)::uuid IS NULL OR mt.template_id = sqlc.narg(template_id)::uuid)
   AND (sqlc.narg(list_id)::uuid IS NULL OR mt.mail_list_id = sqlc.narg(list_id)::uuid)
-  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text);
+  AND (sqlc.narg(sent_by)::text IS NULL OR mt.sent_by = sqlc.narg(sent_by)::text)
+  AND (sqlc.narg(source_ref)::text IS NULL OR mt.source_ref = sqlc.narg(source_ref)::text);
 
 
 -- A new Mail onayı request, pending until its deadline. Every later write of
@@ -2594,16 +3208,19 @@ WHERE e.queue_id = sqlc.arg(queue_id) AND e.kind = 'click'
          AND b.classifier_version = sqlc.arg(classifier_version)
          AND b.occurred_at BETWEEN sqlc.arg(at)::timestamptz - interval '5 seconds' AND sqlc.arg(at)) >= 3;
 
--- system_lane: a row of the send is in the system lane (priority > 0, as
--- ProcessSystemQueueItems reads it). A tracked mail there is always one the
--- system sends (a service's single mail, SkyNotify's own approval notice): a
--- person's tracked send is in the bulk lane, and the system lane is never
--- tracked as a person asks. Its people are read with the role only.
+-- system_mail: a mail the system sends (a service's single mail, SkyNotify's
+-- own approval notice, core's notification): a row of the send is in the
+-- system lane (priority > 0, as ProcessSystemQueueItems reads it) and no person
+-- queued it (sent_by_service false). Its people are read with the role only.
+-- erase_after_send: the send keeps no record of its recipient, so it is never
+-- tracked.
 -- name: TrackingTaskAccess :one
 SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
        COALESCE((SELECT max(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS sent_at,
        COALESCE((SELECT min(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS started_at,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0) AS system_lane
+       (t.sent_by_service IS NOT FALSE
+           AND EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0))::boolean AS system_mail,
+       t.erase_after_send
 FROM mail_tasks t WHERE t.id = $1;
 
 -- TrackingTaskAccess for several sends at once (an approved Mail onayı
@@ -2612,7 +3229,9 @@ FROM mail_tasks t WHERE t.id = $1;
 SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
        COALESCE((SELECT max(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS sent_at,
        COALESCE((SELECT min(q.sent_at) FROM mail_queue q WHERE q.task_id = t.id), t.created_at)::timestamptz AS started_at,
-       EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0) AS system_lane
+       (t.sent_by_service IS NOT FALSE
+           AND EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0))::boolean AS system_mail,
+       t.erase_after_send
 FROM mail_tasks t WHERE t.id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- Aggregates remain inside PostgreSQL: a report never loads raw events or
@@ -2766,20 +3385,89 @@ DELETE FROM mail_form_sources WHERE id IN (
  ORDER BY fs.expires_at,fs.id LIMIT sqlc.arg(batch_size) FOR UPDATE SKIP LOCKED
 );
 
--- A notification type as the Template seed states it
--- (PUT /v1/notification_types/{key}): written over, its archive left as it
--- is.
--- name: UpsertNotificationType :one
-INSERT INTO notification_types (key, category, required, default_channels, lane)
+-- A notification type the Template seed states for the first time; no row when
+-- the key already has one (a concurrent seed of it waits here for the first).
+-- name: InsertNotificationType :execrows
+INSERT INTO notification_types (key, category, required, default_channels, lane, sample_variables, seeded_revision)
 VALUES (sqlc.arg(key)::text, sqlc.narg(category)::text, sqlc.arg(required)::boolean,
-        sqlc.arg(default_channels)::text[], sqlc.arg(lane)::text)
-ON CONFLICT (key) DO UPDATE
-    SET category         = EXCLUDED.category,
-        required         = EXCLUDED.required,
-        default_channels = EXCLUDED.default_channels,
-        lane             = EXCLUDED.lane,
-        updated_at       = now()
+        sqlc.arg(default_channels)::text[], sqlc.arg(lane)::text, sqlc.narg(sample_variables)::jsonb, 1)
+ON CONFLICT (key) DO NOTHING;
+
+-- name: LockNotificationType :one
+SELECT *
+FROM notification_types
+WHERE key = $1
+FOR UPDATE;
+
+-- A type's next revision, the Template seed's or an operator's; its archive is
+-- left as it is. The type is locked (LockNotificationType).
+-- name: UpdateNotificationType :one
+UPDATE notification_types
+SET category            = sqlc.narg(category)::text,
+    required            = sqlc.arg(required)::boolean,
+    default_channels    = sqlc.arg(default_channels)::text[],
+    lane                = sqlc.arg(lane)::text,
+    sample_variables    = sqlc.narg(sample_variables)::jsonb,
+    revision            = revision + 1,
+    seeded_revision     = CASE WHEN sqlc.arg(by_operator)::boolean THEN seeded_revision ELSE revision + 1 END,
+    operator_changed_at = CASE WHEN sqlc.arg(by_operator)::boolean THEN now() END,
+    operator_changed_by = CASE WHEN sqlc.arg(by_operator)::boolean THEN sqlc.narg(author_sub)::text END,
+    updated_at          = now()
+WHERE key = sqlc.arg(key)::text
 RETURNING *;
+
+-- The Template seed asks for what an operator already made of the type: from
+-- here on it is the seed's again, with no new revision.
+-- name: MarkNotificationTypeSeeded :one
+UPDATE notification_types
+SET seeded_revision     = revision,
+    operator_changed_at = NULL,
+    operator_changed_by = NULL
+WHERE key = $1
+RETURNING *;
+
+-- The Template seed's sample variables, while the rest of the type stays as an
+-- operator left it: no revision of theirs.
+-- name: SetNotificationTypeSample :exec
+UPDATE notification_types
+SET sample_variables = sqlc.narg(sample_variables)::jsonb,
+    updated_at       = now()
+WHERE key = sqlc.arg(key)::text
+  AND sample_variables IS DISTINCT FROM sqlc.narg(sample_variables)::jsonb;
+
+-- A revision already recorded stays as it is.
+-- name: InsertNotificationTypeRevision :exec
+INSERT INTO notification_type_revisions (type, revision, author_kind, author_sub, author_name, snapshot)
+VALUES (sqlc.arg(type)::text, sqlc.arg(revision)::int, sqlc.arg(author_kind)::text, sqlc.narg(author_sub)::text,
+        sqlc.narg(author_name)::text, sqlc.arg(snapshot)::jsonb)
+ON CONFLICT (type, revision) DO NOTHING;
+
+-- name: GetNotificationTypeRevision :one
+SELECT *
+FROM notification_type_revisions
+WHERE type = sqlc.arg(type)::text
+  AND revision = sqlc.arg(revision)::int;
+
+-- name: ListNotificationTypeRevisions :many
+SELECT *
+FROM notification_type_revisions
+WHERE type = sqlc.arg(type)::text
+ORDER BY revision DESC
+LIMIT sqlc.arg('limit') OFFSET sqlc.arg('offset');
+
+-- name: CountNotificationTypeRevisions :one
+SELECT count(*)
+FROM notification_type_revisions
+WHERE type = $1;
+
+-- Who changed the types that are as an operator left them, of one type or,
+-- without a key, of all.
+-- name: ListNotificationTypeOperators :many
+SELECT r.type, r.author_name
+FROM notification_types t
+         JOIN notification_type_revisions r ON r.type = t.key AND r.revision = t.revision
+WHERE t.operator_changed_at IS NOT NULL
+  AND (sqlc.narg(key)::text IS NULL OR t.key = sqlc.narg(key)::text);
 
 -- name: GetNotificationType :one
 SELECT *
@@ -2895,6 +3583,43 @@ WHERE NOT EXISTS (SELECT 1
                   WHERE b.reason = 'erasure'
                     AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
 ON CONFLICT (notification_id, user_id) DO NOTHING;
+
+-- The items of a send made by hand, one a person, under the send's own type
+-- key; a person whose account is being erased gets none.
+-- name: InsertSendInboxItems :execrows
+INSERT INTO inbox_items (user_id, task_id, notification_type, title, summary, link, expires_at)
+SELECT person, sqlc.arg(task_id)::uuid, sqlc.arg(notification_type)::text, sqlc.arg(title)::text,
+       sqlc.arg(summary)::text, sqlc.narg(link)::text, now() + interval '90 days'
+FROM unnest(sqlc.arg(user_ids)::uuid[]) AS person
+WHERE NOT EXISTS (SELECT 1
+                  FROM account_blocks b
+                  WHERE b.reason = 'erasure'
+                    AND b.sub_digest = sha256(convert_to(person::text, 'UTF8')))
+ON CONFLICT (task_id, user_id) WHERE task_id IS NOT NULL DO NOTHING;
+
+-- name: SetMailTaskInbox :exec
+UPDATE mail_tasks
+SET channels = sqlc.arg(channels)::text[],
+    inbox    = sqlc.arg(inbox)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- name: SetMailTaskInboxCounts :exec
+UPDATE mail_tasks
+SET inbox_counts = sqlc.arg(inbox_counts)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- name: GetMailTaskInboxCounts :one
+SELECT inbox_counts
+FROM mail_tasks
+WHERE id = sqlc.arg(id);
+
+-- The people an item of any send of a News record is in the inbox of: another
+-- send of the record writes them none. Read under LockNewsSource.
+-- name: ListNewsInboxPeople :many
+SELECT DISTINCT i.user_id
+FROM mail_tasks mt
+         JOIN inbox_items i ON i.task_id = mt.id
+WHERE mt.source_ref = sqlc.arg(source_ref)::text;
 
 -- Lets one writer of a Mail onayı request's inbox items on at a time until the
 -- transaction ends: the one that tells the approvers and the one that takes
@@ -3188,19 +3913,31 @@ WHERE mailbox = sqlc.arg(mailbox)::text
 -- Records one poll of a mailbox: its delta link when the poll reached the
 -- end (NULL keeps the one before, so a poll that failed half way starts
 -- again from there), when, its error (NULL: none) and what the reports it
--- read came to, added to the counts.
+-- read came to, added to the counts. Only a poll that reached the end is a
+-- read (last_read_at); the first one, and one 30 days or more after the last,
+-- records what came in the 30 days before it (records_since).
 -- name: RecordBounceReaderPoll :exec
 INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, last_error, reports, not_dsn,
                                       unmatched, hard, soft, delay, other_recipient, duplicate, no_failure,
-                                      unreadable)
+                                      unreadable, last_read_at, records_since)
 VALUES (sqlc.arg(mailbox)::text, sqlc.arg(mode)::text, sqlc.narg(delta_link)::text, sqlc.arg(polled_at)::timestamptz,
         sqlc.narg(last_error)::text, sqlc.arg(reports)::bigint, sqlc.arg(not_dsn)::bigint,
         sqlc.arg(unmatched)::bigint, sqlc.arg(hard)::bigint, sqlc.arg(soft)::bigint, sqlc.arg(delay)::bigint,
         sqlc.arg(other_recipient)::bigint, sqlc.arg(duplicate)::bigint, sqlc.arg(no_failure)::bigint,
-        sqlc.arg(unreadable)::bigint)
+        sqlc.arg(unreadable)::bigint,
+        CASE WHEN sqlc.narg(delta_link)::text IS NOT NULL THEN sqlc.arg(polled_at)::timestamptz END,
+        CASE WHEN sqlc.narg(delta_link)::text IS NOT NULL THEN sqlc.arg(polled_at)::timestamptz - interval '30 days' END)
 ON CONFLICT (mailbox, mode) DO UPDATE SET delta_link      = COALESCE(EXCLUDED.delta_link,
                                                                      mail_bounce_reader_state.delta_link),
                                           last_polled_at  = EXCLUDED.last_polled_at,
+                                          last_read_at    = COALESCE(EXCLUDED.last_read_at,
+                                                                     mail_bounce_reader_state.last_read_at),
+                                          records_since   = CASE
+                                                                WHEN EXCLUDED.last_read_at IS NULL
+                                                                    OR EXCLUDED.last_read_at - interval '30 days' <
+                                                                       mail_bounce_reader_state.last_read_at
+                                                                    THEN mail_bounce_reader_state.records_since
+                                                                ELSE EXCLUDED.records_since END,
                                           last_error      = EXCLUDED.last_error,
                                           reports         = mail_bounce_reader_state.reports + EXCLUDED.reports,
                                           not_dsn         = mail_bounce_reader_state.not_dsn + EXCLUDED.not_dsn,
@@ -3219,6 +3956,7 @@ ON CONFLICT (mailbox, mode) DO UPDATE SET delta_link      = COALESCE(EXCLUDED.de
 SELECT mailbox,
        mode,
        last_polled_at,
+       last_read_at,
        last_error,
        reports,
        not_dsn,
@@ -3232,6 +3970,22 @@ SELECT mailbox,
        unreadable
 FROM mail_bounce_reader_state
 ORDER BY mailbox, mode;
+
+-- Since when the NDR reader has recorded every report (mode on) and until
+-- when, over mailboxes, the ones it is set to read; an empty array (the reader
+-- is off) takes every mailbox it recorded. A send does not say which mailbox
+-- its reports come back to, so the mailbox that began last and the one read
+-- longest ago decide. No row while any of them was never read to the end.
+-- name: GetBounceReaderRecord :one
+SELECT max(records_since)::timestamptz AS records_since,
+       min(last_read_at)::timestamptz  AS last_read_at
+FROM mail_bounce_reader_state
+WHERE mode = 'on'
+  AND (cardinality(sqlc.arg(mailboxes)::text[]) = 0 OR mailbox = ANY (sqlc.arg(mailboxes)::text[]))
+HAVING count(*) > 0
+   AND count(last_read_at) = CASE
+                                 WHEN cardinality(sqlc.arg(mailboxes)::text[]) = 0 THEN count(*)
+                                 ELSE cardinality(sqlc.arg(mailboxes)::text[]) END;
 
 -- Of the e-mails sent in the last days days (still sent: a relay's refusal is
 -- failed), how many a report later said did not reach their address (hard),
@@ -3256,7 +4010,8 @@ SELECT count(*)                                                     AS sent,
 FROM mail_queue q
 WHERE q.channel = 'email'
   AND q.status = 'sent'
-  AND q.sent_at >= now() - make_interval(days => sqlc.arg(days)::int);
+  AND q.sent_at >= now() - make_interval(days => sqlc.arg(days)::int)
+  AND NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.test_send);
 
 -- Removes a suppression: the address is mailed again. What it said is
 -- returned for the removal's record, never the address.
@@ -3285,7 +4040,7 @@ WHERE stream = sqlc.arg(stream)::text
 -- duyuru stream, with their send's template's key and whether it is a system
 -- template (mailer.LaneOf: account mail is never in the duyuru stream).
 -- name: GetUnsubscribedClaimedRows :many
-SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose
+SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose, coalesce(mt.test_send, false)::boolean AS test_send
 FROM mail_queue q
          JOIN mail_unsubscribes u ON u.address = lower(btrim(q.recipient_email)) AND u.stream = 'duyuru'
          LEFT JOIN mail_tasks mt ON mt.id = q.task_id
@@ -3330,7 +4085,8 @@ SELECT q.id,
        (mt.purpose IS NOT DISTINCT FROM 'duyuru' AND mt.commercial_content_absent IS FALSE)::boolean AS promotional,
        (ml.id IS NOT NULL)::boolean AS to_list,
        (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
-       mt.self_test
+       mt.self_test,
+       mt.test_send
 FROM mail_queue q
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
@@ -3372,6 +4128,7 @@ SELECT q.id,
        mt.purpose,
        mt.category,
        mt.self_test,
+       mt.test_send,
        (nt.required IS TRUE)::boolean AS required_notification
 FROM mail_queue q
          JOIN mail_tasks mt ON mt.id = q.task_id
@@ -3474,6 +4231,24 @@ WHERE sqlc.narg(search)::text IS NULL
    OR strpos(e.address, lower(sqlc.narg(search)::text)) > 0
 ORDER BY e.last_seen DESC, e.address, e.reason
 LIMIT sqlc.arg(row_limit)::int OFFSET sqlc.arg(row_offset)::int;
+
+-- One page of the suppression list for its CSV file (GET /suppressions.csv):
+-- ListSuppressionEntries' rows and filters, after the id after, by id (the two
+-- records' ids never collide), so a page never repeats or skips one while the
+-- list changes.
+-- name: ListSuppressionEntriesCSV :many
+SELECT e.id, e.address, e.reason, e.source, e.reason_code, e.first_seen, e.last_seen, e.count
+FROM (SELECT s.id, s.address, 'bounce'::text AS reason, s.source, s.reason_code, s.first_seen, s.last_seen, s.count
+      FROM mail_suppressions s
+      WHERE sqlc.narg(reason)::text IS NULL OR sqlc.narg(reason)::text = 'bounce'
+      UNION ALL
+      SELECT u.id, u.address, 'unsubscribed'::text, u.source, ''::text, u.created_at, u.created_at, 1
+      FROM mail_unsubscribes u
+      WHERE sqlc.narg(reason)::text IS NULL OR sqlc.narg(reason)::text = 'unsubscribed') e
+WHERE e.id > sqlc.arg(after)::uuid
+  AND (sqlc.narg(search)::text IS NULL OR strpos(e.address, lower(sqlc.narg(search)::text)) > 0)
+ORDER BY e.id
+LIMIT sqlc.arg(row_limit)::int;
 
 -- name: CountSuppressionEntries :one
 SELECT ((SELECT count(*)
@@ -3582,11 +4357,109 @@ LIMIT 1;
 
 -- The mailboxes a row of a News record was queued to go to, lower-cased:
 -- every send of the record leaves them out ("zaten aldı"). A row written
--- failed at queueing, or cancelled, has no source_ref: not among them.
+-- failed at queueing, or cancelled, has no source_ref: not among them; nor are
+-- the rows ReleaseNewsFailedRows takes it from.
 -- name: ListNewsSourceAddresses :many
-SELECT DISTINCT lower(recipient_email)::text AS address
-FROM mail_queue
-WHERE source_ref = sqlc.arg(source_ref)::text;
+SELECT DISTINCT lower(q.recipient_email)::text AS address
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE q.source_ref = sqlc.arg(source_ref)::text
+  AND NOT (q.status = 'failed'
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+    AND NOT starts_with(COALESCE(q.error, ''), sqlc.arg(maybe_sent_prefix)::text)
+    AND (q.manual_retries = 0 OR (q.manual_retries = 1
+        AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+        AND NOT starts_with(COALESCE(q.last_failure, ''), sqlc.arg(maybe_sent_prefix)::text)))
+    AND (mt.cancelled_at IS NOT NULL
+        OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(retry_window_days)::int)));
+
+-- Takes its source_ref from every row of a News record that failed for a
+-- while (transient) and that no retry can put back any more: its send was
+-- cancelled, or queued more than retry_window_days ago. The relay, Graph or
+-- core said no for now, or was not reached, so its recipient is missing the
+-- record as a cancelled row's is (CancelPendingRows). A row whose failure may
+-- hide a mail that went out keeps it: maybe_sent_prefix
+-- (mailer.SendFailedPrefix), an answer that never came; and so does a row put
+-- back by hand whose earlier failure is one of those, uncertain or not known.
+-- Run under LockNewsSource before the record is queued again;
+-- RequeueFailedRows leaves a row it was taken from, so a retry that read the
+-- window just before it closed mails nobody twice.
+-- name: ReleaseNewsFailedRows :execrows
+UPDATE mail_queue q
+SET source_ref = NULL
+FROM mail_tasks mt
+WHERE mt.id = q.task_id
+  AND q.source_ref = sqlc.arg(source_ref)::text
+  AND q.status = 'failed'
+  AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'transient'
+  AND NOT starts_with(COALESCE(q.error, ''), sqlc.arg(maybe_sent_prefix)::text)
+  AND (q.manual_retries = 0 OR (q.manual_retries = 1
+      AND COALESCE(q.last_failure, 'uncertain:') NOT LIKE 'uncertain:%'
+      AND NOT starts_with(COALESCE(q.last_failure, ''), sqlc.arg(maybe_sent_prefix)::text)))
+  AND (mt.cancelled_at IS NOT NULL
+    OR COALESCE(mt.fired_at, mt.created_at) < now() - make_interval(days => sqlc.arg(retry_window_days)::int));
+
+-- The accounts a row of a News record went, may have gone or is still to go
+-- to: who changed their address since gets the record no second time. An
+-- account whose only row never went and never will (refused for good, its
+-- address suppressed, a preference), or went and came back for good (a hard
+-- bounce matched to it), is not among them: the mail never reached the old
+-- address, and the new one has had none.
+-- name: ListNewsSourcePeople :many
+SELECT DISTINCT q.recipient_sub::uuid AS recipient_sub
+FROM mail_queue q
+WHERE q.source_ref = sqlc.arg(source_ref)::text
+  AND q.recipient_sub IS NOT NULL
+  AND NOT (q.status = 'failed' AND q.manual_retries = 0
+    AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
+  AND NOT (q.status IN ('sent', 'failed')
+    AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched));
+
+-- The News send whose missing recipients are asked for (POST
+-- /v1/news_sends/{id}/resend-missing): what it was made of, whether its
+-- content is still kept, and whether any of its rows is still to go out.
+-- name: GetNewsResendSource :one
+SELECT mt.id,
+       mt.body_variables,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_snapshot,
+       mt.source_audience,
+       mt.source_counts,
+       mt.tracking_requested,
+       mt.category,
+       mt.channels,
+       mt.inbox,
+       (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
+       EXISTS (SELECT 1
+               FROM mail_queue q
+               WHERE q.task_id = mt.id
+                 AND q.status IN ('pending', 'processing'))::boolean                     AS open
+FROM mail_tasks mt
+WHERE mt.id = sqlc.arg(id);
+
+-- The extra send of a News record to an audience (source_audience
+-- <audience>#ek-<n>) with rows still to go out, if there is one: a second
+-- extra waits for it.
+-- name: GetOpenNewsResend :one
+SELECT mt.id
+FROM mail_tasks mt
+WHERE mt.source_ref = sqlc.arg(source_ref)::text
+  AND starts_with(mt.source_audience, sqlc.arg(source_audience)::text || '#ek-')
+  AND EXISTS (SELECT 1
+              FROM mail_queue q
+              WHERE q.task_id = mt.id
+                AND q.status IN ('pending', 'processing'))
+ORDER BY mt.created_at DESC
+LIMIT 1;
+
+-- The number of the last extra send of a News record to an audience,
+-- cancelled ones included; 0 when there is none. Read under LockNewsSource.
+-- name: LastNewsResendNumber :one
+SELECT COALESCE(max(substring(mt.source_audience, '#ek-([0-9]+)$')::int), 0)::int AS last
+FROM mail_tasks mt
+WHERE mt.source_ref = sqlc.arg(source_ref)::text
+  AND starts_with(mt.source_audience, sqlc.arg(source_audience)::text || '#ek-');
 
 -- A person's test mails of a template in the last minute: a News send's
 -- test (POST /v1/news_sends/test) is a send of club.news to its sender
@@ -3711,6 +4584,7 @@ FROM mail_queue q
                              WHERE e.queue_id = q.id
                                AND q.sent_at > now() - interval '90 days') ev
 WHERE lower(q.recipient_email) = lower(sqlc.arg(email)::text)
+  AND NOT mt.test_send
 ORDER BY q.created_at DESC, q.id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
@@ -3718,7 +4592,9 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 -- name: CountRecipientHistory :one
 SELECT count(*)
 FROM mail_queue q
-WHERE lower(q.recipient_email) = lower(sqlc.arg(email)::text);
+         JOIN mail_tasks mt ON mt.id = q.task_id
+WHERE lower(q.recipient_email) = lower(sqlc.arg(email)::text)
+  AND NOT mt.test_send;
 
 -- Records that someone read an address's mail history, before it is answered:
 -- the address as the SHA-256 of it trimmed and lower-cased, as account
@@ -3778,7 +4654,7 @@ SELECT q.id,
        (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
        q.tracking_skip_reason,
        (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
-       mt.created_at                                             AS task_created_at,
+       mail_task_content_since(mt.schedule_state, mt.created_at, mt.scheduled_at, mt.fired_at, mt.cancelled_at)::timestamptz AS task_content_since,
        mt.content_cleared_at,
        mt.content_masked_at,
        mail_task_content_sensitive(mt.id)::boolean               AS content_sensitive,
@@ -3827,6 +4703,272 @@ ORDER BY created_at, id;
 -- The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 -- Message-ID <row id@SMTP_FQDN> is looked up by.
 -- name: FindMailQueueItem :one
-SELECT id, task_id
-FROM mail_queue
-WHERE id = sqlc.arg(id);
+SELECT q.id, q.task_id
+FROM mail_queue q
+WHERE q.id = sqlc.arg(id)
+  AND NOT EXISTS (SELECT 1 FROM mail_tasks mt WHERE mt.id = q.task_id AND mt.test_send);
+
+-- Who downloads a CSV file, written before its first byte is sent
+-- (csv_downloads). row_count is how many rows it has to hold.
+-- name: RecordCSVDownload :exec
+INSERT INTO csv_downloads (kind, task_id, filters, row_count, actor_sub, actor_name)
+VALUES (sqlc.arg(kind), sqlc.narg(task_id), sqlc.arg(filters), sqlc.arg(row_count), sqlc.narg(actor_sub), sqlc.narg(actor_name));
+
+-- Who downloaded a CSV file, newest first (idx_csv_downloads_created).
+-- name: ListCSVDownloads :many
+SELECT id, kind, task_id, filters, row_count, actor_sub, actor_name, created_at
+FROM csv_downloads
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(task_id)::uuid IS NULL OR task_id = sqlc.narg(task_id)::uuid)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: CountCSVDownloads :one
+SELECT count(*)
+FROM csv_downloads
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(task_id)::uuid IS NULL OR task_id = sqlc.narg(task_id)::uuid)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz);
+
+-- Deletes up to batch_size of the oldest records of CSV downloads that are
+-- older than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+-- name: DeleteOldCSVDownloads :execrows
+DELETE
+FROM csv_downloads
+WHERE id IN (SELECT d.id
+             FROM csv_downloads d
+             WHERE d.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY d.created_at
+             LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- One person's test mails one at a time: the lock lasts as long as the
+-- transaction, so the hourly count below holds in every process.
+-- name: LockTestMails :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify test mail ' || sqlc.arg(actor_sub)::text, 0));
+
+-- How many test mails (mail_test_sends, a News record's too) the person sent
+-- in the last hour, and in how many seconds the oldest of them is an hour old.
+-- name: CountRecentTestMails :one
+SELECT count(*)::int                                                                              AS used,
+       COALESCE(GREATEST(ceil(EXTRACT(EPOCH FROM min(created_at) + interval '1 hour' - now())), 1), 1)::int AS retry_after
+FROM mail_test_sends
+WHERE actor_sub = sqlc.arg(actor_sub)::text
+  AND created_at > now() - interval '1 hour';
+
+-- Who sent a test mail, in the transaction that queued it: no address.
+-- name: RecordTestMail :exec
+INSERT INTO mail_test_sends (kind, task_id, template_id, template_version_id, recipients, queued, actor_sub, actor_name)
+VALUES (sqlc.arg(kind), sqlc.narg(task_id), sqlc.arg(template_id), sqlc.narg(template_version_id), sqlc.arg(recipients),
+        sqlc.arg(queued), sqlc.arg(actor_sub), sqlc.narg(actor_name));
+
+-- Who sent a test mail, newest first (idx_mail_test_sends_created).
+-- name: ListTestMails :many
+SELECT s.id, s.kind, s.template_id, t.key AS template_key, t.name AS template_name, s.template_version_id,
+       v.seq AS template_version_seq, s.recipients, s.queued, s.actor_sub, s.actor_name, s.created_at
+FROM mail_test_sends s
+         LEFT JOIN templates t ON t.id = s.template_id
+         LEFT JOIN template_versions v ON v.id = s.template_version_id
+WHERE (sqlc.narg(kind)::text IS NULL OR s.kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: CountTestMails :one
+SELECT count(*)
+FROM mail_test_sends
+WHERE (sqlc.narg(kind)::text IS NULL OR kind = sqlc.narg(kind)::text)
+  AND (sqlc.narg(created_from)::timestamptz IS NULL OR created_at >= sqlc.narg(created_from)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz);
+
+-- Deletes up to batch_size of the oldest records of test mails that are older
+-- than retention_days (SENT_CONTENT_VIEWS_RETENTION_DAYS).
+-- name: DeleteOldTestMails :execrows
+DELETE
+FROM mail_test_sends
+WHERE id IN (SELECT t.id
+             FROM mail_test_sends t
+             WHERE t.created_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY t.created_at
+             LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- The drafts of a send (docs/gonderim-taslagi.md). Every query names the owner:
+-- another's draft is one that is not there.
+
+-- One writer of a person's new drafts at a time, so the limit holds in every
+-- process.
+-- name: LockMailTaskDrafts :exec
+SELECT pg_advisory_xact_lock(hashtextextended('skynotify send draft ' || sqlc.arg(owner_sub)::text, 0));
+
+-- name: CountMailTaskDrafts :one
+SELECT count(*)::int
+FROM mail_task_drafts
+WHERE owner_sub = sqlc.arg(owner_sub);
+
+-- No row when the id is taken, by whomever.
+-- name: CreateMailTaskDraft :execrows
+INSERT INTO mail_task_drafts (id, owner_sub, template_id, mail_list_id, recipients, body_variables, tracking, purpose, category,
+                              transactional_statement, commercial_content_absent, own_event_statement, scheduled_at, channels, inbox)
+VALUES (sqlc.arg(id), sqlc.arg(owner_sub), sqlc.narg(template_id), sqlc.narg(mail_list_id), sqlc.arg(recipients), sqlc.arg(body_variables),
+        sqlc.arg(tracking), sqlc.narg(purpose), sqlc.narg(category), sqlc.narg(transactional_statement), sqlc.narg(commercial_content_absent),
+        sqlc.narg(own_event_statement), sqlc.narg(scheduled_at), sqlc.narg(channels)::text[], sqlc.narg(inbox)::jsonb)
+ON CONFLICT (id) DO NOTHING;
+
+-- Replaces a draft as it was at revision; no row when it has moved on.
+-- name: ReplaceMailTaskDraft :execrows
+UPDATE mail_task_drafts
+SET template_id               = sqlc.narg(template_id),
+    mail_list_id              = sqlc.narg(mail_list_id),
+    recipients                = sqlc.arg(recipients),
+    body_variables            = sqlc.arg(body_variables),
+    tracking                  = sqlc.arg(tracking),
+    purpose                   = sqlc.narg(purpose),
+    category                  = sqlc.narg(category),
+    transactional_statement   = sqlc.narg(transactional_statement),
+    commercial_content_absent = sqlc.narg(commercial_content_absent),
+    own_event_statement       = sqlc.narg(own_event_statement),
+    scheduled_at              = sqlc.narg(scheduled_at),
+    channels                  = sqlc.narg(channels)::text[],
+    inbox                     = sqlc.narg(inbox)::jsonb,
+    revision                  = revision + 1,
+    updated_at                = now()
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub)
+  AND revision = sqlc.arg(revision);
+
+-- A draft's revision, and whether it already says this: the write was made and
+-- its answer lost. Locked, so that what the caller reads next is this one.
+-- name: CompareMailTaskDraft :one
+SELECT revision,
+       (template_id IS NOT DISTINCT FROM sqlc.narg(template_id)
+           AND mail_list_id IS NOT DISTINCT FROM sqlc.narg(mail_list_id)
+           AND recipients = sqlc.arg(recipients)
+           AND body_variables = sqlc.arg(body_variables)
+           AND tracking = sqlc.arg(tracking)
+           AND purpose IS NOT DISTINCT FROM sqlc.narg(purpose)
+           AND category IS NOT DISTINCT FROM sqlc.narg(category)
+           AND transactional_statement IS NOT DISTINCT FROM sqlc.narg(transactional_statement)
+           AND commercial_content_absent IS NOT DISTINCT FROM sqlc.narg(commercial_content_absent)
+           AND own_event_statement IS NOT DISTINCT FROM sqlc.narg(own_event_statement)
+           AND scheduled_at IS NOT DISTINCT FROM sqlc.narg(scheduled_at)
+           AND channels IS NOT DISTINCT FROM sqlc.narg(channels)::text[]
+           AND inbox IS NOT DISTINCT FROM sqlc.narg(inbox)::jsonb)::boolean AS same
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub)
+FOR UPDATE;
+
+-- subject is the text its author wrote in the Subject variable, cut at 200
+-- characters: empty when there is none.
+-- name: GetMailTaskDraft :one
+SELECT sqlc.embed(d), t.name AS template_name, l.name AS mail_list_name,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.id = sqlc.arg(id)
+  AND d.owner_sub = sqlc.arg(owner_sub);
+
+-- A person's drafts, last written first, without their people and, but for the
+-- subject (GetMailTaskDraft's), their variables.
+-- name: ListMailTaskDrafts :many
+SELECT d.id, d.template_id, t.name AS template_name, d.mail_list_id, l.name AS mail_list_name,
+       jsonb_array_length(d.recipients)::int AS recipient_count, d.tracking, d.purpose, d.category, d.transactional_statement,
+       d.commercial_content_absent, d.own_event_statement, d.scheduled_at, d.channels, d.revision, d.created_at, d.updated_at,
+       coalesce(CASE WHEN jsonb_typeof(d.body_variables -> 'Subject') = 'string'
+                         THEN left(btrim(d.body_variables ->> 'Subject', E' \t\r\n'), 200) END, '')::text AS subject
+FROM mail_task_drafts d
+         LEFT JOIN templates t ON t.id = d.template_id
+         LEFT JOIN mailing_lists l ON l.id = d.mail_list_id
+WHERE d.owner_sub = sqlc.arg(owner_sub)
+ORDER BY d.updated_at DESC, d.id DESC;
+
+-- name: DeleteMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub);
+
+-- Takes a draft out as it was at revision, in the transaction that queues its
+-- send: no row when another request sent, changed or deleted it first.
+-- name: TakeMailTaskDraft :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id = sqlc.arg(id)
+  AND owner_sub = sqlc.arg(owner_sub)
+  AND revision = sqlc.arg(revision);
+
+-- name: RecordMailTaskDraftSend :exec
+INSERT INTO mail_task_draft_sends (draft_id, owner_sub, idempotency_key, result)
+VALUES (sqlc.arg(draft_id), sqlc.arg(owner_sub), sqlc.arg(idempotency_key), sqlc.arg(result));
+
+-- The send of the draft, or else the one the key was used for.
+-- name: FindMailTaskDraftSend :one
+SELECT draft_id, idempotency_key, result
+FROM mail_task_draft_sends
+WHERE owner_sub = sqlc.arg(owner_sub)
+  AND (draft_id = sqlc.arg(draft_id) OR idempotency_key = sqlc.arg(idempotency_key)::text)
+ORDER BY (draft_id = sqlc.arg(draft_id)) DESC
+LIMIT 1;
+
+-- Deletes up to batch_size of the drafts nobody has written for
+-- retention_days, the oldest first.
+-- name: DeleteOldMailTaskDrafts :execrows
+DELETE
+FROM mail_task_drafts
+WHERE id IN (SELECT d.id
+             FROM mail_task_drafts d
+             WHERE d.updated_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+             ORDER BY d.updated_at
+             LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- name: DeleteOldMailTaskDraftSends :execrows
+DELETE
+FROM mail_task_draft_sends
+WHERE draft_id IN (SELECT s.draft_id
+                   FROM mail_task_draft_sends s
+                   WHERE s.created_at < now() - make_interval(hours => sqlc.arg(retention_hours)::int)
+                   ORDER BY s.created_at
+                   LIMIT sqlc.arg(batch_size)::int FOR UPDATE SKIP LOCKED);
+
+-- A News send approved in core (POST /v1/news_sends/approved; migration
+-- 20261223190000): the answer its caller's Idempotency-Key was given, and the
+-- request it was used with.
+-- name: GetNewsSendApprovalByKey :one
+SELECT request_sha256, result
+FROM news_send_approvals
+WHERE sent_by = sqlc.arg(sent_by)::text
+  AND idempotency_key = sqlc.arg(idempotency_key)::text;
+
+-- Written in the transaction that queues the send; no row when another
+-- request took the key first.
+-- name: InsertNewsSendApproval :execrows
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by,
+                                 requested_by, self_approved, expected_version, result)
+VALUES (sqlc.arg(task_id), sqlc.arg(sent_by), sqlc.arg(idempotency_key), sqlc.arg(request_sha256),
+        sqlc.arg(approved_in), sqlc.arg(approved_by), sqlc.narg(requested_by), sqlc.arg(self_approved),
+        sqlc.arg(expected_version), sqlc.arg(result))
+ON CONFLICT (sent_by, idempotency_key) DO NOTHING;
+
+-- A News send's record, its numbers at queueing and, when it was approved in
+-- core, by whom (GET /v1/news_sends/{id}); none for a send that is no News
+-- send.
+-- name: GetNewsSendSource :one
+SELECT mt.sent_by,
+       mt.source_ref::text       AS source_ref,
+       mt.source_version::int    AS source_version,
+       (mt.source_snapshot ->> 'kind')::text AS source_record_kind,
+       mt.source_counts::jsonb   AS source_counts,
+       a.approved_in,
+       a.approved_by,
+       a.requested_by,
+       a.self_approved,
+       a.expected_version
+FROM mail_tasks mt
+         LEFT JOIN news_send_approvals a ON a.task_id = mt.id
+WHERE mt.id = sqlc.arg(id)
+  AND mt.source_kind = 'news';

@@ -11,10 +11,10 @@ import (
 
 // MailApprovalResult is how an approved request's sends went, in totals only:
 // its submitter reads it without skynotify:mails:read, which the send's own
-// screens take (hub ticket ekip-postasi 09). No person is in it, and a request
+// screens take. No person is in it, and a request
 // to people, one send each, has one total, never a row per send. Opens and
-// clicks are summed over its tracked sends, never withheld (Yusuf,
-// 2026-11-24): tracking, those opens and clicks, is null when none was
+// clicks are summed over its tracked sends, never withheld:
+// tracking, those opens and clicks, is null when none was
 // tracked, when no totals are kept (a year after a send to fewer than 10), or
 // when they could not be read in time; tracking_withheld is kept for older
 // clients and is always false. It has no comment of its own, which would

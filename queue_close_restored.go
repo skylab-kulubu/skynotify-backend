@@ -22,11 +22,13 @@ import (
 //
 // A dump taken before an Account erasure brings back the mail still queued
 // when it was taken, mail to people erased since among it, and core's replay
-// (account erasure spec §8) cannot find that mail: core keeps no addresses.
+// cannot find that mail: core keeps no addresses.
 // So the queue the dump held is closed without sending. Every pending or
 // processing row queued before --before becomes failed with
-// restoreNotSentError; rows queued since are left to go out. Without --apply
-// it only counts. It reads the environment the server reads, so it runs in
+// restoreNotSentError; rows queued since are left to go out. The scheduled
+// sends the dump held (docs/zamanlanmis-gonderim.md) are given up the same way:
+// one of them may have gone out, been cancelled or named an erased person since
+// the dump was taken. Without --apply it only counts. It reads the environment the server reads, so it runs in
 // SkyNotify's own container through docker exec (docs/data-lifecycle.md, Backup
 // and restore).
 const queueCloseRestoredCommandName = "queue-close-restored"
@@ -107,6 +109,11 @@ func runQueueCloseRestored(args []string, getenv func(string) string, out io.Wri
 			fmt.Fprintf(out, "%s: database: %v\n", queueCloseRestoredCommandName, err)
 			return 1
 		}
+		schedules, err := store.CountRestoredSchedules(ctx, cutoff)
+		if err != nil {
+			fmt.Fprintf(out, "%s: database: %v\n", queueCloseRestoredCommandName, err)
+			return 1
+		}
 		fmt.Fprintf(out, "%s: dry run, nothing changed. Add --apply to close these rows.\n", queueCloseRestoredCommandName)
 		printRestoredQueue(out, cutoff, restoredQueue{
 			pending:    counted.Pending,
@@ -116,6 +123,9 @@ func runQueueCloseRestored(args []string, getenv func(string) string, out io.Wri
 			newest:     counted.Newest,
 			undated:    counted.Undated,
 			left:       counted.LeftQueued,
+			scheduled:  schedules.Waiting,
+			firedSends: schedules.FiredSends,
+			firedRows:  schedules.FiredRows,
 		})
 		if !paused {
 			fmt.Fprintf(out, "note: %s; --apply refuses until MAIL_SENDER=paused.\n", sender)
@@ -125,6 +135,8 @@ func runQueueCloseRestored(args []string, getenv func(string) string, out io.Wri
 
 	var closed database.CloseRestoredQueueItemsRow
 	var left database.CountRestoredQueueItemsRow
+	var scheduled int64
+	var fired database.CloseRestoredScheduleRowsRow
 	err = store.InTx(ctx, func(q *database.Queries) error {
 		var err error
 		closed, err = q.CloseRestoredQueueItems(ctx, database.CloseRestoredQueueItemsParams{
@@ -132,6 +144,14 @@ func runQueueCloseRestored(args []string, getenv func(string) string, out io.Wri
 			Error:  restoreNotSentError,
 		})
 		if err != nil {
+			return err
+		}
+		// The schedules first: one a process is firing now is waited for, and
+		// its rows are closed with those of the ones that fired before.
+		if scheduled, err = q.CloseRestoredSchedules(ctx, cutoff); err != nil {
+			return err
+		}
+		if fired, err = q.CloseRestoredScheduleRows(ctx, database.CloseRestoredScheduleRowsParams{Before: cutoff, Error: restoreNotSentError}); err != nil {
 			return err
 		}
 		left, err = q.CountRestoredQueueItems(ctx, cutoff)
@@ -150,6 +170,9 @@ func runQueueCloseRestored(args []string, getenv func(string) string, out io.Wri
 		newest:     closed.Newest,
 		undated:    closed.Undated,
 		left:       left.LeftQueued,
+		scheduled:  scheduled,
+		firedSends: fired.FiredSends,
+		firedRows:  fired.FiredRows,
 	})
 	return 0
 }
@@ -192,8 +215,12 @@ func senderState(getenv func(string) string) (bool, string) {
 // restoredQueue is what a dry run found or an apply closed: the rows by the
 // status they had, the sends they belong to, when the oldest and newest were
 // queued, and how many of the queue's rows were queued since and left alone.
+// scheduled is the dump's scheduled sends still waiting for their time;
+// firedSends and firedRows are those a paused process fired since, their rows
+// not gone out.
 type restoredQueue struct {
 	pending, processing, tasks, undated, left int64
+	scheduled, firedSends, firedRows          int64
 	oldest, newest                            *time.Time
 }
 
@@ -207,6 +234,10 @@ func printRestoredQueue(out io.Writer, cutoff time.Time, rows restoredQueue) {
 	fmt.Fprintf(out, "newest created_at: %s\n", formatQueuedAt(rows.newest))
 	if rows.undated > 0 {
 		fmt.Fprintf(out, "without created_at, counted in: %d\n", rows.undated)
+	}
+	fmt.Fprintf(out, "scheduled before --before, not gone out: %d\n", rows.scheduled)
+	if rows.firedSends > 0 {
+		fmt.Fprintf(out, "scheduled before --before, fired since: %d (rows not sent: %d)\n", rows.firedSends, rows.firedRows)
 	}
 	fmt.Fprintf(out, "queued at or after --before, left alone: %d\n", rows.left)
 }

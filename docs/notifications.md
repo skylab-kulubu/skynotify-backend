@@ -10,7 +10,8 @@ core kişiye (Keycloak `sub`) bir Bildirim türüyle yazar; SkyNotify kişi baş
 kanalı seçer (tür varsayılanı ∩ core'un izin verdiği kanallar ∩ adres) ve
 kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
 `skynotify:notifications:send`. Türleri Template seed yazar
-(`PUT /v1/notification_types/{key}`). Kanallar e-posta ve uygulama içi kutu.
+(`PUT /v1/notification_types/{key}`); operatör kanallarını ve kutu metnini
+değiştirebilir (`PATCH`). Kanallar e-posta ve uygulama içi kutu.
 
 ## Bildirim türü (`notification_types`)
 
@@ -22,22 +23,61 @@ kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
 | `default_channels` | Türün kanalları: `email`, `inbox` (veritabanında `CHECK`). |
 | `lane` | Kuyruk şeridi: `system` (toplu gönderimi hiç beklemez) ya da `bulk` (işçilerin en çok %70'i). |
 | `archived_at` | Doluysa tür kullanımda değildir. |
-| `inbox` | Türün kutu metni (`title`, `summary`, `link`); kanallarda `inbox` yoksa `null`. `notification_variants`'ta tutulur. |
+| `inbox` | Türün kutu metni (`title`, `summary`, `link`); metni yoksa `null`. Kanallarda `inbox` yokken duran metin kullanılmaz. `notification_variants`'ta tutulur. |
+| `revision` | Türü değiştiren her yazımda bir artar. |
+| `operator_changed_at`, `operator_changed_by_name` | Tür bir operatörün bıraktığı haldeyse ne zaman ve kim; seed yazınca `null`. |
+| `sample_variables` | Bir bildirimin örnek değişkenleri: kutu metninin kullanabileceği adlar ve önizleme. Gerçek kişi değeri yazılmaz. |
 
 - Template seed yazar: `PUT /v1/notification_types/{key}` (`skynotify:templates:write`),
-  gövde `{"category", "required", "default_channels", "lane", "inbox"}`. Var
-  olan tür, kutu metniyle birlikte üzerine yazılır, arşivi olduğu gibi kalır.
+  gövde `{"category", "required", "default_channels", "lane", "inbox",
+  "sample_variables"}`. Var olan tür, kutu metniyle birlikte üzerine yazılır,
+  arşivi olduğu gibi kalır; operatörün değişikliği hariç (aşağıda).
   `inbox` kanallarda `inbox` varken zorunlu, yokken reddedilir
   ([`inbox.md`](inbox.md#türün-kutu-metni)). Kategori küçük harf, rakam, nokta,
   tire ve alt çizgi; 2–64 karakter.
 - Okuma: `GET /v1/notification_types`, `GET /v1/notification_types/{key}`
   (`skynotify:templates:read`).
-- Operatörün türü değiştireceği bir uç yok (konsol). O uç geldiğinde
-  [ADR 0047](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0047-repo-and-skymail-both-write-mail-templates-no-silent-overwrite.md)'nin kuralı (seed operatörün değişikliğini sessizce ezmez) buraya da
-  uygulanır.
 - `templates.channel` her şablonun hangi kanal varyantı olduğunu söyler; bugün
   hepsi `email`. Tekillik ikinci kanal gelene kadar `key` üzerinde kalır (eski
   imajın seed'i `ON CONFLICT (key)` yazar).
+
+### Operatörün değişikliği
+
+Operatör (`skynotify:templates:write`) yalnız kanalları ve kutu metnini
+değiştirir. Kategori, zorunluluk, şerit ve örnek değişkenler seed'indir;
+`PATCH`'te gelirse `400 validation.error` (`not_editable`).
+
+| Uç | Ne yapar |
+|---|---|
+| `PATCH /v1/notification_types/{key}` | `{"revision", "default_channels"?, "inbox"?}`; verilmeyen alan olduğu gibi kalır |
+| `GET …/{key}/revisions` | Sürümler, yeniden eskiye: kim, ne zaman, türün o hali (`snapshot`) |
+| `POST …/{key}/revisions/{revision}/restore` | `{"revision"}`; adresteki sürümün kanallarını ve kutu metnini yeni bir operatör değişikliği olarak yazar |
+| `POST …/{key}/inbox/preview` | Metni yazmadan render eder ([`inbox.md`](inbox.md#önizleme)) |
+
+- Gövdedeki `revision` türün okunan sürümüdür, zorunludur. Tür o arada değiştiyse hiçbir şey yazılmaz:
+  `409 notification_type.revision_conflict` (`params.revision` şimdiki sürüm).
+- Zorunlu türden `email` çıkarılamaz:
+  `422 notification_type.required_email_locked`.
+- `email` yalnız aynı anahtarda arşivlenmemiş bir şablon varken eklenir:
+  yoksa `422 notification_type.email_template_missing`. Geri yüklemede de
+  geçerlidir.
+- `inbox` kanalı açıkken metin zorunludur. Kanal kapanınca metin silinmez,
+  yalnız kullanılmaz; kanal yeniden açılınca geri gelir. Metin kuralları
+  [`inbox.md`](inbox.md#operatörün-metni).
+- Değişiklik sonraki bildirimlerde geçerlidir; yazılmış öğeler değişmez.
+
+**Seed operatörün değişikliğini sessizce ezmez.** Tür bir operatörün bıraktığı
+haldeyken seed kanalları ya da kutu metnini başka türlü isterse yalnız
+`sample_variables` yazılır (yeni sürüm açmaz), gerisi olduğu gibi kalır:
+`409 notification_type.seed_conflict` (`params`: `changed_by_name`,
+`changed_at`, `fields`). Kapalı kutunun sakladığı operatör metni de böyle
+korunur. `PUT …?force=true` yazar; operatörün sürümü geçmişte
+kalır, geri yüklenebilir. Seed türün şimdiki halini istiyorsa ya da yalnız
+kendi alanlarını değiştiriyorsa reddedilmez, tür yeniden seed'in olur.
+
+Sürümler `notification_type_revisions`'ta tutulur; aynı içerik yeniden
+yazılırsa yeni sürüm açılmaz. Bu tabloyu bilmeyen bir imaja dönülürse onun
+seed'i operatörün değişikliğini ezer ve sürüm yazmaz.
 
 ## `POST /v1/notifications`
 

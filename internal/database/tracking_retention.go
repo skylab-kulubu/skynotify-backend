@@ -12,8 +12,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (design note 07 §4.7; docs/data-lifecycle.md, open
-// and click tracking).
+// Open and click tracking's withdrawal and retention (docs/data-lifecycle.md,
+// open and click tracking).
 //
 // Lock order. A writer of an opening or a click locks the recipient's queue
 // row (LockTrackingRecipient), then inserts the event, whose foreign key
@@ -113,7 +113,7 @@ type TrackingRetentionCounts struct {
 	EventsDeleted int64 `json:"events_deleted"`
 	// Links a year old: url emptied, expired.
 	LinksExpired int64 `json:"links_expired"`
-	// Links of a send masked or sensitive since it went out (D7): url
+	// Links of a send masked or sensitive since it went out: url
 	// emptied, erased.
 	LinksErased int64 `json:"links_erased"`
 	// Sends all of whose mail is past EventRetention: tracking_closed_at.
@@ -176,8 +176,8 @@ const trackingRetentionDueSQL = `
 	                   WHERE mode = $1 AND status IN ('ok', 'partial', 'refused_large', 'would_refuse_large')
 	                     AND started_at > now() - interval '23 hours')`
 
-// RunTrackingRetention runs the retention rules once (design note 07 §4.7;
-// 90 days since 2026-10-23), holding the advisory lock, and
+// RunTrackingRetention runs the retention rules once (90 days since
+// 2026-10-23), holding the advisory lock, and
 // writes its receipt.
 //
 // For each send with something due, in one transaction of its own, after
@@ -191,7 +191,7 @@ const trackingRetentionDueSQL = `
 //     tracking_disabled_at set): their links still redirect by the link's
 //     own token, and nothing ties them to the recipient any more;
 //  3. its links a year old are emptied (expired), and every link of a send
-//     masked or sensitive now (D7) is emptied (erased);
+//     masked or sensitive now is emptied (erased);
 //  4. those recipients' events are deleted: nothing ties an opening or a
 //     click to a person any more, and nothing can tie it back;
 //  5. a send none of whose mail is still to go out or within EventRetention
@@ -307,8 +307,9 @@ func (c TrackingRetentionCounts) refusedBy(brake int64) bool {
 }
 
 // trackingRetentionSends lists the sends with something due, oldest first:
-// tracking still open and created EventRetention ago or more (mail of
-// theirs can be past it), a link due (a year old, or of a send masked or
+// tracking still open and made EventRetention ago or more (mail of
+// theirs can be past it; a scheduled send that has not gone out has none), a
+// link due (a year old, or of a send masked or
 // sensitive now), or the counts of a send with fewer than
 // TotalsMinRecipients tracked recipients created a year ago or more.
 func (s *Store) trackingRetentionSends(ctx context.Context, now time.Time) ([]uuid.UUID, error) {
@@ -316,7 +317,8 @@ func (s *Store) trackingRetentionSends(ctx context.Context, now time.Time) ([]uu
 		SELECT id FROM (
 		    SELECT t.id, t.created_at FROM mail_tasks t
 		    WHERE t.tracking_requested AND t.tracking_closed_at IS NULL
-		      AND t.created_at <= @now::timestamptz - make_interval(days => @days::int)
+		      AND COALESCE(t.schedule_state, '') NOT IN ('scheduled', 'firing')
+		      AND COALESCE(t.fired_at, t.created_at) <= @now::timestamptz - make_interval(days => @days::int)
 		    UNION
 		    SELECT t.id, t.created_at FROM mail_task_links l JOIN mail_tasks t ON t.id = l.task_id
 		    WHERE l.url IS NOT NULL
@@ -438,7 +440,7 @@ var trackingRetentionRules = []struct {
 		count: func(c *TrackingRetentionCounts, n int64) { c.LinksExpired += n },
 	},
 	{
-		// 3. D7: a send masked, or whose content is sensitive now (its
+		// 3. A send masked, or whose content is sensitive now (its
 		// template was made so after it went out; a sensitive send is never
 		// tracked to begin with): its links may carry what masking hides.
 		sql: `UPDATE mail_task_links l SET url = NULL, label = NULL, url_cleared_reason = 'erased'
@@ -460,7 +462,8 @@ var trackingRetentionRules = []struct {
 		// on.
 		sql: `UPDATE mail_tasks t SET tracking_closed_at = @now::timestamptz
 		      WHERE t.id = @task AND t.tracking_requested AND t.tracking_closed_at IS NULL
-		        AND t.created_at <= @now::timestamptz - make_interval(days => @days::int)
+		        AND COALESCE(t.schedule_state, '') NOT IN ('scheduled', 'firing')
+		        AND COALESCE(t.fired_at, t.created_at) <= @now::timestamptz - make_interval(days => @days::int)
 		        AND NOT EXISTS (SELECT 1 FROM mail_queue q
 		                        WHERE q.task_id = t.id
 		                          AND (q.status IN ('pending', 'processing')

@@ -45,6 +45,8 @@ type SkipCountParams struct {
 	Recipients    []RecipientInfo
 	BodyVariables []byte
 	Purpose       SendPurpose
+	// Inbox is the send's inbox channel; nil for none, and for a List.
+	Inbox *InboxSend
 }
 
 // SkipCount is a send's recipients who would get no mail, counted by class.
@@ -62,6 +64,8 @@ type SkipCount struct {
 	// Unknown names what core did not answer about and is not counted:
 	// preference, consent.
 	Unknown []string
+	// Inbox is what the send would write to inboxes; nil without the channel.
+	Inbox *InboxCounts
 }
 
 // errCounted rolls the count's transaction back once its rows are read.
@@ -103,10 +107,12 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 		if p.List {
 			task, _, failed = q.enqueue(ctx, list)
 		} else {
-			task, _, failed = q.enqueueWithRecipients(ctx, EnqueueWithRecipientsParams{
+			var result queueResult
+			task, result, failed = q.enqueueWithRecipients(ctx, EnqueueWithRecipientsParams{
 				SentBy: p.SentBy, TemplateID: p.TemplateID, MailListID: p.MailListID, BodyVariables: p.BodyVariables,
-				Recipients: p.Recipients, Purpose: p.Purpose,
+				Recipients: p.Recipients, Purpose: p.Purpose, Inbox: p.Inbox,
 			})
+			count.Inbox = result.inbox
 		}
 		if failed != nil || task == uuid.Nil {
 			return errCounted
@@ -132,7 +138,7 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 		}
 	}
 	facts := consentFacts{
-		promotional: isDuyuruPurpose(p.Purpose.Purpose) && p.Purpose.CommercialContentAbsent != nil && !*p.Purpose.CommercialContentAbsent,
+		promotional: isPromotional(p.Purpose),
 		key:         template.Key, system: template.System, toList: p.List, purpose: p.Purpose.Purpose,
 		ownEvent: p.MailListID != nil && p.Purpose.OwnEventStatement != nil && *p.Purpose.OwnEventStatement,
 		priority: PriorityBulk,
@@ -170,30 +176,39 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 	if len(promotional) == 0 && len(announcements) == 0 {
 		return count, nil
 	}
-	// The counts share one cache (countConsents): a count within
-	// consentCacheTTL of another asks core nothing it already said.
-	cache := m.countConsents
-	v := cache.decide(promotional, announcements)
+	v, err := m.consentsNow(ctx, promotional, announcements)
+	if err != nil {
+		m.logger.Warn().Err(err).Msg("Skip count: core did not say who consented; consents not counted")
+		count.Unknown = append(count.Unknown, "consent")
+		return count, nil
+	}
 	if len(v.waiting) > 0 {
-		cache.mu.Lock()
-		needs := cache.needs
-		cache.needs = consentNeeds{}
-		cache.mu.Unlock()
-		if err := m.fetchInto(ctx, cache, needs); err != nil {
-			m.logger.Warn().Err(err).Msg("Skip count: core did not say who consented; consents not counted")
-			count.Unknown = append(count.Unknown, "consent")
-			return count, nil
-		}
-		v = cache.decide(promotional, announcements)
-		if len(v.waiting) > 0 {
-			// Another count's answers went stale in between: what is still
-			// not known is not counted.
-			count.Unknown = append(count.Unknown, "consent")
-		}
+		count.Unknown = append(count.Unknown, "consent")
 	}
 	held := len(v.held)
 	count.NotSent += held
 	count.NoConsent += held
 	count.Classes[FailurePreference] += held
 	return count, nil
+}
+
+// consentsNow is what the contact consents decide about rows no dispatcher
+// has taken, core asked at once for what is not known. The callers share one
+// cache (countConsents): one within consentCacheTTL of another asks core
+// nothing it already said. A row still waiting is not known: another caller's
+// answers went stale in between.
+func (m *mailerImpl) consentsNow(ctx context.Context, promotional, announcements []gatedRow) (verdict, error) {
+	cache := m.countConsents
+	v := cache.decide(promotional, announcements)
+	if len(v.waiting) == 0 {
+		return v, nil
+	}
+	cache.mu.Lock()
+	needs := cache.needs
+	cache.needs = consentNeeds{}
+	cache.mu.Unlock()
+	if err := m.fetchInto(ctx, cache, needs); err != nil {
+		return verdict{}, err
+	}
+	return cache.decide(promotional, announcements), nil
 }

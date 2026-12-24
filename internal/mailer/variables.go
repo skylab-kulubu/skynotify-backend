@@ -43,10 +43,25 @@ func ReferencedVariables(html string) ([]string, error) {
 		return nil, err
 	}
 
+	return referenced(tmpl, html, htmlComments(tmpl)), nil
+}
+
+// ReferencedTextVariables is ReferencedVariables for a plain text the mailer
+// renders with text/template and no functions of its own, an inbox text: a
+// <!-- in it is text like any other.
+func ReferencedTextVariables(text string) ([]string, error) {
+	tmpl, err := textt.New("text").Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	return referenced(tmpl, text, nil), nil
+}
+
+func referenced(tmpl *textt.Template, text string, comments []span) []string {
 	walk := variableWalk{
 		tmpl:     tmpl,
-		text:     html,
-		comments: htmlComments(tmpl),
+		text:     text,
+		comments: comments,
 		found:    map[string]struct{}{},
 		inBlock:  map[string]bool{},
 	}
@@ -59,7 +74,7 @@ func ReferencedVariables(html string) ([]string, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names, nil
+	return names
 }
 
 // The walk reads only the body the mailer executes and the blocks given its

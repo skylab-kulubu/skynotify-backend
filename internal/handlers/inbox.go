@@ -20,7 +20,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// The in-app inbox (hub ticket iletisim-servisi 05; ADR 0070): a notification
+// The in-app inbox (ADR 0070): a notification
 // type whose default channels hold inbox writes one item per recipient, from
 // the type's inbox variant, in the notification's own transaction. A person
 // reads and marks only their own items, through /v1/me/inbox with their own
@@ -46,6 +46,31 @@ const (
 	inboxLinkMax    = 2048
 )
 
+// inboxRenderMax is where rendering an inbox text stops, in bytes: far past
+// what an item may hold.
+const inboxRenderMax = 64 << 10
+
+var errInboxTextTooLong = errors.New("the inbox text renders past its limit")
+
+// inboxBuffer takes a text up to inboxRenderMax and then refuses it.
+type inboxBuffer struct{ bytes.Buffer }
+
+func (b *inboxBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > inboxRenderMax {
+		return 0, errInboxTextTooLong
+	}
+	return b.Buffer.Write(p)
+}
+
+// executeInboxText renders one text, trimmed.
+func executeInboxText(tmpl *textt.Template, vars map[string]any) (string, error) {
+	var b inboxBuffer
+	if err := tmpl.Execute(&b, vars); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(b.String()), nil
+}
+
 var (
 	errInboxVariantRequired = apperrors.New(
 		"notification_type.inbox_variant_required",
@@ -59,7 +84,7 @@ var (
 	)
 	errInboxVariantInvalid = apperrors.New(
 		"notification_type.inbox_variant_invalid",
-		"The inbox text does not parse as a Go text/template, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full (no variable in the scheme or host).",
+		"The inbox text does not parse as a Go text/template, uses what an inbox text may not, or its link is neither an in-app path (one / first) nor an https address on yildizskylab.com or one of its subdomains, written out in full (no variable in the scheme or host).",
 		fiber.StatusBadRequest,
 	)
 	errExpiresAtPast = apperrors.New(
@@ -168,8 +193,9 @@ func validLink(link string) bool {
 }
 
 // checkInboxVariant is PUT /notification_types/{key}'s rule for the inbox
-// text: there exactly when the channels hold inbox, parsing, its link an
-// in-app path or an https address on the club's domain.
+// text: there exactly when the channels hold inbox, parsing, using nothing an
+// inbox text may not (checkInboxTextActions), its link an in-app path or an
+// https address on the club's domain.
 func checkInboxVariant(channels []string, variant *requests.InboxVariant) error {
 	hasInbox := false
 	for _, channel := range channels {
@@ -186,6 +212,15 @@ func checkInboxVariant(channels []string, variant *requests.InboxVariant) error 
 	if _, part, err := parseInboxVariant(variant.Title, variant.Summary, variant.Link); err != nil {
 		return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part})
 	}
+	for _, part := range []struct{ name, text string }{{"title", variant.Title}, {"summary", variant.Summary}, {"link", variant.Link}} {
+		refused, err := checkInboxTextActions(part.name, part.text)
+		if err != nil {
+			return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part.name})
+		}
+		if refused != "" {
+			return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": part.name, "name": refused})
+		}
+	}
 	if !allowedLinkPrefix(variant.Link) {
 		return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": "link"})
 	}
@@ -198,6 +233,23 @@ type renderedInbox struct {
 	link           *string
 }
 
+// inboxFieldProblem is why a rendered title, summary or link cannot be an
+// inbox item's; empty when it can.
+func inboxFieldProblem(part, text string) string {
+	runes := utf8.RuneCountInString(text)
+	switch {
+	case part == "link" && !validLink(text):
+		return "link_not_allowed"
+	case part == "title" && text == "":
+		return "empty"
+	case part == "title" && runes > inboxTitleMax, part == "summary" && runes > inboxSummaryMax:
+		return "too_long"
+	case !utf8.ValidString(text):
+		return "render"
+	}
+	return ""
+}
+
 // render renders the inbox text with the notification's variables. failure
 // names the part that did not render or was out of bounds; it is the class
 // only, never a value.
@@ -206,20 +258,15 @@ func (t inboxTemplates) render(vars map[string]interface{}) (renderedInbox, stri
 		vars = map[string]interface{}{}
 	}
 	out := make(map[string]string, 3)
-	for name, tmpl := range map[string]*textt.Template{"title": t.title, "summary": t.summary, "link": t.link} {
-		var b bytes.Buffer
-		if err := tmpl.Execute(&b, vars); err != nil {
-			return renderedInbox{}, name
+	for _, part := range []struct {
+		name string
+		tmpl *textt.Template
+	}{{"title", t.title}, {"summary", t.summary}, {"link", t.link}} {
+		text, err := executeInboxText(part.tmpl, vars)
+		if err != nil || inboxFieldProblem(part.name, text) != "" {
+			return renderedInbox{}, part.name
 		}
-		out[name] = strings.TrimSpace(b.String())
-	}
-	switch {
-	case out["title"] == "" || utf8.RuneCountInString(out["title"]) > inboxTitleMax || !utf8.ValidString(out["title"]):
-		return renderedInbox{}, "title"
-	case utf8.RuneCountInString(out["summary"]) > inboxSummaryMax || !utf8.ValidString(out["summary"]):
-		return renderedInbox{}, "summary"
-	case !validLink(out["link"]):
-		return renderedInbox{}, "link"
+		out[part.name] = text
 	}
 	r := renderedInbox{title: out["title"], summary: out["summary"]}
 	if out["link"] != "" {
@@ -533,7 +580,10 @@ func (h *inboxHandlerImpl) ReadAll(c fiber.Ctx) error { return h.markAll(c, true
 //	@Router			/me/inbox/seen-all [post]
 func (h *inboxHandlerImpl) SeenAll(c fiber.Ctx) error { return h.markAll(c, false) }
 
-// inboxVariantOf is a stored inbox variant as the API serves it.
-func inboxVariantOf(row database.NotificationVariant) *InboxVariant {
-	return &InboxVariant{Title: row.Title, Summary: row.Summary, Link: row.Link}
+// inboxVariantOf is a type's inbox text as the API serves it.
+func inboxVariantOf(text *database.NotificationTypeInbox) *InboxVariant {
+	if text == nil {
+		return nil
+	}
+	return &InboxVariant{Title: text.Title, Summary: text.Summary, Link: text.Link}
 }

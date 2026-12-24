@@ -11,8 +11,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// One recipient's mail and everything that happened to it (Posta takibi;
-// hub ticket skynotify-frontend-rewrite 21): GET
+// One recipient's mail and everything that happened to it (Posta takibi): GET
 // /mail_tasks/{id}/queue/{itemId}, and GET /mail_queue/{itemId}, which finds
 // the send a Message-ID's row belongs to. Both take skynotify:mails:read, as
 // the send's queue and content do (ADR-0074 addendum 2026-11-24). Every read
@@ -23,6 +22,12 @@ import (
 // a mail's message_id is <row id@domain>. Empty, message_id is null.
 func WithMessageIDDomain(domain string) MailHandlerOption {
 	return func(h *mailHandlerImpl) { h.messageIDDomain = domain }
+}
+
+// WithBounceMailboxes sets the mailboxes the NDR reader is set to read: what
+// came back is known only while every one of them is read (bounce.ReadReader).
+func WithBounceMailboxes(mailboxes []string) MailHandlerOption {
+	return func(h *mailHandlerImpl) { h.bounceMailboxes = mailboxes }
 }
 
 // heldUntil is the next attempt a held row (a paused send, a bulk lane held)
@@ -236,7 +241,7 @@ func (h *mailHandlerImpl) recipientMailOf(row database.GetMailQueueItemDetailRow
 	}
 	mail.Content, mail.ContentExpiresAt = h.contentAccess(sendContent{
 		sensitive: row.ContentSensitive,
-		createdAt: row.TaskCreatedAt,
+		since:     row.TaskContentSince,
 		clearedAt: row.ContentClearedAt,
 		maskedAt:  row.ContentMaskedAt,
 	})

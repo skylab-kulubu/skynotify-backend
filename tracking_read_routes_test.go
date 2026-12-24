@@ -96,7 +96,7 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 		t.Error("expired existence revealed before recipient authorization")
 	}
 	// Every send keeps its counts now; those of fewer than
-	// 10 tracked people go to anyone with mails:read too (K6).
+	// 10 tracked people go to anyone with mails:read too.
 	if _, err := w.store.Conn.Exec(ctx, `UPDATE mail_task_tracking_totals SET tracked_recipients=3 WHERE task_id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,9 @@ func TestTrackingReadRoutesEnforceRolesSenderAndNinetyDays(t *testing.T) {
 // A send's own sender reads its people whatever roles they hold, and so does
 // anyone with skynotify:mails:read; another person without it, or with the
 // old tracking role alone, does not. The summary says to whom it gives them
-// (recipients_readable).
+// (recipients_readable). The send's lane does not matter: a person's mail in
+// the system lane is still theirs. No send but one that keeps no record says
+// why it is untracked.
 func TestTheSenderAndMailsReadReadASendsPeople(t *testing.T) {
 	w, _ := trackedWorld(t, true)
 	send := w.listSend()
@@ -146,6 +148,18 @@ func TestTheSenderAndMailsReadReadASendsPeople(t *testing.T) {
 			t.Errorf("recipients as %s: %d %s; want %d", who, status, raw, want)
 		}
 	}
+	for _, c := range []struct {
+		byService bool
+		want      int
+	}{{false, 200}, {true, 403}} {
+		if _, err := w.store.Conn.Exec(context.Background(), `WITH q AS (UPDATE mail_queue SET priority = 1 WHERE task_id = $1)
+			UPDATE mail_tasks SET sent_by_service = $2 WHERE id = $1`, created.ID, c.byService); err != nil {
+			t.Fatal(err)
+		}
+		if status, raw := w.call("yusuf", "GET", base+"/recipients", nil, nil); status != c.want {
+			t.Errorf("system lane, sent by a service %v: recipients as the sender: %d %s; want %d", c.byService, status, raw, c.want)
+		}
+	}
 	for _, who := range []string{"yusuf_okur", "baska"} {
 		var summary struct {
 			RecipientsReadable *bool `json:"recipients_readable"`
@@ -153,6 +167,9 @@ func TestTheSenderAndMailsReadReadASendsPeople(t *testing.T) {
 		status, raw := w.call(who, "GET", base, nil, &summary)
 		if status != 200 || summary.RecipientsReadable == nil || !*summary.RecipientsReadable {
 			t.Errorf("summary as %s: %d %s; want recipients_readable true", who, status, raw)
+		}
+		if !strings.Contains(string(raw), `"tracking_skip_reason":null`) {
+			t.Errorf("summary as %s: %s; want tracking_skip_reason null", who, raw)
 		}
 	}
 }

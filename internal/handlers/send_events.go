@@ -12,16 +12,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// A send's events (hub ticket skymail-yeni-tasarim B3): GET
+// A send's events: GET
 // /mail_tasks/{id}/events, the send's life on one line. Who created it, the
 // Mail onayı request it came from, when it was queued and to how many,
 // every pause, resume and cancel and who did it, the mailer's retries by the
 // hour, when it finished with its counts, and the permanent failures
-// reported after sending. A pause, a resume, a cancel and a retry are written
-// as they happen (mail_task_events); everything else is read from the rows
-// that hold it.
+// reported after sending. A schedule and its edits, a pause, a resume, a cancel
+// and a retry are written as they happen (mail_task_events); everything else is
+// read from the rows that hold it.
 
 // Send event kinds, in the order two events at one instant are told.
 const (
@@ -35,6 +36,10 @@ const (
 	SendEventApprovalRejected    = "approval_rejected"
 	SendEventApprovalExpired     = "approval_expired"
 	SendEventCreated             = "created"
+	SendEventScheduled           = mailer.TaskEventScheduled
+	SendEventRescheduled         = mailer.TaskEventRescheduled
+	SendEventScheduleFailed      = mailer.TaskEventScheduleFailed
+	SendEventFired               = "fired"
 	SendEventQueued              = "queued"
 	SendEventPaused              = "paused"
 	SendEventResumed             = "resumed"
@@ -48,9 +53,10 @@ var sendEventOrder = map[string]int{
 	SendEventApprovalSubmitted: 0, SendEventApprovalResubmitted: 1, SendEventApprovalEdited: 2,
 	SendEventApprovalReturned: 3, SendEventApprovalAccepted: 4, SendEventApprovalDeclined: 5,
 	SendEventApprovalApproved: 6, SendEventApprovalRejected: 7, SendEventApprovalExpired: 8,
-	SendEventCreated: 9, SendEventQueued: 10, SendEventPaused: 11, SendEventResumed: 12,
-	SendEventRetryRequested: 13, SendEventRetried: 14, SendEventCancelled: 15, SendEventFinished: 16,
-	SendEventBounced: 17,
+	SendEventCreated: 9, SendEventScheduled: 10, SendEventRescheduled: 11, SendEventScheduleFailed: 12,
+	SendEventFired: 13, SendEventQueued: 14, SendEventPaused: 15, SendEventResumed: 16,
+	SendEventRetryRequested: 17, SendEventRetried: 18, SendEventCancelled: 19, SendEventFinished: 20,
+	SendEventBounced: 21,
 }
 
 // Who did a send's event.
@@ -71,16 +77,18 @@ const skynotifyName = "Notify"
 
 // MailTaskEvent is one event of a send.
 type MailTaskEvent struct {
-	// approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.
-	Kind string `json:"kind" enums:"approval_submitted,approval_resubmitted,approval_edited,approval_returned,approval_accepted,approval_declined,approval_approved,approval_rejected,approval_expired,created,queued,paused,resumed,retry_requested,retried,cancelled,finished,bounced"`
+	// approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, scheduled (for scheduled_at), rescheduled (its time, variables or tracking changed; scheduled_at is its time after it), schedule_failed (it could not go out and will not), fired (its time came: its recipients were read), queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.
+	Kind string `json:"kind" enums:"approval_submitted,approval_resubmitted,approval_edited,approval_returned,approval_accepted,approval_declined,approval_approved,approval_rejected,approval_expired,created,scheduled,rescheduled,schedule_failed,fired,queued,paused,resumed,retry_requested,retried,cancelled,finished,bounced"`
 	// When it happened. retried: the first retry of the hour; finished: about when the last recipient was answered (its sending, or the attempt that failed it); bounced: the latest report.
 	At time.Time `json:"at"`
 	// retried: the last retry of the hour; null otherwise.
 	Until *time.Time `json:"until"`
-	// Who did it; null for what SkyNotify did of its own accord (queued, retried, finished, bounced, a pause by the failure rate).
+	// Who did it; null for what SkyNotify did of its own accord (fired, schedule_failed, queued, retried, finished, bounced, a pause by the failure rate).
 	Actor *MailTaskEventActor `json:"actor"`
-	// paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; null otherwise.
-	Reason *string `json:"reason" enums:"operator,failure_rate,with_uncertain"`
+	// paused: operator (by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); retry_requested: with_uncertain when the uncertain recipients were asked for too; schedule_failed: why, as the send's schedule.error says it; null otherwise.
+	Reason *string `json:"reason" enums:"operator,failure_rate,with_uncertain,sender_not_allowed,audience_unavailable,audience_empty,template_unavailable,content_invalid,content_gone,category_unknown,account_erased,restored,too_late,keycloak_unavailable,preference_unavailable,internal_error"`
+	// scheduled and rescheduled: when the send was set to go out; null otherwise.
+	ScheduledAt *time.Time `json:"scheduled_at"`
 	// An approval event's note: a rejection's reason, or the note an approver or submitter left; null otherwise.
 	Note *string `json:"note"`
 	// approval_*: the request.
@@ -125,7 +133,7 @@ type MailTaskEventCounts struct {
 // ListTaskEvents godoc
 //
 //	@Summary		List a send's events
-//	@Description	The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.
+//	@Description	The send's history, oldest first: the Mail onayı request it came from (approval_*), created (who queued it: a person, a service account, or SkyNotify), scheduled, rescheduled and schedule_failed (a send scheduled for later), fired (a scheduled send went out), queued (how many recipients), every pause (by hand or by the failure rate), resume, cancel and retry of its failures (retry_requested, counts.requeued) with who did it, the mailer's retries counted by the hour (retried), finished (once no recipient is pending or being sent: sent, failed, skipped, cancelled, retried) and bounced (recipients reported not to exist after sending). Two events at one instant come in that order. Pauses, resumes and retries before 20261202150000 were not recorded: a send paused or cancelled then tells its current pause or cancel only. A send that keeps no record of its recipient (erase_after_send) tells no queued or finished. An erased account reads as Silinmiş kullanıcı. Names no row keeps (a sender's) are read from Keycloak within 2 seconds and are null past that. Every caller with skynotify:mails:read reads every send's events. Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -175,7 +183,10 @@ func (h *mailHandlerImpl) ListTaskEvents(c fiber.Ctx) error {
 		events = append(events, event)
 	}
 
-	events = append(events, MailTaskEvent{Kind: SendEventCreated, At: facts.CreatedAt, Actor: names.sender(facts.SentBy, facts.SentByService)})
+	events = append(events, MailTaskEvent{Kind: SendEventCreated, At: facts.CreatedAt, Actor: names.sender(facts.SentBy, facts.ApprovedInCore || facts.SentByService != nil && *facts.SentByService)})
+	if facts.FiredAt != nil {
+		events = append(events, MailTaskEvent{Kind: SendEventFired, At: *facts.FiredAt})
+	}
 	if facts.Recipients > 0 {
 		n := facts.Recipients
 		events = append(events, MailTaskEvent{Kind: SendEventQueued, At: facts.FirstQueuedAt, Counts: &MailTaskEventCounts{Recipients: &n}})
@@ -184,7 +195,7 @@ func (h *mailHandlerImpl) ListTaskEvents(c fiber.Ctx) error {
 	recorded := map[string]bool{}
 	for _, e := range stored {
 		recorded[e.Kind] = true
-		event := MailTaskEvent{Kind: e.Kind, At: e.CreatedAt, Reason: e.Reason}
+		event := MailTaskEvent{Kind: e.Kind, At: e.CreatedAt, Reason: e.Reason, ScheduledAt: e.ScheduledAt}
 		if e.ActorSub != nil {
 			event.Actor = names.stored(*e.ActorSub, e.ActorName)
 		}
@@ -291,7 +302,7 @@ func (n *actorNames) stored(sub string, name *string) *MailTaskEventActor {
 
 // sender is who queued the send: SkyNotify itself, an approved request's
 // submitter as the request names them, or an account Keycloak names.
-func (n *actorNames) sender(sentBy string, service *bool) *MailTaskEventActor {
+func (n *actorNames) sender(sentBy string, service bool) *MailTaskEventActor {
 	switch {
 	case sentBy == skynotifySender:
 		name := skynotifyName
@@ -302,7 +313,7 @@ func (n *actorNames) sender(sentBy string, service *bool) *MailTaskEventActor {
 		return n.stored(sentBy, n.approval.SubmitterName)
 	}
 	actor := n.lookup(sentBy)
-	if service != nil && *service {
+	if service {
 		actor.Kind = SendActorService
 	}
 	return actor

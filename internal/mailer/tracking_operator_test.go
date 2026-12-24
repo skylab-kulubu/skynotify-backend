@@ -17,7 +17,7 @@ import (
 // template. A sensitive mail gets the pixel only. Any other gets a click
 // address on the links the send gives every recipient alike — written in the
 // template, or in a variable of the send's own, such as the body an operator
-// wrote (orchestrator, 2026-10-21: as Mailchimp, HubSpot and Dynamics count
+// wrote (as Mailchimp, HubSpot and Dynamics count
 // a campaign body's links) — and never on one that changes with the
 // recipient (.Email, .FullName), in whole or in part, even in a mail to one
 // person, where a person's send that asked (flag off) rewrites it.
@@ -109,21 +109,21 @@ func linkURLs(links []registeredLink) []string {
 	return out
 }
 
-// Off (the default), and on beside SKYNOTIFY_TRACKING off, nothing changes: a
-// System or sensitive template is still never tracked as asked, and a
-// person's single mail still rewrites the link a variable filled.
+// Off (the default), and on beside SKYNOTIFY_TRACKING off, a person's send is
+// tracked as asked: a System template's with the pixel alone, and any other
+// single mail still rewrites the link a variable filled.
 func TestOperatorTrackingIsOffUnlessBothFlagsAreOn(t *testing.T) {
 	captureMailerLogs(t)
 	db := systemQueue(t)
 	ctx := context.Background()
 	off := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn, operatorTracking(tracking.ModeOff, coreSays(), ayseHasAnAccount(nil)))
-	if off.OperatorTrackingAlways() || off.TrackingApplies(ctx, systemTemplate, &announcementList) || off.TrackingApplies(ctx, sensitiveTemplate, &announcementList) {
-		t.Error("operator tracking off: always, or a System or sensitive template tracked")
+	if off.OperatorTrackingAlways() || !off.TrackingAvailable() {
+		t.Error("operator tracking off: always, or a send may not ask")
 	}
 	alone := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn, mailer.WithTracking(mailer.Tracking{
 		Config: tracking.Config{Mode: tracking.ModeOff, Operator: tracking.ModeOn},
 	}))
-	if alone.OperatorTrackingAlways() || alone.TrackingApplies(ctx, announcementTemplate, &announcementList) {
+	if alone.OperatorTrackingAlways() || alone.TrackingAvailable() {
 		t.Error("SKYNOTIFY_TRACKING_OPERATOR=on with SKYNOTIFY_TRACKING off tracks")
 	}
 
@@ -137,13 +137,16 @@ func TestOperatorTrackingIsOffUnlessBothFlagsAreOn(t *testing.T) {
 	if !strings.Contains(urls, "https://skylab.example/form?e=ayse%40example.com") {
 		t.Errorf("flag off: a person's single mail registered %s; want the link the variable filled too, as before", urls)
 	}
-	// A System template asked for is not tracked at all.
+	// A System template asked for gets the pixel, none of its links.
 	task, err = off.EnqueueTrackedSingle(ctx, personTo(formsReplyTemplate, "ayse@example.com", "Ayşe Yılmaz", formsVariables()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trackingRequested(t, db, task) {
-		t.Error("flag off: a person's send of a System template is tracked")
+	if row := trackedRows(t, db, task)["ayse@example.com"]; !trackingRequested(t, db, task) || len(row.token) != tracking.RecipientTokenBytes {
+		t.Errorf("flag off: a person's send of a System template that asked: requested %v, token %x; want tracked", trackingRequested(t, db, task), row.token)
+	}
+	if links := linksOf(t, db, task); len(links) != 0 {
+		t.Errorf("flag off: a person's send of a System template registered %+v", links)
 	}
 }
 
@@ -162,12 +165,6 @@ func TestEveryPersonsSendIsTrackedWithOperatorTracking(t *testing.T) {
 	if !m.OperatorTrackingAlways() || m.SystemTrackingAvailable() {
 		t.Fatalf("always %v, system %v; want operator tracking on, system off", m.OperatorTrackingAlways(), m.SystemTrackingAvailable())
 	}
-	for _, template := range []uuid.UUID{announcementTemplate, systemTemplate, sensitiveTemplate, lockedKeyTemplate} {
-		if !m.TrackingApplies(ctx, template, nil) || !m.TrackingApplies(ctx, template, &announcementList) {
-			t.Errorf("template %s: TrackingApplies false with operator tracking on", template)
-		}
-	}
-
 	for _, c := range []struct {
 		name      string
 		template  uuid.UUID
@@ -239,6 +236,18 @@ func TestEveryPersonsSendIsTrackedWithOperatorTracking(t *testing.T) {
 		if len(row.token) != tracking.RecipientTokenBytes || row.reason != "" {
 			t.Errorf("list send, %s: token %x, reason %q; want a token", email, row.token, row.reason)
 		}
+	}
+
+	// A person's mail in the system lane is tracked too, by the same link rule.
+	inLane, err := m.EnqueueSingle(ctx, personTo(announcementTemplate, "ayse@example.com", "Ayşe Yılmaz", `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := trackedRows(t, db, inLane)["ayse@example.com"]; !trackingRequested(t, db, inLane) || laneOfTask(t, db, inLane) != mailer.PrioritySystem || len(row.token) != tracking.RecipientTokenBytes {
+		t.Errorf("a person's mail in the system lane: requested %v, lane %d, token %x; want tracked there", trackingRequested(t, db, inLane), laneOfTask(t, db, inLane), row.token)
+	}
+	if got := linkURLs(linksOf(t, db, inLane)); strings.Join(got, " ") != "https://skylab.example/etkinlik?gun=1&saat=2 https://skylab.example/etkinlik?gun=1&saat=2" {
+		t.Errorf("a person's mail in the system lane registered %v", got)
 	}
 
 	// A service's single mail is the system's, not the operator's: untracked

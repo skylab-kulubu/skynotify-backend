@@ -9,7 +9,7 @@ import (
 //
 // Paused is how SkyNotify starts after a restore from backup: the queue the dump
 // brought back can hold mail to people erased since it was taken, and nothing
-// may go out until core has replayed its erasures (account erasure spec §8).
+// may go out until core has replayed its erasures.
 // Mail is still queued and the API answers as ever; only the dispatcher and
 // the workers do not start. It is an environment value and not a row, because
 // a restored dump would bring a row's old value back with it.

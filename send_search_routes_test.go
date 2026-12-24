@@ -607,3 +607,33 @@ func (w *approvalWorld) kindOf(task uuid.UUID) string {
 	}
 	return kind
 }
+
+// A page of the send list, and of its report, has at most 100 sends, however
+// many are asked for: a longer range is cut, not refused, X-Total-Count still
+// counts every send, and the rest is on the next page.
+func TestASendListPageHasAtMost100Sends(t *testing.T) {
+	app, store := searchApp(t)
+	const added, seeded = 105, 8
+	if _, err := store.Conn.Exec(context.Background(), `INSERT INTO mail_tasks (sent_by, template_id, body_variables)
+		SELECT $1, $2, '{}' FROM generate_series(1, $3::int)`, searchOther, searchPanelTemplate, added); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/mail_tasks", "/v1/mail_tasks/report"} {
+		for query, want := range map[string]int{
+			"?_end=100":                        100,
+			"?_end=101":                        100,
+			"?_start=0&_end=100000&_order=asc": 100,
+			"?_start=100&_end=100000":          added + seeded - 100,
+			"?_start=100&_end=200&_order=asc":  added + seeded - 100,
+		} {
+			status, raw, total := searchGet(t, app, searchReader, path+query)
+			var sends []json.RawMessage
+			if err := json.Unmarshal([]byte(raw), &sends); status != 200 || err != nil {
+				t.Fatalf("%s%s: %d %s", path, query, status, raw)
+			}
+			if len(sends) != want || total != itoa(added+seeded) {
+				t.Errorf("%s%s: %d sends, X-Total-Count %s; want %d, %d", path, query, len(sends), total, want, added+seeded)
+			}
+		}
+	}
+}

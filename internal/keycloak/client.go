@@ -30,6 +30,11 @@ type Client interface {
 	// group above theirs is in. Each is listed once. A role given through a
 	// composite role is not followed.
 	ClientRoleMembers(ctx context.Context, clientID, role string) ([]*gocloak.User, error)
+	// ClientRolesOf lists the roles userID holds on the client whose clientId
+	// is clientID, as their next token would carry them: given to them,
+	// through a group they or a group above theirs is in, or through a
+	// composite role. None for a user that is not there.
+	ClientRolesOf(ctx context.Context, clientID, userID string) ([]string, error)
 	// ServiceToken is the service account's access token, as Admin REST
 	// gets it: what SkyNotify shows core when it asks whom it may track.
 	ServiceToken(ctx context.Context) (string, error)
@@ -421,19 +426,54 @@ func (c *clientImpl) groupMembers(ctx context.Context, token, id string, seen ma
 	return out, nil
 }
 
+// idOfClient is the id of the client whose clientId is clientID.
+func (c *clientImpl) idOfClient(ctx context.Context, token, clientID string) (string, error) {
+	clients, err := c.gc.GetClients(ctx, token, c.realm, gocloak.GetClientsParams{ClientID: &clientID})
+	if err != nil {
+		return "", err
+	}
+	if len(clients) == 0 || clients[0] == nil || clients[0].ID == nil {
+		return "", fmt.Errorf("keycloak: no client %q", clientID)
+	}
+	return *clients[0].ID, nil
+}
+
+func (c *clientImpl) ClientRolesOf(ctx context.Context, clientID, userID string) ([]string, error) {
+	token, err := c.getToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idOfClient, err := c.idOfClient(ctx, token, clientID)
+	if err != nil {
+		return nil, err
+	}
+	// Keycloak's "effective" mappings: it follows groups, their parents and
+	// composite roles itself.
+	roles, err := c.gc.GetCompositeClientRolesByUserID(ctx, token, c.realm, idOfClient, userID)
+	if err != nil {
+		if notFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	names := make([]string, 0, len(roles))
+	for _, role := range roles {
+		if role != nil && role.Name != nil {
+			names = append(names, *role.Name)
+		}
+	}
+	return names, nil
+}
+
 func (c *clientImpl) ClientRoleMembers(ctx context.Context, clientID, role string) ([]*gocloak.User, error) {
 	token, err := c.getToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	clients, err := c.gc.GetClients(ctx, token, c.realm, gocloak.GetClientsParams{ClientID: &clientID})
+	idOfClient, err := c.idOfClient(ctx, token, clientID)
 	if err != nil {
 		return nil, err
 	}
-	if len(clients) == 0 || clients[0] == nil || clients[0].ID == nil {
-		return nil, fmt.Errorf("keycloak: no client %q", clientID)
-	}
-	idOfClient := *clients[0].ID
 
 	seen := map[string]struct{}{}
 	holders := make([]*gocloak.User, 0)

@@ -257,6 +257,18 @@ type ConsumedEvent struct {
 	ProcessedAt time.Time `json:"processed_at"`
 }
 
+// Each CSV download of a send's recipients, the send list or the suppression list: who, when, how many rows. No address. Account erasure replaces the actor.
+type CsvDownload struct {
+	ID        int64      `json:"id"`
+	Kind      string     `json:"kind"`
+	TaskID    *uuid.UUID `json:"task_id"`
+	Filters   []byte     `json:"filters"`
+	RowCount  int64      `json:"row_count"`
+	ActorSub  *string    `json:"actor_sub"`
+	ActorName *string    `json:"actor_name"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // A person's phones (/v1/me/devices). token is never served or logged; a row goes on sign-out, 270 days after last_seen_at or with account erasure.
 type DeviceRegistration struct {
 	ID uuid.UUID `json:"id"`
@@ -278,7 +290,7 @@ type InboxItem struct {
 	ID uuid.UUID `json:"id"`
 	// The person's Keycloak subject. Only that person reads or marks the item.
 	UserID           uuid.UUID  `json:"user_id"`
-	NotificationID   uuid.UUID  `json:"notification_id"`
+	NotificationID   *uuid.UUID `json:"notification_id"`
 	NotificationType string     `json:"notification_type"`
 	Title            string     `json:"title"`
 	Summary          string     `json:"summary"`
@@ -288,6 +300,8 @@ type InboxItem struct {
 	ReadAt           *time.Time `json:"read_at"`
 	ArchivedAt       *time.Time `json:"archived_at"`
 	ExpiresAt        time.Time  `json:"expires_at"`
+	// The send made by hand the item belongs to; NULL for a notification's item.
+	TaskID *uuid.UUID `json:"task_id"`
 }
 
 type MailApproval struct {
@@ -397,6 +411,8 @@ type MailBounceReaderState struct {
 	NoFailure      int64      `json:"no_failure"`
 	Unreadable     int64      `json:"unreadable"`
 	CreatedAt      time.Time  `json:"created_at"`
+	LastReadAt     *time.Time `json:"last_read_at"`
+	RecordsSince   *time.Time `json:"records_since"`
 }
 
 // One row: the bulk lane takes nothing before held_until (a throttling reply of the relay).
@@ -405,6 +421,13 @@ type MailBulkHold struct {
 	HeldUntil time.Time `json:"held_until"`
 	Reason    string    `json:"reason"`
 	HeldAt    time.Time `json:"held_at"`
+}
+
+// The sender engine's throttles, failure rate pauses, retries by hand, uncertain rows, and scheduled sends fired and given up, counted for the last 24 hours; no person, address or send. Kept 90 days.
+type MailEngineEvent struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type MailFormSource struct {
@@ -584,9 +607,69 @@ type MailTask struct {
 	SentByService *bool `json:"sent_by_service"`
 	// How many times the send's failures were put back to pending (POST /v1/mail_tasks/{id}/retry-failed).
 	RetryRounds int16 `json:"retry_rounds"`
+	// When a scheduled send is to go out; NULL for a send that went out at once.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// scheduled, firing, fired, fire_failed or cancelled; NULL for a send that went out at once.
+	ScheduleState *string `json:"schedule_state"`
+	// When a process may take the scheduled send: its time, its next attempt, or while firing the end of the lease.
+	ScheduleDueAt     *time.Time `json:"schedule_due_at"`
+	ScheduleClaimedBy *string    `json:"schedule_claimed_by"`
+	ScheduleClaimedAt *time.Time `json:"schedule_claimed_at"`
+	FireAttempts      int        `json:"fire_attempts"`
+	// The code of a scheduled send's last failed attempt; NULL once it fired.
+	FireError *string    `json:"fire_error"`
+	FiredAt   *time.Time `json:"fired_at"`
+	// The template version a scheduled send goes out with; NULL for a send that went out at once.
+	TemplateVersionID     *uuid.UUID `json:"template_version_id"`
+	ScheduleRecipientName *string    `json:"schedule_recipient_name"`
+	// The one recipient of a scheduled single send until it fires (then its queue row has it).
+	ScheduleRecipientEmail *string `json:"schedule_recipient_email"`
+	// How many times a scheduled send was written, its edits included: what PATCH /mail_tasks/{id}/schedule compares revision with.
+	ScheduleRevision int `json:"schedule_revision"`
+	// A test mail (POST /mail_tasks/test, /news_sends/test): in no list, count, file or report of the sends.
+	TestSend bool `json:"test_send"`
+	// Where the send goes: email, inbox (the people's in-app inbox), or both.
+	Channels []string `json:"channels"`
+	// The text of the send's inbox items: {title, summary, link}; NULL without the inbox channel, and once the send's content is cleared.
+	Inbox []byte `json:"inbox"`
+	// How many inbox items the send wrote and whom it skipped, by why: {written, skipped}; NULL until they are written.
+	InboxCounts []byte `json:"inbox_counts"`
 }
 
-// A send's pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
+// Drafts of a send, for their owner alone. Deleted when sent, and 30 days after the last write.
+type MailTaskDraft struct {
+	ID                      uuid.UUID  `json:"id"`
+	OwnerSub                string     `json:"owner_sub"`
+	TemplateID              *uuid.UUID `json:"template_id"`
+	MailListID              *uuid.UUID `json:"mail_list_id"`
+	Recipients              []byte     `json:"recipients"`
+	BodyVariables           []byte     `json:"body_variables"`
+	Tracking                bool       `json:"tracking"`
+	Purpose                 *string    `json:"purpose"`
+	Category                *string    `json:"category"`
+	TransactionalStatement  *bool      `json:"transactional_statement"`
+	CommercialContentAbsent *bool      `json:"commercial_content_absent"`
+	OwnEventStatement       *bool      `json:"own_event_statement"`
+	ScheduledAt             *time.Time `json:"scheduled_at"`
+	Revision                int        `json:"revision"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
+	// Where the send is to go: email, inbox. NULL when it was not said (email).
+	Channels []string `json:"channels"`
+	// What the send's inbox items are to say: {title, summary, link}; NULL for nothing.
+	Inbox []byte `json:"inbox"`
+}
+
+// Drafts that were sent, with the Idempotency-Key and its answer. Kept 72 hours.
+type MailTaskDraftSend struct {
+	DraftID        uuid.UUID `json:"draft_id"`
+	OwnerSub       string    `json:"owner_sub"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	Result         []byte    `json:"result"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// A send's schedule (set, changed, given up), pauses, resumes, cancels and retries of its failures (who), and the mailer's retries (counted by the hour); GET /v1/mail_tasks/{id}/events.
 type MailTaskEvent struct {
 	ID        int64      `json:"id"`
 	TaskID    uuid.UUID  `json:"task_id"`
@@ -598,6 +681,8 @@ type MailTaskEvent struct {
 	Hour      *time.Time `json:"hour"`
 	CreatedAt time.Time  `json:"created_at"`
 	LastAt    time.Time  `json:"last_at"`
+	// scheduled and rescheduled: the time the send was set to go out.
+	ScheduledAt *time.Time `json:"scheduled_at"`
 }
 
 // A service's Idempotency-Key on POST /mail_tasks/single: the request's digest, the send it queued and its answer, replayed to a retry. No address. Kept 72 hours.
@@ -639,6 +724,20 @@ type MailTaskTrackingTotal struct {
 	UniqueClickers         int       `json:"unique_clickers"`
 	ClicksByLink           []byte    `json:"clicks_by_link"`
 	RolledUpAt             time.Time `json:"rolled_up_at"`
+}
+
+// Each test mail: who sent it, when, of which template version, to how many addresses. No address. The last hour's are the person's limit. Account erasure replaces the actor.
+type MailTestSend struct {
+	ID                int64      `json:"id"`
+	Kind              string     `json:"kind"`
+	TaskID            *uuid.UUID `json:"task_id"`
+	TemplateID        uuid.UUID  `json:"template_id"`
+	TemplateVersionID *uuid.UUID `json:"template_version_id"`
+	Recipients        int        `json:"recipients"`
+	Queued            int        `json:"queued"`
+	ActorSub          string     `json:"actor_sub"`
+	ActorName         *string    `json:"actor_name"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // One opening or click of a tracked mail: the row, when, the client's class. No IP address, User-Agent or referrer.
@@ -690,6 +789,21 @@ type MailingListRecipient struct {
 	RecipientID uuid.UUID `json:"recipient_id"`
 }
 
+// News sends approved in core (POST /v1/news_sends/approved): approver, submitter and core's Idempotency-Key. Account erasure replaces the two people.
+type NewsSendApproval struct {
+	TaskID          uuid.UUID `json:"task_id"`
+	SentBy          string    `json:"sent_by"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	RequestSha256   string    `json:"request_sha256"`
+	ApprovedIn      string    `json:"approved_in"`
+	ApprovedBy      string    `json:"approved_by"`
+	RequestedBy     *string   `json:"requested_by"`
+	SelfApproved    bool      `json:"self_approved"`
+	ExpectedVersion int       `json:"expected_version"`
+	Result          []byte    `json:"result"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 // One accepted POST /v1/notifications: type, caller, Idempotency-Key and a SHA-256 of the request, source, and its answer (counts only).
 type Notification struct {
 	ID             uuid.UUID `json:"id"`
@@ -705,14 +819,31 @@ type Notification struct {
 
 // What core may send a person by POST /v1/notifications: category (null: none), required (preferences not looked at), default channels, queue lane. The e-mail variant is the template of the same key.
 type NotificationType struct {
-	Key             string     `json:"key"`
-	Category        *string    `json:"category"`
-	Required        bool       `json:"required"`
-	DefaultChannels []string   `json:"default_channels"`
-	Lane            string     `json:"lane"`
-	ArchivedAt      *time.Time `json:"archived_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	Key               string     `json:"key"`
+	Category          *string    `json:"category"`
+	Required          bool       `json:"required"`
+	DefaultChannels   []string   `json:"default_channels"`
+	Lane              string     `json:"lane"`
+	ArchivedAt        *time.Time `json:"archived_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Revision          int        `json:"revision"`
+	SeededRevision    *int       `json:"seeded_revision"`
+	OperatorChangedAt *time.Time `json:"operator_changed_at"`
+	OperatorChangedBy *string    `json:"operator_changed_by"`
+	SampleVariables   []byte     `json:"sample_variables"`
+}
+
+// Every revision of a notification type whole: its category, required, default channels, lane, inbox text and sample variables, who wrote it (the Template seed or an operator) and when.
+type NotificationTypeRevision struct {
+	Type       string `json:"type"`
+	Revision   int    `json:"revision"`
+	AuthorKind string `json:"author_kind"`
+	// The writer's Keycloak subject; Silinmiş kullanıcı after their account erasure.
+	AuthorSub  *string   `json:"author_sub"`
+	AuthorName *string   `json:"author_name"`
+	Snapshot   []byte    `json:"snapshot"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // A notification type's text on a channel other than e-mail (inbox: title, summary, in-app link; Go text/template over the variables). The e-mail variant is the template of the type's key.

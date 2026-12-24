@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// A send's events (mail_task_events, skymail-yeni-tasarim B3).
+// A send's events (mail_task_events).
 
 // Every retry is counted in its send's retried event of the hour: one row a
 // send and hour, however many retries, the first and the last retry's time

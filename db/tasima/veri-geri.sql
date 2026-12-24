@@ -1,4 +1,4 @@
--- SkyNotify ad taşıması (ADR 0091, hub bileti skynotify-ad 02): veri göçü, geri.
+-- SkyNotify ad taşıması (ADR 0091): veri göçü, geri.
 --
 -- veri-ileri.sql'in tersi, pencerenin geri alma adımı 2'de, eski imaj
 -- başlamadan önce (DB hâlâ skynotify adındayken; şema geri göçü

@@ -104,8 +104,9 @@ var swaggerDocument = sync.OnceValue(func() string {
 //	@name
 //	@scope.skynotify:account:erase		Hesap silme komutu (core-erasure)
 //	@scope.skynotify:tracking:withdraw	Takibin geri alınması (core)
+//	@scope.skynotify:news:send			Onaylı haberin gönderilmesi (core)
 //	@scope.skynotify:mails:send			Forms kitlesinin hazırlanması (forms)
-//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
+//	@description						Uygulama izni (yalnız servis hesabı): Keycloak client credentials. The "scopes" are client roles of skynotify (resource_access.skynotify.roles), not OAuth scopes: skynotify:account:erase is core-erasure's, skynotify:tracking:withdraw and skynotify:news:send core's, skynotify:mails:send Forms' (preparing a Forms audience). The token must be a service account's (client_id = azp); a person's token is refused (ADR-0101).
 
 //	@contact.name	Enes Genç
 //	@contact.url	https://enesgenc.dev
@@ -130,7 +131,7 @@ func main() {
 	}
 
 	// JSON lines on stdout with the request's and the trace's ids (the
-	// internal observability contract, §2.1), and the tracer provider from
+	// internal observability contract), and the tracer provider from
 	// OTEL_*: without OTEL_EXPORTER_OTLP_ENDPOINT no span leaves the process
 	// and nothing connects anywhere (README, "Gözlemlenebilirlik").
 	logger := setupLogging(os.Stdout)
@@ -294,6 +295,13 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid Mail onayı inbox configuration")
 	}
+	// The inbox among the channels of a send made by hand (docs/inbox.md).
+	manualInbox, err := handlers.ManualInboxFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid inbox channel configuration")
+	}
+	inboxMetrics := &handlers.InboxMetrics{}
+	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -380,6 +388,7 @@ func main() {
 		mailer.WithDSNRequest(bounceReaderConfig.Mode != bouncereader.ModeOff),
 		mailer.WithConsentGate(consentGate),
 		mailer.WithPreferenceGate(preferenceGate),
+		mailer.WithInboxWritten(inboxMetrics.WroteSend),
 		mailer.WithTracking(mailer.Tracking{
 			Config:      trackingConfig,
 			Preferences: tracking.NewCoreClient(trackingConfig.CoreURL, kcClient, nil),
@@ -446,12 +455,17 @@ func main() {
 
 	templateHandler := handlers.NewTemplateHandler(db)
 	listHandler := handlers.NewListHandler(db, kcClient)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN))
+	var newsCMS handlers.NewsSources
+	if newsSends.CMSURL != "" {
+		newsCMS = news.NewCMS(newsSends.CMSURL, nil)
+	}
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithManualInbox(manualInbox))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
-		ClientID: cfg.KeycloakClientID,
-		UIURL:    config.Value("SKYNOTIFY_UI_URL"),
-		Teams:    teamLeaders,
-		Inbox:    approvalInbox,
+		ClientID:     cfg.KeycloakClientID,
+		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
+		Teams:        teamLeaders,
+		Inbox:        approvalInbox,
+		InboxMetrics: inboxMetrics,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
@@ -473,19 +487,10 @@ func main() {
 	httpObs := obs.NewHTTP(obs.HTTPOptions{Logger: logger})
 	app := newApp(vld, trustedProxies, httpObs)
 
-	/*
-		app.Use(cors.New(cors.Config{
-			AllowOrigins:     []string{"*"},
-			AllowHeaders:     []string{"*", "Authorization", "Retry-After"},
-			ExposeHeaders:    []string{"X-Total-Count"},
-			AllowCredentials: false,
-		}))
-	*/
-
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents, httpObs, runtimeMetrics{})
+	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{})
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -499,7 +504,7 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics)),
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend: handlers.NewNewsSendHandler(db, mailerService,
 			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
@@ -509,6 +514,13 @@ func main() {
 	// whose lease ran out: the API, /ready and the erase endpoint serve as
 	// ever, and nothing is sent.
 	mailerService.Start(workers, 3)
+	// The scheduled sends (docs/zamanlanmis-gonderim.md). MAIL_SENDER=paused
+	// does not hold them: a send that fires is queued, as one sent now is.
+	schedulesStopped := make(chan struct{})
+	go func() {
+		defer close(schedulesStopped)
+		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+	}()
 	approvalsStopped := make(chan struct{})
 	go func() {
 		defer close(approvalsStopped)
@@ -567,6 +579,7 @@ func main() {
 		SendCutGrace: sendCutGrace,
 		StopWorkers:  stopWorkers,
 		Wait: append([]stopping{
+			{name: "the scheduled sends", done: schedulesStopped},
 			{name: "the mail approval expiry sweep", done: approvalsStopped},
 			{name: "the mail content sweep", done: contentSweepStopped},
 			{name: "the inbox sweep", done: inboxSweepStopped},
@@ -686,7 +699,7 @@ func erasureTokenConfig(cfg config.Config) erasuretoken.Config {
 
 // withdrawalTokenConfig is how the tracking withdrawal route checks core's
 // token: as the erase route's, but core's own client with SkyNotify's
-// withdraw role (ticket 17), never core-erasure's.
+// withdraw role, never core-erasure's.
 func withdrawalTokenConfig(cfg config.Config) erasuretoken.Config {
 	tokens := erasureTokenConfig(cfg)
 	tokens.CallerClientID = erasuretoken.WithdrawCallerClientID
@@ -714,6 +727,8 @@ type apiHandlers struct {
 // each in its own chain, then /v1 behind skynotify:access. Order matters:
 // a route of the earlier chains ends its chain, so /v1's never runs for it.
 func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader, leaders teams.Reader, h apiHandlers) {
+	app.Use("/v1", exposeHeaders)
+
 	// Before protectedAPI: /v1/me is a person's own, with no role, and must
 	// not go through /v1's skynotify:access chain.
 	registerInboxRoutes(app, auth, gate, h.inbox)
@@ -736,6 +751,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerNotificationRoutes(api, auth, h.notification)
 	registerSuppressionRoutes(api, auth, h.suppression)
 	registerNewsSendRoutes(api, auth, h.newsSend)
+	registerApprovedNewsRoutes(api, auth, h.newsSend, h.mail)
 }
 
 // registerListRoutes serves the mailing lists: written with
@@ -760,8 +776,8 @@ func registerListRoutes(api fiber.Router, auth middlewares.AuthMiddleware, list 
 // skynotify:mails:read. Who reads the sends reads what they are made of —
 // the templates, the notification types, the lists and their recipients and
 // the suppression list — and writes none of it: that is how DK reads
-// everything in SkyNotify and writes nothing (e-skylab ADR-0077; Yusuf
-// 2026-12-05). DK holds skynotify:mails:read and none of templates:read,
+// everything in SkyNotify and writes nothing (e-skylab ADR-0077).
+// DK holds skynotify:mails:read and none of templates:read,
 // lists:read or the suppression roles, which open the send form or a write
 // (e-skylab-keycloak config/reconcile-account-center.sh, dk-read-only.sh).
 func registerTemplateRoutes(api fiber.Router, auth middlewares.AuthMiddleware, template handlers.TemplateHandler) {
@@ -798,6 +814,13 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks := api.Group("/mail_tasks")
 	tasks.Post("/", auth.RequireAnyPermission(handlers.SendToLists...), mail.CreateTask)
 	tasks.Post("/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendSingle)
+	// The mail of a send not made yet, to a few addresses its sender names.
+	tasks.Post("/test", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendTest)
+	// The same two for later, at paths of their own: an image from before
+	// scheduling answers 404 instead of sending at once what it was asked to
+	// send later (docs/zamanlanmis-gonderim.md).
+	tasks.Post("/scheduled/list", auth.RequireAnyPermission(handlers.SendToLists...), mail.ScheduleTask)
+	tasks.Post("/scheduled/single", auth.RequireAnyPermission(handlers.SendToPeople...), mail.ScheduleSingle)
 	// Forms respondents are a bulk audience like a list: a direct send takes
 	// skynotify:mails:write. skynotify:mails:send opens single mails only; its
 	// holder submits the source for approval (POST /mail_approvals).
@@ -806,8 +829,13 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// submit it for approval (the handler checks the audience's roles).
 	tasks.Post("/skip-count", auth.RequireAnyPermission("skynotify:mails:write", "skynotify:mails:send", "skynotify:templates:read"), mail.CountSkips)
 	tasks.Get("/", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTasks)
-	// Before /:id, which would otherwise take "summary" for a task id.
+	// Before /:id, which would otherwise take "summary" or "report" for a task
+	// id.
 	tasks.Get("/summary", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSummary)
+	tasks.Get("/report", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetSendReport)
+	// CSV files, for who reads the same rows; each download is recorded.
+	api.Get("/mail_tasks.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadSends)
+	tasks.Get("/:id/recipients.csv", auth.RequireAnyPermission(handlers.ReadSends...), mail.DownloadRecipients)
 	// A setting, not a send: anyone who may use SkyNotify (skynotify:access).
 	tasks.Get("/tracking-mode", mail.GetTrackingMode)
 	tasks.Get("/:id", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTask)
@@ -817,19 +845,21 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	tasks.Get("/:id/tracking/recipients", mail.GetTrackingRecipients)
 	tasks.Get("/:id/queue", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetTaskQueueItems)
 	tasks.Get("/:id/events", auth.RequireAnyPermission(handlers.ReadSends...), mail.ListTaskEvents)
-	// A send's controls (duyuru-haber 05 G4): the handler lets a
+	// A send's controls: the handler lets a
 	// skynotify:mails:write caller control only their own sends.
 	control := auth.RequireAnyPermission(handlers.ControlOwnSends...)
 	tasks.Post("/:id/pause", control, mail.PauseTask)
 	tasks.Post("/:id/resume", control, mail.ResumeTask)
 	tasks.Post("/:id/cancel", control, mail.CancelTask)
-	// Retrying a send's failures (motor 05): who controls every send is
+	// A send not gone yet: its time, variables and tracking, by the same rule.
+	tasks.Patch("/:id/schedule", control, mail.EditSchedule)
+	// Retrying a send's failures: who controls every send is
 	// skynotify:mails:approve as well; the handler lets a skynotify:mails:write
 	// caller retry only their own sends, and puts the uncertain recipients
-	// back for skynotify:mails:approve alone (MK5).
+	// back for skynotify:mails:approve alone.
 	tasks.Post("/:id/retry-failed", auth.RequireAnyPermission(handlers.RetryOwnSends...), mail.RetryFailed)
 	// Every send's content, as sent, to whoever reads the send: nothing is
-	// masked (Yusuf, 2026-11-24).
+	// masked.
 	tasks.Get("/:id/queue/:itemId/content", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetQueueItemContent)
 	// One recipient's mail and its events (Posta takibi), and the send a
 	// Message-ID's row belongs to: skynotify:mails:read, as the queue and the
@@ -840,8 +870,22 @@ func registerMailTaskRoutes(api fiber.Router, auth middlewares.AuthMiddleware, m
 	// Who opened a sensitive mail: the audit role alone (handlers.AuditReadRole),
 	// not the role that opens the content, mails:read.
 	tasks.Get("/:id/content-views", auth.RequireAnyPermission(handlers.ReadContentViews...), mail.ListContentViews)
+	// Who downloaded a CSV file: the audit role alone too.
+	api.Get("/csv_downloads", auth.RequireAnyPermission(handlers.ReadCSVDownloads...), mail.ListCSVDownloads)
+	// And who sent a test mail.
+	api.Get("/mail_test_sends", auth.RequireAnyPermission(handlers.ReadTestMails...), mail.ListTestMails)
 
-	// A person's mail history by address (B2): every reader is recorded.
+	// A person's own drafts of sends: the handler answers for the caller's
+	// alone. Reading and deleting them takes no role beyond skynotify:access;
+	// sending one to a list takes SendToLists (the handler).
+	drafts := api.Group("/mail_task_drafts")
+	drafts.Get("/", mail.ListDrafts)
+	drafts.Get("/:id", mail.GetDraft)
+	drafts.Put("/:id", auth.RequireAnyPermission(handlers.WriteDrafts...), mail.SaveDraft)
+	drafts.Delete("/:id", mail.DeleteDraft)
+	drafts.Post("/:id/send", auth.RequireAnyPermission(handlers.SendToPeople...), mail.SendDraft)
+
+	// A person's mail history by address: every reader is recorded.
 	recipients := api.Group("/recipients")
 	recipients.Get("/history", auth.RequireAnyPermission(handlers.ReadSends...), mail.GetRecipientHistory)
 }
@@ -860,18 +904,23 @@ const contentSweepBatch = 20
 // statement deletes.
 const viewSweepBatch = 500
 
+// engineEventRetentionDays is how long the sender engine's events
+// (mail_engine_events: counts, no person) are kept.
+const engineEventRetentionDays = 90
+
 // clearMailContent empties the content of the sends due — past
 // retentionDays, sensitive or not, once none of its rows is still to go out —
 // at startup and every interval after (docs/data-lifecycle.md, sent mail
-// content). Nothing is masked: a sensitive send is kept as sent (Yusuf,
-// 2026-11-24). It runs while the sender is paused too: it touches no row still
+// content). Nothing is masked: a sensitive send is kept as sent. It runs while the sender is paused too: it touches no row still
 // to go out. Then it deletes the records of who opened a sensitive mail and of
-// who read a mail history (recipient_history_views) older
-// than viewRetentionDays, the bounces older than a year
+// who read a mail history (recipient_history_views) or downloaded a CSV file
+// (csv_downloads) or sent a test mail (mail_test_sends) older than
+// viewRetentionDays, the bounces older than a year
 // (bounce.RetentionDays) and the records of reversed unsubscribes and of
 // removed suppressions older than three years, the Idempotency-Keys of
-// single mails older than 72 hours, and the attachment records (name, type,
-// size) of the sends it emptied. It logs counts only.
+// single mails older than 72 hours, the drafts of sends nobody has written for
+// 30 days, the sender engine's events older than 90 days, and the attachment records (name, type, size) of the sends it emptied.
+// It logs counts only.
 func clearMailContent(ctx context.Context, db *database.Store, retentionDays, viewRetentionDays int, interval time.Duration) {
 	log.Info().Int("retention_days", retentionDays).Int("view_retention_days", viewRetentionDays).
 		Msg("mail content sweep (MAIL_CONTENT_RETENTION_DAYS, SENT_CONTENT_VIEWS_RETENTION_DAYS)")
@@ -908,6 +957,20 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		if reads > 0 {
 			log.Info().Int64("reads", reads).Msg("deleted the records of mail history reads past retention")
 		}
+		downloads, err := db.DeleteCSVDownloads(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("CSV download record sweep failed")
+		}
+		if downloads > 0 {
+			log.Info().Int64("downloads", downloads).Msg("deleted the records of CSV downloads past retention")
+		}
+		tests, err := db.DeleteTestMails(ctx, viewRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("test mail record sweep failed")
+		}
+		if tests > 0 {
+			log.Info().Int64("tests", tests).Msg("deleted the records of test mails past retention")
+		}
 		bounces, err := db.DeleteMailBounces(ctx, bounce.RetentionDays, viewSweepBatch)
 		if err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("bounce sweep failed")
@@ -935,6 +998,20 @@ func clearMailContent(ctx context.Context, db *database.Store, retentionDays, vi
 		}
 		if keys > 0 {
 			log.Info().Int64("keys", keys).Msg("deleted the Idempotency-Keys of single mails past 72 hours")
+		}
+		drafts, err := db.DeleteSendDrafts(ctx, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("send draft sweep failed")
+		}
+		if drafts > 0 {
+			log.Info().Int64("drafts", drafts).Msg("deleted the drafts of sends nobody has written for 30 days")
+		}
+		events, err := db.DeleteMailEngineEvents(ctx, engineEventRetentionDays, viewSweepBatch)
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("sender engine event sweep failed")
+		}
+		if events > 0 {
+			log.Info().Int64("events", events).Msg("deleted the sender engine's events past retention")
 		}
 		select {
 		case <-ctx.Done():
@@ -1061,7 +1138,7 @@ func recipientRetentionOnce(ctx context.Context, db *database.Store, opts databa
 // registerMailApprovalRoutes serves Mail onayı. Anyone who can use SkyNotify —
 // the /v1 gate is skynotify:access — follows their own requests. Submitting one
 // takes reading what it submits, skynotify:templates:read and for a list
-// skynotify:lists:read (Yusuf, 2026-09-24); the handler checks them, since only
+// skynotify:lists:read; the handler checks them, since only
 // the body says which. Deciding one takes the approver's role, and the handler
 // keeps a submitter's actions to the submitter.
 func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddleware, approvals handlers.MailApprovalHandler) {
@@ -1087,6 +1164,7 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 // reads the reversals; either role reads the list. skynotify:mails:read reads
 // all of it and writes none (DK, see registerTemplateRoutes).
 func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware, suppressions handlers.SuppressionHandler) {
+	api.Get("/suppressions.csv", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.Download)
 	group := api.Group("/suppressions")
 	group.Get("/", auth.RequireAnyPermission(handlers.ReadSuppressions...), suppressions.List)
 	group.Get("/reactivations", auth.RequireAnyPermission(handlers.ReadReactivations...), suppressions.Reactivations)
@@ -1096,21 +1174,25 @@ func registerSuppressionRoutes(api fiber.Router, auth middlewares.AuthMiddleware
 	group.Post("/:id/reactivate", auth.RequireAnyPermission(handlers.ReverseUnsubscribes...), suppressions.Reactivate)
 }
 
-// registerNotificationRoutes serves POST /notifications to services (hub
-// ticket iletisim-servisi 03): a service account's token with
+// registerNotificationRoutes serves POST /notifications to services: a service account's token with
 // skynotify:notifications:send, never a person's. The notification types are
 // read as templates are (skynotify:templates:read or skynotify:mails:read)
-// and written by the Template seed.
+// and written by the Template seed and, their channels and inbox text, by
+// operators (skynotify:templates:write).
 func registerNotificationRoutes(api fiber.Router, auth middlewares.AuthMiddleware, notifications handlers.NotificationHandler) {
 	api.Post("/notifications", auth.RequireAnyPermission(handlers.NotificationsSendRole), middlewares.RequireServiceAccount(), notifications.Send)
 	types := api.Group("/notification_types")
 	types.Get("/", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.ListTypes)
 	types.Get("/:key", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.GetType)
 	types.Put("/:key", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.PutType)
+	types.Patch("/:key", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.PatchType)
+	types.Get("/:key/revisions", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.ListTypeRevisions)
+	types.Post("/:key/revisions/:revision/restore", auth.RequireAnyPermission(handlers.WriteTemplates...), notifications.RestoreTypeRevision)
+	types.Post("/:key/inbox/preview", auth.RequireAnyPermission(handlers.ReadTemplates...), notifications.PreviewInboxText)
 }
 
-// registerInboxRoutes serves a person's own inbox (hub ticket
-// iletisim-servisi 05; ADR 0070) at /v1/me/inbox: a person's own token issued
+// registerInboxRoutes serves a person's own inbox
+// (ADR 0070) at /v1/me/inbox: a person's own token issued
 // for SkyNotify (aud skynotify), no role, the account access gate as on /v1. Each
 // route ends its chain, so /v1's skynotify:access chain, registered after
 // these, never runs for them.
@@ -1139,8 +1221,8 @@ func registerDeviceRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gate 
 	me.Delete("/:id", person, gated, devices.Delete)
 }
 
-// registerEmailDeliveryRoutes serves a person's own e-mail delivery (hub
-// ticket rabbitmq-olaylar 10) at /v1/me/email-delivery: which of their own
+// registerEmailDeliveryRoutes serves a person's own e-mail delivery
+// at /v1/me/email-delivery: which of their own
 // addresses mail does not reach, with the inbox's chain (a person's own token
 // issued for SkyNotify, no role, the account access gate), registered before
 // /v1's skynotify:access chain as the inbox is.
@@ -1176,8 +1258,8 @@ func checkTeamSend(on bool, coreURL string, lanes mailer.SendLanes, preferences 
 	return nil
 }
 
-// registerTeamMailRoutes serves Team mail (ADR-0067 addendum of 2026-11-08;
-// hub tickets ekip-postasi 03 and 04) in a chain of its own, registered
+// registerTeamMailRoutes serves Team mail (ADR-0067 addendum of 2026-11-08)
+// in a chain of its own, registered
 // before /v1's skynotify:access chain as the inbox is: the token
 // (AuthenticateTeamSender), the account access gate, then skynotify:access or a
 // Team core says the caller leads (RequireAccessOrTeamLeader, core's answer
@@ -1264,6 +1346,27 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 		}
 		if unseen > 0 {
 			log.Info().Str("event", "device_sweep").Int64("devices", unseen).Msg("deleted devices not seen for 270 days")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// scheduleInterval is how often each process looks for scheduled sends whose
+// time has come: a send goes out within it of its time.
+const scheduleInterval = 30 * time.Second
+
+// fireScheduledSends fires the scheduled sends that are due, at once and then
+// every interval.
+func fireScheduledSends(ctx context.Context, schedules *handlers.ScheduleRunner, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if _, err := schedules.FireDue(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("could not look for scheduled sends that are due")
 		}
 		select {
 		case <-ctx.Done():
@@ -1365,7 +1468,7 @@ func registerPublicRoutes(app *fiber.App, gate accessgate.Reader, readiness *hea
 
 // registerServiceRoutes serves what core calls as a service: public /v1
 // routes guarded by an application permission (Microsoft Graph's model). Each
-// checks its own token locally (account erasure spec §2.5): the calling
+// checks its own token locally: the calling
 // client's service account (client_id = azp, never a person's token whatever
 // its roles), for SkyNotify, with the route's role; then a budget per caller.
 // They take no person's token and have no skynotify:access, so they are
@@ -1382,7 +1485,8 @@ func registerServiceRoutes(app *fiber.App, erasure handlers.AccountErasureHandle
 // SkyMail's: the
 // account access gate's decisions and comparisons, core's events (the
 // consumer's skylab_events_* families, the cleanup's, SkyNotify's handler's),
-// the HTTP requests by route template (http_server_request_duration_seconds,
+// the sender engine (its queue, budget, sends and failures) and the inbox
+// items written, the HTTP requests by route template (http_server_request_duration_seconds,
 // http_server_active_requests) and the Go runtime's and the process's
 // families (go_*, process_*). No token: it is registered before /v1's chain,
 // and names nobody.
@@ -1398,6 +1502,21 @@ func registerMetricsRoute(app *fiber.App, prometheus ...interface{ Prometheus() 
 		c.Set(fiber.HeaderContentType, "text/plain; version=0.0.4; charset=utf-8")
 		return c.SendString(body.String())
 	})
+}
+
+// exposedHeaders are the answers' own headers a page on another origin (the
+// panel) reads: a list's total, a download's file name, when to try again.
+const exposedHeaders = "X-Total-Count, " + fiber.HeaderContentDisposition + ", " + fiber.HeaderRetryAfter
+
+// exposeHeaders names exposedHeaders on every answer of the routes people's
+// tokens reach, refusals too: without it a browser hides them from the page.
+// The edge answers the rest of CORS (which origins, the preflight) and sends
+// no Access-Control-Expose-Headers. It is sent whatever the request's Origin,
+// as the edge's own middleware would: only a page the edge let in can use it,
+// and the answer does not vary by Origin for a cache.
+func exposeHeaders(c fiber.Ctx) error {
+	c.Set(fiber.HeaderAccessControlExposeHeaders, exposedHeaders)
+	return c.Next()
 }
 
 func protectedAPI(app *fiber.App, auth middlewares.AuthMiddleware, gate accessgate.Reader) fiber.Router {

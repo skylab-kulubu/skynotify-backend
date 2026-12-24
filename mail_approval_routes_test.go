@@ -162,6 +162,10 @@ func (d *approverDirectory) ClientRoleMembers(_ context.Context, clientID, role 
 	return d.approvers, d.lookupErr
 }
 
+func (d *approverDirectory) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return nil, d.lookupErr
+}
+
 // sentMail is one call into the mailer: which template, to whom, with what.
 type sentMail struct {
 	kind       string // list, group or single
@@ -569,10 +573,11 @@ type approvalAnswer struct {
 	LastEvent      *approvalEvent      `json:"last_event"`
 	RecipientCount *int64              `json:"recipient_count"`
 	Preview        *struct {
-		Subject     string            `json:"subject"`
-		HTML        string            `json:"html"`
-		PlainText   string            `json:"plain_text"`
-		RenderedFor approvalRecipient `json:"rendered_for"`
+		Subject      string            `json:"subject"`
+		SubjectEmpty bool              `json:"subject_empty"`
+		HTML         string            `json:"html"`
+		PlainText    string            `json:"plain_text"`
+		RenderedFor  approvalRecipient `json:"rendered_for"`
 	} `json:"preview"`
 	PreviewRecipient *approvalRecipient    `json:"preview_recipient"`
 	History          []approvalEvent       `json:"history"`
@@ -807,6 +812,27 @@ func TestSubmittingToAGroupOrOneRecipient(t *testing.T) {
 	if toOne.Preview == nil || toOne.Preview.RenderedFor.Email != "konusmaci@example.com" ||
 		!strings.Contains(toOne.Preview.HTML, "<p>Konuşmacı</p>") {
 		t.Errorf("single preview = %+v", toOne.Preview)
+	}
+}
+
+// A subject whose variable was left out comes out empty, and the preview says
+// so: the request stands, whoever decides it sees the mail has no subject.
+func TestAPreviewSaysItsSubjectCameOutEmpty(t *testing.T) {
+	w := newApprovalWorld(t)
+	letter := w.seedTemplate("club.letter", "Mektup", "{{.Konu}}", "<p>{{.Metin}}</p>", "x", `[]`)
+	for name, tc := range map[string]struct {
+		variables map[string]any
+		subject   string
+		empty     bool
+	}{
+		"left out": {map[string]any{"Metin": "Merhaba"}, "", true},
+		"blank":    {map[string]any{"Konu": "  ", "Metin": "Merhaba"}, "  ", true},
+		"given":    {map[string]any{"Konu": "Duyuru", "Metin": "Merhaba"}, "Duyuru", false},
+	} {
+		request := w.submit("elif", with(w.listSend(), map[string]any{"template_id": letter.ID, "body_variables": tc.variables}))
+		if request.Preview == nil || request.Preview.Subject != tc.subject || request.Preview.SubjectEmpty != tc.empty {
+			t.Errorf("%s: preview %+v, want the subject %q, empty %v", name, request.Preview, tc.subject, tc.empty)
+		}
 	}
 }
 
@@ -1476,7 +1502,7 @@ func TestTwoApproversAtOnceSendOnce(t *testing.T) {
 
 // Deciding takes the approver's role. A submitter sees their own requests;
 // an approver and whoever reads every send (skynotify:mails:read: DK, ADMIN,
-// /ROLLER/SKYNOTIFY-MAILS-READ; Yusuf, 2026-12-06) see all, the reader
+// /ROLLER/SKYNOTIFY-MAILS-READ) see all, the reader
 // deciding and answering none; a member who is neither sees none but their
 // own.
 func TestWhoMaySeeAndDecideARequest(t *testing.T) {
@@ -1823,8 +1849,8 @@ func TestAReturnedRequestGetsSevenDaysOfItsOwn(t *testing.T) {
 	}
 }
 
-// An approver may decide a request they submitted themselves (Yusuf,
-// 2026-09-23). The history names them as both submitter and decider, so a
+// An approver may decide a request they submitted themselves.
+// The history names them as both submitter and decider, so a
 // self-approval shows as one, and they are told of their own submission like
 // any approver.
 func TestAnApproverMayDecideTheirOwnRequest(t *testing.T) {

@@ -1,5 +1,5 @@
 // Package erasuretoken verifies the bearer token of core's Erasure command
-// (ADR-0051; account erasure spec §2.5) locally, against Keycloak's keys.
+// (ADR-0051) locally, against Keycloak's keys.
 package erasuretoken
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// The Erasure command's caller and grant (account erasure spec §2.5): core's
+// The Erasure command's caller and grant: core's
 // own erasure client, holding SkyNotify's erase role. core-erasure has only a
 // service account and asks for SkyNotify's scope alone, so a token it sends to
 // SkyNotify carries no other service's erase role.
@@ -82,7 +82,7 @@ type Config struct {
 
 // Verifier checks the erase route's bearer token locally against
 // Keycloak's published keys, with the rules of this route: the token must be
-// core-erasure's service account's and meant for SkyNotify (spec §2.5). The
+// core-erasure's service account's and meant for SkyNotify. The
 // /v1 chain verifies its tokens with internal/oidc.
 type Verifier struct {
 	resourceClient string

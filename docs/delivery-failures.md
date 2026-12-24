@@ -16,7 +16,7 @@ both from a mail that may have gone out.
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
 | `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
 | `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
-| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome: the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`) | Only by hand, with `include_uncertain` and the role that oversees every send (MK5) |
+| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome: the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`) | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
 
 Which SMTP replies and Graph statuses are permanent is decided in one place
 each: `smtpReply.permanent` (`internal/mailer/smtp_refusal.go`) and
@@ -107,7 +107,8 @@ paused, so it goes once resumed), `error` and `failure_class` cleared, the
 error kept in `last_failure`, `manual_retries + 1`, and the claim and
 `send_started_at` of the attempt that failed it cleared. An uncertain row's
 late outcome from its first process then no longer lands on it (fenced by the
-claim): what it sends is the second copy MK5 accepted.
+claim): what it sends may be a second copy, which
+whoever asked for `include_uncertain` accepted.
 
 **What never goes back,** whatever is asked: `permanent`, `suppressed`,
 `preference`, `reserved`, `render`, `cancelled`. Nor a row:
@@ -130,8 +131,16 @@ claim): what it sends is the second copy MK5 accepted.
 
 A row put back goes through the dispatcher's checks again as it is taken:
 the bulk preference check, contact consents and unsubscribes (SKYNOTIFY_BULK_PREFERENCE,
-consent_gate.go, unsubscribe.go). A News send's row keeps its `source_ref`
-(only a cancel gives it up), so the once-per-mailbox index sees the same row.
+consent_gate.go, unsubscribe.go). A News send's row keeps its `source_ref`, so
+the once-per-mailbox index sees the same row. Two things take it: a cancel, and
+a later send of the record ("Eksik kalanlara gönder" included), which takes it
+from a transient failure no retry can put back any more: its send was
+cancelled, or queued more than 7 days ago. The person then gets the record from
+that send, so a row it was taken from is never put back. No later send takes it
+from an uncertain row, from one failed with `send failed:` (the relay's or
+Graph's answer was lost, the mail may have been taken), or from a transient one
+put back by hand after either. A cancel goes by the same rule: a row waiting for
+another attempt after one of them keeps its `source_ref`.
 
 **The answer.** `200 {requeued, left, round, paused}`. `left` counts every
 failed row the retry left once: by class, except the retried classes' rows it
@@ -142,7 +151,7 @@ for. `round` is `mail_tasks.retry_rounds`. Refusals (problem+json):
 | Status | Code | When |
 |---|---|---|
 | 403 | `server.forbidden` | Neither the send's sender (with `skynotify:mails:write`) nor who oversees every send (`skynotify:mails:approve`, or a direct sender: a person with `skynotify:mails:write` and `skynotify:mails:send`) |
-| 403 | `mail_task.retry_uncertain_forbidden` | `include_uncertain` without `skynotify:mails:approve` (MK5) |
+| 403 | `mail_task.retry_uncertain_forbidden` | `include_uncertain` without `skynotify:mails:approve` |
 | 409 | `mail_task.not_bulk` | A single mail (the system lane) |
 | 409 | `mail_task.cancelled` | The send was cancelled |
 | 409 | `mail_task.content_cleared` | The content sweep emptied (or once masked) the send's content |

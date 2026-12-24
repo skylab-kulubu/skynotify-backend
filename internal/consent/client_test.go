@@ -172,8 +172,7 @@ func TestMatchedAsksInBatches(t *testing.T) {
 }
 
 // Resolve sends each recipient by sub or by address, in one call of at most
-// ResolveBatch, and reads every field of the answer in the order asked
-// (abonelik-cikisi 09).
+// ResolveBatch, and reads every field of the answer in the order asked.
 func TestResolveReadsTheWholeAnswer(t *testing.T) {
 	var body map[string]any
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

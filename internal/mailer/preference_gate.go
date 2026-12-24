@@ -247,7 +247,7 @@ func (m *mailerImpl) ResolvePreferences(ctx context.Context, purpose SendPurpose
 	var keys []string
 	seen := map[string]bool{}
 	for _, r := range recipients {
-		if r.UnsubscribeURL != "" || strings.TrimSpace(r.Email) == "" {
+		if r.UnsubscribeURL != "" || (strings.TrimSpace(r.Email) == "" && r.Sub == nil) {
 			continue
 		}
 		key := recipientKey(r.Sub, r.Email)
@@ -471,7 +471,8 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 		}
 		// A required notification type (a ticket, a certificate) may carry
 		// no link at all: the safety net is for what may be unsubscribed from.
-		if !row.HasLink && !row.RequiredNotification {
+		// A test mail has none by rule (test_mail.go), and is still decided.
+		if !row.HasLink && !row.RequiredNotification && !row.TestSend {
 			missing[row.ID] = unsubscribeMissingError
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,12 +50,24 @@ func TestASendThatKeepsNoRecordIsAServicesAndNeverTracked(t *testing.T) {
 		ID             uuid.UUID `json:"id"`
 		Tracking       *bool     `json:"tracking"`
 		EraseAfterSend *bool     `json:"erase_after_send"`
+		SkipReason     *string   `json:"tracking_skip_reason"`
 	}
 	if status != fiber.StatusCreated || json.Unmarshal(raw, &created) != nil || created.Tracking == nil || created.EraseAfterSend == nil {
 		t.Fatalf("service: POST /v1/mail_tasks/single = %d %s", status, raw)
 	}
 	if *created.Tracking || !*created.EraseAfterSend {
 		t.Errorf("answer tracking %v, erase_after_send %v; want untracked and kept no record", *created.Tracking, *created.EraseAfterSend)
+	}
+	// The answer, the send list, the send itself and its report say why.
+	const why = `"tracking_skip_reason":"erase_after_send"`
+	if created.SkipReason == nil || *created.SkipReason != "erase_after_send" {
+		t.Errorf("answer %s; want %s", raw, why)
+	}
+	base := "/v1/mail_tasks/" + created.ID.String()
+	for _, path := range []string{"/v1/mail_tasks", base, base + "/tracking"} {
+		if status, raw := w.call("baska", http.MethodGet, path, nil, nil); status != fiber.StatusOK || !strings.Contains(string(raw), why) {
+			t.Errorf("GET %s = %d %s; want %s", path, status, raw, why)
+		}
 	}
 	requested, row := w.onlyRow(created.ID)
 	if requested || row.token != nil || row.sub != "" || w.laneOf(created.ID) != mailer.PrioritySystem {

@@ -126,7 +126,7 @@ transient. See `docs/data-lifecycle.md`.
 1. Release with the defaults (`redis`; the gate's mode unchanged): the own
    record is created and empty; nothing changes on `/v1`.
 2. ops: `skynotify.core`, its DLQ, wait queues, `skynotify.retry` and
-   SkyNotify's RabbitMQ user (hub `ops/wizards/rabbitmq`). Then
+   SkyNotify's RabbitMQ user. Then
    `EVENTS_ENABLED=true`: core's erasure events fill the own record.
 3. `ACCOUNT_ACCESS_GATE_SOURCE=compare` (Redis still decides). Watch
    `skynotify_account_access_gate_compare_total`: every series with
