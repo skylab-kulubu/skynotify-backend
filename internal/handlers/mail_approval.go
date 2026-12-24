@@ -158,7 +158,7 @@ type MailApprovalTemplate struct {
 
 // MailApprovalChange is one thing an edit or a resubmission changed.
 type MailApprovalChange struct {
-	// variable: a variable's value; channels: where it goes (["email","inbox"]); inbox: what its inbox items say ({title, summary, link}); template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; schedule: when it goes out (a time; null for at its approval); changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).
+	// variable: a variable's value; channels: where it goes (["email","inbox"]); inbox: what its inbox items say ({title, summary, link}); schedule: when it goes out (a time; null for at its approval); template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).
 	Field string `json:"field" enums:"variable,template,audience,channels,inbox,schedule"`
 	// The variable's name; null for every other field.
 	Name *string `json:"name"`
