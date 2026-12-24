@@ -370,12 +370,14 @@ type TrackingMode struct {
 	ListConsentAvailable bool `json:"list_consent_available"`
 	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
 	InboxAvailable bool `json:"inbox_available"`
+	// True while SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send submitted for approval may ask for a time (scheduled_at), and its approver may set one. False: a time is refused (409 schedule.not_supported). A direct send is scheduled whatever this says.
+	ApprovalScheduleAvailable bool `json:"approval_schedule_available"`
 }
 
 // GetTrackingMode godoc
 //
 //	@Summary		How a person's send is tracked
-//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available and inbox_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
+//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available, inbox_available and approval_schedule_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
@@ -384,7 +386,7 @@ type TrackingMode struct {
 //	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
-	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox})
+	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox, ApprovalScheduleAvailable: h.approvalSchedule})
 }
 
 // GetSummary godoc

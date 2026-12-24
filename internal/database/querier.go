@@ -392,6 +392,9 @@ type Querier interface {
 	// internal one (a Keycloak group's is Keycloak's to give), the people it goes
 	// to and the sends it queued, each in order.
 	GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApprovalRow, error)
+	// What a request is at now, and what its last submission made it. The caller
+	// holds its row lock.
+	GetMailApprovalRevision(ctx context.Context, approvalID uuid.UUID) (GetMailApprovalRevisionRow, error)
 	// The engine as it stands (GET /mail_tasks/summary, /v1/metrics): each lane's
 	// rows still to go out, for how long its longest waiting row has been due (-1
 	// when none is; a paused send's rows are parked, never due), the sends paused by reason,
@@ -490,6 +493,9 @@ type Querier interface {
 	// 20261223190000): the answer its caller's Idempotency-Key was given, and the
 	// request it was used with.
 	GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendApprovalByKeyParams) (GetNewsSendApprovalByKeyRow, error)
+	// The approval a scheduled News send already goes out by, when core approved a
+	// version for its audience before.
+	GetNewsSendApprovalByTask(ctx context.Context, taskID uuid.UUID) (GetNewsSendApprovalByTaskRow, error)
 	// The send of a News record to an audience that holds a new one back, if
 	// there is one: a send not cancelled (scheduled, open or done; one that could
 	// not go out holds nothing back), else a cancelled one
@@ -1092,6 +1098,14 @@ type Querier interface {
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
 	// Replaces a draft as it was at revision; no row when it has moved on.
 	ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskDraftParams) (int64, error)
+	// The approval of the version a scheduled News send goes out with now, in place
+	// of the one of the version before. The caller holds the send's row and has
+	// found the key unused, under LockNewsSource.
+	ReplaceNewsSendApproval(ctx context.Context, arg ReplaceNewsSendApprovalParams) error
+	// The version of its record core approved for the audience of a scheduled News
+	// send, in place of the one it was scheduled with, beside SetMailTaskSchedule
+	// in its transaction. It is a mail, whatever the send was to be.
+	ReplaceScheduledNews(ctx context.Context, arg ReplaceScheduledNewsParams) error
 	// Puts a send's failed bulk rows worth another try back to pending: the
 	// transient ones, and the uncertain ones when asked (the mail may have gone
 	// out). Never a row refused for good, suppressed, said no to,

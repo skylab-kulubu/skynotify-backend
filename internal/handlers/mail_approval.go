@@ -92,7 +92,7 @@ var (
 	)
 	errApprovalChanged = apperrors.New(
 		"mail_approval.changed",
-		"The request changed while this action was being prepared. Reload it and try again.",
+		"The request is not the one this decision was made on: it changed since it was read, or while the action was being prepared. params.revision, when there is one, is its revision now. Nothing was decided. Read it again.",
 		fiber.StatusConflict,
 	)
 	errApprovalExpired = apperrors.New(
@@ -172,8 +172,8 @@ type MailApprovalChange struct {
 type MailApprovalEvent struct {
 	// 1, 2, 3… in the order they happened.
 	Seq int `json:"seq"`
-	// submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.
-	Kind string `json:"kind" enums:"submitted,resubmitted,edited,returned,accepted,declined,approved,rejected,expired,dropped,schedule_failed,cancelled,sent"`
+	// submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; withdrawn the submitter's (a pending request taken back); cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.
+	Kind string `json:"kind" enums:"submitted,resubmitted,edited,returned,accepted,declined,approved,rejected,expired,withdrawn,dropped,schedule_failed,cancelled,sent"`
 	// Who did it; null when SkyNotify did.
 	Actor *MailApprovalPerson `json:"actor"`
 	// A rejection's reason, or the note an approver or the submitter left.
@@ -182,15 +182,19 @@ type MailApprovalEvent struct {
 	Changes []MailApprovalChange `json:"changes"`
 	// The send an approval or an acceptance queued; the first, when it queued one per person — the request's task_ids has them all.
 	TaskID *uuid.UUID `json:"task_id"`
-	At     time.Time  `json:"at"`
+	// On approved, returned and rejected: the revision the approver said they decided on. Null when the decision did not say (its revision was left out), and on every other event.
+	SeenRevision *int      `json:"seen_revision"`
+	At           time.Time `json:"at"`
 }
 
 // MailApprovalItem is a request as the list shows it. Its audience reads as a
 // send's does.
 type MailApprovalItem struct {
 	ID uuid.UUID `json:"id"`
-	// pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.
-	State     string                `json:"state" enums:"pending,returned,approved,rejected,declined,expired"`
+	// Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.
+	Revision int `json:"revision"`
+	// pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent; withdrawn: the submitter took it back before a decision and may resubmit.
+	State     string                `json:"state" enums:"pending,returned,approved,rejected,declined,expired,withdrawn"`
 	Submitter MailApprovalSubmitter `json:"submitter"`
 	Template  MailApprovalTemplate  `json:"template"`
 	Audience  SendAudience          `json:"audience"`
@@ -296,6 +300,7 @@ type MailApprovalHandler interface {
 	Reject(c fiber.Ctx) error
 	Accept(c fiber.Ctx) error
 	Decline(c fiber.Ctx) error
+	Withdraw(c fiber.Ctx) error
 	Resubmit(c fiber.Ctx) error
 	EditSchedule(c fiber.Ctx) error
 	Cancel(c fiber.Ctx) error
@@ -325,6 +330,9 @@ type MailApprovalOptions struct {
 	// ManualInbox lets a request name the inbox among its channels, as a
 	// direct send does (MANUAL_INBOX_CHANNEL).
 	ManualInbox bool
+	// Schedule lets a request go out at a time, not at its approval
+	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
+	Schedule bool
 	// InboxMetrics counts the inbox items the notifications and the approved
 	// sends write; nil counts none.
 	InboxMetrics *InboxMetrics
@@ -340,6 +348,7 @@ type mailApprovalHandlerImpl struct {
 	teams        teams.Reader
 	inbox        bool
 	manualInbox  bool
+	schedule     bool
 	inboxMetrics *InboxMetrics
 }
 
@@ -357,6 +366,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 		teams:        opts.Teams,
 		inbox:        opts.Inbox,
 		manualInbox:  opts.ManualInbox,
+		schedule:     opts.Schedule,
 		inboxMetrics: opts.InboxMetrics,
 	}
 	if h.uiURL == "" {
@@ -516,7 +526,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //	@Description	An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
-//	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired)
+//	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired,withdrawn)
 //	@Param			mine	query		bool	false	"Only the caller's own requests"
 //	@Param			q		query		string	false	"Part of the template's name, key or subject, the list's name, the Forms form's title or the requester's name (at most 200 characters)"
 //	@Param			_start	query		int		false	"Start index"
@@ -645,7 +655,7 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit's channels and inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional, which also says that the request's inbox text is gone (part title, reason empty)"
 //	@Failure		403			{object}	apperrors.Problem				"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem				"No such request"
-//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
+//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is approved: read it again), mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
 //	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable); send.inbox_no_recipients (params.counts): of a request to the inbox alone nobody would get an item, and nothing was sent"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
 //	@Failure		503			{object}	apperrors.Problem				"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
@@ -667,6 +677,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 		by:       byApprover,
 		from:     []database.MailApprovalState{database.MailApprovalStatePending},
 		sends:    true,
+		seen:     params.Revision,
 		channels: params.ChannelsEdit,
 		repeat: func(a database.MailApproval) bool {
 			return a.State == database.MailApprovalStateApproved && !edit.asked() && approvedFor(a, edit)
@@ -676,7 +687,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 			if err != nil {
 				return approvalNotice{}, err
 			}
-			if err := h.approve(ctx, q, a, caller, prepared, database.MailApprovalEventKindApproved, params.Note); err != nil {
+			if err := h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindApproved, note: params.Note, seen: params.Revision}); err != nil {
 				return approvalNotice{}, err
 			}
 			return resolvedNotice(decisionApproved, caller, changes, params.Note), nil
@@ -697,7 +708,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 //	@Failure		400		{object}	apperrors.Problem			"validation.error; the edit's channels and inbox, as Approve"
 //	@Failure		403		{object}	apperrors.Problem			"Not an approver"
 //	@Failure		404		{object}	apperrors.Problem			"No such request"
-//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is returned"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				returnMailApproval
@@ -715,6 +726,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
 		by:       byApprover,
 		from:     []database.MailApprovalState{database.MailApprovalStatePending},
+		seen:     params.Revision,
 		channels: params.ChannelsEdit,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
 			a, changes, err := h.edit(ctx, q, a, edit, prepared.toGroup, caller)
@@ -728,7 +740,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 			// days of their own to make it.
 			deadline := h.now().Add(mailApprovalDeadline)
 			if err := h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateReturned, kind: database.MailApprovalEventKindReturned, note: params.Note, deadline: &deadline,
+				state: database.MailApprovalStateReturned, kind: database.MailApprovalEventKindReturned, note: params.Note, deadline: &deadline, seen: params.Revision,
 			}); err != nil {
 				return approvalNotice{}, err
 			}
@@ -750,7 +762,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //	@Failure		400			{object}	apperrors.Problem			"validation.error: no reason, or a blank one"
 //	@Failure		403			{object}	apperrors.Problem			"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem			"No such request"
-//	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is rejected"
 //	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				rejectMailApproval
 //	@Security		keycloak
@@ -767,9 +779,10 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
 		by:   byApprover,
 		from: []database.MailApprovalState{database.MailApprovalStatePending},
+		seen: params.Revision,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
 			if err := h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason,
+				state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason, seen: params.Revision,
 			}); err != nil {
 				return approvalNotice{}, err
 			}
@@ -801,7 +814,7 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 		from:  []database.MailApprovalState{database.MailApprovalStateReturned},
 		sends: true,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			return approvalNotice{}, h.approve(ctx, q, a, caller, prepared, database.MailApprovalEventKindAccepted, "")
+			return approvalNotice{}, h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindAccepted})
 		},
 	})
 }
@@ -842,10 +855,38 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 	})
 }
 
+// Withdraw godoc
+//
+//	@Summary		Withdraw a pending request
+//	@Description	The submitter takes their own request back while it still waits for an approver: it can no longer be decided, and nothing is sent. Nobody is mailed, and the approvers' inbox items about it go. Withdrawing again changes nothing. The submitter may edit and resubmit the request, which tells the approvers again; everything that happened to it stays in its history. A returned request is declined instead (/decline), an approved one that waits for its time cancelled (/cancel).
+//	@Tags			Mail onayı
+//	@Produce		json
+//	@Param			id	path		string					true	"Request ID"
+//	@Success		200	{object}	handlers.MailApproval	"The request, withdrawn"
+//	@Failure		403	{object}	apperrors.Problem		"mail_approval.not_submitter"
+//	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
+//	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict: it is not pending; mail_approval.expired; or mail_approval.busy: it may be being decided right now"
+//	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@ID				withdrawMailApproval
+//	@Security		keycloak
+//	@Router			/mail_approvals/{id}/withdraw [post]
+func (h *mailApprovalHandlerImpl) Withdraw(c fiber.Ctx) error {
+	return h.act(c, approvalAction{
+		by:     bySubmitter,
+		from:   []database.MailApprovalState{database.MailApprovalStatePending},
+		repeat: func(a database.MailApproval) bool { return a.State == database.MailApprovalStateWithdrawn },
+		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
+			return approvalNotice{kind: noticeWithdrawn}, h.decide(ctx, q, a, caller, approvalStep{
+				state: database.MailApprovalStateWithdrawn, kind: database.MailApprovalEventKindWithdrawn,
+			})
+		},
+	})
+}
+
 // Resubmit godoc
 //
-//	@Summary		Resubmit a rejected or declined request
-//	@Description	The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
+//	@Summary		Resubmit a rejected, declined or withdrawn request
+//	@Description	The submitter fills a rejected request, one whose returned edit they declined or one they withdrew, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
 //	@Description	A Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.
 //	@Description
 //	@Description	An approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.
@@ -898,7 +939,7 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	}
 	return h.act(c, approvalAction{
 		by:   bySubmitter,
-		from: []database.MailApprovalState{database.MailApprovalStateRejected, database.MailApprovalStateDeclined, database.MailApprovalStateApproved},
+		from: []database.MailApprovalState{database.MailApprovalStateRejected, database.MailApprovalStateDeclined, database.MailApprovalStateWithdrawn, database.MailApprovalStateApproved},
 		allows: func(a database.MailApproval) bool {
 			return a.State != database.MailApprovalStateApproved || !sent(a)
 		},

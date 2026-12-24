@@ -22,6 +22,17 @@ func TestManualInboxIsOffUnlessItSaysOn(t *testing.T) {
 	}
 }
 
+func TestNewsApprovalScheduleIsOffUnlessItSaysOn(t *testing.T) {
+	for raw, want := range map[string]bool{"": false, "off": false, " ON ": true} {
+		if got, err := NewsApprovalScheduleFromEnv(func(string) string { return raw }); err != nil || got != want {
+			t.Errorf("%q: %v, %v", raw, got, err)
+		}
+	}
+	if _, err := NewsApprovalScheduleFromEnv(func(string) string { return "yes" }); err == nil {
+		t.Error("yes was taken")
+	}
+}
+
 // problemOf is an error's code, and the part and reason of a refused text.
 func problemOf(err error) string {
 	var app *apperrors.AppError

@@ -23,6 +23,9 @@ const (
 	noticeRequested
 	// The submitter, with mail.approval-resolved.
 	noticeResolved
+	// No one: the submitter took their own request back. The approvers' inbox
+	// items about it go.
+	noticeWithdrawn
 )
 
 // approvalDecision is how mail.approval-resolved's Decision names what
@@ -145,6 +148,8 @@ func (h *mailApprovalHandlerImpl) deliver(ctx context.Context, view database.Get
 		h.endWaitingItems(ctx, view)
 		h.resolvedToInbox(ctx, view, notice)
 		return h.notifySubmitter(ctx, view, notice)
+	case noticeWithdrawn:
+		h.endWaitingItems(ctx, view)
 	}
 	return nil
 }

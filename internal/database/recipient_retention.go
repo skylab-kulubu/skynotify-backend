@@ -665,7 +665,7 @@ const undecidedFormRow = `r.cleared_at IS NULL AND r.account_at IS NULL AND btri
 // is over and does not wait for its time, nothing happened to it for @days, the content of every send it
 // queued is gone, and the run has not decided its people since it last
 // changed.
-const approvalDue = `a.state IN ('approved', 'rejected', 'declined', 'expired')
+const approvalDue = `a.state IN ('approved', 'rejected', 'declined', 'expired', 'withdrawn')
 		  AND a.schedule_state IS DISTINCT FROM 'scheduled'
 		  AND a.updated_at <= @now::timestamptz - make_interval(days => @days::int)
 		  AND (a.recipient_retention_at IS NULL OR a.recipient_retention_at < a.updated_at)

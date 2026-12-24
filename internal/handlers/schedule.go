@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -33,9 +35,34 @@ const (
 	scheduleSingleEndpoint = "/v1/mail_tasks/scheduled/single"
 )
 
+// NewsApprovalScheduleEnv lets a News send and a Mail onayı request go out at
+// a time: off (the default, also when unset) or on. Off, one that asks for a
+// time is refused as before it (409 schedule.not_supported); what already waits
+// goes out at its time all the same, and is cancelled as ever.
+const NewsApprovalScheduleEnv = "SKYNOTIFY_NEWS_APPROVAL_SCHEDULE"
+
+// NewsApprovalScheduleFromEnv reads SKYNOTIFY_NEWS_APPROVAL_SCHEDULE; anything
+// but off or on stops startup.
+func NewsApprovalScheduleFromEnv(getenv func(string) string) (bool, error) {
+	switch raw := strings.ToLower(strings.TrimSpace(getenv(NewsApprovalScheduleEnv))); raw {
+	case "", "off":
+		return false, nil
+	case "on":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s must be off or on, not %q", NewsApprovalScheduleEnv, raw)
+	}
+}
+
+// WithNewsApprovalSchedule has the send form told that a request may ask for a
+// time (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
+func WithNewsApprovalSchedule(on bool) MailHandlerOption {
+	return func(h *mailHandlerImpl) { h.approvalSchedule = on }
+}
+
 var (
 	errScheduleNotSupported = apperrors.New("schedule.not_supported",
-		"This send cannot be scheduled: nothing was sent. Send it now, without scheduled_at.",
+		"This send cannot be scheduled, or cannot yet on this Notify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE): nothing was sent. Send it now, without scheduled_at.",
 		fiber.StatusConflict)
 	errScheduleWrongEndpoint = apperrors.New("schedule.wrong_endpoint",
 		"This endpoint sends at once, so nothing was sent: a send with scheduled_at goes to params.endpoint.",

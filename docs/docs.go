@@ -1403,20 +1403,25 @@ const docTemplate = `{
                     "result": {
                         "$ref": "#/components/schemas/handlers.MailApprovalResult"
                     },
+                    "revision": {
+                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.",
+                        "type": "integer"
+                    },
                     "schedule": {
                         "$ref": "#/components/schemas/handlers.MailApprovalSchedule",
                         "description": "When it goes out; null for at its approval.",
                         "x-nullable": true
                     },
                     "state": {
-                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
+                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent; withdrawn: the submitter took it back before a decision and may resubmit.",
                         "enum": [
                             "pending",
                             "returned",
                             "approved",
                             "rejected",
                             "declined",
-                            "expired"
+                            "expired",
+                            "withdrawn"
                         ],
                         "type": "string"
                     },
@@ -1507,7 +1512,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "kind": {
-                        "description": "submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.",
+                        "description": "submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; withdrawn the submitter's (a pending request taken back); cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.",
                         "enum": [
                             "submitted",
                             "resubmitted",
@@ -1518,6 +1523,7 @@ const docTemplate = `{
                             "approved",
                             "rejected",
                             "expired",
+                            "withdrawn",
                             "dropped",
                             "schedule_failed",
                             "cancelled",
@@ -1528,6 +1534,10 @@ const docTemplate = `{
                     "note": {
                         "description": "A rejection's reason, or the note an approver or the submitter left.",
                         "type": "string"
+                    },
+                    "seen_revision": {
+                        "description": "On approved, returned and rejected: the revision the approver said they decided on. Null when the decision did not say (its revision was left out), and on every other event.",
+                        "type": "integer"
                     },
                     "seq": {
                         "description": "1, 2, 3… in the order they happened.",
@@ -1608,20 +1618,25 @@ const docTemplate = `{
                         "type": "array",
                         "uniqueItems": false
                     },
+                    "revision": {
+                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.",
+                        "type": "integer"
+                    },
                     "schedule": {
                         "$ref": "#/components/schemas/handlers.MailApprovalSchedule",
                         "description": "When it goes out; null for at its approval.",
                         "x-nullable": true
                     },
                     "state": {
-                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
+                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent; withdrawn: the submitter took it back before a decision and may resubmit.",
                         "enum": [
                             "pending",
                             "returned",
                             "approved",
                             "rejected",
                             "declined",
-                            "expired"
+                            "expired",
+                            "withdrawn"
                         ],
                         "type": "string"
                     },
@@ -2272,7 +2287,7 @@ const docTemplate = `{
                         "description": "The numbers the event tells; null on an event that tells none."
                     },
                     "kind": {
-                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, scheduled (for scheduled_at), rescheduled (its time, variables or tracking changed; scheduled_at is its time after it), schedule_failed (it could not go out and will not), fired (its time came: its recipients were read), queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
+                        "description": "approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, scheduled (for scheduled_at), rescheduled (its time, variables or tracking changed, or a News send took the version of its record that was approved since; scheduled_at is its time after it), schedule_failed (it could not go out and will not), fired (its time came: its recipients were read), queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.",
                         "enum": [
                             "approval_submitted",
                             "approval_resubmitted",
@@ -2283,6 +2298,7 @@ const docTemplate = `{
                             "approval_approved",
                             "approval_rejected",
                             "approval_expired",
+                            "approval_withdrawn",
                             "approval_dropped",
                             "approval_schedule_failed",
                             "approval_cancelled",
@@ -5027,6 +5043,10 @@ const docTemplate = `{
             },
             "handlers.TrackingMode": {
                 "properties": {
+                    "approval_schedule_available": {
+                        "description": "True while SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send submitted for approval may ask for a time (scheduled_at), and its approver may set one. False: a time is refused (409 schedule.not_supported). A direct send is scheduled whatever this says.",
+                        "type": "boolean"
+                    },
                     "inbox_available": {
                         "description": "True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.",
                         "type": "boolean"
@@ -5409,6 +5429,11 @@ const docTemplate = `{
                         "description": "A word for the submitter, mailed with the decision.",
                         "maxLength": 2000,
                         "type": "string"
+                    },
+                    "revision": {
+                        "description": "The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.",
+                        "minimum": 1,
+                        "type": "integer"
                     },
                     "scheduled_at": {
                         "description": "When it goes out, in place of the time it asks for; RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. Left out, a request that asks for a time goes out then.",
@@ -6024,6 +6049,11 @@ const docTemplate = `{
                     "reason": {
                         "maxLength": 2000,
                         "type": "string"
+                    },
+                    "revision": {
+                        "description": "The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.",
+                        "minimum": 1,
+                        "type": "integer"
                     }
                 },
                 "required": [
@@ -6072,6 +6102,11 @@ const docTemplate = `{
                         "description": "A word for the submitter, mailed with the decision.",
                         "maxLength": 2000,
                         "type": "string"
+                    },
+                    "revision": {
+                        "description": "The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.",
+                        "minimum": 1,
+                        "type": "integer"
                     }
                 },
                 "type": "object"
@@ -7683,7 +7718,8 @@ const docTemplate = `{
                                 "approved",
                                 "rejected",
                                 "declined",
-                                "expired"
+                                "expired",
+                                "withdrawn"
                             ],
                             "type": "string"
                         }
@@ -8125,7 +8161,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
+                        "description": "mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is approved: read it again), mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
                     },
                     "422": {
                         "content": {
@@ -8424,7 +8460,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is rejected"
                     },
                     "500": {
                         "content": {
@@ -8450,7 +8486,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}/resubmit": {
             "post": {
-                "description": "The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.\n\nAn approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.",
+                "description": "The submitter fills a rejected request, one whose returned edit they declined or one they withdrew, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.\n\nAn approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.",
                 "operationId": "resubmitMailApproval",
                 "parameters": [
                     {
@@ -8553,7 +8589,7 @@ const docTemplate = `{
                         "keycloak": []
                     }
                 ],
-                "summary": "Resubmit a rejected or declined request",
+                "summary": "Resubmit a rejected, declined or withdrawn request",
                 "tags": [
                     "Mail onayı"
                 ]
@@ -8636,7 +8672,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is returned"
                     },
                     "422": {
                         "content": {
@@ -8747,7 +8783,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict: it does not wait for its time; mail_approval.busy"
+                        "description": "mail_approval.state_conflict: it does not wait for its time; mail_approval.busy; schedule.not_supported: another time is off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE); send_now is not"
                     },
                     "500": {
                         "content": {
@@ -8766,6 +8802,84 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Change when an approved request goes out",
+                "tags": [
+                    "Mail onayı"
+                ]
+            }
+        },
+        "/mail_approvals/{id}/withdraw": {
+            "post": {
+                "description": "The submitter takes their own request back while it still waits for an approver: it can no longer be decided, and nothing is sent. Nobody is mailed, and the approvers' inbox items about it go. Withdrawing again changes nothing. The submitter may edit and resubmit the request, which tells the approvers again; everything that happened to it stays in its history. A returned request is declined instead (/decline), an approved one that waits for its time cancelled (/cancel).",
+                "operationId": "withdrawMailApproval",
+                "parameters": [
+                    {
+                        "description": "Request ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailApproval"
+                                }
+                            }
+                        },
+                        "description": "The request, withdrawn"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_approval.not_submitter"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "No such request, or not the caller's to see"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_approval.state_conflict: it is not pending; mail_approval.expired; or mail_approval.busy: it may be being decided right now"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Withdraw a pending request",
                 "tags": [
                     "Mail onayı"
                 ]
@@ -10617,7 +10731,7 @@ const docTemplate = `{
         },
         "/mail_tasks/tracking-mode": {
             "get": {
-                "description": "tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available and inbox_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.",
+                "description": "tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available, inbox_available and approval_schedule_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.",
                 "operationId": "getTrackingMode",
                 "responses": {
                     "200": {
@@ -13637,7 +13751,7 @@ const docTemplate = `{
         },
         "/news_sends/approved": {
             "post": {
-                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; \"Devamını oku\" opens the record's canonicalUrl with SKYNOTIFY_NEWS_READ_MORE=pages. With home the site has no News pages yet, so a summary goes as full; format in the answer is the one that went. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version, approved_by and requested_by are not compared). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). It goes by mail alone: asking for the inbox (channels, inbox) is 400 send.inbox_not_supported. 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
+                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). The mail of a News record approved in the Panel: it never goes through Mail onayı, and the send keeps where it was approved, by whom and who submitted it (GET /news_sends/{id}). Everything else is POST /news_sends: the record is read from the CMS now, core is asked now who it goes to, each mailbox gets a record once, the mail goes in the bulk lane as a duyuru with each recipient's own one-click List-Unsubscribe; \"Devamını oku\" opens the record's canonicalUrl with SKYNOTIFY_NEWS_READ_MORE=pages. With home the site has no News pages yet, so a summary goes as full; format in the answer is the one that went. The Idempotency-Key is required and kept as long as the send: the same key answers the same send again (Idempotent-Replayed: true) and queues nothing, also after the record was archived; another request with it is 422 (expected_version, approved_by and requested_by are not compared). A record older than expected_version is read again for a few seconds, then 503 news_send.record_behind with Retry-After; a newer one is mailed as it is (source.version). It goes by mail alone: asking for the inbox (channels, inbox) is 400 send.inbox_not_supported. A send of the record scheduled to this audience in SkyNotify that has not gone out yet takes the approved version: it keeps its time and its id, the version it was scheduled with never goes, and the answer is that send (status scheduled, scheduled_at, queued 0); the same version again changes nothing. Once it has begun it is 503 news_send.schedule_firing, then 409 news_send.already_sent. 503 and 409 news_send.cancel_finishing are worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent params.task_id is the send that already went to this audience). Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled).",
                 "operationId": "sendApprovedNews",
                 "parameters": [
                     {
@@ -13730,7 +13844,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.record_behind (Retry-After); news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
+                        "description": "news_send.not_enabled; news_send.record_behind (Retry-After); news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued; news_send.schedule_firing (params.task_id, Retry-After): the send scheduled to this audience is going out right now"
                     },
                     "x-badges": [
                         {
@@ -14034,7 +14148,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
                     },
                     "422": {
                         "content": {
@@ -14170,7 +14284,7 @@ const docTemplate = `{
         },
         "/news_sends/{id}": {
             "get": {
-                "description": "The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made and gets 404 for any other.",
+                "description": "The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.",
                 "operationId": "getNewsSend",
                 "parameters": [
                     {

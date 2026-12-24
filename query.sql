@@ -965,7 +965,9 @@ ORDER BY created_at, id;
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
-       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
+       -- core made it itself: one a person scheduled and core approved a newer
+       -- version of is the person's.
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id AND a.sent_by = mt.sent_by)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,
@@ -2155,6 +2157,20 @@ WHERE id = sqlc.arg(id)
   AND schedule_state = 'scheduled'
   AND source_kind = 'news';
 
+-- The version of its record core approved for the audience of a scheduled News
+-- send, in place of the one it was scheduled with, beside SetMailTaskSchedule
+-- in its transaction. It is a mail, whatever the send was to be.
+-- name: ReplaceScheduledNews :exec
+UPDATE mail_tasks
+SET source_version  = sqlc.arg(source_version)::int,
+    source_snapshot = sqlc.arg(source_snapshot)::jsonb,
+    category        = CASE WHEN category IS NULL THEN NULL ELSE sqlc.arg(category)::text END,
+    inbox           = sqlc.narg(inbox)::jsonb,
+    channels        = CASE WHEN 'email' = ANY (channels) THEN channels ELSE 'email'::text || channels END
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'scheduled'
+  AND source_kind = 'news';
+
 -- Cancels a send that was scheduled and has not fired: nothing goes out. A
 -- cancel of one being fired matches no row.
 -- name: CancelMailTaskSchedule :execrows
@@ -3200,7 +3216,7 @@ RETURNING *;
 
 -- Numbered after the request's last event; the caller holds its row lock.
 -- name: RecordMailApprovalEvent :one
-INSERT INTO mail_approval_events (approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at)
+INSERT INTO mail_approval_events (approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, seen_revision, created_at)
 SELECT sqlc.arg(approval_id),
        COALESCE(max(e.seq), 0) + 1,
        sqlc.arg(kind),
@@ -3209,10 +3225,19 @@ SELECT sqlc.arg(approval_id),
        sqlc.narg(note),
        sqlc.narg(changes),
        sqlc.narg(task_id),
+       sqlc.narg(seen_revision),
        sqlc.arg(at)
 FROM mail_approval_events e
 WHERE e.approval_id = sqlc.arg(approval_id)
 RETURNING *;
+
+-- What a request is at now, and what its last submission made it. The caller
+-- holds its row lock.
+-- name: GetMailApprovalRevision :one
+SELECT COALESCE(max(e.seq), 0)::int                                                       AS revision,
+       COALESCE(max(e.seq) FILTER (WHERE e.kind IN ('submitted', 'resubmitted')), 0)::int AS submitted_revision
+FROM mail_approval_events e
+WHERE e.approval_id = sqlc.arg(approval_id);
 
 -- A request as every screen shows it: with its template's name and key, the
 -- version the template publishes now, its list's name when the list is an
@@ -5153,6 +5178,34 @@ VALUES (sqlc.arg(task_id), sqlc.arg(sent_by), sqlc.arg(idempotency_key), sqlc.ar
         sqlc.arg(expected_version), sqlc.arg(result))
 ON CONFLICT (sent_by, idempotency_key) DO NOTHING;
 
+-- The approval a scheduled News send already goes out by, when core approved a
+-- version for its audience before.
+-- name: GetNewsSendApprovalByTask :one
+SELECT expected_version, request_sha256
+FROM news_send_approvals
+WHERE task_id = sqlc.arg(task_id);
+
+-- The approval of the version a scheduled News send goes out with now, in place
+-- of the one of the version before. The caller holds the send's row and has
+-- found the key unused, under LockNewsSource.
+-- name: ReplaceNewsSendApproval :exec
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by,
+                                 requested_by, self_approved, expected_version, result)
+VALUES (sqlc.arg(task_id), sqlc.arg(sent_by), sqlc.arg(idempotency_key), sqlc.arg(request_sha256),
+        sqlc.arg(approved_in), sqlc.arg(approved_by), sqlc.narg(requested_by), sqlc.arg(self_approved),
+        sqlc.arg(expected_version), sqlc.arg(result))
+ON CONFLICT (task_id) DO UPDATE
+    SET sent_by          = EXCLUDED.sent_by,
+        idempotency_key  = EXCLUDED.idempotency_key,
+        request_sha256   = EXCLUDED.request_sha256,
+        approved_in      = EXCLUDED.approved_in,
+        approved_by      = EXCLUDED.approved_by,
+        requested_by     = EXCLUDED.requested_by,
+        self_approved    = EXCLUDED.self_approved,
+        expected_version = EXCLUDED.expected_version,
+        result           = EXCLUDED.result,
+        created_at       = now();
+
 -- A News send's record, its numbers at queueing and, when it was approved in
 -- core, by whom (GET /v1/news_sends/{id}); none for a send that is no News
 -- send.
@@ -5166,7 +5219,8 @@ SELECT mt.sent_by,
        a.approved_by,
        a.requested_by,
        a.self_approved,
-       a.expected_version
+       a.expected_version,
+       a.sent_by                 AS approval_sent_by
 FROM mail_tasks mt
          LEFT JOIN news_send_approvals a ON a.task_id = mt.id
 WHERE mt.id = sqlc.arg(id)

@@ -54,6 +54,8 @@ type ApproveMailApproval struct {
 	ScheduledAt *time.Time `json:"scheduled_at"`
 	// Send it now, whatever time it asks for. Never with scheduled_at.
 	SendNow bool `json:"send_now"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
 // ScheduleMailApproval changes when an approved request goes out: one of the
@@ -73,12 +75,16 @@ type ReturnMailApproval struct {
 	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
 // RejectMailApproval refuses a pending request, with the reason the
 // submitter is told.
 type RejectMailApproval struct {
 	Reason string `json:"reason" validate:"required,max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
 // DeclineMailApproval is a submitter refusing an approver's returned edit.

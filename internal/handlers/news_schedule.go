@@ -64,7 +64,7 @@ type NewsScheduleResult struct {
 //	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /news_sends"
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found: unknown or archived"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
 //	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts): core names nobody of this audience now; schedule.content_invalid (params.error)"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was scheduled"
 //	@ID				scheduleNews
@@ -76,6 +76,9 @@ func (h *newsSendHandlerImpl) Schedule(c fiber.Ctx) error {
 	}
 	if !h.options.Enabled {
 		return errNewsSendOff
+	}
+	if !h.options.Schedule {
+		return errScheduleNotSupported
 	}
 	var params requests.ScheduleNews
 	if err := c.Bind().Body(&params); err != nil {
