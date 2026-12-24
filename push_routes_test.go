@@ -229,6 +229,7 @@ func TestEventMessagePushPreview(t *testing.T) {
 		{"long", prefix + "şğ", prefix + "…"},
 		{"space", strings.Repeat("ş", 238) + " 12", strings.Repeat("ş", 238) + "…"},
 		{"newline", strings.Repeat("ş", 236) + " \n\n12", strings.Repeat("ş", 236) + "…"},
+		{"around", "\n  İkinci kat \u00a0", "İkinci kat"},
 	} {
 		body := eventMessage(tc.message, recipient(personAyse, "", "push"),
 			recipient(personMehmet, "", []string{}...), recipient(personZeynep, "", "push"))
@@ -407,6 +408,31 @@ func TestNoPushToAPersonBeingErased(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM push_deliveries WHERE user_id = $1`, personAyse); n != 0 {
 		t.Errorf("%d deliveries to a person being erased", n)
+	}
+}
+
+// A request sent again after a mode change must not rewrite the first
+// delivery, nor one that was only to be checked.
+func TestPushDeliveryModeFollowsWriter(t *testing.T) {
+	w := newPushWorld(t, push.Validate)
+	w.phone(personAyse, "granted")
+	body := joined(recipient(personAyse, "", "push"))
+	check := w.send("check", body)
+	w.app = notificationApp(t, w.store, w.people, push.On)
+	if again := w.send("check", body); !reflect.DeepEqual(again, check) {
+		t.Fatal("on did not replay the validation result")
+	}
+	send := w.send("send", body)
+	w.app = notificationApp(t, w.store, w.people, push.Off)
+	if again := w.send("send", body); !reflect.DeepEqual(again, send) {
+		t.Fatal("off did not replay the original send result")
+	}
+	w.send("off", body)
+	if w.count(`SELECT count(*) FROM push_deliveries`) != 2 ||
+		w.count(`SELECT count(*) FROM push_deliveries WHERE status = 'pending' AND attempts = 0
+			AND ((notification_id = $1 AND delivery_mode = 'validate') OR (notification_id = $2 AND delivery_mode = 'on'))`,
+			check.ID, send.ID) != 2 {
+		t.Error("want just the two pending deliveries in their original modes")
 	}
 }
 

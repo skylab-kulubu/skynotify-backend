@@ -767,7 +767,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			result.Channels[ChannelInbox] = outcome
 		}
 		if len(pushPeople) > 0 {
-			reached, err := q.InsertPushDeliveries(ctx, database.InsertPushDeliveriesParams{NotificationID: id, UserIds: pushPeople})
+			reached, err := q.InsertPushDeliveries(ctx, database.InsertPushDeliveriesParams{NotificationID: id, UserIds: pushPeople, DeliveryMode: string(h.push)})
 			if err != nil {
 				return err
 			}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
@@ -204,7 +205,7 @@ type resolveAnswer struct {
 // (a short list, a reason core does not give, an allowed result without its
 // link) is not knowing.
 func (c *Client) Resolve(ctx context.Context, category string, recipients []Recipient) ([]Result, error) {
-	items, err := c.resolve(ctx, category, recipients)
+	items, err := c.resolve(ctx, "email", category, recipients)
 	if err != nil {
 		return nil, err
 	}
@@ -230,14 +231,34 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 	return results, nil
 }
 
+// PushAllowed asks core, in one call, which of at most ResolveBatch people let
+// a push of category (event:updates, event:reminders, event:messages) reach
+// them now. A person core does not know is not in the answer's true ones. Any
+// error is no answer for anyone, and names no person.
+func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error) {
+	asked := make([]Recipient, len(people))
+	for i, person := range people {
+		asked[i] = Recipient{Sub: person.String()}
+	}
+	items, err := c.resolve(ctx, "push", category, asked)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[uuid.UUID]bool, len(items))
+	for i, got := range items {
+		allowed[people[i]] = got.Matched && got.Allowed
+	}
+	return allowed, nil
+}
+
 // resolve is one recipients:resolve call: core's answer about each
 // recipient, in the order asked.
-func (c *Client) resolve(ctx context.Context, category string, recipients []Recipient) ([]resolvedItem, error) {
+func (c *Client) resolve(ctx context.Context, channel, category string, recipients []Recipient) ([]resolvedItem, error) {
 	if len(recipients) == 0 || len(recipients) > ResolveBatch {
 		return nil, fmt.Errorf("recipients resolve: %d recipients, want 1 to %d", len(recipients), ResolveBatch)
 	}
 	var answer resolveAnswer
-	err := c.call(ctx, http.MethodPost, ResolvePath, resolveRequest{Channel: "email", Category: category, Recipients: recipients}, &answer)
+	err := c.call(ctx, http.MethodPost, ResolvePath, resolveRequest{Channel: channel, Category: category, Recipients: recipients}, &answer)
 	var refused *StatusError
 	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest && refused.Code == "recipients_resolve_category_unknown" {
 		return nil, ErrCategoryUnknown
@@ -273,7 +294,7 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 		for i, address := range batch {
 			asked[i] = Recipient{Email: address}
 		}
-		results, err := c.resolve(ctx, category, asked)
+		results, err := c.resolve(ctx, "email", category, asked)
 		if err != nil {
 			return nil, err
 		}
