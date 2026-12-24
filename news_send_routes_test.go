@@ -88,18 +88,28 @@ func (f *fakeAudiences) Resolve(_ context.Context, asked news.AudienceRequest) (
 	if f.err != nil {
 		return news.Audience{}, f.err
 	}
-	return f.answers[news.AudienceKey(asked.Type, asked.Teams)], nil
+	return f.answer(asked), nil
 }
 
-func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Counts, news.Skipped, error) {
+// answer is the audience of asked; of year_members without a year, the
+// current one's, as core answers a count.
+func (f *fakeAudiences) answer(asked news.AudienceRequest) news.Audience {
+	if asked.Type == news.AudienceTypeYearMembers && asked.SeasonID == "" {
+		asked.SeasonID = thisSeason
+	}
+	return f.answers[news.AudienceKey(asked)]
+}
+
+func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.counted++
 	if f.err != nil {
-		return news.Counts{}, news.Skipped{}, f.err
+		return news.Audience{}, f.err
 	}
-	answer := f.answers[news.AudienceKey(asked.Type, asked.Teams)]
-	return answer.Counts, answer.Skipped, nil
+	answer := f.answer(asked)
+	answer.People = nil
+	return answer, nil
 }
 
 type newsWorld struct {

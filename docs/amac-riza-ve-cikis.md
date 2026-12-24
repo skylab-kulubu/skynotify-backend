@@ -125,15 +125,19 @@ izni olan kişiye gider:
   tanıtım iznini kapatır. Şablon `{{.UnsubscribeUrl}}` yazıyorsa orada duyuru
   bağlantısı kalır.
 - **Forms kaynağının yanıtlayanlarına duyuru** (bayrağa bağlı değildir, her
-  zaman uygulanır; doğrudan ve onaylı gönderim). Kulüp üyesi olmayan
-  yanıtlayan, hesabı olsun olmasın, postayı yalnız duyuru rızası varsa alır;
-  rıza bir sonraki maddedeki gibi sayılır. Üyede rıza aranmaz, tercih kuralı
-  geçerlidir ("Toplu postada tercih"). Kimin üye olduğunu yalnız core söyler
-  (`recipients/resolve` yanıtındaki `member`; tanımı core
-  `docs/news-audience.md`, "Recipients"): yalnız açık `member: true` rızanın
-  yerine geçer. Tanım core'da değişirse bu kuralın kapsamı da değişir; rıza
-  aranmadan giden üye sayısı her turda loga yazılır. Belirsiz adres (birden
-  çok hesabın) üye sayılmaz. Hesap şablonuyla gönderilen `duyuru` da bu kurala
+  zaman uygulanır; doğrudan ve onaylı gönderim). Ne kulüp üyesi (`member`)
+  ne o yılın üyesi (`yearMember`) olan yanıtlayan, hesabı olsun olmasın,
+  postayı yalnız duyuru rızası varsa alır; rıza bir sonraki maddedeki gibi
+  sayılır. İkisinde rıza aranmaz, tercih kuralı geçerlidir ("Toplu postada
+  tercih"); aidat kaydı olan ama hesabı olmayan adreste SkyNotify'ın kendi
+  çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler
+  (`recipients/resolve` yanıtındaki `member` ve `yearMember`; tanımları core
+  `docs/news-audience.md`, "Recipients"): yalnız açık `true` rızanın yerine
+  geçer. Tanım core'da değişirse bu kuralın kapsamı da değişir; rıza
+  aranmadan giden iki sayı da her turda loga yazılır. Belirsiz adres (birden
+  çok hesabın) ikisi de sayılmaz. `club:duyuru`'yu kapatmış yıl üyesinin
+  aidatı rızanın yerine geçmez. Yıl üyeliği yalnız bu kuralda sayılır: tanıtım
+  postasında ve öteki `duyuru` postalarında hiçbir şeyi değiştirmez. Hesap şablonuyla gönderilen `duyuru` da bu kurala
   girer. Yanıtlayanlara `islem` gönderimi ve Forms'un kendi `forms.*`
   postaları girmez.
 - **Hesapsız alıcıya duyuru** (`SKYNOTIFY_LIST_CONSENT=on`; bayrağın adı ilk
@@ -164,9 +168,9 @@ satırları (giriş kodları) toplu şerit alınmadan önce işçilere verilir.
 | Sonuç | |
 |---|---|
 | `suppressed: no_promotional_consent` | tanıtım izni yok: `failed`, atlanmış sayılır |
-| `suppressed: no_announcement_consent` | hesapsız adres ya da üye olmayan yanıtlayan, duyuru rızası yok: `failed`, atlanmış sayılır |
+| `suppressed: no_announcement_consent` | hesapsız adres ya da kulüp üyesi de yıl üyesi de olmayan yanıtlayan, duyuru rızası yok: `failed`, atlanmış sayılır |
 | bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken yaşına göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
-| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve 48 saat sonra böyle kapanır |
+| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
 
 **core kapalıysa** bilinmeyen rıza yok sayılmaz: satır bekler, gönderilmez
 (kapalı yönde). core başarısız olunca 30 saniye sorulmaz (devre kesici).
