@@ -167,8 +167,8 @@ func TestAnApproverChangesTheChannels(t *testing.T) {
 	if n := w.count(`SELECT count(*) FROM inbox_items`); n != 0 {
 		t.Fatalf("%d items of a rejected request and one without the inbox", n)
 	}
-	if task := w.task(approved.send()); !slices.Equal(task.Channels, []string{"email"}) {
-		t.Errorf("the send's channels = %v", task.Channels)
+	if n := w.count(`SELECT count(*) FROM mail_tasks WHERE id = $1 AND channels = '{email}'`, approved.send()); n != 1 {
+		t.Error("the send still names the inbox")
 	}
 
 	added := w.submit("elif", w.groupRequest("email", "inbox"))
