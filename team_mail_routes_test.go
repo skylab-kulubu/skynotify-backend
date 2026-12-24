@@ -57,9 +57,18 @@ var (
 type teamVerdicts struct {
 	mu  sync.Mutex
 	off map[string][]string
+	// asked, when set, runs once as core is asked next.
+	asked func()
 }
 
 func (v *teamVerdicts) Resolve(_ context.Context, category string, recipients []consent.Recipient) ([]consent.Result, error) {
+	v.mu.Lock()
+	asked := v.asked
+	v.asked = nil
+	v.mu.Unlock()
+	if asked != nil {
+		asked()
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	results := make([]consent.Result, len(recipients))

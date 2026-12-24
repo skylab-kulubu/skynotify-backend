@@ -216,7 +216,7 @@ type MailApprovalItem struct {
 	LastEvent *MailApprovalEvent `json:"last_event"`
 	// When it goes out; null for at its approval.
 	Schedule *MailApprovalSchedule `json:"schedule" extensions:"x-nullable"`
-	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
+	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds and mail is among its channels. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved, as submitted. Null for a request submitted while SkyNotify's purposes were off: approved while they are on, it goes as duyuru, club:duyuru.
 	SendPurposeFields
@@ -259,9 +259,9 @@ type MailApprovalNotification struct {
 // channels, before their preferences and the suppressions, which are read as
 // it is sent.
 type ChannelCounts struct {
-	// How many have an address the mail goes to; null when the request sends no mail, or Keycloak did not say in time.
+	// At most how many get the mail: those with an address, before the preferences and suppressions read as it is sent. Null when the request sends no mail, or Keycloak did not say in time.
 	Email *int64 `json:"email"`
-	// How many have an account an inbox item is written to; null when the request does not go to the inbox, or Keycloak did not say in time.
+	// At most how many get an inbox item: those with an account, before the preferences read as it is sent. Null when the request does not go to the inbox, or Keycloak did not say in time.
 	Inbox *int64 `json:"inbox"`
 }
 
@@ -466,7 +466,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			BodyVariables:            send.variables,
 			At:                       now,
 			DeadlineAt:               now.Add(mailApprovalDeadline),
-			TrackingRequested:        !send.inboxOnly() && operatorTracking(h.mailer, send.tracking),
+			TrackingRequested:        operatorTracking(h.mailer, send.tracking),
 			Purpose:                  send.purpose.Purpose,
 			Category:                 send.purpose.Category,
 			TransactionalStatement:   send.purpose.TransactionalStatement,
@@ -591,7 +591,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 // Get godoc
 //
 //	@Summary		Read a request for approval
-//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. channels and inbox say where it goes and what its inbox items say, channel_counts how many people each channel reaches now. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; inbox, the items written and who got none, by why; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
+//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. channels and inbox say where it goes and what its inbox items say, channel_counts at most how many people each channel reaches, counted now, before their preferences, which are read as it is sent. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; inbox, the items written and who got none, by why; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			id	path		string	true	"Request ID"

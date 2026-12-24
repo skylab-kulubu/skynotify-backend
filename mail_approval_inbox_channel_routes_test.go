@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -344,5 +345,191 @@ func TestARequestsInboxTextIsWrittenAgain(t *testing.T) {
 	}
 	if seen := w.channelsOf(again.ID); seen.Inbox == nil || !slices.Equal(seen.Channels, []string{"email", "inbox"}) {
 		t.Errorf("it reads %+v", seen)
+	}
+}
+
+// Two approvers approving a request to the inbox at once send it once: whoever
+// comes second is told someone else is on it, and each person has one item.
+func TestTwoApproversAtOnceWriteEachInboxItemOnce(t *testing.T) {
+	w := approvalInboxWorld(t, true, nil)
+	request := w.submit("elif", w.groupRequest("email", "inbox"))
+	w.mail.gate = make(chan struct{})
+	w.mail.entered = make(chan struct{}, 2)
+
+	type result struct {
+		status int
+		code   string
+	}
+	results := make(chan result, 2)
+	for _, who := range []string{"fatih", "yusuf"} {
+		go func() {
+			status, _, failure := w.act(who, request.ID, "approve", nil)
+			results <- result{status, failure.Code}
+		}()
+	}
+	select {
+	case <-w.mail.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no approval reached the mailer")
+	}
+	if first := <-results; first.status != fiber.StatusConflict || first.code != "mail_approval.busy" {
+		t.Fatalf("the approval that came second = %+v, want 409 mail_approval.busy", first)
+	}
+	close(w.mail.gate)
+	if second := <-results; second.status != fiber.StatusOK {
+		t.Fatalf("the approval that came first = %+v", second)
+	}
+
+	_, after := w.get("elif", request.ID)
+	if after.kinds() != "submitted,approved" || len(after.TaskIDs) != 1 {
+		t.Fatalf("after two approvals: %s %v", after.kinds(), after.TaskIDs)
+	}
+	if got := inboxPeople(t, w.store, after.send()); len(got) != 4 || w.count(`SELECT count(*) FROM inbox_items`) != 4 {
+		t.Errorf("items to %v, %d in all; want one for each of the 4", got, w.count(`SELECT count(*) FROM inbox_items`))
+	}
+}
+
+// What an approval asks before it takes the request's lock answers for the
+// request as it was read. Rejected and resubmitted in between with another
+// category or other channels, the request is not sent on those answers: the
+// approver reads it again.
+func TestARequestResubmittedWhileItIsApprovedIsNotSent(t *testing.T) {
+	for name, resubmitted := range map[string]func(w *teamWorld) map[string]any{
+		"another category": func(w *teamWorld) map[string]any {
+			return with(w.groupRequest("email", "inbox"), map[string]any{"category": "club:haber"})
+		},
+		"the inbox alone": func(w *teamWorld) map[string]any { return w.groupRequest("inbox") },
+		"the mail alone": func(w *teamWorld) map[string]any {
+			send := w.groupRequest("email")
+			delete(send, "inbox")
+			return send
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := approvalInboxWorld(t, true, nil)
+			// Mehmet turned club:haber off, which nobody asks about here.
+			w.verdicts.off["club:haber"] = []string{mehmet.sub}
+			request := w.submit("elif", w.groupRequest("email", "inbox"))
+			w.verdicts.asked = func() {
+				if status, _, failure := w.act("yusuf", request.ID, "reject", map[string]any{"reason": "Yanlış"}); status != fiber.StatusOK {
+					t.Errorf("reject = %d %+v", status, failure)
+				}
+				if status, _, failure := w.act("elif", request.ID, "resubmit", resubmitted(w)); status != fiber.StatusOK {
+					t.Errorf("resubmit = %d %+v", status, failure)
+				}
+			}
+			if status, _, failure := w.act("fatih", request.ID, "approve", nil); status != fiber.StatusConflict || failure.Code != "mail_approval.changed" {
+				t.Fatalf("approve = %d %+v, want 409 mail_approval.changed", status, failure)
+			}
+			if _, after := w.get("fatih", request.ID); after.State != "pending" || len(after.TaskIDs) != 0 {
+				t.Errorf("after the refusal: %s %v", after.State, after.TaskIDs)
+			}
+			if n := w.count(`SELECT count(*) FROM inbox_items`); n != 0 {
+				t.Errorf("%d items", n)
+			}
+			// Read again, it goes out as it is now.
+			if status, _, failure := w.act("fatih", request.ID, "approve", nil); status != fiber.StatusOK {
+				t.Errorf("approving it again = %d %+v", status, failure)
+			}
+		})
+	}
+}
+
+// Promotional content has no inbox channel: its consent is checked as each
+// mail goes out. Neither the submitter nor the approver puts it there.
+func TestAPromotionalRequestHasNoInboxChannel(t *testing.T) {
+	w := approvalInboxWorld(t, true, nil)
+	w.mail.Transactional = mailer.NewMailer(w.store, mailer.SMTPConfig{}, mailer.SenderOn, purposesOn(),
+		mailer.WithConsentGate(mailer.ConsentGate{Promotional: true}))
+	promotional := map[string]any{"commercial_content_absent": false}
+	for _, channels := range [][]string{{"email", "inbox"}, {"inbox"}} {
+		if status, _, failure := w.submitAs("elif", with(w.groupRequest(channels...), promotional)); status != fiber.StatusBadRequest || failure.Code != "send.inbox_promotional" {
+			t.Errorf("submitted to %v = %d %+v, want 400 send.inbox_promotional", channels, status, failure)
+		}
+	}
+
+	send := with(w.groupRequest("email"), promotional)
+	delete(send, "inbox")
+	request := w.submit("elif", send)
+	put := map[string]any{"channels": []string{"email", "inbox"}, "inbox": map[string]any{"title": "İndirim"}}
+	for _, action := range []string{"approve", "return"} {
+		if status, _, failure := w.act("fatih", request.ID, action, put); status != fiber.StatusBadRequest || failure.Code != "send.inbox_promotional" {
+			t.Errorf("%s putting the inbox in = %d %+v, want 400 send.inbox_promotional", action, status, failure)
+		}
+	}
+	if _, after := w.get("fatih", request.ID); after.State != "pending" || len(after.TaskIDs) != 0 {
+		t.Errorf("after the refusals: %s %v", after.State, after.TaskIDs)
+	}
+}
+
+// The channel turned off while a request is with its submitter: accepting it
+// is refused rather than sent as mail alone, and it stays returned until they
+// decline it.
+func TestTheInboxTurnedOffWhileARequestIsReturned(t *testing.T) {
+	w := approvalInboxWorld(t, true, nil)
+	request := w.submit("elif", w.groupRequest("email", "inbox"))
+	edit := map[string]any{"inbox": map[string]any{"title": "Buluşma cuma günü"}}
+	if status, _, failure := w.act("fatih", request.ID, "return", edit); status != fiber.StatusOK {
+		t.Fatalf("return = %d %+v", status, failure)
+	}
+	off := handlers.NewMailApprovalHandler(w.store, w.mail, w.directory, handlers.MailApprovalOptions{ClientID: "skynotify", Now: w.now, Teams: w.leaders})
+	w.app = teamApp(t, off, w.leaders)
+	if status, _, failure := w.act("elif", request.ID, "accept", nil); status != fiber.StatusConflict || failure.Code != "send.inbox_not_enabled" {
+		t.Errorf("off, the acceptance = %d %+v, want 409 send.inbox_not_enabled", status, failure)
+	}
+	if _, after := w.get("elif", request.ID); after.State != "returned" || len(after.TaskIDs) != 0 {
+		t.Errorf("after the refusal: %s %v", after.State, after.TaskIDs)
+	}
+	if n := w.count(`SELECT count(*) FROM inbox_items`); n != 0 {
+		t.Errorf("%d items", n)
+	}
+	if status, declined, failure := w.act("elif", request.ID, "decline", nil); status != fiber.StatusOK || declined.State != "declined" {
+		t.Errorf("decline = %d %+v", status, failure)
+	}
+}
+
+// A request to the inbox alone keeps that tracking was asked for, resubmitted
+// too: the mail an approver puts in is tracked, and without one nothing is.
+func TestARequestToTheInboxAloneKeepsItsTracking(t *testing.T) {
+	w, _ := trackedWorld(t, true)
+	w.serve(handlers.MailApprovalOptions{ManualInbox: true})
+	send := with(w.listSend(), map[string]any{"mail_list_id": w.group, "tracking": true, "channels": []string{"inbox"},
+		"inbox": map[string]any{"title": "Buluşma cumaya"}})
+	submitted := func() uuid.UUID {
+		t.Helper()
+		var answer struct {
+			ID       uuid.UUID `json:"id"`
+			Tracking bool      `json:"tracking"`
+		}
+		if status, raw := w.call("elif", fiber.MethodPost, "/v1/mail_approvals", send, &answer); status != fiber.StatusCreated || !answer.Tracking {
+			t.Fatalf("submit = %d %s, want tracking kept", status, raw)
+		}
+		return answer.ID
+	}
+	both := map[string]any{"channels": []string{"email", "inbox"}}
+
+	id := submitted()
+	if status, _, failure := w.act("fatih", id, "reject", map[string]any{"reason": "Olmaz"}); status != fiber.StatusOK {
+		t.Fatalf("reject = %d %+v", status, failure)
+	}
+	if status, _, failure := w.act("elif", id, "resubmit", send); status != fiber.StatusOK {
+		t.Fatalf("resubmit = %d %+v", status, failure)
+	}
+	for name, id := range map[string]uuid.UUID{"submitted": submitted(), "resubmitted": id} {
+		status, approved, failure := w.act("fatih", id, "approve", both)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s: with the mail = %d %+v", name, status, failure)
+		}
+		if requested, rows := w.trackingOf(approved.send()); !requested || len(rows) != 2 {
+			t.Errorf("%s: with the mail tracking_requested %v, rows %+v; want it tracked", name, requested, rows)
+		}
+	}
+
+	status, approved, failure := w.act("fatih", submitted(), "approve", nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("to the inbox alone = %d %+v", status, failure)
+	}
+	if requested, rows := w.trackingOf(approved.send()); requested || len(rows) != 0 {
+		t.Errorf("to the inbox alone tracking_requested %v, rows %+v", requested, rows)
 	}
 }
