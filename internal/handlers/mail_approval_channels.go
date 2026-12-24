@@ -122,7 +122,8 @@ func (h *mailApprovalHandlerImpl) editedInbox(a database.MailApproval, toGroup b
 // channelChanges is what differs between two of a request's channels and
 // inbox texts, as its history records it.
 func channelChanges(channels []string, text []byte, nowChannels []string, nowText []byte) []MailApprovalChange {
-	var changes []MailApprovalChange
+	// Never nil: an event records its changes as an array.
+	changes := []MailApprovalChange{}
 	if !slices.Equal(channels, nowChannels) {
 		before, _ := json.Marshal(channels)
 		after, _ := json.Marshal(nowChannels)
