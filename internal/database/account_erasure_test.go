@@ -224,26 +224,29 @@ INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title,
     ('81000000-0000-4000-8000-000000000001', '` + erasedSub + `', '80000000-0000-4000-8000-000000000001', 'team.joined', 'Ekibe katıldın', '', '/teams/1', now() + interval '1 day'),
     ('81000000-0000-4000-8000-000000000002', '` + otherSub + `', '80000000-0000-4000-8000-000000000001', 'team.joined', 'Ekibe biri katıldı', 'Deniz Yılmaz ekibe katıldı', NULL, now() + interval '1 day');
 INSERT INTO notifications (id, type, sent_by, idempotency_key, request_sha256) VALUES
-    ('80000000-0000-4000-8000-000000000002', 'team.joined', 'service-account-core', 'k2', 'x');
+    ('80000000-0000-4000-8000-000000000002', 'team.joined', 'service-account-core', 'k2', 'x'),
+    ('80000000-0000-4000-8000-000000000003', 'team.joined', 'service-account-core', 'k3', 'x');
 INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title, summary, link, expires_at) VALUES
-    ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day');
+    ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day'),
+    ('81000000-0000-4000-8000-000000000004', '` + otherSub + `', '80000000-0000-4000-8000-000000000003', 'team.joined', 'Ekibe biri katıldı', 'Ekibe katılan: Deniz Yılmaz', NULL, now() + interval '1 day');
 
--- Deniz's two phones go; Ayşe's stays.
 -- Two News sends approved in core: Deniz approved one and submitted the other.
 INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by, requested_by,
                                  self_approved, expected_version, result) VALUES
     ('40000000-0000-4000-8000-00000000000a', 'service-account-core', 'news:1', 'x', 'core', '` + erasedSub + `', '` + otherSub + `', false, 1, '{}'),
     ('40000000-0000-4000-8000-00000000000c', 'service-account-core', 'news:2', 'x', 'core', '` + otherSub + `', '` + erasedSub + `', false, 1, '{}');
+-- Deniz's two phones go; Ayşe's stays.
 INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission) VALUES
     ('82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'skyapp', 'ios', 'fid', 'deniz-1', 'granted'),
     ('82000000-0000-4000-8000-000000000002', '` + erasedSub + `', 'skyapp', 'android', 'fcm_token', 'deniz-2', 'denied'),
     ('82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'skyapp', 'ios', 'fid', 'ayse-1', 'granted');
--- The push to Deniz goes, and the one to Ayşe that names Deniz; her other one
--- stays.
+-- The push to Deniz goes, and those to Ayşe that name Deniz, the one whose text
+-- was cut in the middle of the name too; her other one stays.
 INSERT INTO push_deliveries (id, notification_id, device_id, user_id, title, body, data, expires_at) VALUES
     ('83000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'Ekibe katıldın', '', '{"link": "/teams/1"}', now() + interval '1 day'),
     ('83000000-0000-4000-8000-000000000002', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe biri katıldı', 'Deniz Yılmaz ekibe katıldı', '{}', now() + interval '1 day'),
-    ('83000000-0000-4000-8000-000000000003', '80000000-0000-4000-8000-000000000002', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe katıldın', '', '{}', now() + interval '1 day');
+    ('83000000-0000-4000-8000-000000000003', '80000000-0000-4000-8000-000000000002', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe katıldın', '', '{}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000004', '80000000-0000-4000-8000-000000000003', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe biri katıldı', 'Ekibe katılan: Deniz Yıl…', '{}', now() + interval '1 day');
 `
 
 // erasureTables names every table erasure may touch and the key each row is
@@ -397,7 +400,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureTrackingEventsDeleted:      0,
 		AccountErasureTrackingLinksCleared:       0,
 		AccountErasureInboxItemsDeleted:          1,
-		AccountErasureInboxItemsNamingDeleted:    1,
+		AccountErasureInboxItemsNamingDeleted:    2,
 		AccountErasureSuppressionsDeleted:        2,
 		AccountErasureUnsubscribesDeleted:        1,
 		AccountErasureAttachmentsDeleted:         2,
@@ -407,7 +410,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureScheduleRecipientsCleared:  0,
 		AccountErasureSendDraftsDeleted:          0,
 		AccountErasureSendDraftRecipientsRemoved: 0,
-		AccountErasurePushDeliveriesDeleted:      2,
+		AccountErasurePushDeliveriesDeleted:      3,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
@@ -458,10 +461,10 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 			"70000000-0000-4000-8000-000000000032", "70000000-0000-4000-8000-000000000033",
 			"70000000-0000-4000-8000-000000000061", "70000000-0000-4000-8000-000000000071",
 		},
-		// Deniz's own item, and Ayşe's that names Deniz; her other item stays.
-		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002"},
+		// Deniz's own item, and Ayşe's that name Deniz; her other item stays.
+		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002", "81000000-0000-4000-8000-000000000004"},
 		"device_registrations": {"82000000-0000-4000-8000-000000000001", "82000000-0000-4000-8000-000000000002"},
-		"push_deliveries":      {"83000000-0000-4000-8000-000000000001", "83000000-0000-4000-8000-000000000002"},
+		"push_deliveries":      {"83000000-0000-4000-8000-000000000001", "83000000-0000-4000-8000-000000000002", "83000000-0000-4000-8000-000000000004"},
 		// The file still to go out to Deniz and his sent mail's record;
 		// Ayşe's stays.
 		"mail_attachments": {"50000000-0000-4000-8000-0000000000f1/1", "50000000-0000-4000-8000-0000000000a1/1"},

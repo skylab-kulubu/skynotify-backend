@@ -612,12 +612,18 @@ var keepNamesSteps = []erasureStep{
 	},
 	{
 		// Before the person's phones go, which would take theirs along
-		// uncounted.
+		// uncounted, and before the inbox items naming the person: a body
+		// cut in the middle of the name is found by its item's whole text.
 		name:  "push deliveries to or naming the person",
 		count: AccountErasurePushDeliveriesDeleted,
 		sql: `DELETE FROM push_deliveries p
 		      WHERE p.user_id = @subject::uuid
-		         OR ` + nameIn("p.title") + ` OR ` + nameIn("p.body") + ` OR ` + nameIn("COALESCE(p.data ->> 'link', '')"),
+		         OR ` + nameIn("p.title") + ` OR ` + nameIn("p.body") + ` OR ` + nameIn("COALESCE(p.data ->> 'link', '')") + `
+		         OR EXISTS (SELECT 1
+		                    FROM inbox_items i
+		                    WHERE i.notification_id = p.notification_id
+		                      AND i.user_id = p.user_id
+		                      AND ` + nameIn("i.summary") + `)`,
 	},
 	{
 		name:  "the person's devices",

@@ -39,8 +39,8 @@ kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 | `directory_unavailable` | Yalnız push için sorulan kişide Keycloak yanıt vermedi |
 
 Keycloak'a yalnız telefonu olan kişi için, e-postayla birlikte en çok bir kez
-sorulur. Yalnız push için sorulan kişide yanıt gelmezse o kişinin push'u
-atlanır; e-posta, kutu ve öteki alıcılar sürer. Üç kişide yanıt gelmezse o
+sorulur. Yalnız push için sorulan kişide 2 saniyede yanıt gelmezse o kişinin
+push'u atlanır; e-posta, kutu ve öteki alıcılar sürer. Üç kişide yanıt gelmezse o
 bildirimde başkası sorulmaz. Atlanan push aynı anahtarla yeniden denenmez.
 E-postanın adresi için sorulan kişide yanıt gelmezse hiçbir şey saklanmaz
 (`503 notification.directory_unavailable`).
@@ -85,7 +85,8 @@ sayılar, `"event":"push_sweep"`):
 - sonucu yazılmış satır 7 gün sonra silinir.
 
 Hesap silme, kişinin satırlarını ve metni onu adıyla ya da adresiyle anan
-satırları siler (`push_deliveries_deleted`).
+satırları siler (`push_deliveries_deleted`). Kısaltılmış gövdede yarım kalan ad,
+kutu öğesinin tam metninden bulunur.
 
 **Yedekten dönüş:** eski döküm, çıkışta silinmiş ya da başka hesaba geçmiş bir
 telefonu eski kişiye geri getirir. Dönüşten sonra, push açılmadan önce

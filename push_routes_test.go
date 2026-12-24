@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 )
 
@@ -366,6 +369,26 @@ func TestPushDoesNotHoldTheOtherChannelsBack(t *testing.T) {
 	result := w.send("down", joined(many...))
 	if got := result.Channels["push"]; got.Queued != 0 || got.Skipped["directory_unavailable"] != 6 || result.Channels["inbox"].Queued != 6 || w.people.asked != 3 {
 		t.Errorf("Keycloak down: %+v, asked %d times", result, w.people.asked)
+	}
+}
+
+// A Keycloak that takes the request and does not answer holds a lookup for
+// push only for its budget; the e-mail and the inbox go.
+func TestPushDoesNotWaitForAKeycloakThatHangs(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(func() { close(release); server.Close() })
+	w := newPushWorld(t, push.On)
+	w.people.keycloak = keycloak.NewClient(server.URL+"/realms/e-skylab", "", "skynotify", "test")
+	w.phone(personAyse, "granted")
+	started := time.Now()
+	result := w.send("hangs", reminder("evt-9", recipient(personAyse, "ayse@example.com", "email", "push")))
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("answered after %s", took)
+	}
+	if got := result.Channels["push"]; !reflect.DeepEqual(got, handlers.ChannelResult{Skipped: map[string]int{"directory_unavailable": 1}}) ||
+		result.Channels["email"].Queued != 1 || result.Channels["inbox"].Queued != 1 {
+		t.Errorf("result %+v", result)
 	}
 }
 
