@@ -32,7 +32,7 @@ func TestPushWorkerPreference(t *testing.T) {
 	}{
 		{"allowed", "sent", "", "sent", nil},
 		{"turned off", "failed", "opted_out", "refused", nil},
-		{"not answered about", "failed", "opted_out", "refused", nil},
+		{"not answered about", "pending", "preference_unavailable", "retry", errPreferenceUnavailable},
 		{"unavailable", "pending", "preference_unavailable", "retry", errPreferenceUnavailable},
 		{"waiting list unavailable", "", "", "", errDeliveryStore},
 	} {

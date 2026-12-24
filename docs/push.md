@@ -39,6 +39,13 @@ süresinin son dakikasında, bir sonraki denemeden önce yeniler.
 iOS teslimi için APNs anahtarı doğrudan Firebase projesine yüklenir. Bu
 anahtar SkyNotify'a verilmez.
 
+`on` yapmadan önce:
+
+- [core-backend#779](https://github.com/skylab-kulubu/core-backend/pull/779)
+  yayında olmalı: tercih oradan sorulur. Yayında değilse core soruyu reddeder ve
+  bir dakikadan eski satırlar gönderilmeden kapanır.
+- Yukarıdaki ayarlar ve APNs anahtarı verilmiş, `validate` ile denenmiş olmalı.
+
 ## Kime gider
 
 - **Yalnız `allowed_channels`'ında `push` olan kişiye, tür zorunlu olsa da.**
@@ -150,8 +157,7 @@ ve türün tercih kategorisiyle (`event:updates`, `event:reminders`,
 `event:messages`) sorulur. Bir dakikadan yeni satırda bildirimin kendi
 `allowed_channels`'ı geçerlidir, sorulmaz; core'un yanıtı da bir dakika
 kullanılır. Bir soru, o türden bekleyen en çok 1000 kişiyi birlikte sorar.
-**core bu kanalı ve kategorileri tanıyana kadar bir dakikadan eski satır
-gönderilmez**, süresi dolunca kapanır.
+core'un henüz tanımadığı yeni hesabın satırı da yanıt gelmemiş gibi bekler.
 
 Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
 satırları da silinir. Son okumayla ağ isteği arasında kısa bir aralık kalır:

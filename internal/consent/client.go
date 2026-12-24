@@ -233,8 +233,9 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 
 // PushAllowed asks core, in one call, which of at most ResolveBatch people let
 // a push of category (event:updates, event:reminders, event:messages) reach
-// them now. A person core does not know is not in the answer's true ones. Any
-// error is no answer for anyone, and names no person.
+// them now. A person core does not know (yet: its directory may be minutes
+// old) is left out of the answer. Any error is no answer for anyone, and names
+// no person.
 func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error) {
 	asked := make([]Recipient, len(people))
 	for i, person := range people {
@@ -246,7 +247,9 @@ func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid
 	}
 	allowed := make(map[uuid.UUID]bool, len(items))
 	for i, got := range items {
-		allowed[people[i]] = got.Matched && got.Allowed
+		if got.Matched {
+			allowed[people[i]] = got.Allowed
+		}
 	}
 	return allowed, nil
 }

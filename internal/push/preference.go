@@ -21,8 +21,8 @@ const (
 	preferenceBatch = 1000
 )
 
-// PreferenceReader says which of people let a push of category reach them now
-// (consent.Client).
+// PreferenceReader says which of people let a push of category reach them now;
+// one it does not know is not in the answer (consent.Client).
 type PreferenceReader interface {
 	PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error)
 }
@@ -70,7 +70,10 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 			return errPreferenceUnavailable
 		}
 		w.remember(category, answers, now)
-		known = w.allowed[key]
+		if known, ok = w.allowed[key]; !ok {
+			// Keycloak has the account (checkRecipient), core not yet.
+			return errPreferenceUnavailable
+		}
 	}
 	if !known.allowed {
 		return errOptedOut
