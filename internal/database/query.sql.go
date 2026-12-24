@@ -2565,6 +2565,20 @@ func (q *Queries) DeleteDevicesOverLimit(ctx context.Context, arg DeleteDevicesO
 	return err
 }
 
+const deleteDonePushDeliveries = `-- name: DeleteDonePushDeliveries :execrows
+DELETE FROM push_deliveries
+WHERE done_at < $1::timestamptz - interval '7 days'
+`
+
+// The sweep: a finished delivery is kept 7 days.
+func (q *Queries) DeleteDonePushDeliveries(ctx context.Context, at time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDonePushDeliveries, at)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredInboxItems = `-- name: DeleteExpiredInboxItems :execrows
 DELETE FROM inbox_items
 WHERE id IN (SELECT i.id
@@ -2907,23 +2921,29 @@ func (q *Queries) DeleteOldUnsubscribeReactivations(ctx context.Context, batchSi
 	return result.RowsAffected(), nil
 }
 
-const deleteOtherDevicesOfToken = `-- name: DeleteOtherDevicesOfToken :exec
+const deleteReplacedDevices = `-- name: DeleteReplacedDevices :exec
 DELETE FROM device_registrations
-WHERE app = $1::text
-  AND md5(token) = md5($2::text)
-  AND id <> $3::uuid
+WHERE (app = $1::text AND md5(token) = md5($2::text) AND id <> $3::uuid)
+   OR (id = $3::uuid AND user_id <> $4::uuid)
 `
 
-type DeleteOtherDevicesOfTokenParams struct {
-	App   string    `json:"app"`
-	Token string    `json:"token"`
-	ID    uuid.UUID `json:"id"`
+type DeleteReplacedDevicesParams struct {
+	App    string    `json:"app"`
+	Token  string    `json:"token"`
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
 }
 
-// A token is one installation's: the row another id holds with it goes,
-// whoever it was.
-func (q *Queries) DeleteOtherDevicesOfToken(ctx context.Context, arg DeleteOtherDevicesOfTokenParams) error {
-	_, err := q.db.Exec(ctx, deleteOtherDevicesOfToken, arg.App, arg.Token, arg.ID)
+// What a registration takes the place of: the row another id holds with the
+// token, whoever it was, and the id's own row when it was another person's.
+// The push deliveries still waiting for that person go with it.
+func (q *Queries) DeleteReplacedDevices(ctx context.Context, arg DeleteReplacedDevicesParams) error {
+	_, err := q.db.Exec(ctx, deleteReplacedDevices,
+		arg.App,
+		arg.Token,
+		arg.ID,
+		arg.UserID,
+	)
 	return err
 }
 
@@ -3182,6 +3202,25 @@ func (q *Queries) EndMailApprovalSchedule(ctx context.Context, arg EndMailApprov
 		&i.ApprovedHash,
 	)
 	return i, err
+}
+
+const expirePushDeliveries = `-- name: ExpirePushDeliveries :execrows
+UPDATE push_deliveries
+SET status      = 'expired',
+    done_at     = $1::timestamptz,
+    lease_until = NULL
+WHERE status = 'pending'
+  AND expires_at <= $1::timestamptz
+  AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
+`
+
+// The sweep: what nobody sent in time is over.
+func (q *Queries) ExpirePushDeliveries(ctx context.Context, at time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, expirePushDeliveries, at)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const findMailQueueItem = `-- name: FindMailQueueItem :one
@@ -6591,6 +6630,47 @@ func (q *Queries) InsertNotificationTypeRevision(ctx context.Context, arg Insert
 	return err
 }
 
+const insertPushDeliveries = `-- name: InsertPushDeliveries :one
+WITH phones AS (SELECT d.id, d.user_id
+                FROM device_registrations d
+                WHERE d.user_id = ANY ($1::uuid[])
+                  AND d.os_permission <> 'denied'
+                    FOR KEY SHARE SKIP LOCKED),
+     written AS (
+         INSERT INTO push_deliveries (notification_id, device_id, user_id, title, body, data, expires_at)
+             SELECT i.notification_id,
+                    p.id,
+                    p.user_id,
+                    i.title,
+                    CASE WHEN char_length(i.summary) > 240 THEN regexp_replace(left(i.summary, 239), '\s+$', '') || '…'
+                         ELSE i.summary END,
+                    CASE WHEN i.notification_type = 'event.message'
+                             THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
+                         ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
+                    LEAST(now() + interval '3 days', i.expires_at)
+             FROM phones p
+                      JOIN inbox_items i ON i.notification_id = $2::uuid AND i.user_id = p.user_id
+             RETURNING user_id)
+SELECT count(DISTINCT user_id)::int AS people
+FROM written
+`
+
+type InsertPushDeliveriesParams struct {
+	UserIds        []uuid.UUID `json:"user_ids"`
+	NotificationID uuid.UUID   `json:"notification_id"`
+}
+
+// One delivery for each phone of the people that may show it, with the title
+// of the person's inbox item and the start of its summary; an event.message
+// one carries no link. Answers how many people got at least one. A phone
+// being deleted right now is left out: its registration is not waited for.
+func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error) {
+	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.NotificationID)
+	var people int
+	err := row.Scan(&people)
+	return people, err
+}
+
 const insertSMTPRefusalBounce = `-- name: InsertSMTPRefusalBounce :exec
 INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code)
 VALUES ($1, 'smtp', 'hard', 'failed', $2::text, $3::int)
@@ -8989,6 +9069,42 @@ func (q *Queries) ListPublishedMainModes(ctx context.Context, templateIds []uuid
 	for rows.Next() {
 		var i ListPublishedMainModesRow
 		if err := rows.Scan(&i.TemplateID, &i.MainMode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPushPeople = `-- name: ListPushPeople :many
+
+SELECT user_id, bool_or(os_permission <> 'denied')::boolean AS permitted
+FROM device_registrations
+WHERE user_id = ANY ($1::uuid[])
+GROUP BY user_id
+`
+
+type ListPushPeopleRow struct {
+	UserID    uuid.UUID `json:"user_id"`
+	Permitted bool      `json:"permitted"`
+}
+
+// The push channel (docs/push.md).
+// Which of the people have a phone, and whether any of it may show a
+// notification.
+func (q *Queries) ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]ListPushPeopleRow, error) {
+	rows, err := q.db.Query(ctx, listPushPeople, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPushPeopleRow
+	for rows.Next() {
+		var i ListPushPeopleRow
+		if err := rows.Scan(&i.UserID, &i.Permitted); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -14277,17 +14393,13 @@ INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token,
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, $9)
 ON CONFLICT (id) DO UPDATE
-    SET user_id       = EXCLUDED.user_id,
-        app           = EXCLUDED.app,
+    SET app           = EXCLUDED.app,
         platform      = EXCLUDED.platform,
         token_kind    = EXCLUDED.token_kind,
         token         = EXCLUDED.token,
         os_permission = EXCLUDED.os_permission,
         app_version   = EXCLUDED.app_version,
         locale        = EXCLUDED.locale,
-        created_at    = CASE
-                            WHEN device_registrations.user_id = EXCLUDED.user_id THEN device_registrations.created_at
-                            ELSE EXCLUDED.created_at END,
         last_seen_at  = EXCLUDED.last_seen_at
 RETURNING id, user_id, app, platform, token_kind, token, os_permission, app_version, locale, created_at, last_seen_at
 `
@@ -14304,8 +14416,7 @@ type UpsertDeviceRegistrationParams struct {
 	Locale       string    `json:"locale"`
 }
 
-// Writes or refreshes a device. One that was another person's is the
-// caller's from now on, as a new one.
+// Writes or refreshes the person's device.
 func (q *Queries) UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error) {
 	row := q.db.QueryRow(ctx, upsertDeviceRegistration,
 		arg.ID,

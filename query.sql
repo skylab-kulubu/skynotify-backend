@@ -3933,32 +3933,27 @@ FROM (SELECT DISTINCT hashtextextended(part, 0) AS key
                          'skynotify:device-token:' || sqlc.arg(app)::text || ':' || md5(sqlc.arg(token)::text)]) AS part
       ORDER BY 1) AS keys;
 
--- A token is one installation's: the row another id holds with it goes,
--- whoever it was.
--- name: DeleteOtherDevicesOfToken :exec
+-- What a registration takes the place of: the row another id holds with the
+-- token, whoever it was, and the id's own row when it was another person's.
+-- The push deliveries still waiting for that person go with it.
+-- name: DeleteReplacedDevices :exec
 DELETE FROM device_registrations
-WHERE app = sqlc.arg(app)::text
-  AND md5(token) = md5(sqlc.arg(token)::text)
-  AND id <> sqlc.arg(id)::uuid;
+WHERE (app = sqlc.arg(app)::text AND md5(token) = md5(sqlc.arg(token)::text) AND id <> sqlc.arg(id)::uuid)
+   OR (id = sqlc.arg(id)::uuid AND user_id <> sqlc.arg(user_id)::uuid);
 
--- Writes or refreshes a device. One that was another person's is the
--- caller's from now on, as a new one.
+-- Writes or refreshes the person's device.
 -- name: UpsertDeviceRegistration :one
 INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission, app_version, locale)
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(app), sqlc.arg(platform), sqlc.arg(token_kind), sqlc.arg(token),
         sqlc.arg(os_permission), sqlc.arg(app_version), sqlc.arg(locale))
 ON CONFLICT (id) DO UPDATE
-    SET user_id       = EXCLUDED.user_id,
-        app           = EXCLUDED.app,
+    SET app           = EXCLUDED.app,
         platform      = EXCLUDED.platform,
         token_kind    = EXCLUDED.token_kind,
         token         = EXCLUDED.token,
         os_permission = EXCLUDED.os_permission,
         app_version   = EXCLUDED.app_version,
         locale        = EXCLUDED.locale,
-        created_at    = CASE
-                            WHEN device_registrations.user_id = EXCLUDED.user_id THEN device_registrations.created_at
-                            ELSE EXCLUDED.created_at END,
         last_seen_at  = EXCLUDED.last_seen_at
 RETURNING *;
 
@@ -3999,6 +3994,59 @@ WHERE id = sqlc.arg(id)::uuid
 -- name: DeleteUnseenDevices :execrows
 DELETE FROM device_registrations
 WHERE last_seen_at < sqlc.arg(at)::timestamptz - interval '270 days';
+
+-- The push channel (docs/push.md).
+
+-- Which of the people have a phone, and whether any of it may show a
+-- notification.
+-- name: ListPushPeople :many
+SELECT user_id, bool_or(os_permission <> 'denied')::boolean AS permitted
+FROM device_registrations
+WHERE user_id = ANY (sqlc.arg(user_ids)::uuid[])
+GROUP BY user_id;
+
+-- One delivery for each phone of the people that may show it, with the title
+-- of the person's inbox item and the start of its summary; an event.message
+-- one carries no link. Answers how many people got at least one. A phone
+-- being deleted right now is left out: its registration is not waited for.
+-- name: InsertPushDeliveries :one
+WITH phones AS (SELECT d.id, d.user_id
+                FROM device_registrations d
+                WHERE d.user_id = ANY (sqlc.arg(user_ids)::uuid[])
+                  AND d.os_permission <> 'denied'
+                    FOR KEY SHARE SKIP LOCKED),
+     written AS (
+         INSERT INTO push_deliveries (notification_id, device_id, user_id, title, body, data, expires_at)
+             SELECT i.notification_id,
+                    p.id,
+                    p.user_id,
+                    i.title,
+                    CASE WHEN char_length(i.summary) > 240 THEN regexp_replace(left(i.summary, 239), '\s+$', '') || '…'
+                         ELSE i.summary END,
+                    CASE WHEN i.notification_type = 'event.message'
+                             THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
+                         ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
+                    LEAST(now() + interval '3 days', i.expires_at)
+             FROM phones p
+                      JOIN inbox_items i ON i.notification_id = sqlc.arg(notification_id)::uuid AND i.user_id = p.user_id
+             RETURNING user_id)
+SELECT count(DISTINCT user_id)::int AS people
+FROM written;
+
+-- The sweep: what nobody sent in time is over.
+-- name: ExpirePushDeliveries :execrows
+UPDATE push_deliveries
+SET status      = 'expired',
+    done_at     = sqlc.arg(at)::timestamptz,
+    lease_until = NULL
+WHERE status = 'pending'
+  AND expires_at <= sqlc.arg(at)::timestamptz
+  AND (lease_until IS NULL OR lease_until <= sqlc.arg(at)::timestamptz);
+
+-- The sweep: a finished delivery is kept 7 days.
+-- name: DeleteDonePushDeliveries :execrows
+DELETE FROM push_deliveries
+WHERE done_at < sqlc.arg(at)::timestamptz - interval '7 days';
 
 -- Bounces and the suppression list (README,
 -- "Geri dönen posta ve bastırma listesi").

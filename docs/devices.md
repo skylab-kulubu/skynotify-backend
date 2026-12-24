@@ -1,8 +1,8 @@
 # Cihaz kaydı: `/v1/me/devices`
 
 Uygulama, kişinin telefonunu anlık bildirim için burada kaydeder, tazeler ve
-siler. **Bugün hiçbir cihaza bildirim gönderilmez**; gönderim ayrı bir sürümle
-gelir ve bu kayıtları okur.
+siler. **Bugün hiçbir cihaza bildirim gönderilmez**; `push` kanalı
+([`push.md`](push.md)) bu kayıtları okur.
 
 Kimlik zinciri uygulama içi kutununkiyle aynıdır ([`inbox.md`](inbox.md#kişinin-kendi-uçları)):
 kişinin kendi token'ı, `aud`'unda `skynotify`; rol istenmez, servis token'ı
