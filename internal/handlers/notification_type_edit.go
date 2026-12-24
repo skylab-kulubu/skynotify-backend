@@ -309,6 +309,9 @@ func operatorChange(now database.NotificationTypeSnapshot, channels []string, in
 	if now.Required && now.GoesTo(ChannelEmail) && !next.GoesTo(ChannelEmail) {
 		return next, nil, errRequiredEmailLocked
 	}
+	if err := checkPushChannel(next.DefaultChannels); err != nil {
+		return next, nil, err
+	}
 	if next.GoesTo(ChannelInbox) && next.Inbox == nil {
 		return next, nil, errInboxVariantRequired
 	}
@@ -375,14 +378,14 @@ func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision int, channels []str
 // PatchType godoc
 //
 //	@Summary		Change a notification type's channels or inbox text
-//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
+//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key; push needs inbox. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
 //	@Param			key		path		string							true	"The type's key"
 //	@Param			body	body		requests.PatchNotificationType	true	"The change"
 //	@Success		200		{object}	handlers.EditedNotificationType
-//	@Failure		400		{object}	apperrors.Problem	"validation.error (code not_editable: category, required, lane, sample_variables); notification_type.inbox_variant_required"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error (code not_editable: category, required, lane, sample_variables); notification_type.push_requires_inbox; notification_type.inbox_variant_required"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"Not Found"
 //	@Failure		409		{object}	apperrors.Problem	"notification_type.revision_conflict (params.revision: the type's now)"
