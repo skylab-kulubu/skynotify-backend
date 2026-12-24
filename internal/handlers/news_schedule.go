@@ -77,12 +77,12 @@ func (h *newsSendHandlerImpl) Schedule(c fiber.Ctx) error {
 	if !h.options.Enabled {
 		return errNewsSendOff
 	}
-	if !h.options.Schedule {
-		return errScheduleNotSupported
-	}
 	var params requests.ScheduleNews
 	if err := c.Bind().Body(&params); err != nil {
 		return err
+	}
+	if !h.options.Schedule {
+		return errScheduleNotSupported
 	}
 	send, err := h.prepare(c, params.SendNews)
 	if err != nil {
