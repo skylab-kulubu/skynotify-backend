@@ -479,14 +479,15 @@ type Querier interface {
 	GetMailingListByIdIncludingArchived(ctx context.Context, id uuid.UUID) (MailingList, error)
 	// The News send whose missing recipients are asked for (POST
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
-	// content is still kept, and whether any of its rows is still to go out.
+	// content is still kept, and whether it, or any of its rows, is still to go out.
 	GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error)
 	// A News send approved in core (POST /v1/news_sends/approved; migration
 	// 20261223190000): the answer its caller's Idempotency-Key was given, and the
 	// request it was used with.
 	GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendApprovalByKeyParams) (GetNewsSendApprovalByKeyRow, error)
 	// The send of a News record to an audience that holds a new one back, if
-	// there is one: a send not cancelled (open or done), else a cancelled one
+	// there is one: a send not cancelled (scheduled, open or done; one that could
+	// not go out holds nothing back), else a cancelled one
 	// whose rows are still queued or being sent (a cancel leaves the rows being
 	// sent to finish; a retry or an expired lease puts one back for the reaper
 	// to cancel). A cancelled send whose rows are all done holds nothing back:
@@ -1167,8 +1168,11 @@ type Querier interface {
 	SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error)
 	SetMailTaskInbox(ctx context.Context, arg SetMailTaskInboxParams) error
 	SetMailTaskInboxCounts(ctx context.Context, arg SetMailTaskInboxCountsParams) error
+	// A scheduled News send's numbers, when it fires.
+	SetMailTaskNewsCounts(ctx context.Context, arg SetMailTaskNewsCountsParams) error
 	// A News send's source (POST /v1/news_sends):
-	// written in the transaction that queues the send, after its rows.
+	// written in the transaction that queues the send, after its rows; a scheduled
+	// one's when it is scheduled, without its numbers.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	// An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
@@ -1186,6 +1190,9 @@ type Querier interface {
 	// so the two are one: a process that dies before it commits wrote neither. The
 	// one person a single mail went to is on its row now, not here.
 	SetScheduleFired(ctx context.Context, arg SetScheduleFiredParams) (int64, error)
+	// The record a scheduled News send goes out with, beside SetMailTaskSchedule in
+	// its transaction: the version it is refreshed to, and what its inbox items say.
+	SetScheduledNewsRecord(ctx context.Context, arg SetScheduledNewsRecordParams) error
 	// Required variable sets are sorted byte by byte (COLLATE "C"), the order the
 	// handler sorts a contract set in and a missing list comes in, whatever the
 	// database's collation.

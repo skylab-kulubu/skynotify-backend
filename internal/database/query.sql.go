@@ -458,6 +458,9 @@ RETURNING mt.id,
     mt.scheduled_at::timestamptz AS scheduled_at,
     mt.fire_attempts,
     mt.channels,
+    mt.source_ref,
+    mt.source_audience,
+    COALESCE(mt.source_snapshot ->> 'kind', '')::text AS source_record_kind,
     mt.schedule_claimed_at::timestamptz AS claimed_at,
     (statement_timestamp() > mt.scheduled_at + make_interval(secs => $3::int))::boolean AS too_late
 `
@@ -482,6 +485,9 @@ type ClaimDueScheduleRow struct {
 	ScheduledAt            time.Time  `json:"scheduled_at"`
 	FireAttempts           int        `json:"fire_attempts"`
 	Channels               []string   `json:"channels"`
+	SourceRef              *string    `json:"source_ref"`
+	SourceAudience         *string    `json:"source_audience"`
+	SourceRecordKind       string     `json:"source_record_kind"`
 	ClaimedAt              time.Time  `json:"claimed_at"`
 	TooLate                bool       `json:"too_late"`
 }
@@ -514,6 +520,9 @@ func (q *Queries) ClaimDueSchedule(ctx context.Context, arg ClaimDueSchedulePara
 		&i.ScheduledAt,
 		&i.FireAttempts,
 		&i.Channels,
+		&i.SourceRef,
+		&i.SourceAudience,
+		&i.SourceRecordKind,
 		&i.ClaimedAt,
 		&i.TooLate,
 	)
@@ -4877,10 +4886,11 @@ SELECT mt.id,
        mt.channels,
        mt.inbox,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
-       EXISTS (SELECT 1
-               FROM mail_queue q
-               WHERE q.task_id = mt.id
-                 AND q.status IN ('pending', 'processing'))::boolean                     AS open
+       (COALESCE(mt.schedule_state, '') IN ('scheduled', 'firing')
+           OR EXISTS (SELECT 1
+                      FROM mail_queue q
+                      WHERE q.task_id = mt.id
+                        AND q.status IN ('pending', 'processing')))::boolean             AS open
 FROM mail_tasks mt
 WHERE mt.id = $1
 `
@@ -4903,7 +4913,7 @@ type GetNewsResendSourceRow struct {
 
 // The News send whose missing recipients are asked for (POST
 // /v1/news_sends/{id}/resend-missing): what it was made of, whether its
-// content is still kept, and whether any of its rows is still to go out.
+// content is still kept, and whether it, or any of its rows, is still to go out.
 func (q *Queries) GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error) {
 	row := q.db.QueryRow(ctx, getNewsResendSource, id)
 	var i GetNewsResendSourceRow
@@ -4953,10 +4963,13 @@ func (q *Queries) GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendA
 }
 
 const getNewsSendByAudience = `-- name: GetNewsSendByAudience :one
-SELECT mt.id, (mt.cancelled_at IS NOT NULL)::boolean AS cancelled
+SELECT mt.id,
+       (mt.cancelled_at IS NOT NULL)::boolean AS cancelled,
+       (COALESCE(mt.schedule_state, '') IN ('scheduled', 'firing'))::boolean AS waiting
 FROM mail_tasks mt
 WHERE mt.source_ref = $1::text
   AND mt.source_audience = $2::text
+  AND mt.schedule_state IS DISTINCT FROM 'fire_failed'
   AND (mt.cancelled_at IS NULL
     OR EXISTS (SELECT 1
                FROM mail_queue q
@@ -4974,10 +4987,12 @@ type GetNewsSendByAudienceParams struct {
 type GetNewsSendByAudienceRow struct {
 	ID        uuid.UUID `json:"id"`
 	Cancelled bool      `json:"cancelled"`
+	Waiting   bool      `json:"waiting"`
 }
 
 // The send of a News record to an audience that holds a new one back, if
-// there is one: a send not cancelled (open or done), else a cancelled one
+// there is one: a send not cancelled (scheduled, open or done; one that could
+// not go out holds nothing back), else a cancelled one
 // whose rows are still queued or being sent (a cancel leaves the rows being
 // sent to finish; a retry or an expired lease puts one back for the reaper
 // to cancel). A cancelled send whose rows are all done holds nothing back:
@@ -4986,7 +5001,7 @@ type GetNewsSendByAudienceRow struct {
 func (q *Queries) GetNewsSendByAudience(ctx context.Context, arg GetNewsSendByAudienceParams) (GetNewsSendByAudienceRow, error) {
 	row := q.db.QueryRow(ctx, getNewsSendByAudience, arg.SourceRef, arg.SourceAudience)
 	var i GetNewsSendByAudienceRow
-	err := row.Scan(&i.ID, &i.Cancelled)
+	err := row.Scan(&i.ID, &i.Cancelled, &i.Waiting)
 	return i, err
 }
 
@@ -4995,7 +5010,7 @@ SELECT mt.sent_by,
        mt.source_ref::text       AS source_ref,
        mt.source_version::int    AS source_version,
        (mt.source_snapshot ->> 'kind')::text AS source_record_kind,
-       mt.source_counts::jsonb   AS source_counts,
+       mt.source_counts,
        a.approved_in,
        a.approved_by,
        a.requested_by,
@@ -9985,7 +10000,8 @@ SELECT mt.id,
        (t.archived_at IS NOT NULL)::boolean        AS template_archived,
        (mt.content_cleared_at IS NOT NULL)::boolean AS content_cleared,
        mt.channels,
-       mt.inbox
+       mt.inbox,
+       mt.source_ref
 FROM mail_tasks mt
          JOIN templates t ON t.id = mt.template_id
          JOIN template_versions v ON v.id = mt.template_version_id
@@ -10018,6 +10034,7 @@ type LockFiringScheduleRow struct {
 	ContentCleared         bool       `json:"content_cleared"`
 	Channels               []string   `json:"channels"`
 	Inbox                  []byte     `json:"inbox"`
+	SourceRef              *string    `json:"source_ref"`
 }
 
 // The send this process claimed, its row locked, as it is to go out: the
@@ -10042,6 +10059,7 @@ func (q *Queries) LockFiringSchedule(ctx context.Context, arg LockFiringSchedule
 		&i.ContentCleared,
 		&i.Channels,
 		&i.Inbox,
+		&i.SourceRef,
 	)
 	return i, err
 }
@@ -10160,6 +10178,11 @@ SELECT mt.id,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email,
        mt.schedule_revision,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_snapshot,
+       mt.channels,
+       mt.inbox,
        COALESCE(EXTRACT(EPOCH FROM mt.scheduled_at - statement_timestamp()), 0)::float8 AS seconds_left
 FROM mail_tasks mt
 WHERE mt.id = $1
@@ -10181,6 +10204,11 @@ type LockMailTaskScheduleRow struct {
 	ScheduleRecipientName  *string    `json:"schedule_recipient_name"`
 	ScheduleRecipientEmail *string    `json:"schedule_recipient_email"`
 	ScheduleRevision       int        `json:"schedule_revision"`
+	SourceRef              *string    `json:"source_ref"`
+	SourceVersion          *int       `json:"source_version"`
+	SourceSnapshot         []byte     `json:"source_snapshot"`
+	Channels               []string   `json:"channels"`
+	Inbox                  []byte     `json:"inbox"`
 	SecondsLeft            float64    `json:"seconds_left"`
 }
 
@@ -10206,6 +10234,11 @@ func (q *Queries) LockMailTaskSchedule(ctx context.Context, id uuid.UUID) (LockM
 		&i.ScheduleRecipientName,
 		&i.ScheduleRecipientEmail,
 		&i.ScheduleRevision,
+		&i.SourceRef,
+		&i.SourceVersion,
+		&i.SourceSnapshot,
+		&i.Channels,
+		&i.Inbox,
 		&i.SecondsLeft,
 	)
 	return i, err
@@ -12680,6 +12713,23 @@ func (q *Queries) SetMailTaskInboxCounts(ctx context.Context, arg SetMailTaskInb
 	return err
 }
 
+const setMailTaskNewsCounts = `-- name: SetMailTaskNewsCounts :exec
+UPDATE mail_tasks
+SET source_counts = $1::jsonb
+WHERE id = $2
+`
+
+type SetMailTaskNewsCountsParams struct {
+	SourceCounts []byte    `json:"source_counts"`
+	ID           uuid.UUID `json:"id"`
+}
+
+// A scheduled News send's numbers, when it fires.
+func (q *Queries) SetMailTaskNewsCounts(ctx context.Context, arg SetMailTaskNewsCountsParams) error {
+	_, err := q.db.Exec(ctx, setMailTaskNewsCounts, arg.SourceCounts, arg.ID)
+	return err
+}
+
 const setMailTaskNewsSource = `-- name: SetMailTaskNewsSource :exec
 UPDATE mail_tasks
 SET source_kind     = 'news',
@@ -12701,7 +12751,8 @@ type SetMailTaskNewsSourceParams struct {
 }
 
 // A News send's source (POST /v1/news_sends):
-// written in the transaction that queues the send, after its rows.
+// written in the transaction that queues the send, after its rows; a scheduled
+// one's when it is scheduled, without its numbers.
 func (q *Queries) SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error {
 	_, err := q.db.Exec(ctx, setMailTaskNewsSource,
 		arg.SourceRef,
@@ -12898,6 +12949,35 @@ func (q *Queries) SetScheduleFired(ctx context.Context, arg SetScheduleFiredPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setScheduledNewsRecord = `-- name: SetScheduledNewsRecord :exec
+UPDATE mail_tasks
+SET source_version  = $1::int,
+    source_snapshot = $2::jsonb,
+    inbox           = $3::jsonb
+WHERE id = $4
+  AND schedule_state = 'scheduled'
+  AND source_kind = 'news'
+`
+
+type SetScheduledNewsRecordParams struct {
+	SourceVersion  int       `json:"source_version"`
+	SourceSnapshot []byte    `json:"source_snapshot"`
+	Inbox          []byte    `json:"inbox"`
+	ID             uuid.UUID `json:"id"`
+}
+
+// The record a scheduled News send goes out with, beside SetMailTaskSchedule in
+// its transaction: the version it is refreshed to, and what its inbox items say.
+func (q *Queries) SetScheduledNewsRecord(ctx context.Context, arg SetScheduledNewsRecordParams) error {
+	_, err := q.db.Exec(ctx, setScheduledNewsRecord,
+		arg.SourceVersion,
+		arg.SourceSnapshot,
+		arg.Inbox,
+		arg.ID,
+	)
+	return err
 }
 
 const setTemplateContentSensitive = `-- name: SetTemplateContentSensitive :one

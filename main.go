@@ -459,7 +459,9 @@ func main() {
 	if newsSends.CMSURL != "" {
 		newsCMS = news.NewCMS(newsSends.CMSURL, nil)
 	}
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithManualInbox(manualInbox))
+	newsHandler := handlers.NewNewsSendHandler(db, mailerService,
+		news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options)
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
@@ -507,8 +509,7 @@ func main() {
 		approval:      approvalHandler,
 		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics)),
 		suppression:   handlers.NewSuppressionHandler(db),
-		newsSend: handlers.NewNewsSendHandler(db, mailerService,
-			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
+		newsSend:      newsHandler,
 	})
 
 	// Paused (MAIL_SENDER=paused), this only puts back the processing rows
@@ -520,7 +521,7 @@ func main() {
 	schedulesStopped := make(chan struct{})
 	go func() {
 		defer close(schedulesStopped)
-		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, newsHandler, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
 	}()
 	approvalsStopped := make(chan struct{})
 	go func() {

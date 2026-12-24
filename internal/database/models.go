@@ -592,7 +592,8 @@ type MailTask struct {
 	// The News record the send was made of, as inscribed answered it then; no recipient.
 	SourceSnapshot []byte  `json:"source_snapshot"`
 	SourceAudience *string `json:"source_audience"`
-	SourceCounts   []byte  `json:"source_counts"`
+	// A News send's numbers, written with its rows; NULL for a scheduled one that has not gone out.
+	SourceCounts []byte `json:"source_counts"`
 	// A send to its own sender's verified address alone (a test mail): the bulk preference check leaves it be.
 	SelfTest bool `json:"self_test"`
 	// While set, the bulk lane takes none of the send's rows (paused by an operator or by its failure rate).

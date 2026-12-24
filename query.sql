@@ -2076,6 +2076,11 @@ SELECT mt.id,
        mt.schedule_recipient_name,
        mt.schedule_recipient_email,
        mt.schedule_revision,
+       mt.source_ref,
+       mt.source_version,
+       mt.source_snapshot,
+       mt.channels,
+       mt.inbox,
        COALESCE(EXTRACT(EPOCH FROM mt.scheduled_at - statement_timestamp()), 0)::float8 AS seconds_left
 FROM mail_tasks mt
 WHERE mt.id = sqlc.arg(id)
@@ -2092,6 +2097,17 @@ SET scheduled_at       = sqlc.arg(at)::timestamptz,
     schedule_revision  = schedule_revision + 1
 WHERE id = sqlc.arg(id)
   AND schedule_state = 'scheduled';
+
+-- The record a scheduled News send goes out with, beside SetMailTaskSchedule in
+-- its transaction: the version it is refreshed to, and what its inbox items say.
+-- name: SetScheduledNewsRecord :exec
+UPDATE mail_tasks
+SET source_version  = sqlc.arg(source_version)::int,
+    source_snapshot = sqlc.arg(source_snapshot)::jsonb,
+    inbox           = sqlc.narg(inbox)::jsonb
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'scheduled'
+  AND source_kind = 'news';
 
 -- Cancels a send that was scheduled and has not fired: nothing goes out. A
 -- cancel of one being fired matches no row.
@@ -2144,6 +2160,9 @@ RETURNING mt.id,
     mt.scheduled_at::timestamptz AS scheduled_at,
     mt.fire_attempts,
     mt.channels,
+    mt.source_ref,
+    mt.source_audience,
+    COALESCE(mt.source_snapshot ->> 'kind', '')::text AS source_record_kind,
     mt.schedule_claimed_at::timestamptz AS claimed_at,
     (statement_timestamp() > mt.scheduled_at + make_interval(secs => sqlc.arg(too_late_seconds)::int))::boolean AS too_late;
 
@@ -2165,7 +2184,8 @@ SELECT mt.id,
        (t.archived_at IS NOT NULL)::boolean        AS template_archived,
        (mt.content_cleared_at IS NOT NULL)::boolean AS content_cleared,
        mt.channels,
-       mt.inbox
+       mt.inbox,
+       mt.source_ref
 FROM mail_tasks mt
          JOIN templates t ON t.id = mt.template_id
          JOIN template_versions v ON v.id = mt.template_version_id
@@ -4337,7 +4357,8 @@ FROM mail_suppressions
 WHERE id = sqlc.arg(id);
 
 -- A News send's source (POST /v1/news_sends):
--- written in the transaction that queues the send, after its rows.
+-- written in the transaction that queues the send, after its rows; a scheduled
+-- one's when it is scheduled, without its numbers.
 -- name: SetMailTaskNewsSource :exec
 UPDATE mail_tasks
 SET source_kind     = 'news',
@@ -4345,7 +4366,13 @@ SET source_kind     = 'news',
     source_version  = sqlc.arg(source_version)::int,
     source_snapshot = sqlc.arg(source_snapshot)::jsonb,
     source_audience = sqlc.arg(source_audience)::text,
-    source_counts   = sqlc.arg(source_counts)::jsonb
+    source_counts   = sqlc.narg(source_counts)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- A scheduled News send's numbers, when it fires.
+-- name: SetMailTaskNewsCounts :exec
+UPDATE mail_tasks
+SET source_counts = sqlc.arg(source_counts)::jsonb
 WHERE id = sqlc.arg(id);
 
 -- Holds a News record's sends back from each other until the transaction
@@ -4355,17 +4382,21 @@ WHERE id = sqlc.arg(id);
 SELECT pg_advisory_xact_lock(hashtextextended('skynotify news ' || sqlc.arg(source_ref)::text, 0));
 
 -- The send of a News record to an audience that holds a new one back, if
--- there is one: a send not cancelled (open or done), else a cancelled one
+-- there is one: a send not cancelled (scheduled, open or done; one that could
+-- not go out holds nothing back), else a cancelled one
 -- whose rows are still queued or being sent (a cancel leaves the rows being
 -- sent to finish; a retry or an expired lease puts one back for the reaper
 -- to cancel). A cancelled send whose rows are all done holds nothing back:
 -- its cancelled rows carry no source_ref, so the record goes again to who
 -- never got it, and only to them.
 -- name: GetNewsSendByAudience :one
-SELECT mt.id, (mt.cancelled_at IS NOT NULL)::boolean AS cancelled
+SELECT mt.id,
+       (mt.cancelled_at IS NOT NULL)::boolean AS cancelled,
+       (COALESCE(mt.schedule_state, '') IN ('scheduled', 'firing'))::boolean AS waiting
 FROM mail_tasks mt
 WHERE mt.source_ref = sqlc.arg(source_ref)::text
   AND mt.source_audience = sqlc.arg(source_audience)::text
+  AND mt.schedule_state IS DISTINCT FROM 'fire_failed'
   AND (mt.cancelled_at IS NULL
     OR EXISTS (SELECT 1
                FROM mail_queue q
@@ -4436,7 +4467,7 @@ WHERE q.source_ref = sqlc.arg(source_ref)::text
 
 -- The News send whose missing recipients are asked for (POST
 -- /v1/news_sends/{id}/resend-missing): what it was made of, whether its
--- content is still kept, and whether any of its rows is still to go out.
+-- content is still kept, and whether it, or any of its rows, is still to go out.
 -- name: GetNewsResendSource :one
 SELECT mt.id,
        mt.body_variables,
@@ -4450,10 +4481,11 @@ SELECT mt.id,
        mt.channels,
        mt.inbox,
        (mt.content_cleared_at IS NOT NULL OR mt.content_masked_at IS NOT NULL)::boolean AS content_gone,
-       EXISTS (SELECT 1
-               FROM mail_queue q
-               WHERE q.task_id = mt.id
-                 AND q.status IN ('pending', 'processing'))::boolean                     AS open
+       (COALESCE(mt.schedule_state, '') IN ('scheduled', 'firing')
+           OR EXISTS (SELECT 1
+                      FROM mail_queue q
+                      WHERE q.task_id = mt.id
+                        AND q.status IN ('pending', 'processing')))::boolean             AS open
 FROM mail_tasks mt
 WHERE mt.id = sqlc.arg(id);
 
@@ -4981,7 +5013,7 @@ SELECT mt.sent_by,
        mt.source_ref::text       AS source_ref,
        mt.source_version::int    AS source_version,
        (mt.source_snapshot ->> 'kind')::text AS source_record_kind,
-       mt.source_counts::jsonb   AS source_counts,
+       mt.source_counts,
        a.approved_in,
        a.approved_by,
        a.requested_by,

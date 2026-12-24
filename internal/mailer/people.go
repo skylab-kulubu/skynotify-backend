@@ -65,7 +65,7 @@ func (m *mailerImpl) SchedulePeople(ctx context.Context, sends []ScheduleParams,
 		ids := make([]uuid.UUID, len(sends))
 		for i, send := range sends {
 			var err error
-			if scheduled[i], err = m.schedule(ctx, q, send); err != nil {
+			if scheduled[i], err = m.queueOf(q, PriorityBulk, nil).Schedule(ctx, send); err != nil {
 				return err
 			}
 			ids[i] = scheduled[i].ID

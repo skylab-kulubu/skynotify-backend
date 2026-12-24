@@ -123,6 +123,7 @@ func handledRoutes(t *testing.T) (*fiber.App, []handledRoute) {
 		"POST /v1/mail_tasks/skip-count": handlers.NewMailHandler(nil, countingMailer{}, nil).CountSkips,
 		"POST /v1/news_sends/approved":   handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).SendApproved,
 		"POST /v1/news_sends":            handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Send,
+		"POST /v1/news_sends/scheduled":  handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Schedule,
 	}
 	var routes []handledRoute
 	seen := map[string]bool{}

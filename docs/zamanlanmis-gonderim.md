@@ -1,7 +1,7 @@
 # Zamanlanmış gönderim
 
-Bir liste, bir Keycloak grubu ya da tek kişi için şimdi yazılan, sonra giden
-gönderim. Gönderim hemen açılır (kimliği, şablon sürümü, değişkenleri ve
+Bir liste, bir Keycloak grubu, tek kişi ya da bir haberin kitlesi için şimdi
+yazılan, sonra giden gönderim. Gönderim hemen açılır (kimliği, şablon sürümü, değişkenleri ve
 beyanları bellidir) ama kuyruğa satır yazmaz. Zamanı gelince alıcıları **o an**
 okunur ve sıradan bir gönderim gibi kuyruğa girer.
 
@@ -11,12 +11,13 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 |---|---|
 | `POST /v1/mail_tasks/scheduled/list` | listeye ya da gruba gönderimi zamanlar: `POST /v1/mail_tasks` gövdesi + `scheduled_at` |
 | `POST /v1/mail_tasks/scheduled/single` | tek postayı zamanlar: `POST /v1/mail_tasks/single` gövdesi + `scheduled_at` |
+| `POST /v1/news_sends/scheduled` | haberi bir kitleye zamanlar: `POST /v1/news_sends` gövdesi + `scheduled_at` ([Haber](#haber)) |
 | `PATCH /v1/mail_tasks/{id}/schedule` | bekleyen gönderimin `scheduled_at`, `body_variables` ya da `tracking`'ini değiştirir; verilmeyen alan aynı kalır |
 | `POST /v1/mail_tasks/{id}/cancel` | bekleyen gönderimi iptal eder; ikinci iptal bir şey değiştirmez |
 | `GET /v1/mail_tasks?status=scheduled` (ya da `fire_failed`, `cancelled`) | bekleyenleri (gidemeyenleri, iptal edilenleri) listeler; rapor ve CSV de aynı değerleri alır |
 
-- Hemen gönderen iki uç (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`)
-  `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
+- Hemen gönderen uçlar (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`,
+  `POST /v1/news_sends`) `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
   `422 schedule.wrong_endpoint` döner, `params.endpoint` zamanlayan uçtur.
   Zamanlama ayrı uçtadır, çünkü onu bilmeyen eski imaj alanı yok sayıp postayı
   hemen gönderirdi; ayrı uçta 404 döner.
@@ -69,8 +70,34 @@ işlemleriyle aynı kurala bağlıdır (kendi gönderimi, ya da doğrudan gönde
 
 **Zamanlanamayanlar** `409 schedule.not_supported` alır ve hiçbir şey
 göndermez: servis hesabının postası; `scheduled_at` taşıyan Mail onayı isteği,
-onayı ve yeniden gönderimi, Forms kaynağına gönderim, haber gönderimi. Onay
+onayı ve yeniden gönderimi, Forms kaynağına gönderim, core'da onaylanan haber. Onay
 isteyen bir gönderim zamanlanarak onaydan kaçamaz.
+
+## Haber
+
+Yayımlanmış bir haber ya da duyuru ([gonderim-kaynaklari.md](gonderim-kaynaklari.md))
+zamanı gelince kitlesine gider.
+
+- **İçerik.** Kayıt zamanlandığı andaki sürümüyle saklanır ve öyle gider.
+  Kayıt sonra düzenlenirse giden posta değişmez; gönderimin sayfası söyler:
+  `source.changed: true`. Yeni sürümü almak için
+  `PATCH …/schedule {"refresh_source": true}`.
+- **Kitle.** core'dan zamanlarken (ekipler doğrulansın, sayılar görünsün diye)
+  ve zamanı gelince yeniden sorulur. Kaydı o arada başka bir gönderimle alanlar
+  `already_received` sayılır, ikinci kez almaz.
+- **Bir kez.** Bekleyen gönderim kaydı o kitleye tutar: aynı kayıt aynı kitleye
+  ikinci kez zamanlanamaz ve hemen gönderilemez (`409 news_send.already_scheduled`,
+  `params.task_id`). İptal edilen ya da gidemeyen gönderim artık tutmaz.
+- **Değiştirme.** `body_variables` yerine `subject`, `preheader`, `format` ve
+  `refresh_source` alır; yanlış alan `400 schedule.field_not_allowed`. Boş konu
+  ya da önizleme metni kaydınkidir. Sürüm yenilenince kişinin yazdığı konu,
+  önizleme ve kutu metni kalır, ötekiler yeni kayıttan gelir. Haber ile duyuru
+  arasında değişen kayıt yenilenemez (`409 news_send.kind_changed`), çünkü ikisi
+  ayrı kategoridir: gönderim iptal edilip yenisi yapılır.
+- **Kim zamanlar.** Haberi hemen gönderebilen kişi. İki rolü de zamanı gelince
+  hâlâ taşımalıdır.
+- `GET /v1/news_sends/availability` `schedule_available` ile zamanlanabildiğini
+  söyler.
 
 ## Tetikleme
 
@@ -109,10 +136,13 @@ ve kendiliğinden gitmez; istenirse yenisi yapılır.
 |---|---|---|
 | `keycloak_unavailable` | Keycloak yanıt vermedi | evet |
 | `preference_unavailable` | core tercihleri vermedi | evet |
+| `record_unavailable` | haberin kaydı okunamadı | evet |
 | `internal_error` | başka bir hata | evet |
 | `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
-| `audience_unavailable` | liste arşivlenmiş ya da grup silinmiş | hayır |
-| `audience_empty` | listede ya da grupta posta gönderilebilecek kimse yok ([atlanan üyeler](gonderim-motoru.md#grubun-atlanan-üyeleri)); yalnız kutuya giden gönderimde öğe alacak kimse yok | hayır |
+| `record_archived` | haber artık yayında ya da herkese açık değil | hayır |
+| `not_enabled` | bu tür gönderim kapatılmış (`SKYNOTIFY_NEWS_SEND`) | hayır |
+| `audience_unavailable` | liste arşivlenmiş ya da grup, haberde ekip silinmiş | hayır |
+| `audience_empty` | listede ya da grupta posta gönderilebilecek kimse yok ([atlanan üyeler](gonderim-motoru.md#grubun-atlanan-üyeleri)); yalnız kutuya giden gönderimde öğe alacak kimse yok; haberi almamış kimse kalmamış | hayır |
 | `template_unavailable` | şablon arşivlenmiş | hayır |
 | `content_invalid`, `content_gone` | posta oluşturulamıyor, içeriği silinmiş | hayır |
 | `category_unknown` | kategorinin ekibi artık yok | hayır |
@@ -168,6 +198,12 @@ Eski imaj:
 - silinen kişiyi anan liste gönderiminin değişkenlerini boşaltır ama gönderimi
   durdurmaz: içinde kişi adı geçen bekleyen duyuruyu da iptal edin.
 
-Eski imaj zamanlanmış gönderimi tetiklemez. Kalan gönderimler yeni imajı bekler;
+Haber zamanlaması için `20261224110000`, `20261224110100` (kaydı kitleye tutan
+tekil indeksin gidemeyen gönderimi saymayan yenisi) ve `20261224110200`. **Bu
+sürümden önceki imaja dönmeden önce** bekleyen haber gönderimlerini de iptal
+edin: o imaj böyle bir gönderimi alıcısız tek posta sanar. Göçün geri alınması
+bekleyen haber gönderimlerini kendisi iptal eder.
+
+Zamanlamayı hiç bilmeyen imaj zamanlanmış gönderimi tetiklemez. Kalan gönderimler yeni imajı bekler;
 2 saatten çok beklerse `too_late` olur. Göçün geri alınması bekleyen
 gönderimleri iptal eder.

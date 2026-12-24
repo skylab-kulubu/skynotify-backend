@@ -46,6 +46,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   "Kısma ve görev düzeyinde işlemler"). Kuyruğa alırken
   başarısız yazılan satır (bastırılmış ya da çıkmış adres, render hatası)
   `source_ref` taşımaz.
+- **Zamanlama.** `POST /v1/news_sends/scheduled` haberi ileri bir saate kurar:
+  [zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#haber).
 - **Eksik kalanlara gönder.** `POST /v1/news_sends/{id}/resend-missing`
   (gövdesiz; doğrudan gönderen): bitmiş ya da iptal edilmiş gönderimin
   kitlesi core'dan yeniden sorulur, kaydın postasını hiç almamış olanlara
@@ -77,7 +79,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   haber gönderiminde `source` taşır (`ref`, `slug`, `version`,
   `audience_type`, `teams`, `resend_of`). `source.current_version` kaydın
   şimdiki sürümüdür; yalnız tek gönderimde, CMS'ten en çok 2 saniyede okunur,
-  okunamazsa `null` (görev yine 200). `source.current_state` nedenini söyler:
+  okunamazsa `null` (görev yine 200); `source.changed` gönderimin sürümünden
+  farklı olduğunu söyler. `source.current_state` nedenini söyler:
   `published` (yayında), `not_published` (CMS'te bu slug'la yayımlanmış kayıt
   yok: arşivlenmiş ya da silinmiş), `unavailable` (CMS yanıt vermedi). Üçünde
   de "Eksik kalanlara gönder" açıktır; panel `not_published` iken uyarır. `GET /v1/mail_tasks?source=news:<slug>`

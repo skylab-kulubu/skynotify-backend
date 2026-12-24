@@ -262,6 +262,11 @@ func (r recordingQueue) WithPreferences(verdicts *mailer.PreferenceVerdicts) mai
 	return r
 }
 
+// Schedule opens a send for later, which is no mail yet.
+func (r recordingQueue) Schedule(ctx context.Context, params mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return r.queue.(mailer.Queue).Schedule(ctx, params)
+}
+
 // hold keeps an approval's send at the gate, when there is one.
 func (r recordingQueue) hold() {
 	if !r.inTx || r.m.gate == nil {

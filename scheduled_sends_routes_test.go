@@ -152,7 +152,7 @@ func newScheduleWorldWith(t *testing.T, handlerOpts []handlers.MailHandlerOption
 // process is another SkyNotify process on the same database.
 func (w *scheduleWorld) process() *handlers.ScheduleRunner {
 	return handlers.NewScheduleRunner(w.store, mailer.NewMailer(w.store, mailer.SMTPConfig{}, mailer.SenderOn, w.opts...),
-		w.kc, "skynotify", "https://notify.example.org/")
+		w.kc, nil, "skynotify", "https://notify.example.org/")
 }
 
 func (w *scheduleWorld) fire(runner *handlers.ScheduleRunner) int {

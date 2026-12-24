@@ -2503,6 +2503,66 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.NewsScheduleResult": {
+                "properties": {
+                    "attachments": {
+                        "description": "How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
+                        "type": "integer"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send; null for any other.",
+                        "type": "string"
+                    },
+                    "counts": {
+                        "$ref": "#/components/schemas/handlers.NewsSendCounts",
+                        "description": "Who it would go to if it went out now. Its recipients are read when it goes out, and whoever got the record by then is left out."
+                    },
+                    "erase_after_send": {
+                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.",
+                        "type": "boolean"
+                    },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "description": "The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When a scheduled send goes out; left out on one queued now.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/handlers.NewsSendSource"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.",
+                        "enum": [
+                            "scheduled"
+                        ]
+                    },
+                    "tracking": {
+                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, or when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available) — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked. Its template does not matter: a System or sensitive one gets the pixel, its links not counted. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
+                        "type": "boolean"
+                    },
+                    "tracking_skip_reason": {
+                        "description": "Why a send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, its recipient's row is erased once sent, so there is nothing to record an opening on. Left out on every other send.",
+                        "enum": [
+                            "erase_after_send"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.NewsSendApproval": {
                 "properties": {
                     "approved_by": {
@@ -2550,6 +2610,10 @@ const docTemplate = `{
                             "pages"
                         ],
                         "type": "string"
+                    },
+                    "schedule_available": {
+                        "description": "Whether a send may be scheduled (POST /news_sends/scheduled).",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -2557,7 +2621,7 @@ const docTemplate = `{
             "handlers.NewsSendCount": {
                 "properties": {
                     "already_sent_task_id": {
-                        "description": "The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.",
+                        "description": "The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent, or news_send.already_scheduled while it waits for its time. A cancelled send is none.",
                         "type": "string"
                     },
                     "counts": {
@@ -3955,7 +4019,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "error": {
-                        "description": "Why the last attempt failed, or why it was given up: sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
+                        "description": "Why the last attempt failed, or why it was given up: record_archived (a News record no longer published), not_enabled (News sends are off), sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable, record_unavailable (the CMS did not answer) and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
                         "enum": [
                             "sender_not_allowed",
                             "audience_unavailable",
@@ -3967,8 +4031,11 @@ const docTemplate = `{
                             "account_erased",
                             "restored",
                             "too_late",
+                            "record_archived",
+                            "not_enabled",
                             "keycloak_unavailable",
                             "preference_unavailable",
+                            "record_unavailable",
                             "internal_error"
                         ],
                         "type": "string"
@@ -4016,6 +4083,10 @@ const docTemplate = `{
                             "teams"
                         ],
                         "type": "string"
+                    },
+                    "changed": {
+                        "description": "The record's version now is not the one the mail was made of, on GET /mail_tasks/{id} only: a scheduled send still goes out as it was scheduled. False while the CMS does not say.",
+                        "type": "boolean"
                     },
                     "current_state": {
                         "description": "What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.",
@@ -5484,6 +5555,23 @@ const docTemplate = `{
                         "description": "The variables as they are to be, whole: every one the template's subject and HTML use, one left empty as \"\" (400 schedule.variables_missing).",
                         "type": "object"
                     },
+                    "format": {
+                        "description": "full or summary.",
+                        "enum": [
+                            "full",
+                            "summary"
+                        ],
+                        "type": "string"
+                    },
+                    "preheader": {
+                        "description": "Its preview text: \"\" for the record's summary.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "refresh_source": {
+                        "description": "Take the record's version now in place of the one it was scheduled with. A subject, a preview text or an inbox text its sender wrote stays.",
+                        "type": "boolean"
+                    },
                     "revision": {
                         "description": "The schedule.revision you read the send at. The edit is refused when the send was edited since (409 schedule.changed); left out, it is not compared.",
                         "minimum": 1,
@@ -5491,6 +5579,11 @@ const docTemplate = `{
                     },
                     "scheduled_at": {
                         "description": "The new time, by the rules of a new schedule.",
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "A News send's subject, as POST /news_sends takes it: \"\" for the record's title.",
+                        "maxLength": 200,
                         "type": "string"
                     },
                     "tracking": {
@@ -6103,6 +6196,73 @@ const docTemplate = `{
                 ],
                 "type": "object"
             },
+            "requests.ScheduleNews": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/requests.NewsSendAudience"
+                    },
+                    "channels": {
+                        "description": "email, inbox, or both; left out, email. inbox writes one item to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience whose account is known, by the mail's own rules about the person (a category turned off, an unsubscribe, an inactive account), and to who has no usable address too. [\"inbox\"] alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available); off, asking for it is 400 send.inbox_not_enabled.",
+                        "items": {
+                            "enum": [
+                                "email",
+                                "inbox"
+                            ],
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "commercial_content_absent": {
+                        "description": "Required and true: the sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed.",
+                        "type": "boolean"
+                    },
+                    "format": {
+                        "description": "full: the whole body in the mail. summary: the summary and a link to read on.",
+                        "enum": [
+                            "full",
+                            "summary"
+                        ],
+                        "type": "string"
+                    },
+                    "inbox": {
+                        "$ref": "#/components/schemas/requests.InboxText",
+                        "description": "What the items say; only with inbox among the channels.",
+                        "x-nullable": true
+                    },
+                    "preheader": {
+                        "description": "The preview text mail clients show beside the subject; empty: the record's summary.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When it goes out: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "The record's slug in inscribed's news collection.",
+                        "example": "bahar-donemi-kayitlari",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "The mail's subject; empty: the record's title, a duyuru's after \"Duyuru: \".",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "audience",
+                    "format",
+                    "scheduled_at",
+                    "slug"
+                ],
+                "type": "object"
+            },
             "requests.ScheduleSingleMail": {
                 "properties": {
                     "attachments": {
@@ -6250,7 +6410,7 @@ const docTemplate = `{
                         "x-nullable": true
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "self_approved": {
@@ -6400,7 +6560,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "slug": {
@@ -11197,7 +11357,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/schedule": {
             "patch": {
-                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
+                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. A News send takes subject, preheader, format and refresh_source instead (its variables are the record's); refresh_source takes the record's version now, and nothing else does. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
                 "operationId": "editMailTaskSchedule",
                 "parameters": [
                     {
@@ -11242,7 +11402,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
+                        "description": "request.id_invalid: the id is not a UUID; schedule.field_not_allowed (params.field): body_variables of a News send, or a News field of another; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
                     },
                     "403": {
                         "content": {
@@ -11262,7 +11422,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Not Found; with refresh_source news_send.not_found: the record is no longer published"
                     },
                     "409": {
                         "content": {
@@ -11272,7 +11432,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one)"
+                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one); with refresh_source news_send.kind_changed, news_send.private_record"
                     },
                     "422": {
                         "content": {
@@ -13168,7 +13328,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                        "description": "news_send.already_sent (params.task_id); news_send.already_scheduled (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
                     },
                     "422": {
                         "content": {
@@ -13178,7 +13338,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.no_recipients (params: the counts)"
+                        "description": "news_send.no_recipients (params: the counts); schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /news_sends/scheduled)"
                     },
                     "503": {
                         "content": {
@@ -13530,6 +13690,106 @@ const docTemplate = `{
                     }
                 ],
                 "summary": "Render a News send's mail",
+                "tags": [
+                    "Haber gönderimleri"
+                ]
+            }
+        },
+        "/news_sends/scheduled": {
+            "post": {
+                "description": "POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out. Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.",
+                "operationId": "scheduleNews",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.ScheduleNews",
+                                "summary": "send",
+                                "description": "The record, the audience, the mail and its time"
+                            }
+                        }
+                    },
+                    "description": "The record, the audience, the mail and its time",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsScheduleResult"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /news_sends"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_found: unknown or archived"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.no_recipients (params: the counts): core names nobody of this audience now; schedule.content_invalid (params.error)"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was scheduled"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Schedule a published News record to an audience",
                 "tags": [
                     "Haber gönderimleri"
                 ]
