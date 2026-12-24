@@ -4,6 +4,7 @@
 SET lock_timeout = '5s';
 
 ALTER TABLE mail_approval_events
+    -- squawk-ignore ban-drop-constraint -- the same statement adds it back wider: every event of the nine old kinds still passes
     DROP CONSTRAINT IF EXISTS mail_approval_events_actor,
     ADD CONSTRAINT mail_approval_events_actor CHECK (
         CASE
