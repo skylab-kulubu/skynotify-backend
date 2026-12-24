@@ -215,14 +215,20 @@ grubuna ya da ekiplere (`team_ids`, serbest duyuru dahil) sunulurken aynı
 `channels` ve `inbox`'ı alır.
 
 - Onaylayan `GET /v1/mail_approvals/{id}` yanıtında `channels`'ı, `inbox`
-  metnini ve `channel_counts`'u görür: kaç kişiye posta, kaç kişiye öğe
-  (tercihler gönderim anında okunduğu için bu sayıda yoktur). İki bildirim
+  metnini ve `channel_counts`'u görür: **en çok** kaç kişiye posta, en çok kaç
+  kişiye öğe. Tercihler ve bastırılmış adresler gönderim anında okunur, bu
+  sayıdan düşülmemiştir; gerçek sayılar onaydan sonra `result`'tadır. İki bildirim
   postası `Channels` değişkenini taşır ("E-posta", "Uygulama içi kutu",
   "E-posta ve uygulama içi kutu").
 - `approve` ve `return` gövdesi `channels` (bütünü: kutuyu ekler ya da
   çıkarır) ve `inbox` (metnin bütünü) alır. Değişiklik geçmişe
   `changes[].field` `channels` ve `inbox` olarak yazılır ve sunana söylenir.
   `return` için `body_variables`, `channels`, `inbox`'tan biri yeter.
+- Sunulan `tracking` yalnız kutuya giden istekte de saklanır: takip yalnız
+  postada vardır, onaylayan postayı eklerse posta takipli gider.
+- Onay sürerken istek reddedilip başka amaç, kategori ya da kanalla yeniden
+  sunulursa onay `409 mail_approval.changed` alır, bir şey gönderilmez:
+  tercihler eski kategori için sorulmuştur.
 - Öğeler onayda, postanın kuyruk satırlarıyla aynı işlemde yazılır: ret, geri
   gönderme ve süre dolması öğe yazmaz, onayı yinelemek ikinci öğe yazmaz.
   Ekip postasında iki ekipteki kişi tek öğe alır.
@@ -364,10 +370,34 @@ imajdan postayla gider ([`gonderim-taslagi.md`](gonderim-taslagi.md#göç-ve-ger
 
 Mail onayının göçü (`20261224100000`, `20261224100100`) `mail_approvals`'a
 `channels` ve `inbox` ekler. Eski imaj ikisini de okumaz: kutuya da giden
-isteği yalnız postayla, **yalnız kutuya gideni de postayla** gönderir. İmajı
-geri almadan önce `MANUAL_INBOX_CHANNEL`'ı kapatın ve kutuya giden bekleyen
-istekleri karara bağlayın. Down göçü yalnız kutuya giden bekleyen istekleri
-"süresi doldu" yapar, kimseye posta atmaz.
+isteği yalnız postayla, **yalnız kutuya gideni de postayla** gönderir. Yalnız
+kutuya giden isteğin şablon değişkenleri sunulurken denetlenmez: eski imajda
+onaylanırsa gruba boş alanlı posta gider. İmajı geri almadan önce, sırayla:
+
+1. `MANUAL_INBOX_CHANNEL`'ı kapatın. Yeni istek kutuyu isteyemez; kutulu istek
+   kutusu çıkarılmadan gönderilemez.
+2. Kutuyu isteyen açık istekleri bulun (salt okur):
+
+   ```sql
+   SELECT id, state, channels, submitter_name, submitted_at, deadline_at
+   FROM mail_approvals
+   WHERE state IN ('pending', 'returned') AND 'inbox' = ANY (channels)
+   ORDER BY deadline_at;
+   ```
+
+3. `pending` olanı onaylayan kapatır: reddeder ya da `channels: ["email"]` ile
+   onaylar (posta değişkenleri eksikse ikincisi `422` alır, reddedilir).
+4. `returned` olanı onaylayan kapatamaz, karar sunanındır: sunan geri
+   gönderilen düzenlemeyi reddeder (`decline`) ya da `deadline_at`'e (geri
+   gönderilişinden yedi gün sonra) kadar beklenir, istek kendiliğinden "süresi
+   doldu" olur. Kabul edemez: kutu kapalıyken `409 send.inbox_not_enabled`
+   alır.
+5. 2. adımdaki sorgu satır döndürmeyince imajı geri alın.
+
+Yeni imaja dönünce, kutuyu açmadan önce aynı sorguyu yeniden çalıştırın: eski
+imajda yeniden sunulan istek önceki kanallarını ve kutu metnini taşır;
+onaylayan `channels`'ı düzeltir. Down göçü yalnız kutuya giden bekleyen ve geri
+gönderilmiş istekleri "süresi doldu" yapar, kimseye posta atmaz.
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken
