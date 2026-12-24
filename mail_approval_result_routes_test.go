@@ -99,7 +99,7 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if want := []string{"failed", "pending", "sent", "skipped", "tracking", "tracking_withheld"}; !reflect.DeepEqual(keys, want) {
+	if want := []string{"failed", "inbox", "pending", "sent", "skipped", "tracking", "tracking_withheld"}; !reflect.DeepEqual(keys, want) {
 		t.Errorf("result fields = %v, want %v: totals only, no row per send", keys, want)
 	}
 	for _, p := range people {
