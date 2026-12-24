@@ -40,7 +40,7 @@ func newNewsScheduleWorld(t *testing.T, with ...func(*handlers.NewsSendOptions))
 			return q.UpsertTemplateByKey(context.Background(), database.UpsertTemplateByKeyParams{
 				Key: news.TemplateKey, Name: "Haber ve duyuru", Subject: "{{.Subject}}",
 				HtmlContent:      `<p>{{.AudienceReason}} · {{.CategoryLabel}}</p>{{if .FullBody}}{{safeHTML .BodyHtml}}{{end}}<a href="{{.ReadMoreUrl}}">Devamı</a><a href="{{.UnsubscribeUrl}}">Abonelikten çık</a>`,
-				PlainTextContent: "{{.Title}} {{.UnsubscribeUrl}}", ReactEmailContent: "{}", ContractRequiredVariables: []byte(`["Subject"]`),
+				PlainTextContent: "{{.Title}} {{.UnsubscribeUrl}}", ReactEmailContent: "{}", ContractRequiredVariables: []byte(`[{"name": "Subject", "reason": null}]`),
 			})
 		}); err != nil {
 		t.Fatal(err)

@@ -555,6 +555,9 @@ func TestErasureAndARestoreStopScheduledRequests(t *testing.T) {
 	toPerson := w.approve(w.submit("okuyan_yazar", w.timed(with(w.peopleSend(approvalRecipient{Email: "elif@yildizskylab.com", FullName: "Elif Yıldız"},
 		approvalRecipient{Email: "ayse@example.com", FullName: "Ayşe Kaya"}), duyuruFields), time.Hour)).ID, nil)
 	other := w.approve(w.submit("okuyan_yazar", w.timed(w.mailRequest(), time.Hour)).ID, nil)
+	// The approvers' notices name the submitter: an erasure waits for them to
+	// be sent.
+	w.exec(`DELETE FROM mail_queue`)
 	if _, err := w.store.EraseAccount(context.Background(), database.AccountErasure{RequestID: uuid.New(), Subject: elif.sub, Emails: []string{elif.email}}); err != nil {
 		t.Fatal(err)
 	}
