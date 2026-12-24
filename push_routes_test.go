@@ -225,7 +225,7 @@ func TestEventMessagePushPreview(t *testing.T) {
 		{"exact", prefix + "ş", prefix + "ş"},
 		{"long", prefix + "şğ", prefix + "…"},
 		{"space", strings.Repeat("ş", 238) + " 12", strings.Repeat("ş", 238) + "…"},
-		{"new line", strings.Repeat("ş", 236) + " \n\n12", strings.Repeat("ş", 236) + "…"},
+		{"newline", strings.Repeat("ş", 236) + " \n\n12", strings.Repeat("ş", 236) + "…"},
 	} {
 		body := eventMessage(tc.message, recipient(personAyse, "", "push"),
 			recipient(personMehmet, "", []string{}...), recipient(personZeynep, "", "push"))
@@ -305,7 +305,7 @@ func TestTodaysRequestIsAnsweredTheSameByATypeWithPush(t *testing.T) {
 		w.exec(`UPDATE notification_types SET required = true WHERE key = 'event.reminder'`)
 		send("required", reminder("evt-2", recipient(personAyse, ""), recipient(personMehmet, "mehmet@example.com", []string{}...), recipient(personOff, "")))
 		// Keycloak does not answer for this one, and is not asked.
-		send("inbox only", joined(recipient(personBroken, ""), recipient(personAyse, "")))
+		send("inbox-only", joined(recipient(personBroken, ""), recipient(personAyse, "")))
 		for sql, into := range map[string]*[]string{
 			`SELECT recipient_email || ' ' || subject || ' ' || priority FROM mail_queue ORDER BY 1`:         &o.Mails,
 			`SELECT user_id || ' ' || title || ' ' || COALESCE(link, '') FROM inbox_items ORDER BY 1, title`: &o.Items,
