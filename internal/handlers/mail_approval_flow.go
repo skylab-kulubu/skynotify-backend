@@ -706,6 +706,11 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 		if !stateIn(a.State, action.from) {
 			return errApprovalState.WithParams(map[string]interface{}{"state": a.State, "allowed": action.from})
 		}
+		if action.sends && !sameCategory(h.queuedPurpose(a), h.queuedPurpose(view.MailApproval)) {
+			// Rejected and resubmitted since it was read: the preferences in
+			// prepared answer for another category.
+			return errApprovalChanged
+		}
 		if team && action.sends {
 			if prepared.teams == nil {
 				// Approved when read, no longer so now.
@@ -745,6 +750,13 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 	}
 	answer.Notification = notification
 	return c.JSON(answer)
+}
+
+// sameCategory says core's answer about a recipient's preferences for a holds
+// for b: both have one purpose and one category.
+func sameCategory(a, b mailer.SendPurpose) bool {
+	same := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	return same(a.Purpose, b.Purpose) && same(a.Category, b.Category)
 }
 
 // approvalPreferences asks core, while the bulk preference check is on and
@@ -1173,8 +1185,9 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 
 	now := h.now()
 	// A Forms source's send is tracked only while SkyNotify tracks every
-	// person's send: it has no box.
-	tracked := !send.inboxOnly() && (send.formSourceID == nil || h.mailer.OperatorTrackingAlways()) &&
+	// person's send: it has no box. A request to the inbox alone keeps what
+	// was asked, as Submit does: an approver may put the mail in.
+	tracked := (send.formSourceID == nil || h.mailer.OperatorTrackingAlways()) &&
 		operatorTracking(h.mailer, send.tracking)
 	if _, err := q.ResubmitMailApproval(ctx, database.ResubmitMailApprovalParams{
 		TemplateID:              checked.template.ID,
