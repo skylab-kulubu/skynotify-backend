@@ -69,9 +69,9 @@ gönderimini değiştirip iptal edebilmelidir. Değiştirme ve iptal, görev
 işlemleriyle aynı kurala bağlıdır (kendi gönderimi, ya da doğrudan gönderen).
 
 **Zamanlanamayanlar** `409 schedule.not_supported` alır ve hiçbir şey
-göndermez: servis hesabının postası; `scheduled_at` taşıyan Mail onayı isteği,
-onayı ve yeniden gönderimi, Forms kaynağına gönderim, core'da onaylanan haber. Onay
-isteyen bir gönderim zamanlanarak onaydan kaçamaz.
+göndermez: servis hesabının postası; Forms kaynağına gönderim, onaya sunulanı da;
+core'da onaylanan haber. Onay isteyen bir gönderim zamanlanarak onaydan kaçamaz:
+zamanı onayla birlikte istenir ([Mail onayı](#mail-onayı)).
 
 ## Haber
 
@@ -98,6 +98,46 @@ zamanı gelince kitlesine gider.
   hâlâ taşımalıdır.
 - `GET /v1/news_sends/availability` `schedule_available` ile zamanlanabildiğini
   söyler.
+
+## Mail onayı
+
+Onaya sunulan gönderim de, ekip postası da, ileri bir saate istenebilir. Bekleyen,
+isteğin kendisidir: gönderimi ancak zamanı gelince, onaylanınca olduğu gibi,
+açılır. O ana kadar `task_ids` boştur ve görev listesinde yer almaz.
+
+| Uç | Zamanla ilgili ne yapar |
+|---|---|
+| `POST /v1/mail_approvals`, `…/{id}/resubmit` | `scheduled_at`: istenen zaman |
+| `POST …/{id}/approve` | istenen zamanla onaylar; onaylayan `scheduled_at` ile değiştirir ya da `send_now: true` ile hemen gönderir (ikisi birden `400 validation.error`) |
+| `POST …/{id}/accept` | onaycının düzenlemesini kabul eder, istenen zamanda gider |
+| `PATCH …/{id}/schedule` | onaylanmış, bekleyen isteğin zamanını değiştirir (`scheduled_at`) ya da hemen gönderir (`send_now`, yarım dakika içinde); yalnız `skynotify:mails:approve` |
+| `POST …/{id}/cancel` | bekleyeni iptal eder; isteği sunan ya da onaylayabilen |
+
+- Yanıtta `schedule`: `scheduled_at`, `state` (`proposed` istenen, `scheduled`
+  onaylandı ve bekliyor, `fired`, `fire_failed`, `cancelled`), `fired_at`,
+  `attempts`, `error`, `next_attempt_at`. Onaylanınca giden istekte `null`.
+  İsteğin `state`'i beklerken de `approved`'dur.
+- **Onaysız gitmez.** Zamanı onaylanmadan gelen istek hiçbir şey göndermez:
+  `fire_failed`, `approval_missing`; sunana bir kez haber verilir. İstek süresi
+  dolana kadar onay bekler ve yeni bir zamanla ya da `send_now` ile
+  onaylanabilir. İkisi de verilmezse `409 mail_approval.schedule_passed`.
+- **Onaylanan neyse o gider.** Onayda gönderimin şablon sürümü, kitlesi,
+  değişkenleri, kanalları, kutu metni, takibi ve beyanları özetlenir
+  (`approved_hash`). Zamanı gelince özet tutmuyorsa hiçbir şey gitmez: onay
+  düşer (`dropped`), istek yeniden onay bekler ve onaylayanlara haber gider.
+  İsteği sunan, bekleyen isteği `resubmit` ile değiştirirse onay o anda düşer.
+- **Zamanı gelince** kitle, core'un tercihleri, izin süzgeci ve ekip liderliği
+  onaydaki gibi yeniden sorulur. Liderliği biten ekip çıkarılır, hiçbiri
+  kalmazsa gönderim yapılmaz (`leadership_lost`). Sunanın hesabı duruyor ve açık
+  olmalıdır.
+- **Bir kez.** Gönderimler, kutu öğeleri, `fired` işareti ve olay, istek
+  kilitliyken tek işlemde yazılır. Yarıda ölen süreç hiçbir şey bırakmaz, ikinci
+  süreç isteği artık bekler bulmaz.
+- Zaman burada sürecin saatiyle ölçülür (Mail onayının öteki süreleri gibi).
+- Vazgeçilen ya da iptal edilen istek `resubmit` ile yeniden sunulabilir.
+- `mail.approval-requested` ve `mail.approval-resolved` şablonları `ScheduledAt`
+  alır (İstanbul saati; onaylanınca giden istekte boş). İptalde `Decision`
+  `cancelled`'dır.
 
 ## Tetikleme
 
@@ -139,8 +179,12 @@ ve kendiliğinden gitmez; istenirse yenisi yapılır.
 | `record_unavailable` | haberin kaydı okunamadı | evet |
 | `internal_error` | başka bir hata | evet |
 | `sender_not_allowed` | gönderenin hesabı yok, kapalı ya da rolü taşımıyor | hayır |
+| `leadership_unavailable` | core ekip liderliğini vermedi (ekip postası) | evet |
+| `approval_missing` | zamanı onaydan önce geldi; istek hâlâ onaylanabilir | hayır |
+| `leadership_lost` | isteği sunan seçilen ekiplerin artık lideri değil | hayır |
+| `template_republished` | onaylanan isteğin şablonu sonradan yeniden yayınlandı | hayır |
 | `record_archived` | haber artık yayında ya da herkese açık değil | hayır |
-| `not_enabled` | bu tür gönderim kapatılmış (`SKYNOTIFY_NEWS_SEND`) | hayır |
+| `not_enabled` | bu tür gönderim kapatılmış (`SKYNOTIFY_NEWS_SEND`, onaylı istekte `MANUAL_INBOX_CHANNEL` ya da ekip postası) | hayır |
 | `audience_unavailable` | liste arşivlenmiş ya da grup, haberde ekip silinmiş | hayır |
 | `audience_empty` | listede ya da grupta posta gönderilebilecek kimse yok ([atlanan üyeler](gonderim-motoru.md#grubun-atlanan-üyeleri)); yalnız kutuya giden gönderimde öğe alacak kimse yok; haberi almamış kimse kalmamış | hayır |
 | `template_unavailable` | şablon arşivlenmiş | hayır |
@@ -154,7 +198,8 @@ Vazgeçilince `mail_task_events`'e `schedule_failed`, motorun son 24 saatine
 `schedule_failures` yazılır ve gönderene `mail.schedule-failed` anahtarlı
 **sistem** şablonuyla posta gider. Tetikleme dışında durdurulan iki neden
 ayrılır: `account_erased` ikisine de yazılır, `restored` yalnız
-`mail_task_events`'e; ikisinde de posta gitmez. Şablon yoksa posta gitmez,
+`mail_task_events`'e; ikisinde de posta gitmez. Mail onayı isteğinde olay
+isteğin geçmişindedir (`mail_approval_events`). Şablon yoksa posta gitmez,
 panel ve log yine söyler. Değişkenleri: `TemplateName`, `AudienceName`,
 `ScheduledAt` (İstanbul saati, metin), `Reason` (yukarıdaki kod), `ReasonText`
 (Türkçe cümle), `SendUrl`. Gönderenin hesabı kapalıysa, adresi doğrulanmamışsa ya da Keycloak o
@@ -176,7 +221,8 @@ vermediğini gösterir.
 - Hesap silme, silinen kişiye gidecek ya da onu anan bekleyen gönderimi
   durdurur (`account_erased`). Alıcıları o sırada yazılıyorsa bekler, sonra
   kişiye yazılan satırı siler. Silinen kişinin başkaları için zamanladığı
-  gönderim zamanı gelince `sender_not_allowed` olur.
+  gönderim zamanı gelince `sender_not_allowed` olur. Zamanı bekleyen onaylı istek,
+  sunanı silinince de durur.
 - Yedekten geri yüklemede `queue-close-restored` yedeğin getirdiği zamanlanmış
   gönderimlerden vazgeçer (`restored`):
   [data-lifecycle.md](data-lifecycle.md#backup-and-restore).
@@ -203,6 +249,14 @@ tekil indeksin gidemeyen gönderimi saymayan yenisi) ve `20261224110200`. **Bu
 sürümden önceki imaja dönmeden önce** bekleyen haber gönderimlerini de iptal
 edin: o imaj böyle bir gönderimi alıcısız tek posta sanar. Göçün geri alınması
 bekleyen haber gönderimlerini kendisi iptal eder.
+
+Mail onayı için `20261224120000` (sütunlar), `20261224120100` ve `20261224120200`
+(olay türleri), `20261224120300` (denetimlerin doğrulanması). **Bu sürümden önceki
+imaja dönmeden önce** zaman isteyen ve henüz karara bağlanmamış istekleri karara
+bağlayın: o imaj zamanı bilmez ve onaylanınca hemen gönderir. Onaylanmış ve bekleyen
+istekleri göndermez, yeni imajı beklerler (2 saatten çok beklerse `too_late`).
+Göçün geri alınması ikisini de `expired` yapar, sebebini isteğin geçmişine yazar ve
+kimseye posta göndermez.
 
 Zamanlamayı hiç bilmeyen imaj zamanlanmış gönderimi tetiklemez. Kalan gönderimler yeni imajı bekler;
 2 saatten çok beklerse `too_late` olur. Göçün geri alınması bekleyen

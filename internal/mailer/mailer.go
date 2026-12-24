@@ -316,6 +316,9 @@ type Transactional interface {
 	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
 	FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error
 	FireNewsSchedule(ctx context.Context, claim *ScheduleClaim, news FiringNews) error
+	// CountScheduleFailure counts a schedule given up elsewhere (an approved
+	// Mail onayı request) in this process's metrics.
+	CountScheduleFailure()
 	FailSchedule(ctx context.Context, claim *ScheduleClaim, failure *ScheduleFailure) (ScheduleOutcome, error)
 	ReleaseSchedule(ctx context.Context, claim *ScheduleClaim) error
 	// Wake asks the dispatcher to look at the queue now. Call it after the

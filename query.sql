@@ -1410,23 +1410,38 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <=
        (SELECT count(*) FROM events WHERE kind = 'failure_pause')                      AS failure_pauses,
        (SELECT count(*) FROM events WHERE kind = 'retry_requested')                    AS retry_requests,
        (SELECT count(*) FROM events WHERE kind = 'uncertain')                          AS uncertain_events,
-       (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')            AS schedules_waiting,
+       -- An approved Mail onayı request waits on the request, with no send yet.
+       ((SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')
+           + (SELECT count(*) FROM mail_approvals WHERE schedule_state = 'scheduled'))::bigint AS schedules_waiting,
        (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'firing')               AS schedules_firing,
        -- By its time, not schedule_due_at: that moves on with every attempt and
        -- every process that takes it, and a send Keycloak or core keeps waiting
        -- would never count.
-       (SELECT count(*)
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-          AND scheduled_at <= now())                                                   AS schedules_due,
-       (SELECT count(*)
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-          AND schedule_due_at < now() + interval '7 days')                             AS schedules_next_week,
-       (SELECT schedule_due_at
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-        ORDER BY schedule_due_at
+       ((SELECT count(*)
+         FROM mail_tasks
+         WHERE schedule_state IN ('scheduled', 'firing')
+           AND scheduled_at <= now())
+           + (SELECT count(*)
+              FROM mail_approvals
+              WHERE schedule_state = 'scheduled'
+                AND scheduled_at <= now()))::bigint                                    AS schedules_due,
+       ((SELECT count(*)
+         FROM mail_tasks
+         WHERE schedule_state IN ('scheduled', 'firing')
+           AND schedule_due_at < now() + interval '7 days')
+           + (SELECT count(*)
+              FROM mail_approvals
+              WHERE schedule_state = 'scheduled'
+                AND schedule_due_at < now() + interval '7 days'))::bigint              AS schedules_next_week,
+       (SELECT due.schedule_due_at
+        FROM (SELECT mt.schedule_due_at
+              FROM mail_tasks mt
+              WHERE mt.schedule_state IN ('scheduled', 'firing')
+              UNION ALL
+              SELECT a.schedule_due_at
+              FROM mail_approvals a
+              WHERE a.schedule_state = 'scheduled') due
+        ORDER BY due.schedule_due_at
         LIMIT 1)                                                                       AS next_schedule_at,
        (SELECT count(*) FROM events WHERE kind = 'schedule_fired')                     AS schedules_fired,
        (SELECT count(*) FROM events WHERE kind = 'schedule_fire_failed')               AS schedule_failures;
@@ -1556,17 +1571,28 @@ FROM closed;
 -- out, of sends that fired at or after it (the sender is paused through a
 -- restore, but a paused process fires schedules).
 -- name: CountRestoredSchedules :one
-SELECT (SELECT count(*)
-        FROM mail_tasks mt
-        WHERE mt.schedule_state IN ('scheduled', 'firing')
-          AND mt.created_at < sqlc.arg(before)::timestamptz) AS waiting,
-       count(q.id)                                           AS fired_rows,
-       count(DISTINCT q.task_id)                             AS fired_sends
+SELECT ((SELECT count(*)
+         FROM mail_tasks mt
+         WHERE mt.schedule_state IN ('scheduled', 'firing')
+           AND mt.created_at < sqlc.arg(before)::timestamptz)
+    + (SELECT count(*)
+       FROM mail_approvals a
+       WHERE a.schedule_state = 'scheduled'
+         AND a.created_at < sqlc.arg(before)::timestamptz))::bigint AS waiting,
+       count(q.id)                                                  AS fired_rows,
+       count(DISTINCT q.task_id)                                    AS fired_sends
 FROM mail_tasks mt
          JOIN mail_queue q ON q.task_id = mt.id AND q.status IN ('pending', 'processing')
-WHERE mt.schedule_state = 'fired'
-  AND mt.created_at < sqlc.arg(before)::timestamptz
-  AND mt.fired_at >= sqlc.arg(before)::timestamptz;
+WHERE (mt.schedule_state = 'fired'
+    AND mt.created_at < sqlc.arg(before)::timestamptz
+    AND mt.fired_at >= sqlc.arg(before)::timestamptz)
+   OR EXISTS (SELECT 1
+              FROM mail_approval_tasks s
+                       JOIN mail_approvals a ON a.id = s.approval_id
+              WHERE s.task_id = mt.id
+                AND a.schedule_state = 'fired'
+                AND a.created_at < sqlc.arg(before)::timestamptz
+                AND a.fired_at >= sqlc.arg(before)::timestamptz);
 
 -- Closes what CountRestoredSchedules counts: the schedules are given up with
 -- error, and the rows of the fired ones written failed as
@@ -1584,9 +1610,22 @@ WITH closed AS (UPDATE mail_tasks
     RETURNING id),
      told AS (INSERT INTO mail_task_events (task_id, kind, reason)
          SELECT id, 'schedule_failed', 'restored'
-         FROM closed)
-SELECT count(*) AS waiting
-FROM closed;
+         FROM closed),
+     requests AS (UPDATE mail_approvals
+         SET schedule_state = 'fire_failed',
+             fire_error = 'restored',
+             schedule_due_at = NULL
+         WHERE schedule_state = 'scheduled'
+             AND created_at < sqlc.arg(before)::timestamptz
+         RETURNING id),
+     requests_told AS (INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+         SELECT r.id,
+                (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = r.id),
+                'schedule_failed',
+                'Yedekten geri yüklendiği için gönderilmedi.',
+                now()
+         FROM requests r)
+SELECT ((SELECT count(*) FROM closed) + (SELECT count(*) FROM requests))::bigint AS waiting;
 
 -- name: CloseRestoredScheduleRows :one
 WITH closed AS (UPDATE mail_queue q
@@ -1595,9 +1634,16 @@ WITH closed AS (UPDATE mail_queue q
         failure_class = 'permanent'
     FROM mail_tasks mt
     WHERE mt.id = q.task_id
-        AND mt.schedule_state = 'fired'
-        AND mt.created_at < sqlc.arg(before)::timestamptz
-        AND mt.fired_at >= sqlc.arg(before)::timestamptz
+        AND ((mt.schedule_state = 'fired'
+            AND mt.created_at < sqlc.arg(before)::timestamptz
+            AND mt.fired_at >= sqlc.arg(before)::timestamptz)
+            OR EXISTS (SELECT 1
+                       FROM mail_approval_tasks s
+                                JOIN mail_approvals a ON a.id = s.approval_id
+                       WHERE s.task_id = mt.id
+                         AND a.schedule_state = 'fired'
+                         AND a.created_at < sqlc.arg(before)::timestamptz
+                         AND a.fired_at >= sqlc.arg(before)::timestamptz))
         AND q.status IN ('pending', 'processing')
     RETURNING q.task_id)
 SELECT count(*) AS fired_rows, count(DISTINCT task_id) AS fired_sends
@@ -2903,13 +2949,14 @@ WHERE NOT mt.test_send
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids, channels, inbox)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at)
 VALUES (sqlc.arg(submitter_sub), sqlc.narg(submitter_name), sqlc.narg(submitter_email),
         sqlc.arg(submitter_email_unverified), sqlc.arg(template_id),
         sqlc.arg(template_version_id), sqlc.narg(mail_list_id), sqlc.narg(form_source_id), sqlc.arg(body_variables), sqlc.arg(at), sqlc.arg(at),
         sqlc.arg(deadline_at), sqlc.arg(at), sqlc.arg(tracking_requested)::boolean, sqlc.narg(purpose)::text,
         sqlc.narg(category)::text, sqlc.narg(transactional_statement)::boolean, sqlc.narg(commercial_content_absent)::boolean,
-        sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[], sqlc.arg(channels)::text[], sqlc.narg(inbox)::jsonb)
+        sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[], sqlc.arg(channels)::text[], sqlc.narg(inbox)::jsonb,
+        sqlc.narg(scheduled_at)::timestamptz)
 RETURNING *;
 
 -- The people a request goes to, in the order submitted, replacing whoever it
@@ -3002,6 +3049,101 @@ SET channels   = sqlc.arg(channels)::text[],
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- When a request goes out, before its approval says so: NULL for at the
+-- approval. Its caller holds the row lock, as every query's below.
+-- name: SetMailApprovalTime :one
+UPDATE mail_approvals
+SET scheduled_at    = sqlc.narg(scheduled_at)::timestamptz,
+    schedule_state  = NULL,
+    schedule_due_at = NULL,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    updated_at      = sqlc.arg(at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- An approved request waits for its time; approved_hash is what was approved.
+-- name: ScheduleMailApproval :one
+UPDATE mail_approvals
+SET state           = 'approved',
+    scheduled_at    = sqlc.arg(scheduled_at)::timestamptz,
+    schedule_state  = 'scheduled',
+    schedule_due_at = sqlc.arg(scheduled_at)::timestamptz,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    approved_hash   = sqlc.arg(approved_hash)::bytea,
+    updated_at      = sqlc.arg(at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- The approved requests whose time has come, longest due first. Nothing is
+-- taken: whoever locks one and finds it still waiting sends it.
+-- name: ListDueMailApprovals :many
+SELECT id
+FROM mail_approvals
+WHERE schedule_state = 'scheduled'
+  AND schedule_due_at <= sqlc.arg(as_of)::timestamptz
+ORDER BY schedule_due_at, id
+LIMIT sqlc.arg(batch_size)::int;
+
+-- name: SetMailApprovalFired :exec
+UPDATE mail_approvals
+SET schedule_state  = 'fired',
+    schedule_due_at = NULL,
+    fire_error      = NULL,
+    fired_at        = sqlc.arg(at),
+    updated_at      = sqlc.arg(at)
+WHERE id = sqlc.arg(id);
+
+-- An attempt that failed and is made again at next_at; attempts is how many
+-- there were before it, so that one attempt is counted once.
+-- name: RetryMailApprovalSchedule :execrows
+UPDATE mail_approvals
+SET schedule_due_at = sqlc.arg(next_at)::timestamptz,
+    fire_attempts   = fire_attempts + 1,
+    fire_error      = sqlc.arg(fire_error)::text
+WHERE id = sqlc.arg(id)
+  AND schedule_state = 'scheduled'
+  AND scheduled_at = sqlc.arg(scheduled_at)::timestamptz
+  AND fire_attempts = sqlc.arg(attempts)::int;
+
+-- Ends a request's schedule without a send: fire_failed, with why, or cancelled.
+-- name: EndMailApprovalSchedule :one
+UPDATE mail_approvals
+SET schedule_state  = sqlc.arg(schedule_state)::text,
+    schedule_due_at = NULL,
+    fire_error      = sqlc.narg(fire_error)::text,
+    updated_at      = sqlc.arg(at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- An approval that no longer holds: the request waits for one again, as
+-- submitted now, still for the time it had.
+-- name: DropMailApproval :one
+UPDATE mail_approvals
+SET state           = 'pending',
+    schedule_state  = NULL,
+    schedule_due_at = NULL,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    approved_hash   = NULL,
+    submitted_at    = sqlc.arg(at),
+    deadline_at     = sqlc.arg(deadline_at),
+    updated_at      = sqlc.arg(at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- The next undecided request whose time came before an approval, not told so
+-- yet, that no one is deciding right now.
+-- name: LockMissedMailApproval :one
+SELECT *
+FROM mail_approvals
+WHERE state IN ('pending', 'returned')
+  AND schedule_state IS NULL
+  AND scheduled_at <= sqlc.arg(as_of)::timestamptz
+ORDER BY scheduled_at, id
+LIMIT 1 FOR UPDATE SKIP LOCKED;
+
 -- What an approved request's sends wrote to inboxes, one row a send that goes
 -- there (mail_tasks.inbox_counts).
 -- name: ListMailTasksInboxCounts :many
@@ -3031,6 +3173,12 @@ SET state               = 'pending',
     team_ids                  = sqlc.narg(team_ids)::uuid[],
     channels            = sqlc.arg(channels)::text[],
     inbox               = sqlc.narg(inbox)::jsonb,
+    scheduled_at        = sqlc.narg(scheduled_at)::timestamptz,
+    schedule_state      = NULL,
+    schedule_due_at     = NULL,
+    fire_attempts       = 0,
+    fire_error          = NULL,
+    approved_hash       = NULL,
     submitted_at        = sqlc.arg(at),
     deadline_at         = sqlc.arg(deadline_at),
     updated_at          = sqlc.arg(at)

@@ -662,10 +662,11 @@ const undecidedQueueRow = `q.recipient_sub IS NULL AND btrim(q.recipient_email) 
 const undecidedFormRow = `r.cleared_at IS NULL AND r.account_at IS NULL AND btrim(r.email) <> ''`
 
 // approvalDue is a Mail onayı request whose people the run may look at: it
-// is over, nothing happened to it for @days, the content of every send it
+// is over and does not wait for its time, nothing happened to it for @days, the content of every send it
 // queued is gone, and the run has not decided its people since it last
 // changed.
 const approvalDue = `a.state IN ('approved', 'rejected', 'declined', 'expired')
+		  AND a.schedule_state IS DISTINCT FROM 'scheduled'
 		  AND a.updated_at <= @now::timestamptz - make_interval(days => @days::int)
 		  AND (a.recipient_retention_at IS NULL OR a.recipient_retention_at < a.updated_at)
 		  AND NOT EXISTS (SELECT 1 FROM mail_approval_tasks s JOIN mail_tasks t ON t.id = s.task_id

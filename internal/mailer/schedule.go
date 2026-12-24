@@ -49,14 +49,27 @@ const (
 	// Keycloak to the commit: less than the lease, so an attempt that hangs
 	// ends before another process begins one.
 	ScheduleAttemptTimeout = 4 * time.Minute
-	// scheduleTooLate is after how long no attempt is made any more. The last
+	// ScheduleTooLate is after how long no attempt is made any more. The last
 	// one is due at ScheduleGiveUp and taken moments later; a send found later
 	// than this was held by a process that died making it, or by none.
-	scheduleTooLate = ScheduleGiveUp + scheduleLease
+	ScheduleTooLate = ScheduleGiveUp + scheduleLease
 )
 
 // scheduleRetryDelays are the waits between attempts; the last one repeats.
 var scheduleRetryDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}
+
+// ScheduleRetryAt is when a send scheduled for scheduledAt is tried again
+// after its attempts failed ones; false when that is past its time.
+func ScheduleRetryAt(now, scheduledAt time.Time, attempts int) (time.Time, bool) {
+	next, last := now.Add(scheduleRetryDelay(attempts)), scheduledAt.Add(ScheduleGiveUp)
+	if !now.Before(last) {
+		return time.Time{}, false
+	}
+	if next.After(last) {
+		next = last
+	}
+	return next, true
+}
 
 func scheduleRetryDelay(attempts int) time.Duration {
 	return scheduleRetryDelays[min(max(attempts, 1), len(scheduleRetryDelays))-1]
@@ -92,6 +105,13 @@ const (
 	FireNotEnabled = "not_enabled"
 	// No process could try it in time.
 	FireTooLate = "too_late"
+	// Mail onayı: the time came before an approval; the template published
+	// another version since; the submitter leads none of the Teams any more;
+	// core did not say which they lead, tried again.
+	FireApprovalMissing       = "approval_missing"
+	FireTemplateRepublished   = "template_republished"
+	FireLeadershipLost        = "leadership_lost"
+	FireLeadershipUnavailable = "leadership_unavailable"
 	// An erased person was its recipient, or its variables named them
 	// (database.EraseAccount).
 	FireAccountErased = "account_erased"
@@ -394,7 +414,7 @@ func (c *ScheduleClaim) ToInbox() bool { return slices.Contains(c.Channels, Chan
 // none is due, or another process holds those that are.
 func (m *mailerImpl) ClaimSchedule(ctx context.Context) (*ScheduleClaim, error) {
 	row, err := m.db.ClaimDueSchedule(ctx, database.ClaimDueScheduleParams{
-		ClaimedBy: m.claimant, LeaseSeconds: seconds(scheduleLease), TooLateSeconds: seconds(scheduleTooLate),
+		ClaimedBy: m.claimant, LeaseSeconds: seconds(scheduleLease), TooLateSeconds: seconds(ScheduleTooLate),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -687,6 +707,8 @@ func (m *mailerImpl) FailSchedule(ctx context.Context, claim *ScheduleClaim, fai
 	m.metrics.scheduleFailed()
 	return ScheduleOutcome{GivenUp: true}, nil
 }
+
+func (m *mailerImpl) CountScheduleFailure() { m.metrics.scheduleFailed() }
 
 // ReleaseSchedule gives a claimed send back at once, its attempt not counted:
 // this process is shutting down.

@@ -863,15 +863,10 @@ func TestSchedulingRefusals(t *testing.T) {
 	// Whoever must ask for approval cannot get around it with a time, and
 	// what cannot be scheduled is refused, never sent at once.
 	w.refused("elif", http.MethodPost, scheduleListPath, with(list, later), 403, "server.forbidden")
-	w.refused("elif", http.MethodPost, "/v1/mail_approvals", with(list, later), 409, "schedule.not_supported")
-	w.refused("elif", http.MethodPost, "/v1/mail_approvals", with(with(w.peopleSend(ayseKaya), duyuruFields), later), 409, "schedule.not_supported")
 	w.refused("yusuf", http.MethodPost, "/v1/mail_tasks/form-source", with(map[string]any{
 		"form_source_id": uuid.New(), "template_id": w.freeBasic.ID, "body_variables": map[string]any{}}, later), 409, "schedule.not_supported")
-	request := w.submit("elif", list)
-	w.refused("yusuf", http.MethodPost, "/v1/mail_approvals/"+request.ID.String()+"/approve", later, 409, "schedule.not_supported")
-	if _, after := w.get("yusuf", request.ID); after.State != "pending" {
-		t.Errorf("a refused approval left the request %s", after.State)
-	}
+	w.refused("elif", http.MethodPost, "/v1/mail_approvals", with(map[string]any{
+		"form_source_id": uuid.New(), "template_id": w.freeBasic.ID, "body_variables": map[string]any{}}, later), 409, "schedule.not_supported")
 
 	// A service's mail is about something that just happened; and whoever
 	// could not cancel the mail afterwards does not schedule it.

@@ -395,7 +395,7 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 	_, err = q.RecordMailApprovalEvent(ctx, database.RecordMailApprovalEventParams{
 		ApprovalID: a.ID,
 		Kind:       database.MailApprovalEventKindEdited,
-		ActorSub:   &caller.sub,
+		ActorSub:   caller.actor(),
 		ActorName:  caller.name,
 		Note:       &note,
 		Changes:    recorded,

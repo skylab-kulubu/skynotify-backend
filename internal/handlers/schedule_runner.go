@@ -217,6 +217,10 @@ var scheduleFailureTexts = map[string]string{
 	mailer.FireRecordArchived:        "Haber artık yayında değil.",
 	mailer.FireRecordUnavailable:     "Haberin kaydı iki saat boyunca okunamadı.",
 	mailer.FireNotEnabled:            "Bu gönderim türü şu an kapalı.",
+	mailer.FireApprovalMissing:       "Zamanı gelmeden onaylanmadı.",
+	mailer.FireTemplateRepublished:   "Şablon onaydan sonra değişti; talebin yeniden sunulması gerekiyor.",
+	mailer.FireLeadershipLost:        "Seçilen ekiplerin artık lideri değilsin.",
+	mailer.FireLeadershipUnavailable: "Ekip liderliği iki saat boyunca doğrulanamadı.",
 	mailer.FireTooLate:               "Gönderim zamanında başlatılamadı ve üzerinden iki saatten fazla geçti.",
 }
 
@@ -227,7 +231,7 @@ func (r *ScheduleRunner) tell(ctx context.Context, claim *mailer.ScheduleClaim, 
 	if sender == nil && reason == mailer.FireTooLate && claim.SentBy != database.DeletedUserSubject {
 		sender, _ = r.kc.GetUser(ctx, claim.SentBy)
 	}
-	if sender == nil || !gocloak.PBool(sender.Enabled) || !gocloak.PBool(sender.EmailVerified) || gocloak.PString(sender.Email) == "" {
+	if !mailable(sender) {
 		logger.Warn().Msg("a scheduled send's sender is not told that it was given up: no account or address to mail")
 		return
 	}
@@ -236,15 +240,36 @@ func (r *ScheduleRunner) tell(ctx context.Context, claim *mailer.ScheduleClaim, 
 		logger.Err(err).Msg("a scheduled send's sender is not told that it was given up: the send could not be read")
 		return
 	}
-	to := []mailer.RecipientInfo{{FullName: userFullName(sender), Email: gocloak.PString(sender.Email)}}
-	queueNotice(ctx, r.db, r.mailer, scheduleFailedKey, skynotifySender, to, map[string]interface{}{
-		"TemplateName": deref(sends[0].TemplateName),
-		"AudienceName": r.audienceName(ctx, claim, sends[0]),
-		"ScheduledAt":  mailTime(claim.ScheduledAt),
-		"Reason":       reason,
-		"ReasonText":   scheduleFailureTexts[reason],
-		"SendUrl":      r.uiURL + "/mail-tasks/show/" + claim.ID.String(),
+	tellScheduleFailed(ctx, r.db, r.mailer, sender, scheduleFailedNotice{
+		template: deref(sends[0].TemplateName), audience: r.audienceName(ctx, claim, sends[0]), at: claim.ScheduledAt,
+		reason: reason, url: r.uiURL + "/mail-tasks/show/" + claim.ID.String(),
 	})
+}
+
+// scheduleFailedNotice is what the mail about a send that did not go out says.
+type scheduleFailedNotice struct {
+	template, audience string
+	at                 time.Time
+	reason             string
+	// The page of the send, or of the request it was to come from.
+	url string
+}
+
+func tellScheduleFailed(ctx context.Context, db *database.Store, mail mailer.Transactional, sender *gocloak.User, notice scheduleFailedNotice) {
+	to := []mailer.RecipientInfo{{FullName: userFullName(sender), Email: gocloak.PString(sender.Email)}}
+	queueNotice(ctx, db, mail, scheduleFailedKey, skynotifySender, to, map[string]interface{}{
+		"TemplateName": notice.template,
+		"AudienceName": notice.audience,
+		"ScheduledAt":  mailTime(notice.at),
+		"Reason":       notice.reason,
+		"ReasonText":   scheduleFailureTexts[notice.reason],
+		"SendUrl":      notice.url,
+	})
+}
+
+// mailable is an account a notice can go to.
+func mailable(user *gocloak.User) bool {
+	return user != nil && gocloak.PBool(user.Enabled) && gocloak.PBool(user.EmailVerified) && gocloak.PString(user.Email) != ""
 }
 
 // newsAudienceName is a News send's audience as the notice names it.

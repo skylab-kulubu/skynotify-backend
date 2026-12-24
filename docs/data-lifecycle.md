@@ -769,6 +769,7 @@ person is cleared whole, never masked.
 | `news_send_approvals` | `approved_by` or `requested_by` = S | that column Silinmiş kullanıcı; the key and the answer (ids and counts) stay |
 | `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_tasks`, scheduled and not gone out | `schedule_recipient_email` in E, or `body_variables` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event, one of the engine's `schedule_fire_failed`); its sender gets no mail; its variables as below. One a process is writing the rows of right now is waited for, then its pending rows to them are deleted. A send S scheduled themselves for others waits, and is given up at its time: its sender has no account |
+| `mail_approvals`, approved and waiting for its time | `submitter_sub` = S, a recipient in E, or `body_variables` or `inbox` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event); counted in `schedules_stopped`, and nobody is mailed |
 | `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |
 | `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
@@ -821,7 +822,8 @@ the person's addresses had a send there, that row goes with its
 
 Template and version content, list names and the club's mail history as a
 count stay ([ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md): editorial record). Pending Mail onayı requests are not
-cancelled; they expire in seven days. The person's addresses leave the
+cancelled; they expire in seven days. An approved one that waits for its time is
+given up (above). The person's addresses leave the
 suppression list: mail to them is sent again if they are added to a list
 again. Their addresses' unsubscribes go too ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)): an
 address put on a list again by hand is mailed from the duyuru stream until it

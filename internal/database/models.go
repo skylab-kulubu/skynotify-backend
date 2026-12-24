@@ -59,15 +59,19 @@ func (ns NullAuthoringMode) Value() (driver.Value, error) {
 type MailApprovalEventKind string
 
 const (
-	MailApprovalEventKindSubmitted   MailApprovalEventKind = "submitted"
-	MailApprovalEventKindResubmitted MailApprovalEventKind = "resubmitted"
-	MailApprovalEventKindEdited      MailApprovalEventKind = "edited"
-	MailApprovalEventKindReturned    MailApprovalEventKind = "returned"
-	MailApprovalEventKindAccepted    MailApprovalEventKind = "accepted"
-	MailApprovalEventKindDeclined    MailApprovalEventKind = "declined"
-	MailApprovalEventKindApproved    MailApprovalEventKind = "approved"
-	MailApprovalEventKindRejected    MailApprovalEventKind = "rejected"
-	MailApprovalEventKindExpired     MailApprovalEventKind = "expired"
+	MailApprovalEventKindSubmitted      MailApprovalEventKind = "submitted"
+	MailApprovalEventKindResubmitted    MailApprovalEventKind = "resubmitted"
+	MailApprovalEventKindEdited         MailApprovalEventKind = "edited"
+	MailApprovalEventKindReturned       MailApprovalEventKind = "returned"
+	MailApprovalEventKindAccepted       MailApprovalEventKind = "accepted"
+	MailApprovalEventKindDeclined       MailApprovalEventKind = "declined"
+	MailApprovalEventKindApproved       MailApprovalEventKind = "approved"
+	MailApprovalEventKindRejected       MailApprovalEventKind = "rejected"
+	MailApprovalEventKindExpired        MailApprovalEventKind = "expired"
+	MailApprovalEventKindDropped        MailApprovalEventKind = "dropped"
+	MailApprovalEventKindScheduleFailed MailApprovalEventKind = "schedule_failed"
+	MailApprovalEventKindCancelled      MailApprovalEventKind = "cancelled"
+	MailApprovalEventKindSent           MailApprovalEventKind = "sent"
 )
 
 func (e *MailApprovalEventKind) Scan(src interface{}) error {
@@ -336,6 +340,16 @@ type MailApproval struct {
 	Channels []string `json:"channels"`
 	// What the send's inbox items are to say: {title, summary, link}; NULL without the inbox channel, or once the text was erased.
 	Inbox []byte `json:"inbox"`
+	// When the request goes out once approved; NULL for at its approval.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// scheduled, fired, fire_failed or cancelled; NULL while undecided and for one sent at its approval.
+	ScheduleState *string    `json:"schedule_state"`
+	ScheduleDueAt *time.Time `json:"schedule_due_at"`
+	FireAttempts  int        `json:"fire_attempts"`
+	FireError     *string    `json:"fire_error"`
+	FiredAt       *time.Time `json:"fired_at"`
+	// SHA-256 of what was approved: one that differs when it is due is not sent.
+	ApprovedHash []byte `json:"approved_hash"`
 }
 
 type MailApprovalEvent struct {

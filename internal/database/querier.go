@@ -318,9 +318,14 @@ type Querier interface {
 	// keeps the time it was. The caller holds the template row's lock and has
 	// checked that the version is a draft of this template.
 	DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateDraftParams) error
+	// An approval that no longer holds: the request waits for one again, as
+	// submitted now, still for the time it had.
+	DropMailApproval(ctx context.Context, arg DropMailApprovalParams) (MailApproval, error)
 	// Ends a notification's inbox items now: what they were about is over. The
 	// inbox shows none of them any more, and its sweep deletes them.
 	EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (int64, error)
+	// Ends a request's schedule without a send: fire_failed, with why, or cancelled.
+	EndMailApprovalSchedule(ctx context.Context, arg EndMailApprovalScheduleParams) (MailApproval, error)
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
@@ -623,6 +628,9 @@ type Querier interface {
 	// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
 	ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error)
 	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
+	// The approved requests whose time has come, longest due first. Nothing is
+	// taken: whoever locks one and finds it still waiting sends it.
+	ListDueMailApprovals(ctx context.Context, arg ListDueMailApprovalsParams) ([]uuid.UUID, error)
 	// A page of one person's inbox, newest first: the items after the cursor
 	// (created_at, id), archived ones as archived says (exclude, include, only),
 	// none past its expiry.
@@ -876,6 +884,9 @@ type Querier interface {
 	// it first makes this wait and then read firing. seconds_left is until its
 	// time, by the database's clock.
 	LockMailTaskSchedule(ctx context.Context, id uuid.UUID) (LockMailTaskScheduleRow, error)
+	// The next undecided request whose time came before an approval, not told so
+	// yet, that no one is deciding right now.
+	LockMissedMailApproval(ctx context.Context, asOf time.Time) (MailApproval, error)
 	// Holds a News record's sends back from each other until the transaction
 	// ends: the send that checks who already got the record's mail and queues
 	// the rest is the only one doing so (idx_mail_queue_news_once is the net).
@@ -1123,11 +1134,16 @@ type Querier interface {
 	// Resumes a paused send: its parked rows are due now, its failures so far
 	// are accepted, the failure rate counts afresh.
 	ResumeMailTask(ctx context.Context, id uuid.UUID) (int64, error)
+	// An attempt that failed and is made again at next_at; attempts is how many
+	// there were before it, so that one attempt is counted once.
+	RetryMailApprovalSchedule(ctx context.Context, arg RetryMailApprovalScheduleParams) (int64, error)
 	// Puts the claimed send back for another attempt delay_seconds from now, or at
 	// the end of its time (give_up_seconds after it was to go out) when that is
 	// sooner, so the last attempt is made then. No row when its time is up already
 	// (GiveUpSchedule), or the claim is not this process's any more.
 	RetrySchedule(ctx context.Context, arg RetryScheduleParams) (time.Time, error)
+	// An approved request waits for its time; approved_hash is what was approved.
+	ScheduleMailApproval(ctx context.Context, arg ScheduleMailApprovalParams) (MailApproval, error)
 	// Turns a send just opened, in the transaction that opened it, into a
 	// scheduled one: it goes out at scheduled_at with the version its template
 	// publishes now, whatever is published later. The caller holds the template
@@ -1145,12 +1161,16 @@ type Querier interface {
 	SetClaimedRowsUnsubscribeURL(ctx context.Context, arg SetClaimedRowsUnsubscribeURLParams) (int64, error)
 	// An approver's edit of where a request goes and what its inbox items say.
 	SetMailApprovalChannels(ctx context.Context, arg SetMailApprovalChannelsParams) (MailApproval, error)
+	SetMailApprovalFired(ctx context.Context, arg SetMailApprovalFiredParams) error
 	// A NULL deadline leaves the request's deadline as it is.
 	SetMailApprovalState(ctx context.Context, arg SetMailApprovalStateParams) (MailApproval, error)
 	// Team mail at its approval: the Teams whose leadership the submitter still
 	// holds, in path order, the first being the request's group too. The caller
 	// holds its row lock.
 	SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalTeamsParams) (MailApproval, error)
+	// When a request goes out, before its approval says so: NULL for at the
+	// approval. Its caller holds the row lock, as every query's below.
+	SetMailApprovalTime(ctx context.Context, arg SetMailApprovalTimeParams) (MailApproval, error)
 	SetMailApprovalVariables(ctx context.Context, arg SetMailApprovalVariablesParams) (MailApproval, error)
 	// failure_class: transient (the attempts ran out) or permanent (the relay
 	// or Graph refused the address), docs/delivery-failures.md. As with sent, the

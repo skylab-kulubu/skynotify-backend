@@ -118,6 +118,14 @@ func listNamedIn(body []byte) approvalSend {
 	return approvalSend{mailListID: peek.MailListID}
 }
 
+// actor is the caller as an event names them; nil for SkyNotify itself.
+func (c approvalCaller) actor() *string {
+	if c.sub == "" {
+		return nil
+	}
+	return &c.sub
+}
+
 // recipient is the caller as a mail to them is addressed.
 func (c approvalCaller) recipient() mailer.RecipientInfo {
 	return mailer.RecipientInfo{FullName: deref(c.name), Email: deref(c.email)}
@@ -186,6 +194,8 @@ type approvalSend struct {
 	purpose      mailer.SendPurpose
 	// The inbox channel; nil for a send that is mail alone.
 	inbox *mailer.InboxSend
+	// When it is to go out; nil for at its approval.
+	scheduledAt *time.Time
 }
 
 func approvalSendOf(params requests.SubmitMailApproval) (approvalSend, error) {
@@ -225,7 +235,10 @@ func approvalSendOf(params requests.SubmitMailApproval) (approvalSend, error) {
 	if err != nil {
 		return approvalSend{}, err
 	}
-	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs}
+	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs, scheduledAt: params.ScheduledAt}
+	if hasSource && send.scheduledAt != nil {
+		return approvalSend{}, errScheduleNotSupported
+	}
 	if hasList {
 		send.mailListID = params.MailListID
 	}
@@ -534,6 +547,8 @@ const (
 	byApprover approvalActor = iota
 	// The request's submitter.
 	bySubmitter
+	// Either.
+	byApproverOrSubmitter
 )
 
 // approvalPrepared is what an action finds out before it takes the request's
@@ -563,7 +578,8 @@ type approvalPrepared struct {
 	// The inbox channel all of the above was asked for, the approver's edit
 	// applied; the send is refused when the request, locked, has another.
 	inbox *mailer.InboxSend
-	// Where send says how many inbox items it wrote.
+	// Where send says how many inbox items it wrote; nil when the send was
+	// not prepared.
 	wrote *int
 }
 
@@ -572,6 +588,9 @@ type approvalAction struct {
 	by approvalActor
 	// The states it applies to.
 	from []database.MailApprovalState
+	// allows, when set, says whether one in such a state is one it applies to:
+	// approved is also one that waits for its time, or never went out.
+	allows func(a database.MailApproval) bool
 	// It sends the request: a Keycloak group's members are asked for first.
 	sends bool
 	// An approver's edit of the channels, taken with the action.
@@ -614,59 +633,19 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 	if caller.teamSeat && action.sends && len(view.MailApproval.TeamIds) == 0 {
 		return errAccessRequired()
 	}
-	// An approved send is an operator's mail: while SkyNotify tracks every
-	// person's send it is tracked, whatever the request said when it was
-	// submitted (queue does the same under the lock).
-	tracked := view.MailApproval.TrackingRequested || h.mailer.OperatorTrackingAlways()
-	wrote := 0
-	prepared := approvalPrepared{toGroup: approvalToGroup(view), wrote: &wrote}
-	team := len(view.MailApproval.TeamIds) > 0
+	prepared := approvalPrepared{}
 	// Approving an approved request again sends nothing (repeat, checked
 	// again under the lock): core is not asked about Team mail it will not
 	// send.
-	repeating := action.repeat != nil && action.repeat(view.MailApproval)
-	if action.sends && !repeating {
-		// Its refusal is told under the lock, after the request's state.
-		if inbox, err := h.inboxToSend(view.MailApproval, prepared.toGroup, action.channels); err == nil {
-			prepared.inbox = inbox
-		}
-		tracked = tracked && (prepared.inbox == nil || !prepared.inbox.Only)
-	}
-	if action.sends && team && !repeating {
-		// Team mail: core's leadership now, then each Team's members,
-		// preferences and tracking, all before the lock.
-		if prepared.teams, err = h.planTeams(ctx, view, tracked, prepared.inbox != nil); err != nil {
+	if action.sends && (action.repeat == nil || !action.repeat(view.MailApproval)) {
+		if prepared, err = h.prepareSend(ctx, view, action.channels); err != nil {
 			return err
 		}
 	}
-	if action.sends && !team && view.MailApproval.MailListID != nil && !view.InternalMailList {
-		prepared.groupID = view.MailApproval.MailListID
-		if prepared.groupMembers, err = h.groupRecipients(ctx, *prepared.groupID, prepared.inbox != nil); err != nil {
-			return err
-		}
-		if tracked && prepared.groupMembers != nil {
-			prepared.tracking = h.mailer.ResolveTracking(ctx, mailer.Addressed(prepared.groupMembers))
-		}
-	}
-	// People named one by one: their accounts are found by address, and core
-	// asked, before the lock too.
-	if action.sends && tracked && view.MailApproval.MailListID == nil && view.MailApproval.FormSourceID == nil {
-		prepared.tracking = h.mailer.ResolvePeopleTracking(ctx, recipientsOfView(view))
-	}
-	// A Forms source's respondents, the same way, while SkyNotify tracks every
-	// person's send.
-	if action.sends && view.MailApproval.FormSourceID != nil {
-		prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *view.MailApproval.FormSourceID, view.MailApproval.SubmitterSub, false)
-	}
+	prepared.toGroup = approvalToGroup(view)
+	team := len(view.MailApproval.TeamIds) > 0
 	if action.check != nil {
 		if prepared.checked, err = action.check(ctx, view, caller); err != nil {
-			return err
-		}
-	}
-	// core's preferences, at the approval: core not answering refuses the
-	// action (503), and the request stays as it was.
-	if action.sends && !team {
-		if prepared.verdicts, err = h.approvalPreferences(ctx, view, prepared); err != nil {
 			return err
 		}
 	}
@@ -703,14 +682,14 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 		if action.repeat != nil && action.repeat(a) {
 			return nil
 		}
-		if !stateIn(a.State, action.from) {
+		if !stateIn(a.State, action.from) || (action.allows != nil && !action.allows(a)) {
 			return errApprovalState.WithParams(map[string]interface{}{"state": a.State, "allowed": action.from})
 		}
+		if action.sends && prepared.wrote == nil {
+			// Approved when read, no longer so now: nothing was asked.
+			return errApprovalChanged
+		}
 		if team && action.sends {
-			if prepared.teams == nil {
-				// Approved when read, no longer so now.
-				return errApprovalChanged
-			}
 			if a, notice, leadershipLost, err = h.applyTeamPlan(ctx, q, a, caller, prepared.teams); err != nil || leadershipLost {
 				return err
 			}
@@ -726,7 +705,9 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 	}
 	if action.sends {
 		h.mailer.Wake()
-		h.inboxMetrics.WroteSend(wrote)
+		if prepared.wrote != nil {
+			h.inboxMetrics.WroteSend(*prepared.wrote)
+		}
 	}
 
 	if view, err = h.db.GetMailApproval(ctx, id); err != nil {
@@ -745,6 +726,52 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 	}
 	answer.Notification = notification
 	return c.JSON(answer)
+}
+
+// prepareSend asks, before a request's lock, everything its send needs:
+// Keycloak for its people as they are now, and core for the leadership of its
+// Teams, the preferences and whom it lets be tracked. channels is an
+// approver's edit of the channels, taken with the send.
+func (h *mailApprovalHandlerImpl) prepareSend(ctx context.Context, view database.GetMailApprovalRow, channels requests.ChannelsEdit) (approvalPrepared, error) {
+	a := view.MailApproval
+	// An approved send is an operator's mail: while SkyNotify tracks every
+	// person's send it is tracked, whatever the request said when it was
+	// submitted (queue does the same under the lock).
+	tracked := a.TrackingRequested || h.mailer.OperatorTrackingAlways()
+	prepared := approvalPrepared{toGroup: approvalToGroup(view), wrote: new(int)}
+	// Its refusal is told under the lock, after the request's state.
+	if inbox, err := h.inboxToSend(a, prepared.toGroup, channels); err == nil {
+		prepared.inbox = inbox
+	}
+	tracked = tracked && (prepared.inbox == nil || !prepared.inbox.Only)
+	var err error
+	if len(a.TeamIds) > 0 {
+		// Team mail: core's leadership now, then each Team's members,
+		// preferences and tracking.
+		prepared.teams, err = h.planTeams(ctx, view, tracked, prepared.inbox != nil)
+		return prepared, err
+	}
+	switch {
+	case a.MailListID != nil && !view.InternalMailList:
+		prepared.groupID = a.MailListID
+		if prepared.groupMembers, err = h.groupRecipients(ctx, *prepared.groupID, prepared.inbox != nil); err != nil {
+			return prepared, err
+		}
+		if tracked && prepared.groupMembers != nil {
+			prepared.tracking = h.mailer.ResolveTracking(ctx, mailer.Addressed(prepared.groupMembers))
+		}
+	case a.FormSourceID != nil:
+		// A Forms source's respondents, while SkyNotify tracks every person's
+		// send.
+		prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *a.FormSourceID, a.SubmitterSub, false)
+	case a.MailListID == nil && tracked:
+		// People named one by one: their accounts are found by address.
+		prepared.tracking = h.mailer.ResolvePeopleTracking(ctx, recipientsOfView(view))
+	}
+	// core's preferences, at the approval: core not answering refuses the
+	// action (503), and the request stays as it was.
+	prepared.verdicts, err = h.approvalPreferences(ctx, view, prepared)
+	return prepared, err
 }
 
 // approvalPreferences asks core, while the bulk preference check is on and
@@ -787,6 +814,10 @@ func (h *mailApprovalHandlerImpl) approvalPreferences(ctx context.Context, view 
 func authorizeApproval(caller approvalCaller, submitter string, by approvalActor) error {
 	own := submitter == caller.sub
 	switch {
+	case by == byApproverOrSubmitter && !own && !caller.approver && caller.reader:
+		return apperrors.ErrForbidden
+	case by == byApproverOrSubmitter && !own && !caller.approver:
+		return apperrors.ErrStatusNotFound
 	case by == bySubmitter && !own && (caller.approver || caller.reader):
 		return errApprovalNotSubmitter
 	case by == bySubmitter && !own:
@@ -880,6 +911,13 @@ func (h *mailApprovalHandlerImpl) edit(ctx context.Context, q *database.Queries,
 		}
 	}
 	changes = append(changes, edited...)
+	if next, asks := asked.time(); asks && !sameInstant(a.ScheduledAt, next) {
+		changes = append(changes, scheduleChange(a.ScheduledAt, next))
+		var err error
+		if a, err = q.SetMailApprovalTime(ctx, database.SetMailApprovalTimeParams{ScheduledAt: next, At: h.now(), ID: a.ID}); err != nil {
+			return a, nil, err
+		}
+	}
 	if len(changes) == 0 {
 		return a, nil, nil
 	}
@@ -950,21 +988,30 @@ func (h *mailApprovalHandlerImpl) send(ctx context.Context, q *database.Queries,
 	return taskIDs, q.AddMailApprovalTasks(ctx, database.AddMailApprovalTasksParams{ApprovalID: a.ID, TaskIds: taskIDs})
 }
 
-// queue queues a request's sends, locked, and returns them in order. inbox is
-// its inbox channel, nil for none.
-func (h *mailApprovalHandlerImpl) queue(ctx context.Context, q *database.Queries, a database.MailApproval, prepared approvalPrepared, inbox *mailer.InboxSend) ([]uuid.UUID, error) {
+// holdTemplate share-locks a request's template, which must still publish the
+// version the request is pinned to.
+func holdTemplate(ctx context.Context, q *database.Queries, a database.MailApproval) error {
 	template, err := q.ShareLockTemplate(ctx, a.TemplateID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if template.ArchivedAt != nil {
-		return nil, atSend(errApprovalTemplateUnavailable)
+		return atSend(errApprovalTemplateUnavailable)
 	}
 	if template.PublishedVersionID == nil || *template.PublishedVersionID != a.TemplateVersionID {
-		return nil, errApprovalTemplateRepublished.WithParams(map[string]interface{}{
+		return errApprovalTemplateRepublished.WithParams(map[string]interface{}{
 			"submitted_version_id": a.TemplateVersionID,
 			"published_version_id": template.PublishedVersionID,
 		})
+	}
+	return nil
+}
+
+// queue queues a request's sends, locked, and returns them in order. inbox is
+// its inbox channel, nil for none.
+func (h *mailApprovalHandlerImpl) queue(ctx context.Context, q *database.Queries, a database.MailApproval, prepared approvalPrepared, inbox *mailer.InboxSend) ([]uuid.UUID, error) {
+	if err := holdTemplate(ctx, q, a); err != nil {
+		return nil, err
 	}
 
 	// An approved send is an operator's mail, to a list, to up to 100
@@ -1129,7 +1176,7 @@ func (h *mailApprovalHandlerImpl) decide(ctx context.Context, q *database.Querie
 	_, err := q.RecordMailApprovalEvent(ctx, database.RecordMailApprovalEventParams{
 		ApprovalID: a.ID,
 		Kind:       step.kind,
-		ActorSub:   &caller.sub,
+		ActorSub:   caller.actor(),
 		ActorName:  caller.name,
 		Note:       optionalText(step.note),
 		TaskID:     step.taskID,
@@ -1170,8 +1217,17 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 	if before, after := audienceJSON(was), audienceJSON(send); !bytesEqualJSON(before, after) {
 		changes = append([]MailApprovalChange{{Field: "audience", Before: before, After: after}}, changes...)
 	}
+	if !sameInstant(a.ScheduledAt, send.scheduledAt) {
+		changes = append(changes, scheduleChange(a.ScheduledAt, send.scheduledAt))
+	}
 
 	now := h.now()
+	if waits(a) {
+		// What waited was approved as it was: its approval goes with it.
+		if err := h.recordDropped(ctx, q, a, caller, "Talep değiştirildi; yeniden onay bekliyor."); err != nil {
+			return approvalNotice{}, err
+		}
+	}
 	// A Forms source's send is tracked only while SkyNotify tracks every
 	// person's send: it has no box.
 	tracked := !send.inboxOnly() && (send.formSourceID == nil || h.mailer.OperatorTrackingAlways()) &&
@@ -1191,6 +1247,7 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 		TeamIds:                 send.teamIDs,
 		Channels:                channels,
 		Inbox:                   inboxText,
+		ScheduledAt:             send.scheduledAt,
 		At:                      now,
 		DeadlineAt:              now.Add(mailApprovalDeadline),
 		ID:                      a.ID,
@@ -1418,6 +1475,7 @@ func approvalItem(view database.GetMailApprovalRow, groupNames map[uuid.UUID]*st
 		TaskIDs:       view.TaskIds,
 		TeamIDs:       teamIDsOrEmpty(view.MailApproval.TeamIds),
 		LastEvent:     last,
+		Schedule:      approvalSchedule(view.MailApproval),
 		Tracking:      view.MailApproval.TrackingRequested,
 		SendPurposeFields: SendPurposeFields{
 			Purpose:                 view.MailApproval.Purpose,

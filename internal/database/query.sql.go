@@ -713,9 +713,16 @@ WITH closed AS (UPDATE mail_queue q
         failure_class = 'permanent'
     FROM mail_tasks mt
     WHERE mt.id = q.task_id
-        AND mt.schedule_state = 'fired'
-        AND mt.created_at < $2::timestamptz
-        AND mt.fired_at >= $2::timestamptz
+        AND ((mt.schedule_state = 'fired'
+            AND mt.created_at < $2::timestamptz
+            AND mt.fired_at >= $2::timestamptz)
+            OR EXISTS (SELECT 1
+                       FROM mail_approval_tasks s
+                                JOIN mail_approvals a ON a.id = s.approval_id
+                       WHERE s.task_id = mt.id
+                         AND a.schedule_state = 'fired'
+                         AND a.created_at < $2::timestamptz
+                         AND a.fired_at >= $2::timestamptz))
         AND q.status IN ('pending', 'processing')
     RETURNING q.task_id)
 SELECT count(*) AS fired_rows, count(DISTINCT task_id) AS fired_sends
@@ -751,9 +758,22 @@ WITH closed AS (UPDATE mail_tasks
     RETURNING id),
      told AS (INSERT INTO mail_task_events (task_id, kind, reason)
          SELECT id, 'schedule_failed', 'restored'
-         FROM closed)
-SELECT count(*) AS waiting
-FROM closed
+         FROM closed),
+     requests AS (UPDATE mail_approvals
+         SET schedule_state = 'fire_failed',
+             fire_error = 'restored',
+             schedule_due_at = NULL
+         WHERE schedule_state = 'scheduled'
+             AND created_at < $1::timestamptz
+         RETURNING id),
+     requests_told AS (INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+         SELECT r.id,
+                (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = r.id),
+                'schedule_failed',
+                'Yedekten geri yüklendiği için gönderilmedi.',
+                now()
+         FROM requests r)
+SELECT ((SELECT count(*) FROM closed) + (SELECT count(*) FROM requests))::bigint AS waiting
 `
 
 // Closes what CountRestoredSchedules counts: the schedules are given up with
@@ -1507,17 +1527,28 @@ func (q *Queries) CountRestoredQueueItems(ctx context.Context, before time.Time)
 }
 
 const countRestoredSchedules = `-- name: CountRestoredSchedules :one
-SELECT (SELECT count(*)
-        FROM mail_tasks mt
-        WHERE mt.schedule_state IN ('scheduled', 'firing')
-          AND mt.created_at < $1::timestamptz) AS waiting,
-       count(q.id)                                           AS fired_rows,
-       count(DISTINCT q.task_id)                             AS fired_sends
+SELECT ((SELECT count(*)
+         FROM mail_tasks mt
+         WHERE mt.schedule_state IN ('scheduled', 'firing')
+           AND mt.created_at < $1::timestamptz)
+    + (SELECT count(*)
+       FROM mail_approvals a
+       WHERE a.schedule_state = 'scheduled'
+         AND a.created_at < $1::timestamptz))::bigint AS waiting,
+       count(q.id)                                                  AS fired_rows,
+       count(DISTINCT q.task_id)                                    AS fired_sends
 FROM mail_tasks mt
          JOIN mail_queue q ON q.task_id = mt.id AND q.status IN ('pending', 'processing')
-WHERE mt.schedule_state = 'fired'
-  AND mt.created_at < $1::timestamptz
-  AND mt.fired_at >= $1::timestamptz
+WHERE (mt.schedule_state = 'fired'
+    AND mt.created_at < $1::timestamptz
+    AND mt.fired_at >= $1::timestamptz)
+   OR EXISTS (SELECT 1
+              FROM mail_approval_tasks s
+                       JOIN mail_approvals a ON a.id = s.approval_id
+              WHERE s.task_id = mt.id
+                AND a.schedule_state = 'fired'
+                AND a.created_at < $1::timestamptz
+                AND a.fired_at >= $1::timestamptz)
 `
 
 type CountRestoredSchedulesRow struct {
@@ -1876,14 +1907,15 @@ const createMailApproval = `-- name: CreateMailApproval :one
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids, channels, inbox)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7, $8, $9, $10, $10,
         $11, $10, $12::boolean, $13::text,
         $14::text, $15::boolean, $16::boolean,
-        $17::boolean, $18::uuid[], $19::text[], $20::jsonb)
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+        $17::boolean, $18::uuid[], $19::text[], $20::jsonb,
+        $21::timestamptz)
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type CreateMailApprovalParams struct {
@@ -1907,6 +1939,7 @@ type CreateMailApprovalParams struct {
 	TeamIds                  []uuid.UUID `json:"team_ids"`
 	Channels                 []string    `json:"channels"`
 	Inbox                    []byte      `json:"inbox"`
+	ScheduledAt              *time.Time  `json:"scheduled_at"`
 }
 
 // A new Mail onayı request, pending until its deadline. Every later write of
@@ -1938,6 +1971,7 @@ func (q *Queries) CreateMailApproval(ctx context.Context, arg CreateMailApproval
 		arg.TeamIds,
 		arg.Channels,
 		arg.Inbox,
+		arg.ScheduledAt,
 	)
 	var i MailApproval
 	err := row.Scan(
@@ -1966,6 +2000,13 @@ func (q *Queries) CreateMailApproval(ctx context.Context, arg CreateMailApproval
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -2992,6 +3033,69 @@ func (q *Queries) DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateD
 	return err
 }
 
+const dropMailApproval = `-- name: DropMailApproval :one
+UPDATE mail_approvals
+SET state           = 'pending',
+    schedule_state  = NULL,
+    schedule_due_at = NULL,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    approved_hash   = NULL,
+    submitted_at    = $1,
+    deadline_at     = $2,
+    updated_at      = $1
+WHERE id = $3
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
+`
+
+type DropMailApprovalParams struct {
+	At         time.Time `json:"at"`
+	DeadlineAt time.Time `json:"deadline_at"`
+	ID         uuid.UUID `json:"id"`
+}
+
+// An approval that no longer holds: the request waits for one again, as
+// submitted now, still for the time it had.
+func (q *Queries) DropMailApproval(ctx context.Context, arg DropMailApprovalParams) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, dropMailApproval, arg.At, arg.DeadlineAt, arg.ID)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
+	)
+	return i, err
+}
+
 const endInboxItems = `-- name: EndInboxItems :execrows
 UPDATE inbox_items i
 SET expires_at = now()
@@ -3015,6 +3119,69 @@ func (q *Queries) EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const endMailApprovalSchedule = `-- name: EndMailApprovalSchedule :one
+UPDATE mail_approvals
+SET schedule_state  = $1::text,
+    schedule_due_at = NULL,
+    fire_error      = $2::text,
+    updated_at      = $3
+WHERE id = $4
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
+`
+
+type EndMailApprovalScheduleParams struct {
+	ScheduleState string    `json:"schedule_state"`
+	FireError     *string   `json:"fire_error"`
+	At            time.Time `json:"at"`
+	ID            uuid.UUID `json:"id"`
+}
+
+// Ends a request's schedule without a send: fire_failed, with why, or cancelled.
+func (q *Queries) EndMailApprovalSchedule(ctx context.Context, arg EndMailApprovalScheduleParams) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, endMailApprovalSchedule,
+		arg.ScheduleState,
+		arg.FireError,
+		arg.At,
+		arg.ID,
+	)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
+	)
+	return i, err
 }
 
 const findMailQueueItem = `-- name: FindMailQueueItem :one
@@ -3706,7 +3873,7 @@ func (q *Queries) GetHeldTasks(ctx context.Context, ids []uuid.UUID) ([]GetHeldT
 }
 
 const getMailApproval = `-- name: GetMailApproval :one
-SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox,
+SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox, a.scheduled_at, a.schedule_state, a.schedule_due_at, a.fire_attempts, a.fire_error, a.fired_at, a.approved_hash,
        t.name                             AS template_name,
        t.key                              AS template_key,
        t.published_version_id             AS template_published_version_id,
@@ -3784,6 +3951,13 @@ func (q *Queries) GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApp
 		&i.MailApproval.RecipientRetentionAt,
 		&i.MailApproval.Channels,
 		&i.MailApproval.Inbox,
+		&i.MailApproval.ScheduledAt,
+		&i.MailApproval.ScheduleState,
+		&i.MailApproval.ScheduleDueAt,
+		&i.MailApproval.FireAttempts,
+		&i.MailApproval.FireError,
+		&i.MailApproval.FiredAt,
+		&i.MailApproval.ApprovedHash,
 		&i.TemplateName,
 		&i.TemplateKey,
 		&i.TemplatePublishedVersionID,
@@ -3846,23 +4020,38 @@ SELECT (SELECT count(*) FROM mail_queue WHERE status = 'pending' AND priority <=
        (SELECT count(*) FROM events WHERE kind = 'failure_pause')                      AS failure_pauses,
        (SELECT count(*) FROM events WHERE kind = 'retry_requested')                    AS retry_requests,
        (SELECT count(*) FROM events WHERE kind = 'uncertain')                          AS uncertain_events,
-       (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')            AS schedules_waiting,
+       -- An approved Mail onayı request waits on the request, with no send yet.
+       ((SELECT count(*) FROM mail_tasks WHERE schedule_state = 'scheduled')
+           + (SELECT count(*) FROM mail_approvals WHERE schedule_state = 'scheduled'))::bigint AS schedules_waiting,
        (SELECT count(*) FROM mail_tasks WHERE schedule_state = 'firing')               AS schedules_firing,
        -- By its time, not schedule_due_at: that moves on with every attempt and
        -- every process that takes it, and a send Keycloak or core keeps waiting
        -- would never count.
-       (SELECT count(*)
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-          AND scheduled_at <= now())                                                   AS schedules_due,
-       (SELECT count(*)
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-          AND schedule_due_at < now() + interval '7 days')                             AS schedules_next_week,
-       (SELECT schedule_due_at
-        FROM mail_tasks
-        WHERE schedule_state IN ('scheduled', 'firing')
-        ORDER BY schedule_due_at
+       ((SELECT count(*)
+         FROM mail_tasks
+         WHERE schedule_state IN ('scheduled', 'firing')
+           AND scheduled_at <= now())
+           + (SELECT count(*)
+              FROM mail_approvals
+              WHERE schedule_state = 'scheduled'
+                AND scheduled_at <= now()))::bigint                                    AS schedules_due,
+       ((SELECT count(*)
+         FROM mail_tasks
+         WHERE schedule_state IN ('scheduled', 'firing')
+           AND schedule_due_at < now() + interval '7 days')
+           + (SELECT count(*)
+              FROM mail_approvals
+              WHERE schedule_state = 'scheduled'
+                AND schedule_due_at < now() + interval '7 days'))::bigint              AS schedules_next_week,
+       (SELECT due.schedule_due_at
+        FROM (SELECT mt.schedule_due_at
+              FROM mail_tasks mt
+              WHERE mt.schedule_state IN ('scheduled', 'firing')
+              UNION ALL
+              SELECT a.schedule_due_at
+              FROM mail_approvals a
+              WHERE a.schedule_state = 'scheduled') due
+        ORDER BY due.schedule_due_at
         LIMIT 1)                                                                       AS next_schedule_at,
        (SELECT count(*) FROM events WHERE kind = 'schedule_fired')                     AS schedules_fired,
        (SELECT count(*) FROM events WHERE kind = 'schedule_fire_failed')               AS schedule_failures
@@ -6776,6 +6965,42 @@ func (q *Queries) ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRe
 	return items, nil
 }
 
+const listDueMailApprovals = `-- name: ListDueMailApprovals :many
+SELECT id
+FROM mail_approvals
+WHERE schedule_state = 'scheduled'
+  AND schedule_due_at <= $1::timestamptz
+ORDER BY schedule_due_at, id
+LIMIT $2::int
+`
+
+type ListDueMailApprovalsParams struct {
+	AsOf      time.Time `json:"as_of"`
+	BatchSize int       `json:"batch_size"`
+}
+
+// The approved requests whose time has come, longest due first. Nothing is
+// taken: whoever locks one and finds it still waiting sends it.
+func (q *Queries) ListDueMailApprovals(ctx context.Context, arg ListDueMailApprovalsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDueMailApprovals, arg.AsOf, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxItems = `-- name: ListInboxItems :many
 SELECT id, user_id, notification_id, notification_type, title, summary, link, created_at, seen_at, read_at, archived_at, expires_at, task_id
 FROM inbox_items
@@ -6952,7 +7177,7 @@ func (q *Queries) ListMailApprovalRecipients(ctx context.Context, approvalID uui
 }
 
 const listMailApprovals = `-- name: ListMailApprovals :many
-SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox,
+SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox, a.scheduled_at, a.schedule_state, a.schedule_due_at, a.fire_attempts, a.fire_error, a.fired_at, a.approved_hash,
        t.name                             AS template_name,
        t.key                              AS template_key,
        t.published_version_id             AS template_published_version_id,
@@ -7066,6 +7291,13 @@ func (q *Queries) ListMailApprovals(ctx context.Context, arg ListMailApprovalsPa
 			&i.MailApproval.RecipientRetentionAt,
 			&i.MailApproval.Channels,
 			&i.MailApproval.Inbox,
+			&i.MailApproval.ScheduledAt,
+			&i.MailApproval.ScheduleState,
+			&i.MailApproval.ScheduleDueAt,
+			&i.MailApproval.FireAttempts,
+			&i.MailApproval.FireError,
+			&i.MailApproval.FiredAt,
+			&i.MailApproval.ApprovedHash,
 			&i.TemplateName,
 			&i.TemplateKey,
 			&i.TemplatePublishedVersionID,
@@ -9942,7 +10174,7 @@ func (q *Queries) LockDeviceRegistration(ctx context.Context, arg LockDeviceRegi
 }
 
 const lockDueMailApproval = `-- name: LockDueMailApproval :one
-SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 FROM mail_approvals
 WHERE state IN ('pending', 'returned')
   AND deadline_at <= $1
@@ -9981,6 +10213,13 @@ func (q *Queries) LockDueMailApproval(ctx context.Context, asOf time.Time) (Mail
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -10065,7 +10304,7 @@ func (q *Queries) LockFiringSchedule(ctx context.Context, arg LockFiringSchedule
 }
 
 const lockMailApproval = `-- name: LockMailApproval :one
-SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 FROM mail_approvals
 WHERE id = $1
     FOR UPDATE NOWAIT
@@ -10104,6 +10343,13 @@ func (q *Queries) LockMailApproval(ctx context.Context, id uuid.UUID) (MailAppro
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -10240,6 +10486,58 @@ func (q *Queries) LockMailTaskSchedule(ctx context.Context, id uuid.UUID) (LockM
 		&i.Channels,
 		&i.Inbox,
 		&i.SecondsLeft,
+	)
+	return i, err
+}
+
+const lockMissedMailApproval = `-- name: LockMissedMailApproval :one
+SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
+FROM mail_approvals
+WHERE state IN ('pending', 'returned')
+  AND schedule_state IS NULL
+  AND scheduled_at <= $1::timestamptz
+ORDER BY scheduled_at, id
+LIMIT 1 FOR UPDATE SKIP LOCKED
+`
+
+// The next undecided request whose time came before an approval, not told so
+// yet, that no one is deciding right now.
+func (q *Queries) LockMissedMailApproval(ctx context.Context, asOf time.Time) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, lockMissedMailApproval, asOf)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -12109,11 +12407,17 @@ SET state               = 'pending',
     team_ids                  = $12::uuid[],
     channels            = $13::text[],
     inbox               = $14::jsonb,
-    submitted_at        = $15,
-    deadline_at         = $16,
-    updated_at          = $15
-WHERE id = $17
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+    scheduled_at        = $15::timestamptz,
+    schedule_state      = NULL,
+    schedule_due_at     = NULL,
+    fire_attempts       = 0,
+    fire_error          = NULL,
+    approved_hash       = NULL,
+    submitted_at        = $16,
+    deadline_at         = $17,
+    updated_at          = $16
+WHERE id = $18
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type ResubmitMailApprovalParams struct {
@@ -12131,6 +12435,7 @@ type ResubmitMailApprovalParams struct {
 	TeamIds                 []uuid.UUID `json:"team_ids"`
 	Channels                []string    `json:"channels"`
 	Inbox                   []byte      `json:"inbox"`
+	ScheduledAt             *time.Time  `json:"scheduled_at"`
 	At                      time.Time   `json:"at"`
 	DeadlineAt              time.Time   `json:"deadline_at"`
 	ID                      uuid.UUID   `json:"id"`
@@ -12156,6 +12461,7 @@ func (q *Queries) ResubmitMailApproval(ctx context.Context, arg ResubmitMailAppr
 		arg.TeamIds,
 		arg.Channels,
 		arg.Inbox,
+		arg.ScheduledAt,
 		arg.At,
 		arg.DeadlineAt,
 		arg.ID,
@@ -12187,6 +12493,13 @@ func (q *Queries) ResubmitMailApproval(ctx context.Context, arg ResubmitMailAppr
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -12217,6 +12530,41 @@ WHERE mt.id = $1
 // are accepted, the failure rate counts afresh.
 func (q *Queries) ResumeMailTask(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, resumeMailTask, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryMailApprovalSchedule = `-- name: RetryMailApprovalSchedule :execrows
+UPDATE mail_approvals
+SET schedule_due_at = $1::timestamptz,
+    fire_attempts   = fire_attempts + 1,
+    fire_error      = $2::text
+WHERE id = $3
+  AND schedule_state = 'scheduled'
+  AND scheduled_at = $4::timestamptz
+  AND fire_attempts = $5::int
+`
+
+type RetryMailApprovalScheduleParams struct {
+	NextAt      time.Time `json:"next_at"`
+	FireError   string    `json:"fire_error"`
+	ID          uuid.UUID `json:"id"`
+	ScheduledAt time.Time `json:"scheduled_at"`
+	Attempts    int       `json:"attempts"`
+}
+
+// An attempt that failed and is made again at next_at; attempts is how many
+// there were before it, so that one attempt is counted once.
+func (q *Queries) RetryMailApprovalSchedule(ctx context.Context, arg RetryMailApprovalScheduleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryMailApprovalSchedule,
+		arg.NextAt,
+		arg.FireError,
+		arg.ID,
+		arg.ScheduledAt,
+		arg.Attempts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -12264,6 +12612,73 @@ func (q *Queries) RetrySchedule(ctx context.Context, arg RetryScheduleParams) (t
 	var next_attempt_at time.Time
 	err := row.Scan(&next_attempt_at)
 	return next_attempt_at, err
+}
+
+const scheduleMailApproval = `-- name: ScheduleMailApproval :one
+UPDATE mail_approvals
+SET state           = 'approved',
+    scheduled_at    = $1::timestamptz,
+    schedule_state  = 'scheduled',
+    schedule_due_at = $1::timestamptz,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    approved_hash   = $2::bytea,
+    updated_at      = $3
+WHERE id = $4
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
+`
+
+type ScheduleMailApprovalParams struct {
+	ScheduledAt  time.Time `json:"scheduled_at"`
+	ApprovedHash []byte    `json:"approved_hash"`
+	At           time.Time `json:"at"`
+	ID           uuid.UUID `json:"id"`
+}
+
+// An approved request waits for its time; approved_hash is what was approved.
+func (q *Queries) ScheduleMailApproval(ctx context.Context, arg ScheduleMailApprovalParams) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, scheduleMailApproval,
+		arg.ScheduledAt,
+		arg.ApprovedHash,
+		arg.At,
+		arg.ID,
+	)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
+	)
+	return i, err
 }
 
 const scheduleMailTask = `-- name: ScheduleMailTask :one
@@ -12403,7 +12818,7 @@ SET channels   = $1::text[],
     inbox      = $2::jsonb,
     updated_at = $3
 WHERE id = $4
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type SetMailApprovalChannelsParams struct {
@@ -12448,8 +12863,35 @@ func (q *Queries) SetMailApprovalChannels(ctx context.Context, arg SetMailApprov
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
+}
+
+const setMailApprovalFired = `-- name: SetMailApprovalFired :exec
+UPDATE mail_approvals
+SET schedule_state  = 'fired',
+    schedule_due_at = NULL,
+    fire_error      = NULL,
+    fired_at        = $1,
+    updated_at      = $1
+WHERE id = $2
+`
+
+type SetMailApprovalFiredParams struct {
+	At *time.Time `json:"at"`
+	ID uuid.UUID  `json:"id"`
+}
+
+func (q *Queries) SetMailApprovalFired(ctx context.Context, arg SetMailApprovalFiredParams) error {
+	_, err := q.db.Exec(ctx, setMailApprovalFired, arg.At, arg.ID)
+	return err
 }
 
 const setMailApprovalState = `-- name: SetMailApprovalState :one
@@ -12458,7 +12900,7 @@ SET state       = $1,
     deadline_at = COALESCE($2, deadline_at),
     updated_at  = $3
 WHERE id = $4
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type SetMailApprovalStateParams struct {
@@ -12503,6 +12945,13 @@ func (q *Queries) SetMailApprovalState(ctx context.Context, arg SetMailApprovalS
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -12515,7 +12964,7 @@ SET team_ids     = $1::uuid[],
                         ELSE 'team:' || (($1::uuid[])[1])::text || ':duyuru' END,
     updated_at   = $2
 WHERE id = $3
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type SetMailApprovalTeamsParams struct {
@@ -12556,6 +13005,73 @@ func (q *Queries) SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalT
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
+	)
+	return i, err
+}
+
+const setMailApprovalTime = `-- name: SetMailApprovalTime :one
+UPDATE mail_approvals
+SET scheduled_at    = $1::timestamptz,
+    schedule_state  = NULL,
+    schedule_due_at = NULL,
+    fire_attempts   = 0,
+    fire_error      = NULL,
+    updated_at      = $2
+WHERE id = $3
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
+`
+
+type SetMailApprovalTimeParams struct {
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	At          time.Time  `json:"at"`
+	ID          uuid.UUID  `json:"id"`
+}
+
+// When a request goes out, before its approval says so: NULL for at the
+// approval. Its caller holds the row lock, as every query's below.
+func (q *Queries) SetMailApprovalTime(ctx context.Context, arg SetMailApprovalTimeParams) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, setMailApprovalTime, arg.ScheduledAt, arg.At, arg.ID)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }
@@ -12565,7 +13081,7 @@ UPDATE mail_approvals
 SET body_variables = $1,
     updated_at     = $2
 WHERE id = $3
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox, scheduled_at, schedule_state, schedule_due_at, fire_attempts, fire_error, fired_at, approved_hash
 `
 
 type SetMailApprovalVariablesParams struct {
@@ -12603,6 +13119,13 @@ func (q *Queries) SetMailApprovalVariables(ctx context.Context, arg SetMailAppro
 		&i.RecipientRetentionAt,
 		&i.Channels,
 		&i.Inbox,
+		&i.ScheduledAt,
+		&i.ScheduleState,
+		&i.ScheduleDueAt,
+		&i.FireAttempts,
+		&i.FireError,
+		&i.FiredAt,
+		&i.ApprovedHash,
 	)
 	return i, err
 }

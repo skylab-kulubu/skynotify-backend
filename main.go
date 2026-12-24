@@ -521,7 +521,8 @@ func main() {
 	schedulesStopped := make(chan struct{})
 	go func() {
 		defer close(schedulesStopped)
-		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, newsHandler, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+		schedules := handlers.NewScheduleRunner(db, mailerService, kcClient, newsHandler, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL"))
+		fireScheduledSends(workers, scheduleInterval, schedules.FireDue, approvalHandler.FireScheduled)
 	}()
 	approvalsStopped := make(chan struct{})
 	go func() {
@@ -1155,6 +1156,8 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 	requests.Post("/:id/accept", approvals.Accept)
 	requests.Post("/:id/decline", approvals.Decline)
 	requests.Post("/:id/resubmit", approvals.Resubmit)
+	requests.Patch("/:id/schedule", approver, approvals.EditSchedule)
+	requests.Post("/:id/cancel", approvals.Cancel)
 }
 
 // registerSuppressionRoutes serves the suppression list and the unsubscribe
@@ -1285,6 +1288,7 @@ func registerTeamMailRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gat
 	app.Post("/v1/mail_approvals/:id/resubmit", seat[0], route(approvals.Resubmit)...)
 	app.Post("/v1/mail_approvals/:id/accept", seat[0], route(approvals.Accept)...)
 	app.Post("/v1/mail_approvals/:id/decline", seat[0], route(approvals.Decline)...)
+	app.Post("/v1/mail_approvals/:id/cancel", seat[0], route(approvals.Cancel)...)
 	// The free announcement's frame, which the form fills and previews.
 	app.Get("/v1/templates/by-key/:key", seat[0], route(freeTemplateOrTemplatesRead(leaders, templates.GetTemplateByKey))...)
 }
@@ -1362,13 +1366,16 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 const scheduleInterval = 30 * time.Second
 
 // fireScheduledSends fires the scheduled sends that are due, at once and then
-// every interval.
-func fireScheduledSends(ctx context.Context, schedules *handlers.ScheduleRunner, interval time.Duration) {
+// every interval: the sends themselves, and the approved requests whose sends
+// are made at their time.
+func fireScheduledSends(ctx context.Context, interval time.Duration, fire ...func(context.Context) (int, error)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if _, err := schedules.FireDue(ctx); err != nil && ctx.Err() == nil {
-			log.Error().Err(err).Msg("could not look for scheduled sends that are due")
+		for _, due := range fire {
+			if _, err := due(ctx); err != nil && ctx.Err() == nil {
+				log.Error().Err(err).Msg("could not look for scheduled sends that are due")
+			}
 		}
 		select {
 		case <-ctx.Done():

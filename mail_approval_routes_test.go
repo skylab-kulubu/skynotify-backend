@@ -1715,6 +1715,8 @@ func TestOpenAPIDocumentDescribesMailApproval(t *testing.T) {
 		"/mail_approvals/{id}/accept":   {"post"},
 		"/mail_approvals/{id}/decline":  {"post"},
 		"/mail_approvals/{id}/resubmit": {"post"},
+		"/mail_approvals/{id}/schedule": {"patch"},
+		"/mail_approvals/{id}/cancel":   {"post"},
 	} {
 		for _, method := range methods {
 			var operation struct {

@@ -1,6 +1,10 @@
 package requests
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // SubmitMailApproval is a send submitted for Mail onayı, filled in the way a
 // send is: a template, and either a mailing list — an internal list or a
@@ -25,7 +29,8 @@ type SubmitMailApproval struct {
 	SendPurpose
 	SendChannels
 	NoAttachments
-	ScheduleUnsupported
+	// When it is to go out, if not at its approval: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. The approver may change it. It never goes out unapproved: one whose time comes first waits for an approval with another time, or to go out at once. Not for a Forms source.
+	ScheduledAt *time.Time `json:"scheduled_at"`
 }
 
 // MailApprovalRecipient is one person a request goes to.
@@ -45,7 +50,19 @@ type ApproveMailApproval struct {
 	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
-	ScheduleUnsupported
+	// When it goes out, in place of the time it asks for; RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. Left out, a request that asks for a time goes out then.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// Send it now, whatever time it asks for. Never with scheduled_at.
+	SendNow bool `json:"send_now"`
+}
+
+// ScheduleMailApproval changes when an approved request goes out: one of the
+// two.
+type ScheduleMailApproval struct {
+	// Its new time: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// Send it now: it goes out within half a minute.
+	SendNow bool `json:"send_now"`
 }
 
 // ReturnMailApproval hands an approver's edit of a pending request back to

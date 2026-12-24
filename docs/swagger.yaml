@@ -1111,12 +1111,16 @@ components:
           uniqueItems: false
         result:
           $ref: '#/components/schemas/handlers.MailApprovalResult'
+        schedule:
+          $ref: '#/components/schemas/handlers.MailApprovalSchedule'
+          description: When it goes out; null for at its approval.
+          x-nullable: true
         state:
           description: 'pending: awaiting an approver; returned: an approver''s edit
-            awaits the submitter; approved: sent; rejected: refused with a reason,
-            the submitter may resubmit; declined: the submitter refused an approver''s
-            edit and may resubmit; expired: undecided seven days after it was submitted,
-            never sent.'
+            awaits the submitter; approved: sent, or waiting to go out at its time
+            (schedule.state); rejected: refused with a reason, the submitter may resubmit;
+            declined: the submitter refused an approver''s edit and may resubmit;
+            expired: undecided seven days after it was submitted, never sent.'
           enum:
           - pending
           - returned
@@ -1176,14 +1180,16 @@ components:
           description: 'variable: a variable''s value; channels: where it goes (["email","inbox"]);
             inbox: what its inbox items say ({title, summary, link}); template: the
             template or its version ({id, version_id}); audience: who it goes to ({mail_list_id}
-            or {recipients: [{email, full_name}]}; changes recorded before a request
-            could go to several people hold {recipient_email, recipient_full_name}).'
+            or {recipients: [{email, full_name}]}; schedule: when it goes out (a time;
+            null for at its approval); changes recorded before a request could go
+            to several people hold {recipient_email, recipient_full_name}).'
           enum:
           - variable
           - template
           - audience
           - channels
           - inbox
+          - schedule
           type: string
         name:
           description: The variable's name; null for every other field.
@@ -1193,7 +1199,7 @@ components:
       properties:
         actor:
           $ref: '#/components/schemas/handlers.MailApprovalPerson'
-          description: Who did it; null when SkyNotify expired the request.
+          description: Who did it; null when SkyNotify did.
         at:
           type: string
         changes:
@@ -1204,8 +1210,12 @@ components:
           type: array
           uniqueItems: false
         kind:
-          description: submitted, resubmitted and accepted, declined are the submitter's;
-            edited, returned, approved, rejected an approver's; expired SkyNotify's.
+          description: 'submitted, resubmitted and accepted, declined are the submitter''s;
+            edited, returned, approved, rejected an approver''s; cancelled either''s;
+            expired, schedule_failed (its time came and it did not go out; note says
+            why) and sent (its time came) SkyNotify''s. dropped: its approval no longer
+            holds and it waits for one again, since the submitter changed it or SkyNotify
+            found it changed.'
           enum:
           - submitted
           - resubmitted
@@ -1216,6 +1226,10 @@ components:
           - approved
           - rejected
           - expired
+          - dropped
+          - schedule_failed
+          - cancelled
+          - sent
           type: string
         note:
           description: A rejection's reason, or the note an approver or the submitter
@@ -1296,12 +1310,16 @@ components:
             $ref: '#/components/schemas/handlers.MailApprovalRecipient'
           type: array
           uniqueItems: false
+        schedule:
+          $ref: '#/components/schemas/handlers.MailApprovalSchedule'
+          description: When it goes out; null for at its approval.
+          x-nullable: true
         state:
           description: 'pending: awaiting an approver; returned: an approver''s edit
-            awaits the submitter; approved: sent; rejected: refused with a reason,
-            the submitter may resubmit; declined: the submitter refused an approver''s
-            edit and may resubmit; expired: undecided seven days after it was submitted,
-            never sent.'
+            awaits the submitter; approved: sent, or waiting to go out at its time
+            (schedule.state); rejected: refused with a reason, the submitter may resubmit;
+            declined: the submitter refused an approver''s edit and may resubmit;
+            expired: undecided seven days after it was submitted, never sent.'
           enum:
           - pending
           - returned
@@ -1438,6 +1456,64 @@ components:
           description: 'Always false: kept for older clients, which read true as opens
             and clicks withheld.'
           type: boolean
+      type: object
+    handlers.MailApprovalSchedule:
+      properties:
+        attempts:
+          description: How many attempts at sending it failed.
+          type: integer
+        error:
+          description: 'Why the last attempt failed, or why it did not go out: approval_missing,
+            sender_not_allowed (the submitter''s account is gone or disabled), leadership_lost,
+            audience_unavailable, audience_empty, template_unavailable, template_republished,
+            content_gone, category_unknown, not_enabled, too_late, account_erased,
+            restored; leadership_unavailable, keycloak_unavailable, preference_unavailable
+            and internal_error are tried again for two hours.'
+          enum:
+          - approval_missing
+          - sender_not_allowed
+          - leadership_lost
+          - audience_unavailable
+          - audience_empty
+          - template_unavailable
+          - template_republished
+          - content_gone
+          - category_unknown
+          - not_enabled
+          - too_late
+          - account_erased
+          - restored
+          - leadership_unavailable
+          - keycloak_unavailable
+          - preference_unavailable
+          - internal_error
+          type: string
+          x-nullable: true
+        fired_at:
+          description: When it went out.
+          type: string
+          x-nullable: true
+        next_attempt_at:
+          description: When it is tried next, while it waits.
+          type: string
+          x-nullable: true
+        scheduled_at:
+          description: 'When it is to go out: as the submitter asked, or as an approver
+            set it.'
+          type: string
+        state:
+          description: 'proposed: asked for, not approved; scheduled: approved, waiting
+            for its time; fired: it went out; cancelled; fire_failed: it did not go
+            out (error). An undecided request reads fire_failed, error approval_missing,
+            once its time has passed: it can still be approved, with another time
+            or to go out at once.'
+          enum:
+          - proposed
+          - scheduled
+          - fired
+          - fire_failed
+          - cancelled
+          type: string
       type: object
     handlers.MailApprovalSubmitter:
       properties:
@@ -1879,6 +1955,10 @@ components:
           - approval_approved
           - approval_rejected
           - approval_expired
+          - approval_dropped
+          - approval_schedule_failed
+          - approval_cancelled
+          - approval_sent
           - created
           - scheduled
           - rescheduled
@@ -4601,8 +4681,13 @@ components:
           maxLength: 2000
           type: string
         scheduled_at:
-          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
+          description: When it goes out, in place of the time it asks for; RFC 3339
+            with its offset, at least 10 minutes and at most 30 days ahead. Left out,
+            a request that asks for a time goes out then.
           type: string
+        send_now:
+          description: Send it now, whatever time it asks for. Never with scheduled_at.
+          type: boolean
       type: object
     requests.ContractVariable:
       properties:
@@ -5321,6 +5406,16 @@ components:
       - main_mode
       - plain_text_content
       - subject
+      type: object
+    requests.ScheduleMailApproval:
+      properties:
+        scheduled_at:
+          description: 'Its new time: RFC 3339 with its offset, at least 10 minutes
+            and at most 30 days ahead.'
+          type: string
+        send_now:
+          description: 'Send it now: it goes out within half a minute.'
+          type: boolean
       type: object
     requests.ScheduleMailTask:
       properties:
@@ -6262,7 +6357,11 @@ components:
           type: array
           uniqueItems: false
         scheduled_at:
-          description: 'Not supported here: any value but null is refused (409 schedule.not_supported).'
+          description: 'When it is to go out, if not at its approval: RFC 3339 with
+            its offset, at least 10 minutes and at most 30 days ahead. The approver
+            may change it. It never goes out unapproved: one whose time comes first
+            waits for an approval with another time, or to go out at once. Not for
+            a Forms source.'
           type: string
         team_ids:
           description: 'Team mail (ADR-0067 addendum of 2026-11-08): Teams the caller
@@ -6850,6 +6949,8 @@ paths:
         Alternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.
 
         Every approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.
+
+        scheduled_at asks for a time to go out at: once approved it waits until then (schedule) and its sends are made at that time, to its audience as it is then. It never goes out unapproved. Not for a Forms source (409 schedule.not_supported).
       operationId: submitMailApproval
       requestBody:
         content:
@@ -6911,7 +7012,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Forms source invalidated, consumed differently or busy
+          description: 'Forms source invalidated, consumed differently or busy; schedule.not_supported:
+            a Forms source with a time'
         "410":
           content:
             application/json:
@@ -6999,9 +7101,10 @@ paths:
       - Mail onayı
   /mail_approvals/{id}/accept:
     post:
-      description: The submitter accepts the edit an approver returned, and the request
-        is sent as edited, exactly as an approval sends it — locked, once, of the
-        pinned template version, one send per person when it goes to people.
+      description: |-
+        The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.
+
+        One with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.
       operationId: acceptMailApproval
       parameters:
       - description: Request ID
@@ -7038,8 +7141,9 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired, mail_approval.busy,
             mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable,
-            mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled,
-            as Approve; for Team mail as Approve
+            mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed
+            (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail
+            as Approve
         "500":
           content:
             application/json:
@@ -7057,6 +7161,8 @@ paths:
         An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables, channels or inbox exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after) and told to the submitter. A request to the inbox (channels) writes its items in the same transaction, one a person: whoever turned the category off, unsubscribed or has no active account gets none, and approving again writes none. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
 
         The submitter is mailed the mail.approval-resolved System template with Decision "approved". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.
+
+        A request with a time (schedule) is not sent now: it waits, approved, with no task_ids, and goes out then if it is still what was approved. scheduled_at gives it another time, send_now sends it at once; either is recorded as an edit (field schedule) and told to the submitter. Once the time has passed, one of the two is required (409 mail_approval.schedule_passed).
       operationId: approveMailApproval
       parameters:
       - description: Request ID
@@ -7111,12 +7217,13 @@ paths:
           description: 'mail_approval.state_conflict (params.state, params.allowed),
             mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished
             (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable,
-            mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled:
-            the request goes to the inbox and that is off now (take inbox out of channels,
-            or reject it); for Team mail mail_approval.team_leadership_lost (the submitter
-            leads none of its Teams now: the request is rejected with that reason)
-            or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak,
-            is dropped and recorded (an edited event) and the rest go'
+            mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed
+            (params.scheduled_at); send.inbox_not_enabled: the request goes to the
+            inbox and that is off now (take inbox out of channels, or reject it);
+            for Team mail mail_approval.team_leadership_lost (the submitter leads
+            none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off.
+            A Team led no more, or gone from Keycloak, is dropped and recorded (an
+            edited event) and the rest go'
         "422":
           content:
             application/json:
@@ -7146,6 +7253,56 @@ paths:
       security:
       - keycloak: []
       summary: Approve a request and send it
+      tags:
+      - Mail onayı
+  /mail_approvals/{id}/cancel:
+    post:
+      description: 'The submitter, or an approver, cancels an approved request that
+        waits for its time: it never goes out. Cancelling again changes nothing. The
+        submitter is told when an approver did it, and may edit and resubmit the request.'
+      operationId: cancelMailApproval
+      parameters:
+      - description: Request ID
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.MailApproval'
+          description: The request, its schedule cancelled
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Neither its submitter nor an approver
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: No such request, or not the caller's to see
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'mail_approval.state_conflict: it does not wait for its time;
+            mail_approval.busy: it may be going out right now'
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+      security:
+      - keycloak: []
+      summary: Cancel an approved request before its time
       tags:
       - Mail onayı
   /mail_approvals/{id}/decline:
@@ -7280,6 +7437,8 @@ paths:
       description: |-
         The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
         A Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.
+
+        An approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.
       operationId: resubmitMailApproval
       parameters:
       - description: Request ID
@@ -7425,6 +7584,74 @@ paths:
       security:
       - keycloak: []
       summary: Return an edited request to its submitter
+      tags:
+      - Mail onayı
+  /mail_approvals/{id}/schedule:
+    patch:
+      description: 'An approver gives an approved request that waits for its time
+        another one, or sends it now (send_now: it goes out within half a minute).
+        One of the two. Recorded as an edited event (field schedule) and told to the
+        submitter. The submitter changes the time, like anything else of it, by resubmitting
+        it, which needs an approval again.'
+      operationId: editMailApprovalSchedule
+      parameters:
+      - description: Request ID
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/requests.ScheduleMailApproval'
+              description: The new time, or send_now
+              summary: schedule
+        description: The new time, or send_now
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.MailApproval'
+          description: The request, with notification
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: validation.error; schedule.too_soon (params.earliest), schedule.too_far
+            (params.latest)
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Not an approver
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: No such request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'mail_approval.state_conflict: it does not wait for its time;
+            mail_approval.busy'
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+      security:
+      - keycloak: []
+      summary: Change when an approved request goes out
       tags:
       - Mail onayı
   /mail_queue/{itemId}:
