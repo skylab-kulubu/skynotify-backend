@@ -161,7 +161,7 @@ neither row nor version behind. The rules live in one place,
 
 A Mail onayı request ([ADR 0031](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0031-mail-approval-lives-in-skymail.md)) is kept in `mail_approvals`, and everything
 that happened to it in `mail_approval_events`. Neither is ever deleted or
-rewritten: a request stays when it is sent, rejected, declined or expired, and
+rewritten: a request stays when it is sent, rejected, declined, withdrawn or expired, and
 a resubmission is the same request with the events before it kept. The one
 exception is Account erasure ([ADR 0042](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0042-durable-domain-records-are-archived-not-deleted.md), [ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md)): it rewrites the erased
 person's part of both, as [Account erasure](#account-erasure) says. The
@@ -773,8 +773,8 @@ person is cleared whole, never masked.
 | `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |
 | `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
-| `mail_approvals.body_variables` | names E or N | `{}` |
-| `mail_approvals.inbox` | the inbox text names E or N | NULL (counted in `variables_cleared`); an undecided request is not sent until the text is written again |
+| `mail_approvals.body_variables` | names E or N | `{}`; an undecided request gets an `edited` event without an actor, so its `revision` goes up and a decision made on what it said before is refused. Its submitter is not mailed |
+| `mail_approvals.inbox` | the inbox text names E or N | NULL (counted in `variables_cleared`); an undecided request is not sent until the text is written again, and gets the same `edited` event |
 | `mail_approval_recipients` | `email` in E | deleted; see below |
 | `mail_approval_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_approval_events.note` | actor S, or names E or N | NULL; `[silindi]` on a `rejected` event, whose reason cannot be empty |

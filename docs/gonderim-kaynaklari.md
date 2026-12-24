@@ -155,6 +155,11 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
   `canonicalUrl`'una gider (yalnız `https`; yoksa sitedeki sayfasına). `home`
   iken sitede haber sayfası yoktur: `summary` isteği tam metin gider,
   bağlantı ana sayfadır. Cevaptaki `format` giden biçimdir.
+- **Zamanlanmış gönderim.** Kayıt aynı kitleye SkyNotify'da zamanlanmış ve henüz
+  gitmemişse yeni gönderim açılmaz; bekleyen, onaylanan sürüme geçer ve saati
+  korunur ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#haber)). Cevap `201`,
+  `status: "scheduled"`, `queued: 0`. Tam o an gidiyorsa
+  `503 news_send.schedule_firing` (`params.task_id`, `Retry-After: 30`).
 - **Yeniden deneme.** `503` ve `409 news_send.cancel_finishing` aynı anahtarla
   yeniden denenir; öteki 4xx cevaplar kesindir. `409 news_send.already_sent`
   bu kitleye daha önce giden gönderimin kimliğini verir (`params.task_id`).
@@ -164,7 +169,8 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
 **Sonuç: `GET /v1/news_sends/{id}`.** Haber gönderiminin durumu, sayıları,
 kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
 `skynotify:mails:read` her haber gönderimini okur. core'un servis hesabı
-`skynotify:news:send` ile yalnız kendi gönderimlerini okur, ötekiler 404'tür:
+`skynotify:news:send` ile yalnız kendi gönderimlerini ve onayladığı sürümle giden
+zamanlanmış gönderimi okur, ötekiler 404'tür:
 `mails:read` ona herkesin adresini ve postasını da açardı.
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
@@ -191,7 +197,7 @@ YA DA core'da en az bir `leader` satırı):
 
 - `GET /v1/me/team_audiences`
 - `POST /v1/mail_approvals`, `GET /v1/mail_approvals`, `GET /v1/mail_approvals/{id}`
-- `POST /v1/mail_approvals/{id}/resubmit`, `/accept`, `/decline`
+- `POST /v1/mail_approvals/{id}/resubmit`, `/accept`, `/decline`, `/withdraw`, `/cancel`
 - `GET /v1/templates/by-key/free.basic` (serbest duyuru çerçevesi; formun önizlemesi). `skynotify:templates:read` olmadan da okunur: rolsüz Leader ya da core'un lider dediği `skynotify:access` sahibi; başka anahtar bu rolü ister
 
 `skynotify:access` taşıyan için bu rotalar `/v1`'dekiyle aynıdır ve core'a hiç

@@ -418,6 +418,7 @@ belgeleriyle:
 | Gönderim kaynakları | `SKYNOTIFY_NEWS_*`, `SKYNOTIFY_TEAM_SEND`, `SKYNOTIFY_FORMS_SOURCE_*` | [gonderim-kaynaklari](docs/gonderim-kaynaklari.md) |
 | Mail onayı kutuda | `SKYNOTIFY_APPROVAL_INBOX` | [inbox](docs/inbox.md#mail-onayı-skynotify_approval_inbox) |
 | Elle gönderim kutuda | `MANUAL_INBOX_CHANNEL` | [inbox](docs/inbox.md#elle-gönderim-manual_inbox_channel) |
+| Haberin ve onayın zamanı | `SKYNOTIFY_NEWS_APPROVAL_SCHEDULE` | [zamanlanmis-gonderim](docs/zamanlanmis-gonderim.md#haber-ve-onay-anahtarı-skynotify_news_approval_schedule) |
 | İçerik ve saklama | `MAIL_CONTENT_RETENTION_DAYS`, `SENT_CONTENT_VIEWS_RETENTION_DAYS`, `SKYNOTIFY_RECIPIENT_RETENTION*` | [icerik-ve-saklama](docs/icerik-ve-saklama.md) |
 | Takip | `SKYNOTIFY_TRACKING*` | [takip](docs/takip.md) |
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
