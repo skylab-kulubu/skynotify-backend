@@ -536,6 +536,18 @@ components:
             kinds.
           type: string
       type: object
+    handlers.ChannelCounts:
+      properties:
+        email:
+          description: How many have an address the mail goes to; null when the request
+            sends no mail, or Keycloak did not say in time.
+          type: integer
+        inbox:
+          description: How many have an account an inbox item is written to; null
+            when the request does not go to the inbox, or Keycloak did not say in
+            time.
+          type: integer
+      type: object
     handlers.ChannelResult:
       properties:
         attachments:
@@ -1015,6 +1027,19 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channel_counts:
+          $ref: '#/components/schemas/handlers.ChannelCounts'
+        channels:
+          description: 'Where it goes once approved: email, inbox (the in-app inbox
+            of the audience''s people), or both; as submitted, or as an approver edited
+            it.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -1034,6 +1059,12 @@ components:
           uniqueItems: false
         id:
           type: string
+        inbox:
+          $ref: '#/components/schemas/mailer.InboxMessage'
+          description: 'What the inbox items say; null when it does not go there.
+            Null with inbox among the channels: the text named someone whose account
+            was erased, and the request is not sent until it is written again.'
+          x-nullable: true
         last_event:
           $ref: '#/components/schemas/handlers.MailApprovalEvent'
           description: What happened to it last.
@@ -1048,7 +1079,8 @@ components:
           type: boolean
         preview:
           $ref: '#/components/schemas/handlers.MailApprovalPreview'
-          description: Null when it does not render; preview_error says why.
+          description: Null when it does not render, preview_error says why; and when
+            the request goes to the inbox alone, which sends no mail.
         preview_error:
           type: string
         preview_recipient:
@@ -1065,6 +1097,7 @@ components:
         recipient_count:
           description: 'How many it would reach now: its people, a list''s members,
             a Keycloak group''s members a send goes to (group_skipped are the others).
+            With inbox among the channels a member without an address counts too.
             Null when Keycloak did not say in time.'
           type: integer
         recipients:
@@ -1140,17 +1173,20 @@ components:
           description: The value before; null when there was none.
           type: object
         field:
-          description: 'variable: a variable''s value; template: the template or its
-            version ({id, version_id}); audience: who it goes to ({mail_list_id} or
-            {recipients: [{email, full_name}]}; changes recorded before a request
+          description: 'variable: a variable''s value; channels: where it goes (["email","inbox"]);
+            inbox: what its inbox items say ({title, summary, link}); template: the
+            template or its version ({id, version_id}); audience: who it goes to ({mail_list_id}
+            or {recipients: [{email, full_name}]}; changes recorded before a request
             could go to several people hold {recipient_email, recipient_full_name}).'
           enum:
           - variable
           - template
           - audience
+          - channels
+          - inbox
           type: string
         name:
-          description: The variable's name; null for the template and the audience.
+          description: The variable's name; null for every other field.
           type: string
       type: object
     handlers.MailApprovalEvent:
@@ -1205,6 +1241,17 @@ components:
           description: core's category of a duyuru send (club:duyuru, club:haber,
             team:<group id>:duyuru|haber); null for any other.
           type: string
+        channels:
+          description: 'Where it goes once approved: email, inbox (the in-app inbox
+            of the audience''s people), or both; as submitted, or as an approver edited
+            it.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
         commercial_content_absent:
           description: On a duyuru send, the sender's statement that its main purpose
             is not promotion (a short sponsor thanks or logo is allowed), as given;
@@ -1217,6 +1264,12 @@ components:
           type: string
         id:
           type: string
+        inbox:
+          $ref: '#/components/schemas/mailer.InboxMessage'
+          description: 'What the inbox items say; null when it does not go there.
+            Null with inbox among the channels: the text named someone whose account
+            was erased, and the request is not sent until it is written again.'
+          x-nullable: true
         last_event:
           $ref: '#/components/schemas/handlers.MailApprovalEvent'
           description: What happened to it last.
@@ -1361,6 +1414,12 @@ components:
         failed:
           description: Recipients the mail was tried for and failed.
           type: integer
+        inbox:
+          $ref: '#/components/schemas/mailer.InboxCounts'
+          description: The inbox items its sends wrote, and who got none, by why;
+            null when it does not go to the inbox, or the numbers could not be read
+            in time.
+          x-nullable: true
         pending:
           description: Recipients still queued or being sent.
           type: integer
@@ -4444,6 +4503,24 @@ components:
           description: The variables as the approver edited them, whole. Leave them
             out to send the request as it stands.
           type: object
+        channels:
+          description: 'Where the send goes, whole: email, inbox, or both, by the
+            rules of a submission. Left out, the request''s own. Adding inbox takes
+            inbox too, unless the request has a text already; taking inbox out drops
+            its text. Adding email to a request for the inbox alone takes a value
+            for every Required variable.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'What the inbox items say, whole: it takes the place of the
+            request''s text. Only with inbox among the channels.'
+          x-nullable: true
         note:
           description: A word for the submitter, mailed with the decision.
           maxLength: 2000
@@ -4980,15 +5057,32 @@ components:
       properties:
         body_variables:
           additionalProperties: {}
-          description: The variables as the approver edited them, whole. They must
-            differ from the request's.
+          description: 'The variables as the approver edited them, whole. Leave them
+            out to edit only the channels or the inbox text: one of body_variables,
+            channels and inbox is required, and something must differ from the request''s.'
           type: object
+        channels:
+          description: 'Where the send goes, whole: email, inbox, or both, by the
+            rules of a submission. Left out, the request''s own. Adding inbox takes
+            inbox too, unless the request has a text already; taking inbox out drops
+            its text. Adding email to a request for the inbox alone takes a value
+            for every Required variable.'
+          items:
+            enum:
+            - email
+            - inbox
+            type: string
+          type: array
+          uniqueItems: false
+        inbox:
+          $ref: '#/components/schemas/requests.InboxText'
+          description: 'What the inbox items say, whole: it takes the place of the
+            request''s text. Only with inbox among the channels.'
+          x-nullable: true
         note:
           description: A word for the submitter, mailed with the decision.
           maxLength: 2000
           type: string
-      required:
-      - body_variables
       type: object
     requests.SaveMailTaskDraft:
       properties:
@@ -5933,9 +6027,17 @@ components:
           example: club:duyuru
           type: string
         channels:
-          description: 'Only ["email"], which is what leaving it out means: a send
-            here has no inbox channel, and asking for it is refused with 400.'
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account), and to who has no usable
+            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
+            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
+            off, asking for it is 400 send.inbox_not_enabled.
           items:
+            enum:
+            - email
+            - inbox
             type: string
           type: array
           uniqueItems: false
@@ -5957,7 +6059,7 @@ components:
           type: string
         inbox:
           $ref: '#/components/schemas/requests.InboxText'
-          description: 'Not supported here: refused with 400.'
+          description: What the items say; only with inbox among the channels.
           x-nullable: true
         mail_list_id:
           description: |-
@@ -6578,7 +6680,7 @@ paths:
       - Mail onayı
     post:
       description: |-
-        Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.
+        Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru. A request to a Keycloak group or to Teams (Team mail, the free announcement too) may name the inbox among its channels, as POST /mail_tasks does and while that is on (MANUAL_INBOX_CHANNEL; tracking-mode inbox_available): once approved, one item goes to the in-app inbox of each person of the audience, by the mail's own rules about the person, written with the sends in one transaction. One to the inbox alone sends no mail: its variables are not checked and it has no preview.
 
         Alternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.
 
@@ -6622,7 +6724,10 @@ paths:
             mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then
             the purpose''s own: mail_task.purpose_not_allowed (islem to a list or
             a group), mail_task.category_not_allowed, mail_task.transactional_statement_required
-            (islem); mail_task.category_required, mail_task.category_invalid (duyuru)'
+            (islem); mail_task.category_required, mail_task.category_invalid (duyuru).
+            The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused,
+            send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
+            (not a Keycloak group or Teams), send.inbox_promotional'
         "403":
           content:
             application/json:
@@ -6674,19 +6779,21 @@ paths:
         is operator HTML: show it only in a sandboxed iframe), and its history — for
         an approver, whoever reads every send (skynotify:mails:read; read only: the
         decisions stay the approver''s, accept, decline and resubmit the submitter''s)
-        or its submitter; to anyone else it is not found. An approved request has
-        result: how its sends went, in totals only (sent, skipped, failed, pending;
-        tracking, the opens and clicks of its tracked sends summed, shown whatever
-        the number of tracked recipients; tracking_withheld is always false), with
-        no person in it and one total for a request to people, never a row per send;
-        it needs no skynotify:mails:read. Any other request has none. Reading the
-        result never fails the read: totals not read in time leave the answer without
-        result, opens and clicks not read in time leave tracking null. preview_recipient
-        is whose mail the preview is: the first of its people, or for a list the submitter,
-        as if they were on it; it is given also when the preview does not render.
-        A request undecided past its deadline reads as expired; reading writes nothing
-        and mails no one — the sweep, within a minute, records the expiry and tells
-        the submitter.'
+        or its submitter; to anyone else it is not found. channels and inbox say where
+        it goes and what its inbox items say, channel_counts how many people each
+        channel reaches now. An approved request has result: how its sends went, in
+        totals only (sent, skipped, failed, pending; inbox, the items written and
+        who got none, by why; tracking, the opens and clicks of its tracked sends
+        summed, shown whatever the number of tracked recipients; tracking_withheld
+        is always false), with no person in it and one total for a request to people,
+        never a row per send; it needs no skynotify:mails:read. Any other request
+        has none. Reading the result never fails the read: totals not read in time
+        leave the answer without result, opens and clicks not read in time leave tracking
+        null. preview_recipient is whose mail the preview is: the first of its people,
+        or for a list the submitter, as if they were on it; it is given also when
+        the preview does not render. A request undecided past its deadline reads as
+        expired; reading writes nothing and mails no one — the sweep, within a minute,
+        records the expiry and tells the submitter.'
       operationId: getMailApproval
       parameters:
       - description: Request ID
@@ -6766,8 +6873,8 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: mail_approval.state_conflict, mail_approval.expired, mail_approval.busy,
             mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable,
-            mail_approval.audience_unavailable or mail_approval.audience_empty; for
-            Team mail as Approve
+            mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled,
+            as Approve; for Team mail as Approve
         "500":
           content:
             application/json:
@@ -6782,7 +6889,7 @@ paths:
   /mail_approvals/{id}/approve:
     post:
       description: |-
-        An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
+        An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables, channels or inbox exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after) and told to the submitter. A request to the inbox (channels) writes its items in the same transaction, one a person: whoever turned the category off, unsubscribed or has no active account gets none, and approving again writes none. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
 
         The submitter is mailed the mail.approval-resolved System template with Decision "approved". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.
       operationId: approveMailApproval
@@ -6814,7 +6921,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'validation.error; mail_task.category_unknown: the duyuru send''s
-            team is no team (SKYNOTIFY_BULK_PREFERENCE)'
+            team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit''s channels and
+            inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused,
+            send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
+            (not a Keycloak group or Teams), send.inbox_promotional, which also says
+            that the request''s inbox text is gone (part title, reason empty)'
         "403":
           content:
             application/json:
@@ -6835,18 +6946,21 @@ paths:
           description: 'mail_approval.state_conflict (params.state, params.allowed),
             mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished
             (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable,
-            mail_approval.audience_unavailable or mail_approval.audience_empty; for
-            Team mail mail_approval.team_leadership_lost (the submitter leads none
-            of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off.
-            A Team led no more, or gone from Keycloak, is dropped and recorded (an
-            edited event) and the rest go'
+            mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled:
+            the request goes to the inbox and that is off now (take inbox out of channels,
+            or reject it); for Team mail mail_approval.team_leadership_lost (the submitter
+            leads none of its Teams now: the request is rejected with that reason)
+            or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak,
+            is dropped and recorded (an edited event) and the rest go'
         "422":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: The edit leaves a Required variable empty (mail_approval.required_variables_missing)
-            or does not render (mail_approval.unrenderable)
+          description: 'The edit leaves a Required variable empty (mail_approval.required_variables_missing)
+            or does not render (mail_approval.unrenderable); send.inbox_no_recipients
+            (params.counts): of a request to the inbox alone nobody would get an item,
+            and nothing was sent'
         "500":
           content:
             application/json:
@@ -7034,7 +7148,7 @@ paths:
             POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed,
             mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed,
             mail_task.transactional_statement_required, mail_task.category_required,
-            mail_task.category_invalid'
+            mail_task.category_invalid; or the inbox channel''s, as there'
         "403":
           content:
             application/json:
@@ -7075,12 +7189,13 @@ paths:
   /mail_approvals/{id}/return:
     post:
       description: 'An approver edits a pending request and hands it back: the edit
-        is recorded (an edited event naming each variable changed, before and after),
-        the request is returned with a new seven-day deadline — the decision is the
-        submitter''s now — and the submitter is mailed the mail.approval-resolved
-        System template with Decision "returned" and the deadline. Nothing is sent.
-        The submitter accepts it — and it goes out as edited — or declines it. body_variables
-        is the whole edit and must differ from the request''s.'
+        is recorded (an edited event naming each variable, the channels and the inbox
+        text changed, before and after), the request is returned with a new seven-day
+        deadline — the decision is the submitter''s now — and the submitter is mailed
+        the mail.approval-resolved System template with Decision "returned" and the
+        deadline. Nothing is sent. The submitter accepts it — and it goes out as edited
+        — or declines it. One of body_variables, channels and inbox is required, each
+        whole, and something must differ from the request''s.'
       operationId: returnMailApproval
       parameters:
       - description: Request ID
@@ -7110,7 +7225,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: validation.error
+          description: validation.error; the edit's channels and inbox, as Approve
         "403":
           content:
             application/json:

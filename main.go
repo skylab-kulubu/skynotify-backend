@@ -465,6 +465,7 @@ func main() {
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
 		Teams:        teamLeaders,
 		Inbox:        approvalInbox,
+		ManualInbox:  manualInbox,
 		InboxMetrics: inboxMetrics,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)

@@ -536,6 +536,16 @@ var keepNamesSteps = []erasureStep{
 		        AND ` + nameIn("body_variables::text"),
 	},
 	{
+		// What a request's inbox items are to say, when it names the person:
+		// an undecided one is then not sent until the text is written again.
+		name:  "approval inbox text",
+		count: AccountErasureVariablesCleared,
+		sql: `UPDATE mail_approvals
+		      SET inbox = NULL
+		      WHERE inbox IS NOT NULL
+		        AND ` + nameIn("inbox::text"),
+	},
+	{
 		name:  "the person's send drafts",
 		count: AccountErasureSendDraftsDeleted,
 		sql:   `DELETE FROM mail_task_drafts WHERE owner_sub = @subject`,

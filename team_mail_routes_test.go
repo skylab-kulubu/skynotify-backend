@@ -90,6 +90,12 @@ var teamPeople = map[string]approvalPerson{"lider": lider, "kaptan": kaptan, "li
 
 func newTeamWorld(t *testing.T) *teamWorld {
 	t.Helper()
+	return newTeamWorldWith(t, handlers.MailApprovalOptions{})
+}
+
+// newTeamWorldWith is a team world whose handler has opts beside its own.
+func newTeamWorldWith(t *testing.T, opts handlers.MailApprovalOptions) *teamWorld {
+	t.Helper()
 	ring, err := unsubscribe.NewRing(1, map[byte][]byte{1: bytes.Repeat([]byte("k"), 32)})
 	if err != nil {
 		t.Fatal(err)
@@ -108,9 +114,16 @@ func newTeamWorld(t *testing.T) *teamWorld {
 	w.directory.groups[teamOther.String()] = []*gocloak.User{zeynep.user()}
 	w.directory.groups[teamLeaders.String()] = []*gocloak.User{lider.user()}
 
-	w.handler = handlers.NewMailApprovalHandler(w.store, w.mail, w.directory, handlers.MailApprovalOptions{
-		ClientID: "skynotify", UIURL: "https://notify.yildizskylab.com/", Now: w.now, Teams: leaders,
-	})
+	opts.ClientID, opts.UIURL, opts.Now, opts.Teams = "skynotify", "https://notify.yildizskylab.com/", w.now, leaders
+	w.handler = handlers.NewMailApprovalHandler(w.store, w.mail, w.directory, opts)
+	w.app = teamApp(t, w.handler, leaders)
+	return &teamWorld{approvalWorld: w, leaders: leaders, verdicts: verdicts}
+}
+
+// teamApp serves handler's routes as registerTeamMailRoutes and the approval
+// routes do, past the token.
+func teamApp(t *testing.T, handler handlers.MailApprovalHandler, leaders teams.Reader) *fiber.App {
+	t.Helper()
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	app.Use(func(c fiber.Ctx) error {
 		person, ok := teamPeople[c.Get("X-Test-User")]
@@ -128,16 +141,15 @@ func newTeamWorld(t *testing.T) *teamWorld {
 	})
 	// Team mail's chain as registerTeamMailRoutes has it, past the token.
 	seat := middlewares.RequireAccessOrTeamLeader(leaders)
-	app.Post("/v1/mail_approvals", seat, w.handler.Submit)
-	app.Get("/v1/mail_approvals/:id", seat, w.handler.Get)
-	app.Post("/v1/mail_approvals/:id/resubmit", seat, w.handler.Resubmit)
-	app.Post("/v1/mail_approvals/:id/accept", seat, w.handler.Accept)
+	app.Post("/v1/mail_approvals", seat, handler.Submit)
+	app.Get("/v1/mail_approvals/:id", seat, handler.Get)
+	app.Post("/v1/mail_approvals/:id/resubmit", seat, handler.Resubmit)
+	app.Post("/v1/mail_approvals/:id/accept", seat, handler.Accept)
 	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
 	api := app.Group("/v1")
 	api.Use(auth.RequireAnyPermission("skynotify:access"))
-	registerMailApprovalRoutes(api, auth, w.handler)
-	w.app = app
-	return &teamWorld{approvalWorld: w, leaders: leaders, verdicts: verdicts}
+	registerMailApprovalRoutes(api, auth, handler)
+	return app
 }
 
 func (w *teamWorld) teamSend(ids ...uuid.UUID) map[string]any {

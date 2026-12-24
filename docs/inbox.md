@@ -204,11 +204,34 @@ Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
 Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
 
 **Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
-taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim ve
-core'da onaylanan haber (`POST /v1/news_sends/approved`)
+taşır: `400 send.inbox_needs_accounts` (Mail onayına sunulurken de). core'da
+onaylanan haber (`POST /v1/news_sends/approved`)
 `400 send.inbox_not_supported`. Ticari içerikli gönderim
 `400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
 hemen yazılır.
+
+**Mail onayından geçen gönderim.** `POST /v1/mail_approvals` bir Keycloak
+grubuna ya da ekiplere (`team_ids`, serbest duyuru dahil) sunulurken aynı
+`channels` ve `inbox`'ı alır.
+
+- Onaylayan `GET /v1/mail_approvals/{id}` yanıtında `channels`'ı, `inbox`
+  metnini ve `channel_counts`'u görür: kaç kişiye posta, kaç kişiye öğe
+  (tercihler gönderim anında okunduğu için bu sayıda yoktur). İki bildirim
+  postası `Channels` değişkenini taşır ("E-posta", "Uygulama içi kutu",
+  "E-posta ve uygulama içi kutu").
+- `approve` ve `return` gövdesi `channels` (bütünü: kutuyu ekler ya da
+  çıkarır) ve `inbox` (metnin bütünü) alır. Değişiklik geçmişe
+  `changes[].field` `channels` ve `inbox` olarak yazılır ve sunana söylenir.
+  `return` için `body_variables`, `channels`, `inbox`'tan biri yeter.
+- Öğeler onayda, postanın kuyruk satırlarıyla aynı işlemde yazılır: ret, geri
+  gönderme ve süre dolması öğe yazmaz, onayı yinelemek ikinci öğe yazmaz.
+  Ekip postasında iki ekipteki kişi tek öğe alır.
+- Onaylanmış isteğin `result.inbox`'ı yazılan ve atlanan sayılarıdır.
+- Kanal sunulduktan sonra kapatılmışsa onay `409 send.inbox_not_enabled`
+  alır: istek sessizce yalnız postayla gitmez. Onaylayan `channels:
+  ["email"]` ile onaylar ya da reddeder.
+- Metin hesap silmede boşaldıysa onay `400 send.inbox_invalid` (`title`,
+  `empty`) alır; onaylayan metni yeniden yazar.
 
 **Taslak.** [Gönderim taslağı](gonderim-taslagi.md) `channels` ve `inbox`'ı
 saklar; gönderilirken buradaki kurallar geçerlidir.
@@ -235,7 +258,7 @@ kanalı `GET /v1/mail_tasks/tracking-mode` ve
 `GET /v1/news_sends/availability` yanıtındaki `inbox_available` ile gösterir.
 
 **Öğenin türü.** `type` haberde `news.sent`, öteki gönderimde
-`operator.send`. Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
+`operator.send` (Mail onayından geçen de). Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
 Template seed), ama öğe türün metnini değil gönderiminkini taşır ve yazılması
 tohuma bağlı değildir: tohumsuz ortamda öğe aynen yazılır ve okunur, yalnız
 panelin tür listesinde görünmez. İstemci tanımadığı türü genel simgeyle
@@ -243,7 +266,8 @@ göstermelidir.
 
 **Kapatınca.** Yeni gönderim kutuyu isteyemez, "eksik kalanlara gönder" öğe
 yazmaz (yalnız kutuya gitmiş gönderimde `400 send.inbox_not_enabled`). Önceden
-zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir.
+zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir. Onay
+bekleyen istek kutusuz kalana kadar onaylanamaz.
 
 ## Kişinin kendi uçları
 
@@ -337,6 +361,13 @@ imajda yalnız postasıyla görünür. Bekleyen zamanlanmış gönderimi eski im
 **postayla** gönderir, öğe yazmaz: imajı geri almadan önce kutuya gidenleri
 iptal edin. Down göçü bu öğeleri siler. Yalnız kutuya gidecek taslak da eski
 imajdan postayla gider ([`gonderim-taslagi.md`](gonderim-taslagi.md#göç-ve-geri-dönüş)).
+
+Mail onayının göçü (`20261224100000`, `20261224100100`) `mail_approvals`'a
+`channels` ve `inbox` ekler. Eski imaj ikisini de okumaz: kutuya da giden
+isteği yalnız postayla, **yalnız kutuya gideni de postayla** gönderir. İmajı
+geri almadan önce `MANUAL_INBOX_CHANNEL`'ı kapatın ve kutuya giden bekleyen
+istekleri karara bağlayın. Down göçü yalnız kutuya giden bekleyen istekleri
+"süresi doldu" yapar, kimseye posta atmaz.
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken

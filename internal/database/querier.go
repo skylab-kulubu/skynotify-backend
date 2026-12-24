@@ -700,6 +700,9 @@ type Querier interface {
 	// its events are gone), sends with no rate last. Every matching send is
 	// read to order them; the default order uses ListMailTaskSends.
 	ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskSendsSortedParams) ([]ListMailTaskSendsSortedRow, error)
+	// What an approved request's sends wrote to inboxes, one row a send that goes
+	// there (mail_tasks.inbox_counts).
+	ListMailTasksInboxCounts(ctx context.Context, taskIds []uuid.UUID) ([][]byte, error)
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
@@ -1139,6 +1142,8 @@ type Querier interface {
 	// is the grant's withdraw link, which ends the promotional consent.
 	// links[i] is ids[i]'s.
 	SetClaimedRowsUnsubscribeURL(ctx context.Context, arg SetClaimedRowsUnsubscribeURLParams) (int64, error)
+	// An approver's edit of where a request goes and what its inbox items say.
+	SetMailApprovalChannels(ctx context.Context, arg SetMailApprovalChannelsParams) (MailApproval, error)
 	// A NULL deadline leaves the request's deadline as it is.
 	SetMailApprovalState(ctx context.Context, arg SetMailApprovalStateParams) (MailApproval, error)
 	// Team mail at its approval: the Teams whose leadership the submitter still

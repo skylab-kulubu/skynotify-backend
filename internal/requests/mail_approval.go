@@ -23,7 +23,7 @@ type SubmitMailApproval struct {
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved (as POST /mail_tasks takes it): islem only to people or to a Forms source.
 	SendPurpose
-	InboxUnsupported
+	SendChannels
 	NoAttachments
 	ScheduleUnsupported
 }
@@ -36,11 +36,13 @@ type MailApprovalRecipient struct {
 }
 
 // ApproveMailApproval approves a pending request and sends it. With no
-// body_variables it goes out exactly as submitted; with them, the approver's
-// edit goes out instead, recorded and told to the submitter.
+// body_variables, channels or inbox it goes out exactly as submitted; with any
+// of them, the approver's edit goes out instead, recorded and told to the
+// submitter.
 type ApproveMailApproval struct {
 	// The variables as the approver edited them, whole. Leave them out to send the request as it stands.
 	BodyVariables map[string]interface{} `json:"body_variables"`
+	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
 	ScheduleUnsupported
@@ -49,8 +51,9 @@ type ApproveMailApproval struct {
 // ReturnMailApproval hands an approver's edit of a pending request back to
 // its submitter, who accepts it — and it goes out — or declines it.
 type ReturnMailApproval struct {
-	// The variables as the approver edited them, whole. They must differ from the request's.
-	BodyVariables map[string]interface{} `json:"body_variables" validate:"required"`
+	// The variables as the approver edited them, whole. Leave them out to edit only the channels or the inbox text: one of body_variables, channels and inbox is required, and something must differ from the request's.
+	BodyVariables map[string]interface{} `json:"body_variables"`
+	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
 }

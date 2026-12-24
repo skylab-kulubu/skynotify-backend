@@ -1867,14 +1867,14 @@ const createMailApproval = `-- name: CreateMailApproval :one
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7, $8, $9, $10, $10,
         $11, $10, $12::boolean, $13::text,
         $14::text, $15::boolean, $16::boolean,
-        $17::boolean, $18::uuid[])
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+        $17::boolean, $18::uuid[], $19::text[], $20::jsonb)
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 `
 
 type CreateMailApprovalParams struct {
@@ -1896,6 +1896,8 @@ type CreateMailApprovalParams struct {
 	CommercialContentAbsent  *bool       `json:"commercial_content_absent"`
 	OwnEventStatement        *bool       `json:"own_event_statement"`
 	TeamIds                  []uuid.UUID `json:"team_ids"`
+	Channels                 []string    `json:"channels"`
+	Inbox                    []byte      `json:"inbox"`
 }
 
 // A new Mail onayı request, pending until its deadline. Every later write of
@@ -1925,6 +1927,8 @@ func (q *Queries) CreateMailApproval(ctx context.Context, arg CreateMailApproval
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.TeamIds,
+		arg.Channels,
+		arg.Inbox,
 	)
 	var i MailApproval
 	err := row.Scan(
@@ -1951,6 +1955,8 @@ func (q *Queries) CreateMailApproval(ctx context.Context, arg CreateMailApproval
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -3691,7 +3697,7 @@ func (q *Queries) GetHeldTasks(ctx context.Context, ids []uuid.UUID) ([]GetHeldT
 }
 
 const getMailApproval = `-- name: GetMailApproval :one
-SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at,
+SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox,
        t.name                             AS template_name,
        t.key                              AS template_key,
        t.published_version_id             AS template_published_version_id,
@@ -3767,6 +3773,8 @@ func (q *Queries) GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApp
 		&i.MailApproval.OwnEventStatement,
 		&i.MailApproval.TeamIds,
 		&i.MailApproval.RecipientRetentionAt,
+		&i.MailApproval.Channels,
+		&i.MailApproval.Inbox,
 		&i.TemplateName,
 		&i.TemplateKey,
 		&i.TemplatePublishedVersionID,
@@ -6929,7 +6937,7 @@ func (q *Queries) ListMailApprovalRecipients(ctx context.Context, approvalID uui
 }
 
 const listMailApprovals = `-- name: ListMailApprovals :many
-SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at,
+SELECT a.id, a.submitter_sub, a.submitter_name, a.submitter_email, a.submitter_email_unverified, a.state, a.template_id, a.template_version_id, a.mail_list_id, a.body_variables, a.created_at, a.submitted_at, a.deadline_at, a.updated_at, a.tracking_requested, a.form_source_id, a.purpose, a.category, a.transactional_statement, a.commercial_content_absent, a.own_event_statement, a.team_ids, a.recipient_retention_at, a.channels, a.inbox,
        t.name                             AS template_name,
        t.key                              AS template_key,
        t.published_version_id             AS template_published_version_id,
@@ -7041,6 +7049,8 @@ func (q *Queries) ListMailApprovals(ctx context.Context, arg ListMailApprovalsPa
 			&i.MailApproval.OwnEventStatement,
 			&i.MailApproval.TeamIds,
 			&i.MailApproval.RecipientRetentionAt,
+			&i.MailApproval.Channels,
+			&i.MailApproval.Inbox,
 			&i.TemplateName,
 			&i.TemplateKey,
 			&i.TemplatePublishedVersionID,
@@ -8234,6 +8244,35 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMailTasksInboxCounts = `-- name: ListMailTasksInboxCounts :many
+SELECT inbox_counts
+FROM mail_tasks
+WHERE id = ANY ($1::uuid[])
+  AND inbox_counts IS NOT NULL
+`
+
+// What an approved request's sends wrote to inboxes, one row a send that goes
+// there (mail_tasks.inbox_counts).
+func (q *Queries) ListMailTasksInboxCounts(ctx context.Context, taskIds []uuid.UUID) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listMailTasksInboxCounts, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var inbox_counts []byte
+		if err := rows.Scan(&inbox_counts); err != nil {
+			return nil, err
+		}
+		items = append(items, inbox_counts)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -9888,7 +9927,7 @@ func (q *Queries) LockDeviceRegistration(ctx context.Context, arg LockDeviceRegi
 }
 
 const lockDueMailApproval = `-- name: LockDueMailApproval :one
-SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 FROM mail_approvals
 WHERE state IN ('pending', 'returned')
   AND deadline_at <= $1
@@ -9925,6 +9964,8 @@ func (q *Queries) LockDueMailApproval(ctx context.Context, asOf time.Time) (Mail
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -10006,7 +10047,7 @@ func (q *Queries) LockFiringSchedule(ctx context.Context, arg LockFiringSchedule
 }
 
 const lockMailApproval = `-- name: LockMailApproval :one
-SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+SELECT id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 FROM mail_approvals
 WHERE id = $1
     FOR UPDATE NOWAIT
@@ -10043,6 +10084,8 @@ func (q *Queries) LockMailApproval(ctx context.Context, id uuid.UUID) (MailAppro
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -12031,11 +12074,13 @@ SET state               = 'pending',
     commercial_content_absent = $10::boolean,
     own_event_statement       = $11::boolean,
     team_ids                  = $12::uuid[],
-    submitted_at        = $13,
-    deadline_at         = $14,
-    updated_at          = $13
-WHERE id = $15
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+    channels            = $13::text[],
+    inbox               = $14::jsonb,
+    submitted_at        = $15,
+    deadline_at         = $16,
+    updated_at          = $15
+WHERE id = $17
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 `
 
 type ResubmitMailApprovalParams struct {
@@ -12051,6 +12096,8 @@ type ResubmitMailApprovalParams struct {
 	CommercialContentAbsent *bool       `json:"commercial_content_absent"`
 	OwnEventStatement       *bool       `json:"own_event_statement"`
 	TeamIds                 []uuid.UUID `json:"team_ids"`
+	Channels                []string    `json:"channels"`
+	Inbox                   []byte      `json:"inbox"`
 	At                      time.Time   `json:"at"`
 	DeadlineAt              time.Time   `json:"deadline_at"`
 	ID                      uuid.UUID   `json:"id"`
@@ -12074,6 +12121,8 @@ func (q *Queries) ResubmitMailApproval(ctx context.Context, arg ResubmitMailAppr
 		arg.CommercialContentAbsent,
 		arg.OwnEventStatement,
 		arg.TeamIds,
+		arg.Channels,
+		arg.Inbox,
 		arg.At,
 		arg.DeadlineAt,
 		arg.ID,
@@ -12103,6 +12152,8 @@ func (q *Queries) ResubmitMailApproval(ctx context.Context, arg ResubmitMailAppr
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -12313,13 +12364,68 @@ func (q *Queries) SetClaimedRowsUnsubscribeURL(ctx context.Context, arg SetClaim
 	return result.RowsAffected(), nil
 }
 
+const setMailApprovalChannels = `-- name: SetMailApprovalChannels :one
+UPDATE mail_approvals
+SET channels   = $1::text[],
+    inbox      = $2::jsonb,
+    updated_at = $3
+WHERE id = $4
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
+`
+
+type SetMailApprovalChannelsParams struct {
+	Channels []string  `json:"channels"`
+	Inbox    []byte    `json:"inbox"`
+	At       time.Time `json:"at"`
+	ID       uuid.UUID `json:"id"`
+}
+
+// An approver's edit of where a request goes and what its inbox items say.
+func (q *Queries) SetMailApprovalChannels(ctx context.Context, arg SetMailApprovalChannelsParams) (MailApproval, error) {
+	row := q.db.QueryRow(ctx, setMailApprovalChannels,
+		arg.Channels,
+		arg.Inbox,
+		arg.At,
+		arg.ID,
+	)
+	var i MailApproval
+	err := row.Scan(
+		&i.ID,
+		&i.SubmitterSub,
+		&i.SubmitterName,
+		&i.SubmitterEmail,
+		&i.SubmitterEmailUnverified,
+		&i.State,
+		&i.TemplateID,
+		&i.TemplateVersionID,
+		&i.MailListID,
+		&i.BodyVariables,
+		&i.CreatedAt,
+		&i.SubmittedAt,
+		&i.DeadlineAt,
+		&i.UpdatedAt,
+		&i.TrackingRequested,
+		&i.FormSourceID,
+		&i.Purpose,
+		&i.Category,
+		&i.TransactionalStatement,
+		&i.CommercialContentAbsent,
+		&i.OwnEventStatement,
+		&i.TeamIds,
+		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
+	)
+	return i, err
+}
+
 const setMailApprovalState = `-- name: SetMailApprovalState :one
 UPDATE mail_approvals
 SET state       = $1,
     deadline_at = COALESCE($2, deadline_at),
     updated_at  = $3
 WHERE id = $4
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 `
 
 type SetMailApprovalStateParams struct {
@@ -12362,6 +12468,8 @@ func (q *Queries) SetMailApprovalState(ctx context.Context, arg SetMailApprovalS
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -12374,7 +12482,7 @@ SET team_ids     = $1::uuid[],
                         ELSE 'team:' || (($1::uuid[])[1])::text || ':duyuru' END,
     updated_at   = $2
 WHERE id = $3
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 `
 
 type SetMailApprovalTeamsParams struct {
@@ -12413,6 +12521,8 @@ func (q *Queries) SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalT
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }
@@ -12422,7 +12532,7 @@ UPDATE mail_approvals
 SET body_variables = $1,
     updated_at     = $2
 WHERE id = $3
-RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at
+RETURNING id, submitter_sub, submitter_name, submitter_email, submitter_email_unverified, state, template_id, template_version_id, mail_list_id, body_variables, created_at, submitted_at, deadline_at, updated_at, tracking_requested, form_source_id, purpose, category, transactional_statement, commercial_content_absent, own_event_statement, team_ids, recipient_retention_at, channels, inbox
 `
 
 type SetMailApprovalVariablesParams struct {
@@ -12458,6 +12568,8 @@ func (q *Queries) SetMailApprovalVariables(ctx context.Context, arg SetMailAppro
 		&i.OwnEventStatement,
 		&i.TeamIds,
 		&i.RecipientRetentionAt,
+		&i.Channels,
+		&i.Inbox,
 	)
 	return i, err
 }

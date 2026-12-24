@@ -173,7 +173,8 @@ order, and the `approved` or `accepted` event names the first by `task_id`.
 
 A request keeps what would be sent — the template, pinned to the version it
 was submitted on, the audience (a mailing list, or 1..100 people in
-`mail_approval_recipients`) and the variables — its state and its deadline:
+`mail_approval_recipients`), its channels with the inbox text, and the
+variables — its state and its deadline:
 seven days after it was last submitted, or after an approver returned it. A
 request still pending or returned at its deadline is reported as expired at
 once; the one-minute sweep records the expiry as an `expired` event with no
@@ -306,6 +307,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   address people. The addresses in it of people without an account are
   masked once the request is over and unchanged for
   `MAIL_CONTENT_RETENTION_DAYS`.
+- `mail_approvals.inbox` — what the send's inbox items are to say (title,
+  summary, link). It takes no address or mobile number; it may name someone.
 - `mail_approval_events.actor_sub` and `actor_name` — who did each thing to a
   request — `note`, and `changes`, each variable's value, and who a request
   went to, before and after an edit or a resubmission. The addresses in
@@ -641,7 +644,7 @@ purpose needs. Another period is set with the variable alone.
 (below).
 
 The sweep covers what a send keeps, not a Mail onayı request:
-`mail_approvals.body_variables` stays as the request was (see Mail approvals)
+`mail_approvals.body_variables` and `inbox` stay as the request was (see Mail approvals)
 until Account erasure.
 
 **Account erasure** empties the person's rows and the rows that name them
@@ -674,8 +677,8 @@ period. Besides them:
   point-in-time recovery archive holds it.
   Turning archiving on would keep mail in the archive as long as the
   archive; this page must then say how long.
-- **`mail_approvals.body_variables`.** A Mail onayı request keeps the values it
-  was submitted with until Account erasure (see Mail approvals).
+- **`mail_approvals.body_variables` and `inbox`.** A Mail onayı request keeps
+  the values and the inbox text it was submitted with until Account erasure (see Mail approvals).
 - **The sender mailbox's Sent Items.** Exchange Online copies a mail sent
   over SMTP into the sending mailbox's Sent Items: the off path (SMTP AUTH
   from `SMTP_FROM`) and a lane sent with `xoauth2` (README, "Gönderen
@@ -770,6 +773,7 @@ person is cleared whole, never masked.
 | `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
 | `mail_approvals.body_variables` | names E or N | `{}` |
+| `mail_approvals.inbox` | the inbox text names E or N | NULL (counted in `variables_cleared`); an undecided request is not sent until the text is written again |
 | `mail_approval_recipients` | `email` in E | deleted; see below |
 | `mail_approval_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_approval_events.note` | actor S, or names E or N | NULL; `[silindi]` on a `rejected` event, whose reason cannot be empty |
