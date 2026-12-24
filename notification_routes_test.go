@@ -21,6 +21,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
@@ -52,18 +53,23 @@ var (
 )
 
 // people is Keycloak's users as GetUser reads them; asked counts the lookups,
-// and down answers none.
+// down answers none, and keycloak, when set, is asked instead of users.
 type people struct {
 	mu    sync.Mutex
 	users map[string]*gocloak.User
 	asked int
 	down  bool
+
+	keycloak keycloak.Client
 }
 
-func (p *people) GetUser(_ context.Context, id string) (*gocloak.User, error) {
+func (p *people) GetUser(ctx context.Context, id string) (*gocloak.User, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked++
+	if p.keycloak != nil {
+		return p.keycloak.GetUser(ctx, id)
+	}
 	if p.down || id == personBroken.String() {
 		return nil, errors.New("keycloak did not answer")
 	}

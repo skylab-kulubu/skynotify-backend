@@ -309,10 +309,13 @@ func channelAllowed(required bool, allowed *[]string, channel string) bool {
 // inbox wait for the answer.
 const pushLookupFailures = 3
 
+// pushLookupBudget is how long one lookup only push needs may take.
+const pushLookupBudget = 2 * time.Second
+
 // pushPeople are those of people push goes to, and why the others are left
 // out. Keycloak is asked only about a person who has a phone to send to and
-// was not looked up for e-mail; when it does not answer, that person's push is
-// left out and the other channels go.
+// was not looked up for e-mail; when it does not answer in time, that person's
+// push is left out and the other channels go.
 func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool, people []*person, erased map[uuid.UUID]bool) ([]uuid.UUID, ChannelResult, error) {
 	outcome := ChannelResult{Skipped: map[string]int{}}
 	if !h.push.Writes() {
@@ -360,7 +363,9 @@ func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool,
 			outcome.Skipped[SkipDirectoryUnavailable]++
 			continue
 		}
-		user, err := h.userOf(ctx, p)
+		lookup, cancel := context.WithTimeout(ctx, pushLookupBudget)
+		user, err := h.userOf(lookup, p)
+		cancel()
 		switch {
 		case err != nil:
 			failures++
