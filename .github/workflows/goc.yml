@@ -6,10 +6,14 @@ name: Migrations
 # exception is a squawk-ignore comment with its reason on the same line), and its optional
 # "-- kilit: <tables>" header and verify file are well formed. The release train reads the report
 # (artifact goc-denetimi) of the main push run of the commit it ships.
+#
+# The migrations a pull request adds are also numbered after the last one of the branch it goes
+# into, main or, for a stacked pull request, another one (scripts/migration-order).
 on:
   pull_request:
-    branches: [main]   # release PRs into production are not checked
-    paths: ['db/migrations/**', '.github/workflows/goc.yml']
+    branches-ignore: [production]   # release PRs into production are not checked
+    types: [opened, synchronize, reopened, edited]   # edited: a stacked PR moved to another base
+    paths: ['db/migrations/**', '.github/workflows/goc.yml', 'scripts/migration-order/**']
   push:
     branches: [main]   # every main commit gets a report, migrations changed or not
   workflow_dispatch:
@@ -21,7 +25,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  sira:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # GitHub's merge commit and its parents: the first is the tip of the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The check finds what it should
+        run: scripts/migration-order/test.sh
+      - name: New migrations come after the base branch's last one
+        run: scripts/migration-order/check.sh HEAD^1
+
   goc:
+    if: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' }}
     permissions:
       contents: read
     uses: skylab-kulubu/e-skylab/.github/workflows/goc-denetimi.yml@c0dfba0da77b298373c419c6c9c5cafcbf79394f # v3.2.0
