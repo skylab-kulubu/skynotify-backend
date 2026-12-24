@@ -442,10 +442,17 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | Alan | Anlamı | Ne zaman `null` |
   |---|---|---|
   | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
+  | `pending` | postası henüz çıkmayanlar: kuyrukta bekleyenler ve o an gönderilenler | — |
+  | `cancelled_at` | gönderimin iptal edildiği an; bekleyenler atlanır, çıkan postanın sayıları kalır | iptal edilmediyse |
+  | `tracking_requested` | gönderim takipli mi kuyruğa alındı: `false` ise hiç izlenmedi, `true` iken `tracking` `null` ise toplam artık yok | — |
   | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
   | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
   | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
   | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
+
+  `status` tek bir alıcı bile başarısız olunca, gerisi sürerken de `failed`
+  der; yarıda iptal edilen gönderim `sent` ya da `failed` kalır. Oran bu yüzden
+  yalnız `pending` 0 ve `cancelled_at` `null` iken hesaplanır.
 
   Çıkış bağlantısı gönderimi taşımaz, bu yüzden çıkış, adresin çıkmadan önce
   aldığı son duyuru postasına yazılır. Geri alınan çıkış sayılmaz.
@@ -454,7 +461,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | Uç | Satırlar | Rol |
   |---|---|---|
   | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
-  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamlarıyla | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamları ve bekleyen alıcı sayısıyla; durum süren gönderimde "Gönderiliyor", yarıda iptalde "İptal edildi" | `skynotify:mails:read` |
   | `GET /v1/suppressions.csv` | engellenen adresler listesinin `reason` ve `q` süzgecine uyan bütün satırlar | listeyi okuyan roller |
 
   UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
