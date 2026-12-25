@@ -4980,7 +4980,11 @@ WHERE mt.id = sqlc.arg(id)
 -- so no recipient is in the sum twice. A row that gave its source_ref up
 -- (cancelled, or failed for a while with no retry left) is no recipient, nor
 -- is one never queued to go. An erased account's row gives it up too: one
--- whose mail went out still counts, found by its send (erased).
+-- whose mail went out still counts, found by its send (erased). The sends
+-- are read as the partial index on (source_ref, source_audience) keeps them:
+-- a fire_failed one never had a row, and a cancelled one whose every
+-- recipient is erased is not found, since only reading all of mail_tasks
+-- would find it.
 --
 -- waiting: a row is still to go out, or a send of the record waits for its
 -- time (it has no rows yet).
@@ -5012,7 +5016,8 @@ WITH linked AS (SELECT q.id, q.task_id
                                     SELECT mt.id
                                     FROM mail_tasks mt
                                     WHERE mt.source_ref = sqlc.arg(source_ref)::text
-                                      AND mt.cancelled_at IS NULL)
+                                      AND mt.cancelled_at IS NULL
+                                      AND mt.schedule_state IS DISTINCT FROM 'fire_failed')
                   AND q.source_ref IS NULL
                   AND q.recipient_email = ''
                   AND q.status = 'sent'),
