@@ -2,6 +2,7 @@ package mailer_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,8 +53,10 @@ func TestANewsSendReachesAnAddressWithoutAnAccountOnlyByTheYear(t *testing.T) {
 					t.Errorf("core was asked about the member's row, which names its account: %q", call)
 				}
 			}
-			if strings.Contains(logs.String(), "@example.com") {
-				t.Errorf("the log names an address: %s", logs.String())
+			for _, line := range logs.lines(t) {
+				if said := fmt.Sprint(line); strings.Contains(said, "@example.com") {
+					t.Errorf("the log names an address: %s", said)
+				}
 			}
 		})
 	}

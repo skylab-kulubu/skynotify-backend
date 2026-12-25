@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,10 @@ func (f *fakeAudiences) answer(asked news.AudienceRequest) news.Audience {
 	if asked.Type == news.AudienceTypeYearMembers && asked.SeasonID == "" {
 		asked.SeasonID = thisSeason
 	}
-	return f.answers[news.AudienceKey(asked)]
+	answer := f.answers[news.AudienceKey(asked)]
+	// core's answer is read anew every time.
+	answer.People = slices.Clone(answer.People)
+	return answer
 }
 
 func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
