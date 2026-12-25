@@ -1022,7 +1022,10 @@ var dropAddressSteps = []erasureStep{
 	},
 	{
 		// Sent and failed mail to the person stays as a row, so every count
-		// of a send stays; everything in it about them goes.
+		// of a send stays; everything in it about them goes. A News send's row
+		// gives up its source_ref, as a cancelled one does: erased rows share
+		// one empty address, and idx_mail_queue_news_once takes a record's
+		// address once.
 		name:  "mail to the person",
 		count: AccountErasureQueueRowsCleared,
 		sql: `UPDATE mail_queue q
@@ -1034,7 +1037,8 @@ var dropAddressSteps = []erasureStep{
 		          error = NULL,
 		          last_failure = NULL,
 		          recipient_sub = NULL,
-		          list_unsubscribe_url = NULL
+		          list_unsubscribe_url = NULL,
+		          source_ref = NULL
 		      WHERE q.status IN ('sent', 'failed')
 		        AND ` + toPerson,
 	},

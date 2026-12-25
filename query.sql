@@ -4252,9 +4252,10 @@ WHERE id = ANY (sqlc.arg(ids)::uuid[])
 
 -- The claimed e-mail rows among ids whose send a contact consent may hold
 -- back (internal/mailer/consent_gate.go): a duyuru send (a promotional one,
--- commercial_content_absent false, and any other to an address without an
--- account), or a send to an internal list (one queued before purposes too).
--- With the send's template (account mail is never held), purpose, category,
+-- commercial_content_absent false, one to a Forms source's respondents, and
+-- any other to an address without an account), or a send to an internal list
+-- (one queued before purposes too). With the send's template (account mail is
+-- held only when promotional or a Forms source's), purpose, category,
 -- whether it is a test mail to its own sender, the own event statement (only
 -- a list's or a Keycloak group's send, mail_list_id, may make it), and the
 -- recipient's account, when the row knows it. A send without a purpose that
@@ -4271,6 +4272,7 @@ SELECT q.id,
        mt.category,
        (mt.purpose IS NOT DISTINCT FROM 'duyuru' AND mt.commercial_content_absent IS FALSE)::boolean AS promotional,
        (ml.id IS NOT NULL)::boolean AS to_list,
+       (mt.form_source_id IS NOT NULL)::boolean AS to_form,
        (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
        mt.self_test,
        mt.test_send

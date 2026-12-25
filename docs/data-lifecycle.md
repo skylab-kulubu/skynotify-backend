@@ -762,7 +762,7 @@ person is cleared whole, never masked.
 | `mail_attachments` | of a `mail_queue` row to the person, not `processing` | deleted (`attachments_deleted`): a pending mail's file, a sent one's name, type and size; a row being sent is waited for |
 | `mail_queue`, `pending` | `recipient_email` in E or `recipient_sub` = S | deleted: never sent |
 | `mail_queue`, `processing` | `recipient_email` in E or `recipient_sub` = S | waited for (`202`) |
-| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `last_failure`, `recipient_sub`, `list_unsubscribe_url` NULL; the row stays for the counts |
+| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `last_failure`, `recipient_sub`, `list_unsubscribe_url` NULL; a News send's `source_ref` NULL too, so that everyone a record went to can be erased (a record has an address, the empty one too, once); the row stays for the counts |
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
