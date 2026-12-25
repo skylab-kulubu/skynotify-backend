@@ -76,6 +76,10 @@ type Item struct {
 	// RenewalDue: the grant is due its renewal question
 	// (event_invitations only).
 	RenewalDue bool
+	// Sub is the account whose own grant this is, as Match.Sub names it; empty
+	// for a grant given for an address, which covers that address alone (and
+	// from a core before the field).
+	Sub string
 }
 
 // Client asks core with SkyNotify's service account token.
@@ -106,6 +110,7 @@ type audienceAnswer struct {
 		TextVersion string `json:"textVersion"`
 		WithdrawURL string `json:"withdrawUrl"`
 		RenewalDue  bool   `json:"renewalDue"`
+		Sub         string `json:"sub"`
 	} `json:"items"`
 	Next *string `json:"next"`
 }
@@ -133,7 +138,7 @@ func (c *Client) Audience(ctx context.Context, purpose string) ([]Item, error) {
 			if email == "" {
 				return nil, errors.New("consent audience: core's answer has an item without an address")
 			}
-			items = append(items, Item{Email: email, TextVersion: item.TextVersion, WithdrawURL: item.WithdrawURL, RenewalDue: item.RenewalDue})
+			items = append(items, Item{Email: email, TextVersion: item.TextVersion, WithdrawURL: item.WithdrawURL, RenewalDue: item.RenewalDue, Sub: item.Sub})
 		}
 		if answer.Next == nil {
 			return items, nil
@@ -307,6 +312,8 @@ type Match struct {
 	// Matched: a verified address of an account (the primary e-mail, a
 	// YTÜ-linked school address, a verified personal one), or of two.
 	Matched bool
+	// Sub is the one account core names; empty when it names none.
+	Sub string
 	// Member: core names one account and says, in so many words, that it is
 	// a Member's. Who is a Member is core's to define (core
 	// docs/news-audience.md, "Recipients"); SkyNotify infers it from nothing
@@ -354,6 +361,7 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 			named := result.Matched && result.Sub != ""
 			matched[batch[i]] = Match{
 				Matched: result.Matched,
+				Sub:     result.Sub,
 				Member:  named && result.Member != nil && *result.Member,
 				// An address of two accounts is nobody's, and an account that
 				// turned the announcements off is not exempt by its fee.

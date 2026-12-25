@@ -185,6 +185,8 @@ type approvalSend struct {
 	freeAnnouncement bool
 	// The people it goes to, in order; none when it goes to a list.
 	recipients []mailer.RecipientInfo
+	// Forms' older transfer brought the recipients: never a duyuru.
+	fromForm bool
 	// A JSON object.
 	variables []byte
 	// The submitter asked for open and click tracking.
@@ -236,7 +238,7 @@ func approvalSendOf(params requests.SubmitMailApproval) (approvalSend, error) {
 	if err != nil {
 		return approvalSend{}, err
 	}
-	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs, scheduledAt: params.ScheduledAt}
+	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, fromForm: params.FromForm && len(recipients) > 0, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs, scheduledAt: params.ScheduledAt}
 	if hasSource && send.scheduledAt != nil {
 		return approvalSend{}, errScheduleNotSupported
 	}
@@ -284,7 +286,11 @@ func (h *mailApprovalHandlerImpl) approvalPurpose(ctx context.Context, send appr
 	if err := refuseAccountPromotional(ctx, h.db, send.templateID, chosen); err != nil {
 		return mailer.SendPurpose{}, err
 	}
-	return purposeOrDefault(on, chosen, duyuruByDefault), nil
+	purpose := purposeOrDefault(on, chosen, duyuruByDefault)
+	if send.fromForm && isDuyuru(purpose) {
+		return mailer.SendPurpose{}, errPurposeNotAllowed
+	}
+	return purpose, nil
 }
 
 // storedPurpose is the purpose a request was written with.
@@ -1277,6 +1283,7 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 		Channels:                channels,
 		Inbox:                   inboxText,
 		ScheduledAt:             send.scheduledAt,
+		FromForm:                send.fromForm,
 		At:                      now,
 		DeadlineAt:              now.Add(mailApprovalDeadline),
 		ID:                      a.ID,
@@ -1499,6 +1506,7 @@ func approvalItem(view database.GetMailApprovalRow, groupNames map[uuid.UUID]*st
 		},
 		Audience:      approvalAudience(view, groupNames),
 		Recipients:    approvalRecipients(recipientsOfView(view)),
+		FromForm:      view.MailApproval.FromForm,
 		BodyVariables: view.MailApproval.BodyVariables,
 		Channels:      approvalChannels(view.MailApproval, approvalToGroup(view)),
 		Inbox:         approvalInboxMessage(view.MailApproval, approvalToGroup(view)),

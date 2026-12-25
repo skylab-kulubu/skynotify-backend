@@ -352,6 +352,8 @@ type MailApproval struct {
 	FiredAt       *time.Time `json:"fired_at"`
 	// SHA-256 of what was approved: one that differs when it is due is not sent.
 	ApprovedHash []byte `json:"approved_hash"`
+	// The people were brought from a form by Forms' older transfer: the request is never a duyuru.
+	FromForm bool `json:"from_form"`
 }
 
 type MailApprovalEvent struct {

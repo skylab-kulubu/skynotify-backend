@@ -2996,14 +2996,14 @@ WHERE NOT mt.test_send
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at, from_form)
 VALUES (sqlc.arg(submitter_sub), sqlc.narg(submitter_name), sqlc.narg(submitter_email),
         sqlc.arg(submitter_email_unverified), sqlc.arg(template_id),
         sqlc.arg(template_version_id), sqlc.narg(mail_list_id), sqlc.narg(form_source_id), sqlc.arg(body_variables), sqlc.arg(at), sqlc.arg(at),
         sqlc.arg(deadline_at), sqlc.arg(at), sqlc.arg(tracking_requested)::boolean, sqlc.narg(purpose)::text,
         sqlc.narg(category)::text, sqlc.narg(transactional_statement)::boolean, sqlc.narg(commercial_content_absent)::boolean,
         sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[], sqlc.arg(channels)::text[], sqlc.narg(inbox)::jsonb,
-        sqlc.narg(scheduled_at)::timestamptz)
+        sqlc.narg(scheduled_at)::timestamptz, sqlc.arg(from_form)::boolean)
 RETURNING *;
 
 -- The people a request goes to, in the order submitted, replacing whoever it
@@ -3232,6 +3232,7 @@ SET state               = 'pending',
     channels            = sqlc.arg(channels)::text[],
     inbox               = sqlc.narg(inbox)::jsonb,
     scheduled_at        = sqlc.narg(scheduled_at)::timestamptz,
+    from_form           = sqlc.arg(from_form)::boolean,
     schedule_state      = NULL,
     schedule_due_at     = NULL,
     fire_attempts       = 0,
@@ -4554,6 +4555,15 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.status = 'processing'
   AND q.claimed_by = sqlc.arg(claimed_by)::text
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL);
+
+-- Every address the sends' mail is queued to, whatever became of its row: what
+-- keeps a person who answered a form with two addresses at one mail
+-- (internal/mailer/consent_gate.go, settlePersons).
+-- name: GetSendAddresses :many
+SELECT DISTINCT task_id, recipient_email
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND channel = 'email';
 
 -- Puts claimed rows back to pending, nothing tried and nothing counted,
 -- to be taken again delay_ms from now: their contact consent is not known

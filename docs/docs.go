@@ -1340,6 +1340,10 @@ const docTemplate = `{
                         "description": "Pending or returned past this, it expires.",
                         "type": "string"
                     },
+                    "from_form": {
+                        "description": "The people were brought from a form by Forms' older transfer, as the submitter's client said: the request is islem only. False for a request submitted before SkyNotify kept it.",
+                        "type": "boolean"
+                    },
                     "group_skipped": {
                         "$ref": "#/components/schemas/handlers.GroupSkipped"
                     },
@@ -1625,6 +1629,10 @@ const docTemplate = `{
                     "deadline_at": {
                         "description": "Pending or returned past this, it expires.",
                         "type": "string"
+                    },
+                    "from_form": {
+                        "description": "The people were brought from a form by Forms' older transfer, as the submitter's client said: the request is islem only. False for a request submitted before SkyNotify kept it.",
+                        "type": "boolean"
                     },
                     "id": {
                         "type": "string"
@@ -7240,6 +7248,10 @@ const docTemplate = `{
                         "description": "An immutable snapshot prepared by Forms for this caller. Never with a\nlist or browser-supplied recipients. Manual recipients retain max=100.",
                         "type": "string"
                     },
+                    "from_form": {
+                        "description": "The recipients were brought from a form by Forms' older transfer, which names them by address and has no form_source_id: the send is islem only (400 mail_task.purpose_not_allowed), as is every later resubmission to people. Ignored for any other audience.",
+                        "type": "boolean"
+                    },
                     "inbox": {
                         "$ref": "#/components/schemas/requests.InboxText",
                         "description": "What the items say; only with inbox among the channels.",
@@ -8070,7 +8082,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
+                        "description": "validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
                     },
                     "403": {
                         "content": {

@@ -19,6 +19,8 @@ type fakeConsents struct {
 	mu        sync.Mutex
 	audiences map[string][]consent.Item
 	accounts  map[string]bool
+	// subs are the accounts' subjects: address → sub.
+	subs map[string]string
 	// members are the accounts core says are a Member's; memberUnsaid is a
 	// core from before it says so.
 	members      map[string]bool
@@ -63,7 +65,7 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
 		account, refused := f.accounts[address], f.refused[category+" "+address]
-		matched[address] = consent.Match{Matched: account, Member: account && !f.memberUnsaid && f.members[address],
+		matched[address] = consent.Match{Matched: account, Sub: f.subs[address], Member: account && !f.memberUnsaid && f.members[address],
 			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused}
 	}
 	return matched, nil
@@ -740,6 +742,136 @@ func TestAFormsAnnouncementNeedsTheConsentOfWhoIsNoMember(t *testing.T) {
 			}
 			if status := sendStatus(t, db, task); status != "sending" {
 				t.Errorf("send status %q, want sending: the held are skipped, not failed", status)
+			}
+		})
+	}
+}
+
+const denizSub = "7d3c1f6e-0000-4000-8000-000000000001"
+
+// denizCore knows Deniz, no Member, who consented to the announcements in
+// their account, by three verified addresses: the primary (deniz@), the School
+// e-mail and a personal one.
+func denizCore() *fakeConsents {
+	return &fakeConsents{
+		accounts: map[string]bool{"deniz@example.com": true, "deniz@std.example.edu": true, "deniz.kisisel@example.com": true},
+		subs:     map[string]string{"deniz@example.com": denizSub, "deniz@std.example.edu": denizSub, "deniz.kisisel@example.com": denizSub},
+		audiences: map[string][]consent.Item{consent.PurposeEventInvitations: {
+			{Email: "deniz@example.com", Sub: denizSub, TextVersion: "davet-v2", WithdrawURL: denizWithdraw},
+		}},
+	}
+}
+
+func answeredWith(addresses ...string) []mailer.RecipientInfo {
+	people := make([]mailer.RecipientInfo, len(addresses))
+	for i, address := range addresses {
+		people[i] = mailer.RecipientInfo{FullName: "Deniz", Email: address}
+	}
+	return people
+}
+
+// An account's own announcement consent covers the School e-mail a form was
+// answered with, and one mail goes to a person however many of their addresses
+// answered: to the consent's own address when it did, else to the first in
+// order.
+func TestAnAccountsConsentCoversTheirVerifiedAddresses(t *testing.T) {
+	captureMailerLogs(t)
+	for name, tc := range map[string]struct {
+		answered []string
+		goes     string
+	}{
+		"the School e-mail":                {[]string{"Deniz@std.example.edu"}, "Deniz@std.example.edu"},
+		"the primary and the School":       {[]string{"deniz@std.example.edu", "deniz@example.com"}, "deniz@example.com"},
+		"the School and a personal":        {[]string{"deniz@std.example.edu", "deniz.kisisel@example.com"}, "deniz.kisisel@example.com"},
+		"all three":                        {[]string{"deniz.kisisel@example.com", "deniz@std.example.edu", "deniz@example.com"}, "deniz@example.com"},
+		"the School beside someone else's": {[]string{"baska@example.com", "deniz@std.example.edu"}, "deniz@std.example.edu"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(tc.answered...)...)
+			taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...))
+			if len(taken) != 1 || taken[tc.goes].ID == uuid.Nil {
+				t.Errorf("taken %d, want %s alone", len(taken), tc.goes)
+			}
+			for _, email := range tc.answered {
+				if got := rowTo(t, db, task, email); email != tc.goes && (got.status != "failed" || got.error != "suppressed: no_announcement_consent" || got.attempts != 0) {
+					t.Errorf("%s: %+v, want failed with suppressed: no_announcement_consent", email, got)
+				}
+			}
+		})
+	}
+}
+
+// The addresses of one person taken in different turns still get one mail.
+func TestAPersonsAddressesInTwoTurnsGetOneMail(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("deniz@std.example.edu", "deniz.kisisel@example.com")...)
+	if _, err := db.Conn.Exec(context.Background(),
+		`UPDATE mail_queue SET next_attempt_at = NOW() + INTERVAL '1 hour' WHERE task_id = $1 AND recipient_email = 'deniz.kisisel@example.com'`, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
+		t.Errorf("the School e-mail first: taken %d, want none, the other address is the one that goes", len(taken))
+	}
+	if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1 AND status = 'pending'`, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := takenTo(gatedTurn(t, m)); len(taken) != 1 || taken["deniz.kisisel@example.com"].ID == uuid.Nil {
+		t.Errorf("the other address after it: taken %d, want it alone", len(taken))
+	}
+}
+
+// Nothing else reaches the other address: not a consent that does not cover
+// the announcements or waits for its renewal, not one given for an address
+// alone, not a person who turned the announcements off, at core or at the
+// address their consent mails, and not an address core has not verified as
+// theirs.
+func TestAnAccountsConsentReachesNoFurther(t *testing.T) {
+	captureMailerLogs(t)
+	const school = "deniz@std.example.edu"
+	grant := func(core *fakeConsents) *consent.Item { return &core.audiences[consent.PurposeEventInvitations][0] }
+	for name, tc := range map[string]struct {
+		change func(core *fakeConsents)
+		closed string
+		error  string
+	}{
+		"invitations alone":           {change: func(core *fakeConsents) { grant(core).TextVersion = consent.TextInvitationsOnly }},
+		"due its renewal question":    {change: func(core *fakeConsents) { grant(core).RenewalDue = true }},
+		"given for the address alone": {change: func(core *fakeConsents) { grant(core).Sub = "" }},
+		"withdrawn":                   {change: func(core *fakeConsents) { core.audiences = nil }},
+		"turned off at core": {change: func(core *fakeConsents) {
+			core.refused = map[string]string{"club:duyuru " + school: consent.ReasonOptedOut}
+		}},
+		"another account's address":  {change: func(core *fakeConsents) { core.subs[school] = "7d3c1f6e-0000-4000-8000-000000000002" }},
+		"an unverified address":      {change: func(core *fakeConsents) { delete(core.accounts, school); delete(core.subs, school) }},
+		"the consent's address left": {closed: "deniz@example.com", error: "suppressed: unsubscribed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			core := denizCore()
+			if tc.change != nil {
+				tc.change(core)
+			}
+			if tc.closed != "" {
+				if _, err := db.Conn.Exec(context.Background(),
+					`INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, tc.closed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := tc.error
+			if want == "" {
+				want = "suppressed: no_announcement_consent"
+			}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(school)...)
+			if taken := gatedTurn(t, m); len(taken) != 0 {
+				t.Errorf("taken %d, want none", len(taken))
+			}
+			if got := rowTo(t, db, task, school); got.status != "failed" || got.error != want || got.attempts != 0 {
+				t.Errorf("%+v, want failed with %s", got, want)
 			}
 		})
 	}

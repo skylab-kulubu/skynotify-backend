@@ -593,6 +593,10 @@ type Querier interface {
 	// unique_clickers is null, as GetTrackingReport has it, for a send with
 	// links none of which has a role: its totals were counted on every link.
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
+	// Every address the sends' mail is queued to, whatever became of its row: what
+	// keeps a person who answered a form with two addresses at one mail
+	// (internal/mailer/consent_gate.go, settlePersons).
+	GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendAddressesRow, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
 	GetSuppressedAddresses(ctx context.Context, addresses []string) ([]GetSuppressedAddressesRow, error)

@@ -32,7 +32,7 @@ func TestAudienceReadsEveryPage(t *testing.T) {
 			fmt.Fprint(w, `{"items":[{"id":"1","email":" Ayse@Example.com ","subject":"address","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=a","renewalDue":false}],"next":"1"}`)
 			return
 		}
-		fmt.Fprint(w, `{"items":[{"id":"2","email":"deniz@example.com","subject":"account","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=d","renewalDue":true}],"next":null}`)
+		fmt.Fprint(w, `{"items":[{"id":"2","email":"deniz@example.com","subject":"account","sub":"7d3c1f6e-0000-4000-8000-000000000001","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=d","renewalDue":true}],"next":null}`)
 	}))
 	defer core.Close()
 
@@ -41,7 +41,8 @@ func TestAudienceReadsEveryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(items) != 2 || items[0].Email != "ayse@example.com" || items[0].WithdrawURL != "https://api.example.org/v1/consents/withdraw?token=a" ||
-		items[1].Email != "deniz@example.com" || !items[1].RenewalDue {
+		items[1].Email != "deniz@example.com" || !items[1].RenewalDue ||
+		items[0].Sub != "" || items[1].Sub != "7d3c1f6e-0000-4000-8000-000000000001" {
 		t.Errorf("items %+v", items)
 	}
 	if len(asked) != 2 || asked[0] != "limit=1000&purpose=promotional" || asked[1] != "after=1&limit=1000&purpose=promotional" {
@@ -209,6 +210,9 @@ func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 				fmt.Fprint(w, `{"results":[`+tc.result+`]}`)
 			}))
 			defer core.Close()
+			if strings.Contains(tc.result, sub) {
+				tc.want.Sub = "7d3c1f6e-0000-4000-8000-000000000001"
+			}
 			matched, err := consent.NewClient(core.URL, token("svc"), nil).Matched(context.Background(), "club:duyuru", []string{"a@example.com"})
 			if err != nil || matched["a@example.com"] != tc.want {
 				t.Errorf("%+v %v, want %+v", matched, err, tc.want)

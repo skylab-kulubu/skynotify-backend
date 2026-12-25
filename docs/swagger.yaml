@@ -1053,6 +1053,11 @@ components:
         deadline_at:
           description: Pending or returned past this, it expires.
           type: string
+        from_form:
+          description: 'The people were brought from a form by Forms'' older transfer,
+            as the submitter''s client said: the request is islem only. False for
+            a request submitted before SkyNotify kept it.'
+          type: boolean
         group_skipped:
           $ref: '#/components/schemas/handlers.GroupSkipped'
         history:
@@ -1322,6 +1327,11 @@ components:
         deadline_at:
           description: Pending or returned past this, it expires.
           type: string
+        from_form:
+          description: 'The people were brought from a form by Forms'' older transfer,
+            as the submitter''s client said: the request is islem only. False for
+            a request submitted before SkyNotify kept it.'
+          type: boolean
         id:
           type: string
         inbox:
@@ -6599,6 +6609,12 @@ components:
             An immutable snapshot prepared by Forms for this caller. Never with a
             list or browser-supplied recipients. Manual recipients retain max=100.
           type: string
+        from_form:
+          description: 'The recipients were brought from a form by Forms'' older transfer,
+            which names them by address and has no form_source_id: the send is islem
+            only (400 mail_task.purpose_not_allowed), as is every later resubmission
+            to people. Ignored for any other audience.'
+          type: boolean
         inbox:
           $ref: '#/components/schemas/requests.InboxText'
           description: What the items say; only with inbox among the channels.
@@ -7272,7 +7288,7 @@ paths:
             in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required,
             mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then
             the purpose''s own: mail_task.purpose_not_allowed (islem to a list or
-            a group), mail_task.category_not_allowed, mail_task.transactional_statement_required
+            a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required
             (islem); mail_task.category_required, mail_task.category_invalid (duyuru).
             The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused,
             send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts

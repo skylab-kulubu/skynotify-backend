@@ -200,6 +200,8 @@ type MailApprovalItem struct {
 	Audience  SendAudience          `json:"audience"`
 	// The people it goes to, in the order submitted; empty when it goes to a mailing list. audience reads as a send's: single for one person, whom recipient_email and recipient_full_name name too; people for several.
 	Recipients []MailApprovalRecipient `json:"recipients"`
+	// The people were brought from a form by Forms' older transfer, as the submitter's client said: the request is islem only. False for a request submitted before SkyNotify kept it.
+	FromForm bool `json:"from_form"`
 	// The variables it is sent with: as submitted, or as an approver edited them.
 	BodyVariables json.RawMessage `json:"body_variables" swaggertype:"object"`
 	// Where it goes once approved: email, inbox (the in-app inbox of the audience's people), or both; as submitted, or as an approver edited it.
@@ -400,7 +402,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Param			send	body		requests.SubmitMailApproval	true	"The send"
 //	@Success		201		{object}	handlers.MailApproval		"The request, pending, with notification"
 //	@Success		200		{object}	handlers.MailApproval		"Same request for an exact Forms source retry"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
 //	@Failure		403		{object}	apperrors.Problem			"server.forbidden: params.missing_roles names what the caller lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read"
 //	@Failure		404		{object}	apperrors.Problem			"No such Forms source owned by the caller"
 //	@Failure		409		{object}	apperrors.Problem			"Forms source invalidated, consumed differently or busy; schedule.not_supported: a Forms source with a time"
@@ -492,6 +494,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			Channels:                 channels,
 			Inbox:                    inboxText,
 			ScheduledAt:              send.scheduledAt,
+			FromForm:                 send.fromForm,
 		})
 		if err != nil {
 			return err
@@ -972,6 +975,11 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 				hydrated.templateID, hydrated.variables, hydrated.tracking = send.templateID, send.variables, false
 				hydrated.askedPurpose, hydrated.purpose = send.askedPurpose, send.purpose
 				send = hydrated
+			}
+			if view.MailApproval.FromForm && len(send.recipients) > 0 && send.formSourceID == nil {
+				if send.fromForm = true; isDuyuru(send.purpose) {
+					return checkedSend{}, errPurposeNotAllowed
+				}
 			}
 			if err := caller.mayRead(send); err != nil {
 				return checkedSend{}, err
