@@ -39,11 +39,12 @@ func (row commonMailRow) unsubscribed(left map[string]time.Time) bool {
 	return ok && unsubscribe.Closed(at, row.TurnedOnAt)
 }
 
-// turnedOnAt is when the person of r's account last turned the send's category
-// on themselves: as core answered about the recipient before the transaction, or
-// as its audience gave it for a News send. Zero without an account.
-func (q *queue) turnedOnAt(r RecipientInfo) time.Time {
-	if result, _ := q.verdicts.of(r.Sub, r.Email); !result.TurnedOnAt.IsZero() {
+// turnedOnAt is when the person of r's row, whose account is sub, last turned
+// the send's category on themselves: as core answered about the recipient before
+// the transaction, or as its audience gave it for a News send. Zero without an
+// account.
+func (q *queue) turnedOnAt(sub *uuid.UUID, r RecipientInfo) time.Time {
+	if result, _ := q.verdicts.of(sub, r.Email); !result.TurnedOnAt.IsZero() {
 		return result.TurnedOnAt
 	}
 	if r.Sub == nil {
