@@ -189,7 +189,11 @@ type resolvedItem struct {
 	Sub     string `json:"sub"`
 	// Member is core's word on whether Sub is a Member; nil when core does
 	// not say (an ambiguous address, or a core from before the field).
-	Member         *bool   `json:"member"`
+	Member *bool `json:"member"`
+	// YearMember is core's word on whether the recipient is a member of the
+	// current membership year: of an account, or of an address none has. False
+	// when core does not say (a core from before the field).
+	YearMember     bool    `json:"yearMember"`
 	Allowed        bool    `json:"allowed"`
 	Reason         *string `json:"reason"`
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
@@ -264,6 +268,11 @@ type Match struct {
 	// docs/news-audience.md, "Recipients"); SkyNotify infers it from nothing
 	// else, an account or a Group least of all.
 	Member bool
+	// YearMember: core says, in so many words, that the current membership
+	// year's fee is recorded for the address: for the one account it names,
+	// which may get the category, or for an address no account has (then not
+	// Matched).
+	YearMember bool
 	// MemberUnsaid: core names one account and does not say whether it is a
 	// Member's (a core from before the field). Not known, so not a Member.
 	MemberUnsaid bool
@@ -296,8 +305,11 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 		for i, result := range results {
 			named := result.Matched && result.Sub != ""
 			matched[batch[i]] = Match{
-				Matched:      result.Matched,
-				Member:       named && result.Member != nil && *result.Member,
+				Matched: result.Matched,
+				Member:  named && result.Member != nil && *result.Member,
+				// An address of two accounts is nobody's, and an account that
+				// turned the announcements off is not exempt by its fee.
+				YearMember:   result.YearMember && (!result.Matched || (named && result.Allowed)),
 				MemberUnsaid: named && result.Member == nil,
 			}
 		}

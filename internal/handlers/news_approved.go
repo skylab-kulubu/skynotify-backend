@@ -56,9 +56,9 @@ var (
 //	@Param			send			body		requests.SendApprovedNews	true	"The record, the audience, the mail and its approval"
 //	@Success		201				{object}	handlers.NewsSendResult
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
-//	@Failure		400				{object}	apperrors.Problem	"validation.error; news_send.idempotency_key_required; attachment.not_allowed; send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long; schedule.variables_missing (params.missing): as schedule.content_invalid"
+//	@Failure		400				{object}	apperrors.Problem	"validation.error; news_send.idempotency_key_required; attachment.not_allowed; send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid; news_send.slug_too_long; schedule.variables_missing (params.missing): as schedule.content_invalid"
 //	@Failure		403				{object}	apperrors.Problem	"server.forbidden: no skynotify:news:send, or not core's service account; auth.service_account_required: a person's token"
-//	@Failure		409				{object}	apperrors.Problem	"news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported"
+//	@Failure		409				{object}	apperrors.Problem	"news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed; schedule.not_supported"
 //	@Failure		422				{object}	apperrors.Problem	"news_send.no_recipients (params: the counts); news_send.idempotency_key_reused; schedule.content_invalid (params.error): the approved version does not render with the template version of the send scheduled to this audience, which stays as it was"
 //	@Failure		503				{object}	apperrors.Problem	"news_send.not_enabled; news_send.record_behind (Retry-After); news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued; news_send.schedule_firing (params.task_id, Retry-After): the send scheduled to this audience is going out right now"
 //	@Security		keycloakApp[skynotify:news:send]
@@ -122,8 +122,8 @@ func approvedNewsRequest(c fiber.Ctx) (newsKey, requests.SendApprovedNews, error
 	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
 		return key, params, errNewsCommercialStatement
 	}
-	if (params.Audience.Type == news.AudienceTypeMembers) != (len(params.Audience.Teams) == 0) {
-		return key, params, errNewsTeams
+	if _, err := newsAudience(params.Audience, true); err != nil {
+		return key, params, err
 	}
 	var ok bool
 	if key.sentBy, ok = c.Locals("user_id").(string); !ok || key.sentBy == "" {
@@ -167,14 +167,17 @@ func (h *newsSendHandlerImpl) loadVersion(ctx context.Context, slug string, expe
 // took the key first.
 func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, params requests.SendApprovedNews, record news.Record, template database.Template) (NewsSendResult, error) {
 	sourceRef := "news:" + record.Slug
-	audienceKey := news.AudienceKey(params.Audience.Type, params.Audience.Teams)
 	result := NewsSendResult{Source: NewsSendSource{Ref: sourceRef, Slug: record.Slug, Version: record.Version, Kind: record.Kind}}
+	asked, err := newsAudience(params.Audience, true)
+	if err != nil {
+		return result, err
+	}
+	audienceKey := news.AudienceKey(asked)
 
 	// core is asked before the transaction: SkyNotify never waits for it
 	// holding one.
-	audience, err := h.resolve(ctx, news.AudienceRequest{
-		Type: params.Audience.Type, Teams: params.Audience.Teams, NewsKind: record.Kind, Visibility: record.Audience,
-	})
+	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
+	audience, err := h.resolve(ctx, asked)
 	if err != nil {
 		return result, err
 	}

@@ -26,8 +26,8 @@ func (o onePerson) Resolve(context.Context, news.AudienceRequest) (news.Audience
 	return news.Audience{People: []news.Person{o.person}, Counts: news.Counts{Members: 1, Total: 1}}, nil
 }
 
-func (o onePerson) Count(context.Context, news.AudienceRequest) (news.Counts, news.Skipped, error) {
-	return news.Counts{Members: 1, Total: 1}, news.Skipped{}, nil
+func (o onePerson) Count(context.Context, news.AudienceRequest) (news.Audience, error) {
+	return news.Audience{Counts: news.Counts{Members: 1, Total: 1}}, nil
 }
 
 // The mail of a record approved in core (POST /v1/news_sends/approved) leaves

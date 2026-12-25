@@ -173,7 +173,9 @@ func TestMatchedAsksInBatches(t *testing.T) {
 
 // Only core saying "member": true about one account makes an address a
 // Member's: not an account, not an ambiguous address, not an answer without
-// the field (a core from before it), which is told apart as unsaid.
+// the field (a core from before it), which is told apart as unsaid. The same
+// of "yearMember": true, but for an address no account has too, and of a core
+// that says nothing of it nothing is missing: nobody is a year member.
 func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 	const sub = `"sub":"7d3c1f6e-0000-4000-8000-000000000001"`
 	for name, tc := range map[string]struct {
@@ -188,6 +190,15 @@ func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 		"an ambiguous address":        {`{"matched":true,"allowed":false,"reason":"ambiguous"}`, consent.Match{Matched: true}},
 		"a member without an account": {`{"matched":true,"member":true,"allowed":false,"reason":"ambiguous"}`, consent.Match{Matched: true}},
 		"no account":                  {`{"matched":false}`, consent.Match{}},
+
+		"a year member in no team":              {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":true,"reason":null}`, consent.Match{Matched: true, YearMember: true}},
+		"a Member who did not pay":              {`{"matched":true,` + sub + `,"member":true,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true, Member: true}},
+		"an account alone":                      {`{"matched":true,` + sub + `,"member":false,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true}},
+		"a year member who turned it off":       {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":false,"reason":"opted_out"}`, consent.Match{Matched: true}},
+		"a year member without an account":      {`{"matched":false,"yearMember":true}`, consent.Match{YearMember: true}},
+		"a stranger":                            {`{"matched":false,"yearMember":false}`, consent.Match{}},
+		"yearMember null":                       {`{"matched":true,` + sub + `,"member":false,"yearMember":null,"allowed":true,"reason":null}`, consent.Match{Matched: true}},
+		"a year member at an ambiguous address": {`{"matched":true,"yearMember":true,"allowed":false,"reason":"ambiguous"}`, consent.Match{Matched: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
