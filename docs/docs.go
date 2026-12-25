@@ -2596,6 +2596,52 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "handlers.NewsResults": {
+                "properties": {
+                    "clickers": {
+                        "description": "The tracked recipients with at least one click that does not look automated on one of the mail's own links. Null as tracked is, and for a tracked send with links none of which has a role.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "openers": {
+                        "description": "The tracked recipients who likely opened the mail: an opening or a click that does not look automated. Null as tracked is.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "recipients": {
+                        "description": "The addresses the record was queued to, each once. Not one that gave the record up so that a later send reaches it (cancelled, or failed for a while with no retry left), nor one a send skipped.",
+                        "type": "integer"
+                    },
+                    "sends": {
+                        "description": "The e-mail sends that queued the record to anyone. Not a send to the inbox alone, one cancelled before any of its mail went, or a scheduled one before its time.",
+                        "type": "integer"
+                    },
+                    "sent": {
+                        "description": "The recipients whose mail went out.",
+                        "type": "integer"
+                    },
+                    "settled": {
+                        "description": "No mail of the record is waiting or being sent, and no send of it waits for its time. A paused send is not settled.",
+                        "type": "boolean"
+                    },
+                    "tracked": {
+                        "description": "The recipients whose mail went out and is still tracked: who deleted their account is not in it, nor in openers and clickers. Null when no mail of the record went out tracked, when tracking was off as one went out or was deleted for everyone since, and once the first tracked mail is 90 days old: its events are deleted from then on.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "tracking_open_until": {
+                        "description": "When tracked, openers and clickers become null: 90 days after the first tracked mail went out. Null when they already are.",
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "undelivered": {
+                        "description": "The recipients whose mail was refused for good (a hard bounce), at the relay or later. Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).",
+                        "type": "integer",
+                        "x-nullable": true
+                    }
+                },
+                "type": "object"
+            },
             "handlers.NewsScheduleResult": {
                 "properties": {
                     "attachments": {
@@ -13781,6 +13827,80 @@ const docTemplate = `{
             }
         },
         "/news_sends": {
+            "get": {
+                "description": "One total of every send of the record: the ones core made, the ones made by hand and the extras to who was missing. A record goes to an address once, so nobody is counted twice. Counts only: no person, address, content or link. An unknown slug, or a record never sent, answers zeros. A count that is not known is null, never 0. Clicks that look automated (security scanners) are in no count here. Read by who reads the sends (skynotify:mails:read) and by core's service account (skynotify:news:send), which reads the sends of others here too.",
+                "operationId": "getNewsResults",
+                "parameters": [
+                    {
+                        "description": "The record's slug (at most 200 bytes)",
+                        "in": "query",
+                        "name": "slug",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsResults"
+                                }
+                            }
+                        },
+                        "description": "OK",
+                        "headers": {
+                            "Cache-Control": {
+                                "description": "no-store",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error (params.errors: slug, required or invalid)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: neither role, or skynotify:news:send of a service other than core; auth.service_account_required: skynotify:news:send of a person"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Read what came of a News record's sends together",
+                "tags": [
+                    "Haber gönderimleri"
+                ]
+            },
             "post": {
                 "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered; year_members: who paid the fee of the membership year season_id names and has an account; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.",
                 "operationId": "sendNews",
