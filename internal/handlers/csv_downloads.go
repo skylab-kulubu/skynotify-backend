@@ -291,7 +291,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	groupNames := map[uuid.UUID]*string{}
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
-		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Teslim", "Kalıcı ret",
+		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Bekleyen", "Teslim", "Kalıcı ret",
 			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
@@ -406,10 +406,23 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	}
 	return []csvfile.Cell{
 		csvfile.Time(item.CreatedAt, zone), csvfile.Text(textOf(item.TemplateName)), csvfile.Text(audienceName(item)),
-		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[item.Status]),
-		csvfile.Number(item.Recipients), csvfile.Number(item.Sent),
+		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[shownStatus(item)]),
+		csvfile.Number(item.Recipients), csvfile.Number(item.Sent), csvfile.Number(item.Pending),
 		countCell(item.Delivered), countCell(item.Undelivered), countCell(item.Refused), tracked, opened, clicked, countCell(item.Unsubscribed),
 	}
+}
+
+// shownStatus is the status a file names: a send's status is failed while the
+// rest of it still goes out once one recipient failed, and sent or failed when
+// it was cancelled on the way.
+func shownStatus(item SendReportItem) SendStatus {
+	switch {
+	case item.CancelledAt != nil:
+		return "cancelled"
+	case item.Pending > 0:
+		return "sending"
+	}
+	return item.Status
 }
 
 // audienceName is who a send went to: its list, group, form or News audience, or

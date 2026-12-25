@@ -4076,6 +4076,11 @@
                     "audience": {
                         "$ref": "#/components/schemas/handlers.SendAudience"
                     },
+                    "cancelled_at": {
+                        "description": "When the send was cancelled, as the send list says: its pending recipients were skipped, what had gone out stays counted. Null otherwise.",
+                        "type": "string",
+                        "x-nullable": true
+                    },
                     "created_at": {
                         "type": "string"
                     },
@@ -4094,6 +4099,10 @@
                             "system"
                         ],
                         "type": "string"
+                    },
+                    "pending": {
+                        "description": "The recipients whose mail has not gone out yet: waiting in the queue or being sent. 0 once the send is done, and for a scheduled send that has not gone out.",
+                        "type": "integer"
                     },
                     "purpose": {
                         "enum": [
@@ -4116,7 +4125,8 @@
                         "type": "integer"
                     },
                     "status": {
-                        "$ref": "#/components/schemas/handlers.SendStatus"
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "The send list's status: failed as soon as one recipient failed, also while others are pending, and sent for a send cancelled after some of its mail went out. A rate over the send waits for pending 0 and no cancelled_at."
                     },
                     "template_id": {
                         "type": "string"
@@ -4129,8 +4139,12 @@
                     },
                     "tracking": {
                         "$ref": "#/components/schemas/handlers.SendReportTracking",
-                        "description": "Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send).",
+                        "description": "Null when the send was not tracked (tracking_requested false), or once its counts are gone (fewer than 10 tracked recipients, a year after the send).",
                         "x-nullable": true
+                    },
+                    "tracking_requested": {
+                        "description": "Whether the send was queued to be tracked, as GET /mail_tasks/{id}/tracking says: false with tracking null is a send never tracked, true one whose counts are gone.",
+                        "type": "boolean"
                     },
                     "undelivered": {
                         "description": "The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.",
@@ -10066,7 +10080,7 @@
         },
         "/mail_tasks/report": {
             "get": {
-                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
                 "operationId": "getMailTaskReport",
                 "parameters": [
                     {

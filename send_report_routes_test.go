@@ -197,6 +197,66 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	})
 }
 
+// setQueue replaces a send's queue rows: counts by status, cancelled being
+// failed with the error a cancel writes.
+func setQueue(exec func(sql string, args ...any), send string, counts map[string]int) {
+	exec(`DELETE FROM mail_queue WHERE task_id = $1`, send)
+	for state, count := range counts {
+		status, reason := state, any(nil)
+		switch state {
+		case "failed":
+			reason = "smtp: RCPT TO 550 5.1.1"
+		case "cancelled":
+			status, reason = "failed", "cancelled"
+		}
+		exec(`INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, error, priority, sent_at)
+		      SELECT $1, $2::text || n, $2::text || n || '@durum.example.net', '', '', $3::text::mail_queue_status, $4::text, 0,
+		             CASE WHEN $3::text = 'sent' THEN now() - interval '1 hour' END
+		      FROM generate_series(1, $5::int) AS n`, send, state, status, reason, count)
+	}
+}
+
+// The status alone does not say that a send is done: it is failed from the
+// first failure on, and sent for a send cancelled on the way. pending and
+// cancelled_at do, and tracking_requested why there is no tracking.
+func TestSendReportSaysWhatIsStillPending(t *testing.T) {
+	app, _, exec := reportApp(t)
+	setQueue(exec, searchSendD, map[string]int{"sent": 3, "processing": 1, "pending": 5, "failed": 1})
+	setQueue(exec, searchSendE, map[string]int{"sent": 4, "cancelled": 6})
+	exec(`UPDATE mail_tasks SET cancelled_at = now() WHERE id = $1`, searchSendE)
+	// Past retention: the content and the counts are gone.
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '366 days' WHERE task_id = $1`, searchSendB)
+	exec(`UPDATE mail_tasks SET content_cleared_at = now(), tracking_closed_at = now() WHERE id = $1`, searchSendB)
+
+	rows := readReport(t, app, "?_end=50")
+	for _, tc := range []struct {
+		name, letter              string
+		status                    handlers.SendStatus
+		recipients, sent, pending int64
+		cancelled                 bool
+		requested, tracked        bool
+	}{
+		{"one failure while the rest goes out", "D", "failed", 10, 3, 6, false, false, false},
+		{"cancelled on the way", "E", "sent", 10, 4, 0, true, true, true},
+		{"finished", "A", "sent", 12, 12, 0, false, true, true},
+		{"finished, its counts gone", "B", "sent", 1, 1, 0, false, true, false},
+		{"finished, never tracked", "C", "sent", 1, 1, 0, false, false, false},
+		{"nothing out yet", "F", "sending", 1, 0, 1, false, false, false},
+	} {
+		row := rows[tc.letter]
+		if row.Status != tc.status || row.Recipients != tc.recipients || row.Sent != tc.sent || row.Pending != tc.pending {
+			t.Errorf("%s: status %s, recipients %d, sent %d, pending %d; want %s, %d, %d, %d",
+				tc.name, row.Status, row.Recipients, row.Sent, row.Pending, tc.status, tc.recipients, tc.sent, tc.pending)
+		}
+		if (row.CancelledAt != nil) != tc.cancelled {
+			t.Errorf("%s: cancelled_at %v, want set %v", tc.name, row.CancelledAt, tc.cancelled)
+		}
+		if row.TrackingRequested != tc.requested || (row.Tracking != nil) != tc.tracked {
+			t.Errorf("%s: tracking_requested %v, tracking %v; want %v, counts %v", tc.name, row.TrackingRequested, row.Tracking, tc.requested, tc.tracked)
+		}
+	}
+}
+
 // The report lists the send list's sends: the same filters, order and count.
 func TestSendReportListsTheSendListsSends(t *testing.T) {
 	app, _, _ := reportApp(t)

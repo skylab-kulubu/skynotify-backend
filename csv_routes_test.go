@@ -162,13 +162,13 @@ func TestCSVFilesLongerThanAPage(t *testing.T) {
 }
 
 func TestSendsCSV(t *testing.T) {
-	app, _, _ := csvApp(t)
+	app, _, exec := csvApp(t)
 	rows := download(t, app, searchReader, "/v1/mail_tasks.csv?kind=bulk")
 	want := [][]string{
-		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
-		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "2", "0", "0", "", "", "", "1"},
-		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "1", "0", "0", "10", "5", "1", "0"},
-		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "11", "1", "0", "12", "3", "1", "1"},
+		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Bekleyen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
+		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "0", "2", "0", "0", "", "", "", "1"},
+		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "0", "1", "0", "0", "10", "5", "1", "0"},
+		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "11", "1", "0", "12", "3", "1", "1"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("%d rows, want %d: %q", len(rows), len(want), rows)
@@ -176,6 +176,23 @@ func TestSendsCSV(t *testing.T) {
 	for i := range want {
 		if !slices.Equal(rows[i], want[i]) {
 			t.Errorf("row %d\n got %q\nwant %q", i, rows[i], want[i])
+		}
+	}
+
+	// One failure while the rest goes out, and a send cancelled on the way.
+	setQueue(exec, searchSendD, map[string]int{"sent": 3, "processing": 1, "pending": 5, "failed": 1})
+	setQueue(exec, searchSendE, map[string]int{"sent": 4, "cancelled": 6})
+	exec(`UPDATE mail_tasks SET cancelled_at = now() WHERE id = $1`, searchSendE)
+	states := map[string][]string{}
+	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv")[1:] {
+		states[row[0]] = row[4:8]
+	}
+	for date, want := range map[string][]string{
+		"15.11.2026 23:30": {"Gönderiliyor", "10", "3", "6"},
+		"05.11.2026 10:00": {"İptal edildi", "10", "4", "0"},
+	} {
+		if !slices.Equal(states[date], want) {
+			t.Errorf("%s: status, recipients, sent, pending %q, want %q", date, states[date], want)
 		}
 	}
 
@@ -223,7 +240,7 @@ func TestCSVTextsThatLookLikeDatesStayText(t *testing.T) {
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv") {
 		if row[0] == "01.11.2026 10:00" {
 			found = true
-			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[7] != "11" {
+			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[8] != "11" {
 				t.Errorf("row %q, want the template's and the list's names as text and the counts as numbers", row)
 			}
 		}
