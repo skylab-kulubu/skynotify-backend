@@ -2,13 +2,16 @@ package requests
 
 import "github.com/google/uuid"
 
-// NewsSendAudience is who a News send goes to: every Member, or
-// the members of some teams and their followers. core resolves it.
+// NewsSendAudience is who a News send goes to: everyone registered, the
+// members of the membership year, or the members of some teams and their
+// followers. core resolves it.
 type NewsSendAudience struct {
-	// members: every Member (category club:<kind>). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).
-	Type string `json:"type" validate:"required,oneof=members teams" enums:"members,teams"`
-	// With teams, 1 to 32 teams, each a team's Keycloak Group path (/UYELER/<area>/<team>) or id; refused with members.
+	// members: everyone registered, whether they paid or not (category club:<kind>). year_members: who paid the membership year's fee and has an account (the same category). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).
+	Type string `json:"type" validate:"required,oneof=members teams year_members" enums:"members,teams,year_members"`
+	// With teams, 1 to 32 teams, each a team's Keycloak Group path (/UYELER/<area>/<team>) or id; refused with the others.
 	Teams []string `json:"teams" validate:"omitempty,max=32,dive,required,max=255"`
+	// With year_members, the year, as counts.year of POST /news_sends/count named it: required to send, and refused (409 news_send.year_changed) once it is not the current one. Refused with the others.
+	SeasonID *uuid.UUID `json:"season_id,omitempty" swaggertype:"string" format:"uuid"`
 }
 
 // SendNews mails a published News record (POST /v1/news_sends).

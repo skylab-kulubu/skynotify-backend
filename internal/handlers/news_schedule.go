@@ -55,7 +55,7 @@ type NewsScheduleResult struct {
 // Schedule godoc
 //
 //	@Summary		Schedule a published News record to an audience
-//	@Description	POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out. Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.
+//	@Description	POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out; one to a membership year's members goes to nobody once that year is not the current one (membership_year_over). Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -64,7 +64,7 @@ type NewsScheduleResult struct {
 //	@Failure		400		{object}	apperrors.Problem	"schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /news_sends"
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found: unknown or archived"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
 //	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts): core names nobody of this audience now; schedule.content_invalid (params.error)"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was scheduled"
 //	@ID				scheduleNews
@@ -107,8 +107,15 @@ func (h *newsSendHandlerImpl) Schedule(c fiber.Ctx) error {
 			return err
 		}
 		var err error
-		scheduled, err = h.mailer.Queue(q, mailer.PriorityBulk).Schedule(ctx, schedule)
-		return err
+		if scheduled, err = h.mailer.Queue(q, mailer.PriorityBulk).Schedule(ctx, schedule); err != nil || send.counts.Year == nil {
+			return err
+		}
+		// Its page names the year from now on; the numbers come when it goes out.
+		stored, err := json.Marshal(NewsSendCounts{Year: send.counts.Year})
+		if err != nil {
+			return err
+		}
+		return q.SetMailTaskNewsCounts(ctx, database.SetMailTaskNewsCountsParams{ID: scheduled.ID, SourceCounts: stored})
 	}); err != nil {
 		return err
 	}
@@ -129,16 +136,20 @@ func (h *newsSendHandlerImpl) Fire(ctx context.Context, claim *mailer.ScheduleCl
 	case err != nil:
 		return &mailer.ScheduleFailure{Code: mailer.FireRecordUnavailable, Err: err}
 	}
-	audienceType, teams, ok := news.ParseAudienceKey(claim.SourceAudience)
+	asked, ok := news.ParseAudienceKey(claim.SourceAudience)
 	if !ok {
 		return &mailer.ScheduleFailure{Code: mailer.FireAudienceUnavailable, Final: true}
 	}
-	audience, err := h.resolve(ctx, news.AudienceRequest{Type: audienceType, Teams: teams, NewsKind: claim.RecordKind, Visibility: record.Audience})
+	asked.NewsKind, asked.Visibility = claim.RecordKind, record.Audience
+	audience, err := h.resolve(ctx, asked)
 	switch {
 	case errors.Is(err, errNewsPrivate):
 		return &mailer.ScheduleFailure{Code: mailer.FireRecordArchived, Final: true, Err: err}
 	case errors.Is(err, errNewsTeamUnknown):
 		return &mailer.ScheduleFailure{Code: mailer.FireAudienceUnavailable, Final: true, Err: err}
+	case errors.Is(err, errNewsYearNotSet), errors.Is(err, errNewsYearChanged):
+		// Its members were the audience; the year does not come back.
+		return &mailer.ScheduleFailure{Code: mailer.FireMembershipYearOver, Final: true, Err: err}
 	case err != nil:
 		return &mailer.ScheduleFailure{Code: mailer.FirePreferenceUnavailable, Err: err}
 	}

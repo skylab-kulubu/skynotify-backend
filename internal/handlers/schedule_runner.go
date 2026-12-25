@@ -215,6 +215,7 @@ var scheduleFailureTexts = map[string]string{
 	mailer.FirePreferenceUnavailable: "Alıcıların tercihleri iki saat boyunca okunamadı.",
 	mailer.FireInternalError:         "Gönderim iki saat boyunca başlatılamadı.",
 	mailer.FireRecordArchived:        "Haber artık yayında değil.",
+	mailer.FireMembershipYearOver:    "Seçilen üyelik yılı artık geçerli değil.",
 	mailer.FireRecordUnavailable:     "Haberin kaydı iki saat boyunca okunamadı.",
 	mailer.FireNotEnabled:            "Bu gönderim türü şu an kapalı.",
 	mailer.FireApprovalMissing:       "Zamanı gelmeden onaylanmadı.",
@@ -272,14 +273,22 @@ func mailable(user *gocloak.User) bool {
 	return user != nil && gocloak.PBool(user.Enabled) && gocloak.PBool(user.EmailVerified) && gocloak.PString(user.Email) != ""
 }
 
-// newsAudienceName is a News send's audience as the notice names it.
-func newsAudienceName(key string) string {
-	kind, teams, _ := news.ParseAudienceKey(key)
-	if kind != news.AudienceTypeTeams {
+// newsAudienceName is a News send's audience as the notice names it: key its
+// source_audience, and sourceCounts, which name the year of a year's members.
+func newsAudienceName(key string, sourceCounts []byte) string {
+	audience, _ := news.ParseAudienceKey(key)
+	switch audience.Type {
+	case news.AudienceTypeYearMembers:
+		if year := yearOf(sourceCounts); year != nil && year.Label != "" {
+			return year.Label + " yılı üyeleri"
+		}
+		return "Yılın üyeleri"
+	case news.AudienceTypeTeams:
+	default:
 		return "Bütün üyeler"
 	}
-	names := make([]string, len(teams))
-	for i, team := range teams {
+	names := make([]string, len(audience.Teams))
+	for i, team := range audience.Teams {
 		names[i] = team[strings.LastIndex(team, "/")+1:]
 	}
 	return strings.Join(names, ", ")
@@ -289,7 +298,7 @@ func newsAudienceName(key string) string {
 func (r *ScheduleRunner) audienceName(ctx context.Context, claim *mailer.ScheduleClaim, send database.ListMailTaskSendsRow) string {
 	switch {
 	case claim.SourceRef != "":
-		return newsAudienceName(claim.SourceAudience)
+		return newsAudienceName(claim.SourceAudience, send.SourceCounts)
 	case claim.Recipient != nil && claim.Recipient.FullName != "":
 		return claim.Recipient.FullName
 	case claim.Recipient != nil:

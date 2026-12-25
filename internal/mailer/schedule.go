@@ -99,6 +99,9 @@ const (
 	FireInternalError         = "internal_error"
 	// The News record is no longer published, or no longer public.
 	FireRecordArchived = "record_archived"
+	// A News send to a membership year's members: the year is not the current
+	// one any more, or there is none now.
+	FireMembershipYearOver = "membership_year_over"
 	// The CMS did not answer the News record: tried again.
 	FireRecordUnavailable = "record_unavailable"
 	// Such sends are off on this SkyNotify now.
