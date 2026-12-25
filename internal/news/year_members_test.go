@@ -57,8 +57,43 @@ func TestCoreReadsAYearsMembers(t *testing.T) {
 	}
 }
 
-// The other audiences are asked for exactly as before the year existed: a
-// core from before it refuses a field it does not know.
+// Members of the year without an account come without a user id and without
+// core's link, counted beside the members. They are asked for in the query, by
+// a count too: a core from before them refuses a body field it does not know.
+// Such a core says nothing of them, and none is made up.
+func TestCoreNamesTheMembersWithoutAnAccount(t *testing.T) {
+	var queries []string
+	answer := `{"items":[{"email":"elif@example.org","name":"Elif","categories":["club:duyuru"],"via":"member","reason":"2026–2027 yılı üyesi olduğun için","categoryLabel":"Kulüp geneli · Duyurular"}],
+		"next":null,"counts":{"members":0,"followers":0,"withoutAccount":1,"total":1},"skipped":{"noAccount":0}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Query().Get("withoutAccount"))
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(server.Close)
+	core := NewCore(server.URL, token("servis"), nil)
+	asked := AudienceRequest{Type: AudienceTypeMembers, NewsKind: KindAnnouncement, Visibility: AudiencePublic}
+	audience, err := core.Resolve(context.Background(), asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audience.People) != 1 || audience.People[0].UserID != "" || audience.People[0].UnsubscribeURL != "" || audience.People[0].Email != "elif@example.org" ||
+		audience.Counts != (Counts{WithoutAccount: 1, Total: 1}) {
+		t.Fatalf("audience = %+v", audience)
+	}
+	if counted, err := core.Count(context.Background(), asked); err != nil || counted.Counts.WithoutAccount != 1 {
+		t.Fatalf("count = %+v %v", counted, err)
+	}
+	if len(queries) != 2 || queries[0] != "true" || queries[1] != "true" {
+		t.Errorf("core was asked with withoutAccount %q, want true both times", queries)
+	}
+	answer = `{"items":[],"next":null,"counts":{"members":0,"followers":0,"total":0},"skipped":{"noAccount":5}}`
+	if audience, err := core.Resolve(context.Background(), asked); err != nil || len(audience.People) != 0 || audience.Counts.WithoutAccount != 0 || audience.Skipped.NoAccount != 5 {
+		t.Errorf("a core from before them: %+v %v", audience, err)
+	}
+}
+
+// The other audiences are asked for in the body exactly as before the year
+// existed: a core from before it refuses a field it does not know.
 func TestCoreIsAskedForTheOtherAudiencesAsBefore(t *testing.T) {
 	core, bodies := coreAnswering(t, http.StatusOK, `{"items":[],"next":null,"counts":{},"skipped":{}}`)
 	for _, asked := range []AudienceRequest{

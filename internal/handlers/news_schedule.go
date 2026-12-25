@@ -141,7 +141,7 @@ func (h *newsSendHandlerImpl) Fire(ctx context.Context, claim *mailer.ScheduleCl
 		return &mailer.ScheduleFailure{Code: mailer.FireAudienceUnavailable, Final: true}
 	}
 	asked.NewsKind, asked.Visibility = claim.RecordKind, record.Audience
-	audience, err := h.resolve(ctx, asked)
+	audience, had, err := h.resolve(ctx, asked, claim.SourceRef)
 	switch {
 	case errors.Is(err, errNewsPrivate):
 		return &mailer.ScheduleFailure{Code: mailer.FireRecordArchived, Final: true, Err: err}
@@ -155,12 +155,12 @@ func (h *newsSendHandlerImpl) Fire(ctx context.Context, claim *mailer.ScheduleCl
 	}
 	counts := countsOf(audience)
 	toInbox := claim.ToInbox()
-	send := newsQueueing{sourceRef: claim.SourceRef}
+	send := newsQueueing{sourceRef: claim.SourceRef, had: had}
 	if toInbox {
 		send.inbox = &mailer.InboxSend{Only: !claim.ToEmail()}
 	}
 	// The category is the send's own, as it was scheduled.
-	send.recipients, _ = newsRecipients(audience.People, claim.RecordKind, toInbox, &counts)
+	send.recipients, _ = h.newsRecipients(audience.People, claim.RecordKind, toInbox, &counts)
 	return h.mailer.FireNewsSchedule(ctx, claim, mailer.FiringNews{
 		People: send.recipients,
 		Before: func(ctx context.Context, q *database.Queries) ([]mailer.RecipientInfo, map[uuid.UUID]bool, error) {

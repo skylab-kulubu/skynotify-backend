@@ -23,7 +23,8 @@ const (
 )
 
 // yearWorld is newsWorld whose core has the year's members: Zeynep, who has
-// an account alone besides, and a paid Yeni; three more have no account.
+// an account alone besides, and a paid Yeni; three more have no account, whom
+// this core, from before it named them, leaves out.
 func yearWorld(t *testing.T) (*newsWorld, string) {
 	t.Helper()
 	w, token := resendWorld(t)
@@ -69,7 +70,7 @@ func TestANewsRecordGoesToTheYearsMembers(t *testing.T) {
 	if err := json.Unmarshal(counted.raw, &before); err != nil || counted.status != fiber.StatusOK {
 		t.Fatalf("count: %d %s", counted.status, counted.raw)
 	}
-	if before.Counts.Total != 2 || before.Counts.Skipped.NoAccount != 3 || before.Counts.Year == nil || *before.Counts.Year != (handlers.NewsSendYear{SeasonID: thisSeason, Label: "2026–2027"}) {
+	if before.Counts.Total != 2 || before.Counts.WithoutAccount != 0 || before.Counts.Skipped.NoAccount != 3 || before.Counts.Year == nil || *before.Counts.Year != (handlers.NewsSendYear{SeasonID: thisSeason, Label: "2026–2027"}) {
 		t.Fatalf("count = %s", counted.raw)
 	}
 

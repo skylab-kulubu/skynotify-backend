@@ -375,9 +375,10 @@ type Querier interface {
 	// (one queued before purposes too). With the send's template (account mail is
 	// held only when promotional or a Forms source's), purpose, category,
 	// whether it is a test mail to its own sender, the own event statement (only
-	// a list's or a Keycloak group's send, mail_list_id, may make it), and the
-	// recipient's account, when the row knows it. A send without a purpose that
-	// goes to no list (queued before purposes) is not read.
+	// a list's or a Keycloak group's send, mail_list_id, may make it), whether it
+	// is a News record's, and the recipient's account, when the row knows it. A
+	// send without a purpose that goes to no list (queued before purposes) is not
+	// read.
 	GetConsentGateClaimedRows(ctx context.Context, arg GetConsentGateClaimedRowsParams) ([]GetConsentGateClaimedRowsRow, error)
 	// A queue row has no sent time of its own. created_at — when that recipient's
 	// mail was queued — stands in for it: the dispatcher is woken on enqueue, so a
@@ -777,6 +778,12 @@ type Querier interface {
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
+	// The mailboxes a News send went to as those of members who had no account
+	// (their rows name none), for core to say whose they are now: received says a
+	// row of this record went, may have gone or is still to go there, by the rule
+	// of ListNewsSourcePeople, opted_out that the announcements were turned off
+	// there. An address that says neither is left out.
+	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.
 	ListNewsInboxPeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)

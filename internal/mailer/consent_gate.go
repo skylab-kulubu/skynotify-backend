@@ -15,7 +15,7 @@ import (
 )
 
 // The contact consents applied (README, "Tanıtım
-// postası ve hesapsız liste alıcısı"). Three kinds of duyuru mail go only to
+// postası ve hesapsız liste alıcısı"). Four kinds of duyuru mail go only to
 // people core holds a consent for:
 //
 //   - a promotional mail (a duyuru send with commercial_content_absent
@@ -35,6 +35,12 @@ import (
 //     by SkyNotify's own unsubscribe record. Only core's own word makes a
 //     respondent either (consent.Match): what it does not say never lifts the
 //     consent;
+//   - a News send's mail to a member who has no account goes to the address of
+//     their record while core says it is a member's of the current membership
+//     year, whatever the switches say. An address that is not any more (the
+//     record was cancelled, the year is over), or that has become the one of an
+//     account that turned the announcements off, gets it only with the
+//     announcement consent of the next rule;
 //   - with SKYNOTIFY_LIST_CONSENT on, any other duyuru mail (to an internal
 //     list, a person's mail to one address, an approved send; a list's
 //     queued before purposes too), to an address
@@ -42,8 +48,8 @@ import (
 //     address in core's event_invitations audience on a text that covers
 //     announcements (not davet-v1), and not to one due
 //     its renewal question. The switch keeps its name from its first scope,
-//     the list. A Keycloak group's members and a News send's recipients are
-//     accounts, and a row that knows its recipient's account is not held.
+//     the list. A Keycloak group's members and a News send's other recipients
+//     are accounts, and a row that knows its recipient's account is not held.
 //     Nor is an islem mail (a service's, such as Forms' confirmations, or a
 //     person's stated transactional), a test mail to its own sender
 //     (self_test), or a list or group mail its sender stated is about the
@@ -78,9 +84,10 @@ import (
 const (
 	// noPromotionalConsentError: the address gave no promotional consent.
 	noPromotionalConsentError = suppressedErrorPrefix + "no_promotional_consent"
-	// noAnnouncementConsentError: an address without an account, or a Forms
-	// source's respondent who is no Member and no year member, gave no
-	// consent to the club's announcements ("duyuru rızası yok").
+	// noAnnouncementConsentError: an address without an account (a News
+	// send's: that is no year member's), or a Forms source's respondent who
+	// is no Member and no year member, gave no consent to the club's
+	// announcements ("duyuru rızası yok").
 	noAnnouncementConsentError = suppressedErrorPrefix + "no_announcement_consent"
 	// consentUndecidedError: core did not answer for consentUndecidedAfter,
 	// so no consent is known; not skipped, undecided.
@@ -224,10 +231,14 @@ type cachedAccount struct {
 
 // exempts says the account gets a duyuru without the announcement consent: any
 // account does, but a Forms source's respondent only as a Member or as a
-// member of the membership year, and the latter without an account too.
+// member of the membership year, and the latter without an account too; and a
+// News send's recipient without one only as the latter.
 func (a cachedAccount) exempts(row gatedRow) bool {
-	if row.respondent {
+	switch {
+	case row.respondent:
 		return a.Member || a.YearMember
+	case row.news:
+		return a.YearMember
 	}
 	return a.Matched
 }
@@ -255,6 +266,9 @@ type gatedRow struct {
 	// respondent: a Forms source's respondent, whom an account alone does not
 	// exempt from the announcement consent.
 	respondent bool
+	// news: a News send's recipient without an account, whom only the
+	// membership year exempts from it.
+	news bool
 	// unsaid: core answered without the part the decision needs, so asking
 	// again at once would not help.
 	unsaid bool
@@ -266,7 +280,8 @@ type verdict struct {
 	links   map[uuid.UUID]string
 	waiting []gatedRow
 	// members is how many respondents go without a consent, as Members;
-	// yearMembers how many as members of the membership year alone.
+	// yearMembers how many of them, and of the News sends' recipients without
+	// an account, as members of the membership year alone.
 	members, yearMembers int
 }
 
@@ -294,9 +309,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
-		gated.respondent = row.ToForm
+		gated.respondent, gated.news = row.ToForm, row.News
 		switch m.consentNeedOf(consentFacts{
-			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, toForm: row.ToForm, purpose: row.Purpose,
+			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, toForm: row.ToForm, news: row.News, purpose: row.Purpose,
 			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
 		}) {
 		case consentPromotional:
@@ -316,7 +331,7 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		logger.Info().Int("count", v.members).Msg("Respondents who are Members (core): their duyuru mail needs no consent")
 	}
 	if v.yearMembers > 0 {
-		logger.Info().Int("count", v.yearMembers).Msg("Respondents who are members of the membership year (core): their duyuru mail needs no consent")
+		logger.Info().Int("count", v.yearMembers).Msg("Recipients who are members of the membership year (core): their duyuru mail needs no consent")
 	}
 	if err := m.writeHeld(ctx, q, logger, v.held); err != nil {
 		return nil, err
@@ -381,7 +396,9 @@ type consentFacts struct {
 	// toList: the send is to an internal list.
 	toList bool
 	// toForm: the send is to a Forms source's respondents.
-	toForm     bool
+	toForm bool
+	// news: the send is a News record's.
+	news       bool
 	purpose    *string
 	hasAccount bool
 	// ownEvent: a list's or a group's send stated to be about the list's
@@ -404,6 +421,10 @@ func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
 	// called the mail duyuru, whatever its template. That the row knows the
 	// respondent's account says nothing of a Member, so it is not read.
 	case f.toForm && isDuyuruPurpose(f.purpose) && !f.test:
+		return consentAnnouncement
+	// Whatever the switches say too: only the membership year sends News to an
+	// address without an account.
+	case f.news && isDuyuruPurpose(f.purpose) && !f.hasAccount && !f.test:
 		return consentAnnouncement
 	case AccountMail(f.key, f.system):
 	// A duyuru mail, or a list's queued before purposes, to an address
@@ -450,7 +471,7 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 			switch {
 			case row.respondent && account.Member:
 				v.members++
-			case row.respondent:
+			case row.respondent, row.news:
 				v.yearMembers++
 			}
 		case invitedKnown && c.invited[row.address]:

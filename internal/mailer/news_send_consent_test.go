@@ -9,49 +9,52 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
-// A News send (POST /v1/news_sends) is a duyuru like every
-// other under the announcement consent rule: an address without
-// an account gets it only with its announcement consent. Its recipients come
-// from core's audience as accounts (recipient_sub set), so none of them waits
-// on core; a row of it to an address without an account would be held as any
-// announcement is.
-func TestANewsSendIsUnderTheAnnouncementConsentRule(t *testing.T) {
-	captureMailerLogs(t)
-	db := suppressionQueue(t)
-	core := announcementCore()
-	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: core}, purposesOn())
+// A News send (POST /v1/news_sends) mails accounts (recipient_sub set), and
+// members of the current membership year who have none yet at the address of
+// their record. The latter is asked of core again as the mail goes out,
+// whatever SKYNOTIFY_LIST_CONSENT says: an address that is no member's any more
+// (the record was cancelled, the year is over), or that is now an account's
+// that turned the announcements off, gets it only with its own consent.
+func TestANewsSendReachesAnAddressWithoutAnAccountOnlyByTheYear(t *testing.T) {
+	for name, gate := range map[string]mailer.ConsentGate{"list consent off": {}, "list consent on": {ListConsent: true}} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureMailerLogs(t)
+			db := suppressionQueue(t)
+			core := yearCore()
+			gate.Core = core
+			m := gatedMailer(t, db, gate, purposesOn())
+			mailer.PrepareTurns(m, 30)
 
-	purpose, category, absent := mailer.PurposeDuyuru, "club:haber", true
-	ref := "news:kulup-toplantisi"
-	member := uuid.New()
-	// Names start with an ASCII letter: initialTemplate writes the name's first byte.
-	task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
-		SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{}`), SourceRef: &ref,
-		Purpose: mailer.SendPurpose{Purpose: &purpose, Category: &category, CommercialContentAbsent: &absent},
-		Recipients: []mailer.RecipientInfo{
-			{FullName: "Uye", Email: "misafir@example.com", Sub: &member},
-			{FullName: "Hesapsiz", Email: "eski@example.com"},
-			{FullName: "Rizali", Email: "rizali@example.com"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if taken := gatedTurn(t, m); len(taken) != 2 {
-		t.Errorf("taken %d, want the member's and the consented address's", len(taken))
-	}
-	for _, email := range []string{"misafir@example.com", "rizali@example.com"} {
-		if got := rowTo(t, db, task, email); got.error != "" || got.status == "failed" {
-			t.Errorf("%s: %+v, want it sent", email, got)
-		}
-	}
-	if got := rowTo(t, db, task, "eski@example.com"); got.status != "failed" || got.error != "suppressed: no_announcement_consent" || got.attempts != 0 {
-		t.Errorf("the address without an account or a current consent: %+v, want failed with suppressed: no_announcement_consent", got)
-	}
-	for _, call := range core.calls() {
-		if strings.Contains(call, "misafir@example.com") {
-			t.Errorf("core was asked about the member's row, which names its account: %q", call)
-		}
+			purpose, category, absent := mailer.PurposeDuyuru, "club:haber", true
+			ref := "news:kulup-toplantisi"
+			member := uuid.New()
+			// Names start with an ASCII letter: initialTemplate writes the name's first byte.
+			task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+				SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{}`), SourceRef: &ref,
+				Purpose: mailer.SendPurpose{Purpose: &purpose, Category: &category, CommercialContentAbsent: &absent},
+				Recipients: []mailer.RecipientInfo{
+					{FullName: "Uye", Email: "misafir@example.com", Sub: &member},
+					{FullName: "Elif", Email: "Elif@example.com"},
+					{FullName: "Zeynep", Email: "zeynep@example.com"},
+					{FullName: "Iptal", Email: "eski@example.com"},
+					{FullName: "Can", Email: "can@example.com"},
+					{FullName: "Rizali", Email: "rizali@example.com"},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			expectGate(t, db, task, takenTo(gatedTurn(t, m)),
+				[]string{"misafir@example.com", "Elif@example.com", "zeynep@example.com", "rizali@example.com"},
+				[]string{"eski@example.com", "can@example.com"})
+			for _, call := range core.calls() {
+				if strings.Contains(call, "misafir@example.com") {
+					t.Errorf("core was asked about the member's row, which names its account: %q", call)
+				}
+			}
+			if strings.Contains(logs.String(), "@example.com") {
+				t.Errorf("the log names an address: %s", logs.String())
+			}
+		})
 	}
 }

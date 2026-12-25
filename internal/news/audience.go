@@ -72,7 +72,9 @@ type AudienceRequest struct {
 	Visibility string `json:"visibility"`
 }
 
-// Person is one recipient as core answers them.
+// Person is one recipient as core answers them. A member of the current
+// membership year who has no account yet comes without UserID and without
+// UnsubscribeURL: the way out of their mail is SkyNotify's own link.
 type Person struct {
 	UserID         string   `json:"userId"`
 	Email          string   `json:"email"`
@@ -88,7 +90,10 @@ type Person struct {
 type Counts struct {
 	Members   int `json:"members"`
 	Followers int `json:"followers"`
-	Total     int `json:"total"`
+	// WithoutAccount are the current year's members who have no account yet,
+	// in Total and not in Members; 0 from a core from before them.
+	WithoutAccount int `json:"withoutAccount"`
+	Total          int `json:"total"`
 }
 
 // Skipped are who core left out, by why.
@@ -100,7 +105,8 @@ type Skipped struct {
 	Unverified     int `json:"unverified"`
 	OptedOut       int `json:"optedOut"`
 	DuplicateEmail int `json:"duplicateEmail"`
-	// NoAccount are year members without an account yet.
+	// NoAccount are year members without an account yet whom core leaves out:
+	// all of them, from a core from before Counts.WithoutAccount.
 	NoAccount int `json:"noAccount"`
 }
 
@@ -158,11 +164,16 @@ func (p audiencePage) answers(asked AudienceRequest) error {
 	return nil
 }
 
+// withoutAccount asks core for the year's members who have no account too. In
+// the query, not the body: a core from before them refuses a body field it
+// does not know, and does not see a query's.
+const withoutAccount = "withoutAccount"
+
 // Count answers core's numbers only (?countOnly=true): the live count of
 // SkyNotify's form. No address is read.
 func (c *Core) Count(ctx context.Context, asked AudienceRequest) (Audience, error) {
 	var page audiencePage
-	if err := c.call(ctx, url.Values{"countOnly": {"true"}}, asked, &page); err != nil {
+	if err := c.call(ctx, url.Values{"countOnly": {"true"}, withoutAccount: {"true"}}, asked, &page); err != nil {
 		return Audience{}, err
 	}
 	if page.Counts == nil || page.Skipped == nil {
@@ -185,7 +196,7 @@ func (c *Core) Resolve(ctx context.Context, asked AudienceRequest) (Audience, er
 	var audience Audience
 	after := ""
 	for range maxPages {
-		query := url.Values{"limit": {strconv.Itoa(pageSize)}}
+		query := url.Values{"limit": {strconv.Itoa(pageSize)}, withoutAccount: {"true"}}
 		if after != "" {
 			query.Set("after", after)
 		}
@@ -268,8 +279,8 @@ func (c *Core) call(ctx context.Context, query url.Values, asked AudienceRequest
 }
 
 // withoutURL is a request's error without the address it was sent to: a
-// page's address carries the last user id of the page before (?after=), a
-// person's pseudonymous id, which logs never hold.
+// page's address carries the last person's id of the page before (?after=), a
+// pseudonymous id, which logs never hold.
 func withoutURL(err error) error {
 	var failed *url.Error
 	if errors.As(err, &failed) {

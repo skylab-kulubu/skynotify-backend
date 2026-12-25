@@ -310,6 +310,7 @@ func main() {
 	newsSends.Options.Schedule = newsApprovalSchedule
 	inboxMetrics := &handlers.InboxMetrics{}
 	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
+	newsSends.Options.AddressLink = unsubscribeConfig.Link
 	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
 	pushConfig, err := push.ConfigFromEnv(config.Value)
 	if err != nil {
@@ -376,6 +377,7 @@ func main() {
 		coreClient := consent.NewClient(trackingConfig.CoreURL, kcClient, nil)
 		consentGate.Core = coreClient
 		preferenceGate.Core = coreClient
+		newsSends.Options.Owners = coreClient
 		pushPreferences = coreClient
 	}
 	log.Info().Bool("promotional", consentGate.Promotional).Bool("list_consent", consentGate.ListConsent).Bool("core", consentGate.Core != nil).

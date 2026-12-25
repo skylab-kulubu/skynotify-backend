@@ -4491,9 +4491,10 @@ WHERE id = ANY (sqlc.arg(ids)::uuid[])
 -- (one queued before purposes too). With the send's template (account mail is
 -- held only when promotional or a Forms source's), purpose, category,
 -- whether it is a test mail to its own sender, the own event statement (only
--- a list's or a Keycloak group's send, mail_list_id, may make it), and the
--- recipient's account, when the row knows it. A send without a purpose that
--- goes to no list (queued before purposes) is not read.
+-- a list's or a Keycloak group's send, mail_list_id, may make it), whether it
+-- is a News record's, and the recipient's account, when the row knows it. A
+-- send without a purpose that goes to no list (queued before purposes) is not
+-- read.
 -- name: GetConsentGateClaimedRows :many
 SELECT q.id,
        q.recipient_email,
@@ -4508,6 +4509,7 @@ SELECT q.id,
        (ml.id IS NOT NULL)::boolean AS to_list,
        (mt.form_source_id IS NOT NULL)::boolean AS to_form,
        (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
+       (q.source_ref IS NOT NULL)::boolean AS news,
        mt.self_test,
        mt.test_send
 FROM mail_queue q
@@ -4848,6 +4850,28 @@ WHERE q.source_ref = sqlc.arg(source_ref)::text
     AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
   AND NOT (q.status IN ('sent', 'failed')
     AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched));
+
+-- The mailboxes a News send went to as those of members who had no account
+-- (their rows name none), for core to say whose they are now: received says a
+-- row of this record went, may have gone or is still to go there, by the rule
+-- of ListNewsSourcePeople, opted_out that the announcements were turned off
+-- there. An address that says neither is left out.
+-- name: ListNewsAddressesWithoutAccount :many
+SELECT g.address, g.received, (u.address IS NOT NULL)::boolean AS opted_out
+FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
+             COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text
+                 AND NOT (q.status = 'failed' AND q.manual_retries = 0
+                     AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
+                 AND NOT (q.status IN ('sent', 'failed')
+                     AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))), false)::boolean AS received
+      FROM mail_queue q
+      WHERE q.source_ref IS NOT NULL
+        AND q.recipient_sub IS NULL
+      GROUP BY 1) g
+         LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
+WHERE g.received
+   OR u.address IS NOT NULL
+ORDER BY g.address;
 
 -- The News send whose missing recipients are asked for (POST
 -- /v1/news_sends/{id}/resend-missing): what it was made of, whether its

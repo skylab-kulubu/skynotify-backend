@@ -35,8 +35,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 
   | `audience.type` | Kim | Kategori |
   |---|---|---|
-  | `members` | kayıtlı herkes, aidat ödesin ödemesin | `club:<tür>` |
-  | `year_members` | `season_id`'nin söylediği yılın aidatını ödemiş, hesabı olan kişi | `club:<tür>` |
+  | `members` | kayıtlı herkes, aidat ödesin ödemesin; bir de içinde bulunulan yılın hesabını açmamış üyeleri | `club:<tür>` |
+  | `year_members` | `season_id`'nin söylediği yılın aidatını ödemiş kişi, hesabını açmamış olsa da | `club:<tür>` |
   | `teams` | adı verilen ekipler, alt ekipleri ve takipçileri | `team:<id>:<tür>` |
 
   Bağlantısız kişi
@@ -52,8 +52,24 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   core'da kapalıysa `503 news_send.audience_unavailable`. Hiçbir durumda
   `members`'a ya da başka bir yıla dönülmez. Kitlenin adı yılı içerir
   (`source_audience = year_members:<season_id>`): gelecek yılın üyeleri başka
-  kitledir, eksik kalanlara gönderim de ilk gönderimin yılını sorar. Hesabı
-  olmayan üyeye haber postası gitmez; sayısı `counts.skipped.no_account`'tadır.
+  kitledir, eksik kalanlara gönderim de ilk gönderimin yılını sorar.
+- **Hesabını açmamış üye.** Aidatını ödeyip hesap açmamış kişi postayı kaydındaki
+  adreste alır; gelen kutusu öğesi almaz. Sayısı `counts.without_account`'tadır:
+  `total`'ın içinde, `members`'ın dışında. core onu `?withoutAccount=true`
+  sorulunca `userId` ve `unsubscribeUrl` olmadan verir; çıkış bağlantısı
+  SkyNotify'ın kendi adres bağlantısıdır, bağlantı kapalıysa ona gönderilmez
+  (`skipped.no_unsubscribe_url`). Bu soruyu bilmeyen core onu vermez, sayısını
+  `counts.skipped.no_account`'ta söyler. Posta giderken core'a yeniden sorulur:
+  kaydı iptal edilmiş, yılı bitmiş ya da adresi bu arada duyuruları kapatmış
+  bir hesabın olmuşsa posta gitmez
+  ([rıza kuralı](amac-riza-ve-cikis.md#tanıtım-postası-ve-hesapsız-liste-alıcısı-skynotify_promotional-skynotify_list_consent)).
+  Sonradan hesap açan kişi, hesabının adresi başka olsa da, aldığı haberi ikinci
+  kez almaz ve postadaki bağlantıdan kapattıysa yeni haber de almaz (gelen
+  kutusuna da; `skipped.opted_out`). Bunun için her gönderimden önce hesapsız
+  gidilmiş adreslerin şimdi kimin olduğu core'a sorulur
+  (`recipients/resolve`); core cevap vermezse hiçbir şey yazılmaz. Yeniden açmanın
+  yolu aynı bağlantının sayfası ya da paneldir; hesap ayarındaki tercih bu kaydı
+  kaldırmaz.
 - **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
   kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
   "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
@@ -63,7 +79,7 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
   `already_received` sayılır. Adresini sonradan değiştiren kişi de almış
-  sayılır (`recipient_sub`); yalnız eski adresine ulaşmamış ve ulaşmayacak
+  sayılır (`recipient_sub`), hesabını sonradan açan da; yalnız eski adresine ulaşmamış ve ulaşmayacak
   olan (kalıcı ret, eşleşmiş kalıcı geri dönüş, bastırılmış adres, tercih)
   yeni adresinde alır. Aynı kayıt aynı kitleye ikinci kez
   `409 news_send.already_sent` (`params.task_id`) döner; iptal edilmiş
