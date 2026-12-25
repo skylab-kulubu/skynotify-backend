@@ -293,6 +293,73 @@ func TestWhoTurnedNewsOffWithoutAnAccountStaysOut(t *testing.T) {
 	}
 }
 
+// The person's last word stands: who turned the announcement on themselves in
+// the Account Center after their address was closed gets the next record there
+// and in the inbox, whether the closed address is the account's own or one it
+// has besides. An account alone, or a choice from before, opens nothing; and
+// closing it again is the last word again.
+func TestTurningItOnInTheAccountOpensAClosedAddress(t *testing.T) {
+	const elif, mehmet = "1a000000-0000-4000-8000-000000000061", "1a000000-0000-4000-8000-000000000002"
+	w := newNewsWorld(t, true, func(o *handlers.NewsSendOptions) { o.Inbox, o.InboxMetrics = true, &handlers.InboxMetrics{} })
+	w.seedTemplate()
+	token := bearer(t, yk, false, announcerRoles...)
+	w.withPaid("members", paid("elif@example.net"))
+	if s := w.post(token, newsSend("kayitlar", "members")); s.status != fiber.StatusCreated || s.result.Queued != 4 {
+		t.Fatalf("first: %d %s", s.status, s.raw)
+	}
+	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source, created_at)
+		SELECT unnest(ARRAY ['elif@example.net', 'mehmet@example.org']), 'duyuru', 'link', now() - interval '2 hours'`)
+	closed := time.Now().Add(-2 * time.Hour)
+	w.opened("elif@example.net", elif)
+	w.audience("members", func(people []news.Person) []news.Person {
+		return append(slices.DeleteFunc(people, func(p news.Person) bool { return p.UserID == "" }),
+			member(elif, "elif.okul@example.org", "SKY LAB üyesi olduğun için", "club:duyuru"))
+	})
+
+	for _, step := range []struct {
+		slug     string
+		turnedOn time.Time
+		again    bool
+		goes     int
+	}{
+		{"hesap-acti", time.Time{}, false, 0},
+		{"onceden-acmisti", closed.Add(-time.Hour), false, 0},
+		{"kendisi-acti", closed.Add(time.Hour), false, 1},
+		{"yeniden-kapatti", closed.Add(time.Hour), true, 0},
+	} {
+		if step.again {
+			for _, address := range []string{"elif@example.net", "mehmet@example.org"} {
+				if err := w.store.Unsubscribe(context.Background(), address, "duyuru"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		w.audience("members", func(people []news.Person) []news.Person {
+			for i := range people {
+				if people[i].UserID == elif || people[i].UserID == mehmet {
+					people[i].TurnedOnAt = step.turnedOn
+				}
+			}
+			return people
+		})
+		w.newRecord(step.slug)
+		send := newsSend(step.slug, "members")
+		send["channels"] = []string{"email", "inbox"}
+		s := w.post(token, send)
+		if s.status != fiber.StatusCreated {
+			t.Fatalf("%s: %d %s", step.slug, s.status, s.raw)
+		}
+		for _, sub := range []string{elif, mehmet} {
+			if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_sub = $2 AND status = 'pending'`, s.result.ID, sub); n != step.goes {
+				t.Errorf("%s: %s has %d mails, want %d", step.slug, sub, n, step.goes)
+			}
+			if n := w.count(`SELECT count(*) FROM inbox_items WHERE task_id = $1 AND user_id = $2`, s.result.ID, sub); n != step.goes {
+				t.Errorf("%s: %s has %d inbox items, want %d", step.slug, sub, n, step.goes)
+			}
+		}
+	}
+}
+
 // While core does not say whose the earlier addresses are, nothing is queued:
 // someone might get the record twice. A scheduled send waits and is tried again.
 func TestNothingGoesWhileCoreDoesNotSayWhoseAnAddressIs(t *testing.T) {

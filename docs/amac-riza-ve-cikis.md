@@ -340,6 +340,15 @@ SkyNotify'a kopyalanmaz. Satırlara bağlantıyı koymak ve core'a sormak
 dahil her postayı durdururdu; yeni tabloyu hiç okumaz (göç testi bunu eski
 imajın sorgularıyla kanıtlar). Kendiliğinden düşme yoktur: kişi yeniden abone
 olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
+Yeniden çıkan adresin `created_at`'i son çıkışın zamanıdır.
+
+**Son söz.** Haber gönderiminde kişinin hesabında yaptığı daha yeni seçim kaydı
+geçer: core alıcının yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde
+kendisinin açtığı zamanı verir (`turnedOnAt`). Kayıt bundan eskiyse posta ve gelen
+kutusu öğesi gider. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
+hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıcının
+adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa kayıt yine geçerlidir.
+Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
@@ -351,7 +360,8 @@ olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
 - **Göndermeden hemen önce**: dağıtıcı bulk satırlarını aldığı işlemde kaydı
   yeniden okur (alınan satırlar üzerinde tek indeksli sorgu); kuyruğa
   alındıktan sonra çıkan adresin satırı aynı hatayla `failed` olur, gönderilmez
-  ve bütçeye sayılmaz.
+  ve bütçeye sayılmaz. Haberin hesaplı satırı için yalnız satırdan yeni kayıt
+  sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
 - `hesap` (hesap postaları, liste olarak gönderilse de) ve `bilgi` (Forms
   onayı, bildirimler) kayda bakmaz. Bounce kuralları değişmez: iki kayıt
   birden olan adreste ikisi de geçerlidir.

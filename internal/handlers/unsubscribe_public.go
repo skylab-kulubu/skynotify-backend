@@ -60,7 +60,7 @@ const unsubscribeTimeout = 3 * time.Second
 // referrer or a path.
 type PublicUnsubscribeStore interface {
 	GetUnsubscribe(context.Context, database.GetUnsubscribeParams) (database.GetUnsubscribeRow, error)
-	Unsubscribe(ctx context.Context, address, stream string) (bool, error)
+	Unsubscribe(ctx context.Context, address, stream string) error
 	Resubscribe(ctx context.Context, address, stream string) (bool, error)
 }
 
@@ -205,7 +205,7 @@ func (h *UnsubscribePublicHandler) Act(c fiber.Ctx) error {
 		})
 		return nil
 	}
-	if _, err := h.db.Unsubscribe(ctx, subject.Address, subject.Stream); err != nil {
+	if err := h.db.Unsubscribe(ctx, subject.Address, subject.Stream); err != nil {
 		result = "unavailable"
 		if oneClick {
 			unsubscribeText(c, fiber.StatusServiceUnavailable, "unavailable")

@@ -4450,16 +4450,22 @@ VALUES (sqlc.arg(actor_sub)::text, sqlc.arg(source)::text, sqlc.arg(reason_code)
 -- The unsubscribe record of the duyuru stream (ADR 0072; README, "Tek tık çıkış ucu").
 
 -- The unsubscribed among a send's recipients (lower-cased addresses) in a
--- stream: what queueing writes failed when the send is in that stream.
+-- stream, and when they last left it: what queueing writes failed when the
+-- send is in that stream.
 -- name: GetUnsubscribedAddresses :many
-SELECT address
+SELECT address, created_at
 FROM mail_unsubscribes
 WHERE stream = sqlc.arg(stream)::text
   AND address = ANY (sqlc.arg(addresses)::text[]);
 
 -- The e-mail rows among ids, claimed by claimed_by, whose address left the
 -- duyuru stream, with their send's template's key and whether it is a system
--- template (mailer.LaneOf: account mail is never in the duyuru stream).
+-- template (mailer.LaneOf: account mail is never in the duyuru stream). A
+-- record older than a News send's row to an account is no reason: it was read
+-- as the row was queued, and the row went past it because the person turned the
+-- announcement on themselves since (commonMailRow.unsubscribed); any other was
+-- written failed then. One written within a minute of that still counts: the
+-- queueing may have missed it.
 -- name: GetUnsubscribedClaimedRows :many
 SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose, coalesce(mt.test_send, false)::boolean AS test_send
 FROM mail_queue q
@@ -4469,7 +4475,9 @@ FROM mail_queue q
 WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
-  AND q.claimed_by = sqlc.arg(claimed_by)::text;
+  AND q.claimed_by = sqlc.arg(claimed_by)::text
+  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+    AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE;
 
 -- Writes failed the claimed rows whose address left the stream after they
 -- were queued: skipped, never sent, nothing tried (attempts stays). Also the
@@ -4590,11 +4598,12 @@ WHERE address = sqlc.arg(address)::text
   AND stream = sqlc.arg(stream)::text;
 
 -- Records an unsubscribe; an address already out of the stream keeps its
--- first record (0 rows).
--- name: InsertUnsubscribe :execrows
+-- record, with the time of this one: the person's last word is compared with it
+-- (GetUnsubscribedAddresses).
+-- name: InsertUnsubscribe :exec
 INSERT INTO mail_unsubscribes (address, stream, source)
 VALUES (sqlc.arg(address)::text, sqlc.arg(stream)::text, sqlc.arg(source)::text)
-ON CONFLICT (address, stream) DO NOTHING;
+ON CONFLICT (address, stream) DO UPDATE SET created_at = now(), source = EXCLUDED.source;
 
 -- Removes the address's unsubscribe from a stream: the person resubscribed.
 -- What it said is returned for the reactivation's record, never the address.
@@ -4858,11 +4867,11 @@ WHERE p.recipient_sub IS NOT NULL;
 -- The mailboxes a News send went to as those of members who had no account
 -- (their rows name none), for core to say whose they are now: of_record says
 -- this record has a row there (whether it counts as received is
--- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), opted_out
--- that the announcements were turned off there. An address that says neither
--- is left out.
+-- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
+-- when the announcements were last turned off there. An address that says
+-- neither is left out.
 -- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.of_record, (u.address IS NOT NULL)::boolean AS opted_out
+SELECT g.address, g.of_record, u.created_at AS closed_at
 FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
              COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text), false)::boolean AS of_record
       FROM mail_queue q

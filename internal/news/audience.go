@@ -84,6 +84,10 @@ type Person struct {
 	Reason         string   `json:"reason"`
 	CategoryLabel  string   `json:"categoryLabel"`
 	UnsubscribeURL string   `json:"unsubscribeUrl"`
+	// TurnedOnAt is when the person last turned the send's own category on
+	// themselves in the Account Center; zero when they did not, and from a core
+	// from before it. An address closed before then is open again to this send.
+	TurnedOnAt time.Time `json:"turnedOnAt"`
 }
 
 // Counts are core's numbers for the audience.

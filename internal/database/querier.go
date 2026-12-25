@@ -609,11 +609,17 @@ type Querier interface {
 	GetUnsubscribe(ctx context.Context, arg GetUnsubscribeParams) (GetUnsubscribeRow, error)
 	// The unsubscribe record of the duyuru stream (ADR 0072; README, "Tek tık çıkış ucu").
 	// The unsubscribed among a send's recipients (lower-cased addresses) in a
-	// stream: what queueing writes failed when the send is in that stream.
-	GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]string, error)
+	// stream, and when they last left it: what queueing writes failed when the
+	// send is in that stream.
+	GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]GetUnsubscribedAddressesRow, error)
 	// The e-mail rows among ids, claimed by claimed_by, whose address left the
 	// duyuru stream, with their send's template's key and whether it is a system
-	// template (mailer.LaneOf: account mail is never in the duyuru stream).
+	// template (mailer.LaneOf: account mail is never in the duyuru stream). A
+	// record older than a News send's row to an account is no reason: it was read
+	// as the row was queued, and the row went past it because the person turned the
+	// announcement on themselves since (commonMailRow.unsubscribed); any other was
+	// written failed then. One written within a minute of that still counts: the
+	// queueing may have missed it.
 	GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error)
 	// Gives the claimed send up: it will not go out, and no row was written.
 	GiveUpSchedule(ctx context.Context, arg GiveUpScheduleParams) (int64, error)
@@ -672,8 +678,9 @@ type Querier interface {
 	// are at most 20 opens and 50 clicks per recipient across every replica.
 	InsertTrackingEvent(ctx context.Context, arg InsertTrackingEventParams) (int64, error)
 	// Records an unsubscribe; an address already out of the stream keeps its
-	// first record (0 rows).
-	InsertUnsubscribe(ctx context.Context, arg InsertUnsubscribeParams) (int64, error)
+	// record, with the time of this one: the person's last word is compared with it
+	// (GetUnsubscribedAddresses).
+	InsertUnsubscribe(ctx context.Context, arg InsertUnsubscribeParams) error
 	InsertUnsubscribeReactivation(ctx context.Context, arg InsertUnsubscribeReactivationParams) error
 	// Whether text is a JSX source by the rule the migration and the old panel's
 	// writes read react_email_content with: something other than whitespace and
@@ -781,9 +788,9 @@ type Querier interface {
 	// The mailboxes a News send went to as those of members who had no account
 	// (their rows name none), for core to say whose they are now: of_record says
 	// this record has a row there (whether it counts as received is
-	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), opted_out
-	// that the announcements were turned off there. An address that says neither
-	// is left out.
+	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
+	// when the announcements were last turned off there. An address that says
+	// neither is left out.
 	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.

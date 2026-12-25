@@ -46,14 +46,13 @@ func (f *unsubscribeFake) GetUnsubscribe(_ context.Context, arg database.GetUnsu
 	return database.GetUnsubscribeRow{Address: arg.Address, Stream: arg.Stream, Source: "link"}, nil
 }
 
-func (f *unsubscribeFake) Unsubscribe(_ context.Context, address, stream string) (bool, error) {
+func (f *unsubscribeFake) Unsubscribe(_ context.Context, address, stream string) error {
 	f.writes++
 	if f.err != nil {
-		return false, f.err
+		return f.err
 	}
-	created := !f.out[stream+" "+address]
 	f.out[stream+" "+address] = true
-	return created, nil
+	return nil
 }
 
 func (f *unsubscribeFake) Resubscribe(_ context.Context, address, stream string) (bool, error) {

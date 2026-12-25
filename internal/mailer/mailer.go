@@ -133,6 +133,10 @@ type RecipientInfo struct {
 	// (EnqueueWithRecipientsParams.Inbox); so it is of one without an
 	// address, whatever this says.
 	InboxOnly bool
+	// TurnedOnAt is when the account's person last turned the send's category on
+	// themselves (news.Person.TurnedOnAt): an address closed before then gets
+	// the send. Zero for none.
+	TurnedOnAt time.Time
 }
 
 type EnqueueWithRecipientsParams struct {
@@ -742,6 +746,8 @@ type commonMailRow struct {
 	EraseAfterSend bool
 	// InboxOnly: RecipientInfo.InboxOnly, or no address.
 	InboxOnly bool
+	// TurnedOnAt: RecipientInfo.TurnedOnAt.
+	TurnedOnAt time.Time
 }
 
 // queue writes sends through q: the pool's queries, or a transaction's, in
@@ -1261,7 +1267,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 			})
 			continue
 		}
-		if unsubscribed[suppressionAddress(row.RecipientEmail)] {
+		if row.unsubscribed(unsubscribed) {
 			q.logger.Warn().Str("task_id", row.TaskID.String()).
 				Msg("A recipient left the duyuru stream: written failed, never sent; the others are queued")
 			failed = append(failed, database.CreateFailedMailQueueItemParams{

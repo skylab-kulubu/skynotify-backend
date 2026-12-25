@@ -22,11 +22,9 @@ const (
 )
 
 // Unsubscribe records address (normalized) out of stream from SkyNotify's
-// link. It can be repeated: an address already out keeps its first record,
-// and created is false.
-func (s *Store) Unsubscribe(ctx context.Context, address, stream string) (created bool, err error) {
-	n, err := s.InsertUnsubscribe(ctx, InsertUnsubscribeParams{Address: address, Stream: stream, Source: UnsubscribeSourceLink})
-	return n > 0, err
+// link. It can be repeated: the record keeps when they last did.
+func (s *Store) Unsubscribe(ctx context.Context, address, stream string) error {
+	return s.InsertUnsubscribe(ctx, InsertUnsubscribeParams{Address: address, Stream: stream, Source: UnsubscribeSourceLink})
 }
 
 // Resubscribe removes address's unsubscribe from stream at the person's own

@@ -67,9 +67,10 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   kez almaz ve postadaki bağlantıdan kapattıysa yeni haber de almaz (gelen
   kutusuna da; `skipped.opted_out`). Bunun için her gönderimden önce hesapsız
   gidilmiş adreslerin şimdi kimin olduğu core'a sorulur
-  (`recipients/resolve`); core cevap vermezse hiçbir şey yazılmaz. Yeniden açmanın
-  yolu aynı bağlantının sayfası ya da paneldir; hesap ayarındaki tercih bu kaydı
-  kaldırmaz.
+  (`recipients/resolve`); core cevap vermezse hiçbir şey yazılmaz. Kapatmayı aynı
+  bağlantının sayfası ya da panel kaldırır. Kişi hesabını açtıktan sonra Hesap
+  Merkezi'nde bu türü kendisi açtıysa da yeni haber gider, yalnız açtığı tür
+  ([son söz](amac-riza-ve-cikis.md#tek-tık-çıkış-ucu-skynotify_unsubscribe_link-mail_unsubscribes)).
 - **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
   kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
   "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
