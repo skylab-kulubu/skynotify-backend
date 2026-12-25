@@ -30,6 +30,7 @@ veritabanında daha küçük numaralı göç sessizce atlanır. Bu yüzden PR'da
 yeni göçün numarası hedef daldaki son göçten büyük olmalıdır
 ([`scripts/migration-order`](../scripts/migration-order)); küçükse dosyalar
 yeniden adlandırılır. Üst üste PR'da hedef dal, PR'ın kendi taban dalıdır.
+Denetim zorunlu `gate` denetiminin içindedir: kırmızıysa PR birleştirilemez.
 
 ## Aynı anda açılan görevler
 

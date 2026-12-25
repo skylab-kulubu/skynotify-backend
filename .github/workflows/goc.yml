@@ -7,8 +7,8 @@ name: Migrations
 # "-- kilit: <tables>" header and verify file are well formed. The release train reads the report
 # (artifact goc-denetimi) of the main push run of the commit it ships.
 #
-# The migrations a pull request adds are also numbered after the last one of the branch it goes
-# into, main or, for a stacked pull request, another one (scripts/migration-order).
+# Their number against the branch the pull request goes into is the required check's (checks.yml,
+# sira). Checks does not run when only that branch changes, so it is compared again here then.
 on:
   pull_request:
     branches-ignore: [production]   # release PRs into production are not checked
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   sira:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event.action == 'edited' && github.event.changes.base }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
