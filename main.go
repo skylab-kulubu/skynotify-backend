@@ -311,9 +311,13 @@ func main() {
 	inboxMetrics := &handlers.InboxMetrics{}
 	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
 	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
-	pushMode, err := push.ModeFromEnv(config.Value)
+	pushConfig, err := push.ConfigFromEnv(config.Value)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid push configuration")
+	}
+	pushMode := pushConfig.Mode()
+	if pushMode.Writes() && trackingConfig.CoreURL == "" {
+		log.Fatal().Msg("SKYNOTIFY_PUSH=validate and on need CORE_URL, core's address on the Docker network (e.g. http://core-backend:8080)")
 	}
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
@@ -367,10 +371,12 @@ func main() {
 	logBounceReader(bounceReaderConfig)
 	logUnsubscribeLink(unsubscribeConfig)
 	logNewsSend(newsSends)
+	var pushPreferences push.PreferenceReader
 	if trackingConfig.CoreURL != "" {
 		coreClient := consent.NewClient(trackingConfig.CoreURL, kcClient, nil)
 		consentGate.Core = coreClient
 		preferenceGate.Core = coreClient
+		pushPreferences = coreClient
 	}
 	log.Info().Bool("promotional", consentGate.Promotional).Bool("list_consent", consentGate.ListConsent).Bool("core", consentGate.Core != nil).
 		Msg("contact consents (SKYNOTIFY_PROMOTIONAL, SKYNOTIFY_LIST_CONSENT)")
@@ -508,7 +514,11 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{})
+	var pushResults *push.ResultMetrics
+	if pushMode.Writes() {
+		pushResults = &push.ResultMetrics{}
+	}
+	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{}, push.NewQueueMetrics(db, pushMode), pushResults)
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -584,6 +594,9 @@ func main() {
 		log.Fatal().Err(err).Msg("error starting server")
 	}
 
+	pushStopped := startPush(stop, pushMode, mailSender, func(ctx context.Context) {
+		pushConfig.Run(ctx, db, kcClient, pushPreferences, pushResults)
+	})
 	closers = append(closers,
 		closing{name: "the readiness database pool", close: readinessDatabase.Close},
 		closing{name: "the database pool", close: conn.Close},
@@ -605,6 +618,7 @@ func main() {
 			{name: "the tracking retention run", done: trackingRetentionStopped},
 			{name: "the recipient retention run", done: recipientRetentionStopped},
 			{name: "the mailer's sends", done: mailerService.Stopped()},
+			pushStopped,
 		}, coreEvents.stopped...),
 		Close: closers,
 		Logf:  func(format string, args ...any) { log.Info().Msgf(format, args...) },

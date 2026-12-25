@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 )
 
@@ -293,5 +295,51 @@ func TestResolveRefusesWhatIsNotTheContract(t *testing.T) {
 				t.Errorf("err %v is not an unknown category", err)
 			}
 		})
+	}
+}
+
+// PushAllowed asks the same address about the push channel, by account, and
+// anything but the whole answer is an error.
+func TestPushAllowed(t *testing.T) {
+	ayse, mehmet, gone := uuid.New(), uuid.New(), uuid.New()
+	people := []uuid.UUID{ayse, mehmet, gone}
+	var body struct {
+		Channel, Category string
+		Recipients        []consent.Recipient
+	}
+	status, answer := http.StatusOK, `{"results":[{"matched":true,"allowed":true,"reason":null},{"matched":true,"allowed":false,"reason":"opted_out"},{"matched":false}]}`
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audiences/recipients/resolve" || r.Header.Get("Authorization") != "Bearer svc" {
+			t.Errorf("asked %s", r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(status)
+		fmt.Fprint(w, answer)
+	}))
+	defer core.Close()
+	client := consent.NewClient(core.URL, token("svc"), nil)
+
+	allowed, err := client.PushAllowed(context.Background(), "event:messages", people)
+	if want := map[uuid.UUID]bool{ayse: true, mehmet: false}; err != nil || !maps.Equal(allowed, want) {
+		t.Fatalf("allowed %v, error %v", allowed, err)
+	}
+	if body.Channel != "push" || body.Category != "event:messages" || len(body.Recipients) != 3 ||
+		body.Recipients[1] != (consent.Recipient{Sub: mehmet.String()}) {
+		t.Errorf("asked %+v", body)
+	}
+	for _, bad := range []struct {
+		status int
+		body   string
+	}{
+		{http.StatusBadRequest, `{"code":"recipients_resolve_invalid"}`},
+		{http.StatusServiceUnavailable, ``},
+		{http.StatusOK, `{"results":[]}`},
+	} {
+		status, answer = bad.status, bad.body
+		if allowed, err := client.PushAllowed(context.Background(), "event:messages", people); err == nil || allowed != nil || errors.Is(err, consent.ErrPushRefused) != (bad.status == http.StatusBadRequest) {
+			t.Errorf("%d %q: allowed %v, error %v", bad.status, bad.body, allowed, err)
+		}
 	}
 }

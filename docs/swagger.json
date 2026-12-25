@@ -727,7 +727,7 @@
                         "additionalProperties": {
                             "type": "integer"
                         },
-                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, directory_unavailable.",
+                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.",
                         "type": "object"
                     },
                     "task_id": {
