@@ -23,6 +23,15 @@ migration'lar uygulanır. Migration başarısız veya kirli kalırsa servis baş
 Veritabanı imajdan yeniyse (eski imaja geri dönüş) hiçbir şey uygulanmaz:
 aşağıdaki "Eski imaja geri dönüş" bölümü.
 
+## Göç numarası
+
+Veritabanı yalnız son sürümün numarasını tutar. Son göçü çalıştırmış bir
+veritabanında daha küçük numaralı göç sessizce atlanır. Bu yüzden PR'daki her
+yeni göçün numarası hedef daldaki son göçten büyük olmalıdır
+([`scripts/migration-order`](../scripts/migration-order)); küçükse dosyalar
+yeniden adlandırılır. Üst üste PR'da hedef dal, PR'ın kendi taban dalıdır.
+Denetim zorunlu `gate` denetiminin içindedir: kırmızıysa PR birleştirilemez.
+
 ## Aynı anda açılan görevler
 
 Bir görev, sürümü okumadan önceden işi bitene dek oturum düzeyinde bir advisory
