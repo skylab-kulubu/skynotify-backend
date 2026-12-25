@@ -4088,7 +4088,7 @@
                         "type": "string"
                     },
                     "kind": {
-                        "description": "mailing_list, single, form, or — only on a Mail onayı request — people.",
+                        "description": "mailing_list, single, form, or — only on a Mail onayı request — people. A News send is a mailing_list with a name alone, its audience's: \"Kayıtlı herkes\", \"2026–2027 yılı üyeleri\" or the teams; mail_list_id and source are null.",
                         "enum": [
                             "mailing_list",
                             "single",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog/log"
@@ -64,6 +65,29 @@ func newsAudienceError(ctx context.Context, err error) error {
 	}
 	log.Error().Ctx(ctx).Err(err).Msg("news send: core did not answer the audience")
 	return errNewsAudienceUnavailable
+}
+
+// newsAudienceName is a News send's audience as every list, page, report and
+// notice names it: key is its source_audience, and sourceCounts name the year of
+// a year's members. A team is named by its code, the last part of its Group path.
+func newsAudienceName(key string, sourceCounts []byte) string {
+	audience, _ := news.ParseAudienceKey(key)
+	switch audience.Type {
+	case news.AudienceTypeMembers:
+		return "Kayıtlı herkes"
+	case news.AudienceTypeYearMembers:
+		if year := yearOf(sourceCounts); year != nil && year.Label != "" {
+			return year.Label + " yılı üyeleri"
+		}
+		return "Yılın üyeleri"
+	case news.AudienceTypeTeams:
+		names := make([]string, len(audience.Teams))
+		for i, team := range audience.Teams {
+			names[i] = team[strings.LastIndex(team, "/")+1:]
+		}
+		return strings.Join(names, ", ")
+	}
+	return "Haber alıcıları" // no audience key: nothing writes one
 }
 
 // yearOf is the year a send's source_counts keep; nil for any other audience.

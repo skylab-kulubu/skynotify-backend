@@ -14,7 +14,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 )
 
 // scheduleFailedKey is the System template that tells a sender their scheduled
@@ -271,27 +270,6 @@ func tellScheduleFailed(ctx context.Context, db *database.Store, mail mailer.Tra
 // mailable is an account a notice can go to.
 func mailable(user *gocloak.User) bool {
 	return user != nil && gocloak.PBool(user.Enabled) && gocloak.PBool(user.EmailVerified) && gocloak.PString(user.Email) != ""
-}
-
-// newsAudienceName is a News send's audience as the notice names it: key its
-// source_audience, and sourceCounts, which name the year of a year's members.
-func newsAudienceName(key string, sourceCounts []byte) string {
-	audience, _ := news.ParseAudienceKey(key)
-	switch audience.Type {
-	case news.AudienceTypeYearMembers:
-		if year := yearOf(sourceCounts); year != nil && year.Label != "" {
-			return year.Label + " yılı üyeleri"
-		}
-		return "Yılın üyeleri"
-	case news.AudienceTypeTeams:
-	default:
-		return "Bütün üyeler"
-	}
-	names := make([]string, len(audience.Teams))
-	for i, team := range audience.Teams {
-		names[i] = team[strings.LastIndex(team, "/")+1:]
-	}
-	return strings.Join(names, ", ")
 }
 
 // audienceName is who the send was for, as the notice names it.
