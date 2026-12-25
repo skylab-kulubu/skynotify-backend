@@ -1779,6 +1779,28 @@ func (q *Queries) CountSoftBounceAddresses(ctx context.Context, arg CountSoftBou
 	return total, err
 }
 
+const countStillTrackedRecipients = `-- name: CountStillTrackedRecipients :one
+SELECT count(*)
+FROM mail_queue
+WHERE task_id = ANY ($1::uuid[])
+  AND status = 'sent'
+  AND tracking_token IS NOT NULL
+  AND tracking_disabled_at IS NULL
+`
+
+// The recipients of sends whose mail went out and who are still tracked, as a
+// News record's results and the retained totals count them. The live report's
+// tracked_recipients has everyone a token was made for: mail that never went
+// out and people whose tracking was closed since (an erasure, a withdrawal)
+// too. Zero once a send's tokens are gone (tracking_closed_at): its retained
+// totals have the number.
+func (q *Queries) CountStillTrackedRecipients(ctx context.Context, taskIds []uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countStillTrackedRecipients, taskIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countSuppressionEntries = `-- name: CountSuppressionEntries :one
 SELECT ((SELECT count(*)
         FROM mail_suppressions s

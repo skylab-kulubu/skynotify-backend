@@ -3488,6 +3488,20 @@ SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
        t.erase_after_send
 FROM mail_tasks t WHERE t.id = ANY (sqlc.arg(ids)::uuid[]);
 
+-- The recipients of sends whose mail went out and who are still tracked, as a
+-- News record's results and the retained totals count them. The live report's
+-- tracked_recipients has everyone a token was made for: mail that never went
+-- out and people whose tracking was closed since (an erasure, a withdrawal)
+-- too. Zero once a send's tokens are gone (tracking_closed_at): its retained
+-- totals have the number.
+-- name: CountStillTrackedRecipients :one
+SELECT count(*)
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND status = 'sent'
+  AND tracking_token IS NOT NULL
+  AND tracking_disabled_at IS NULL;
+
 -- Aggregates remain inside PostgreSQL: a report never loads raw events or
 -- people into the HTTP process. Link URLs are omitted: one-recipient sends
 -- can have personal URLs and the summary only requires mails:read.

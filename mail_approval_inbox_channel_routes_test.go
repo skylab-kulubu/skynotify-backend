@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -531,5 +532,35 @@ func TestARequestToTheInboxAloneKeepsItsTracking(t *testing.T) {
 	}
 	if requested, rows := w.trackingOf(approved.send()); requested || len(rows) != 0 {
 		t.Errorf("to the inbox alone tracking_requested %v, rows %+v", requested, rows)
+	}
+}
+
+// In a Team of two why the other one got no item is their own preference: the
+// Leader reads that one got none, an approver why.
+func TestALeaderIsNotToldWhyOneOfTwoGotNoInboxItem(t *testing.T) {
+	w := approvalInboxWorld(t, true, nil)
+	w.verdicts.off["team:"+teamAlgolab.String()+":duyuru"] = []string{zeynep.sub}
+	status, request, failure := w.submitAs("lider", toInbox(w.teamSend(teamAlgolab), "email", "inbox"))
+	if status >= 300 {
+		t.Fatalf("submit = %d %+v", status, failure)
+	}
+	if status, _, failure := w.act("yusuf", request.ID, "approve", nil); status != fiber.StatusOK {
+		t.Fatalf("approve = %d %+v", status, failure)
+	}
+	for who, want := range map[string]string{
+		"lider": `{"written":1,"skipped":{"no_account":null,"preference":null,"disabled":null,"already_received":null,"reason_withheld":1}}`,
+		"yusuf": `{"written":1,"skipped":{"no_account":0,"preference":1,"disabled":0,"already_received":0,"reason_withheld":0}}`,
+	} {
+		var answer struct {
+			Result struct {
+				Inbox json.RawMessage `json:"inbox"`
+			} `json:"result"`
+		}
+		if status, raw := w.call(who, fiber.MethodGet, "/v1/mail_approvals/"+request.ID.String(), nil, &answer); status != fiber.StatusOK {
+			t.Fatalf("%s: %d %s", who, status, raw)
+		}
+		if string(answer.Result.Inbox) != want {
+			t.Errorf("%s reads %s, want %s", who, answer.Result.Inbox, want)
+		}
 	}
 }

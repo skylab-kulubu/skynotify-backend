@@ -531,6 +531,48 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 	ten := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
 	expect("ten tracked", "lider", ten)
 
+	// The ten are who the mail went out to and are still tracked, as in a News
+	// record's results: with one of them not so, the Leader reads none, and
+	// whoever may read every send what they did.
+	few := `"tracking":null,"tracking_withheld":true}`
+	everyone := `"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
+	restore := func() {
+		exec(`UPDATE mail_queue SET status = 'sent', tracking_disabled_at = NULL, tracking_token = CASE WHEN recipient_email < 'alici10' THEN decode(md5(id::text), 'hex') END WHERE task_id = $1`, task)
+	}
+	for _, stage := range []struct{ name, sql, counts string }{
+		{"one failed", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":11,"skipped":0,"failed":1,"pending":0,"undelivered":1,`},
+		{"one waits", `UPDATE mail_queue SET status = 'pending' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":11,"skipped":0,"failed":0,"pending":1,"undelivered":1,`},
+		{"four never went out", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email BETWEEN 'alici06' AND 'alici10'`,
+			`{"sent":8,"skipped":0,"failed":4,"pending":0,"undelivered":1,`},
+		{"one erased since", `UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`},
+	} {
+		exec(stage.sql, task)
+		expect(stage.name, "lider", stage.counts+few)
+		expect(stage.name, "dk", stage.counts+everyone)
+		restore()
+	}
+	expect("ten again", "lider", ten)
+
+	// All twelve tracked and one closed since: the Leader reads eleven.
+	exec(`UPDATE mail_queue SET tracking_token = decode(md5(id::text), 'hex') WHERE task_id = $1`, task)
+	exec(`UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`, task)
+	expect("eleven of twelve", "lider", strings.Replace(ten, `"tracked_recipients":10`, `"tracked_recipients":11`, 1))
+	expect("eleven of twelve", "dk", strings.Replace(ten, `"tracked_recipients":10`, `"tracked_recipients":12`, 1))
+
+	// Past its 90 days no token is left: the retained totals say how many.
+	exec(`UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1`, task)
+	exec(`UPDATE mail_tasks SET tracking_closed_at = now() WHERE id = $1`, task)
+	exec(`INSERT INTO mail_task_tracking_totals (task_id, tracked_recipients, unique_opens, unique_likely_human_opens, unique_clickers) VALUES ($1, 10, 7, 7, 1)`, task)
+	expect("retained", "lider", ten)
+	exec(`UPDATE mail_task_tracking_totals SET tracked_recipients = 9 WHERE task_id = $1`, task)
+	expect("nine retained", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`+few)
+	exec(`DELETE FROM mail_task_tracking_totals WHERE task_id = $1`, task)
+	exec(`UPDATE mail_tasks SET tracking_closed_at = NULL WHERE id = $1`, task)
+	restore()
+
 	// Nine: withheld from the Leader's seat. An approver, a reader of every
 	// send and the sender with skynotify:access read what they did.
 	exec(`UPDATE mail_queue SET tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`, task)

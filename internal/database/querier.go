@@ -182,6 +182,13 @@ type Querier interface {
 	CountSends(ctx context.Context, arg CountSendsParams) error
 	CountSentContentViews(ctx context.Context, taskID uuid.UUID) (int64, error)
 	CountSoftBounceAddresses(ctx context.Context, arg CountSoftBounceAddressesParams) (int64, error)
+	// The recipients of sends whose mail went out and who are still tracked, as a
+	// News record's results and the retained totals count them. The live report's
+	// tracked_recipients has everyone a token was made for: mail that never went
+	// out and people whose tracking was closed since (an erasure, a withdrawal)
+	// too. Zero once a send's tokens are gone (tracking_closed_at): its retained
+	// totals have the number.
+	CountStillTrackedRecipients(ctx context.Context, taskIds []uuid.UUID) (int64, error)
 	CountSuppressionEntries(ctx context.Context, arg CountSuppressionEntriesParams) (int64, error)
 	// Counts one recipient of a send that failed for good at the relay, and
 	// pauses the send ('failure_rate') once at least min_failures of its

@@ -429,9 +429,10 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   Her gönderimin sayıları (sistem postası da) takipli alıcı sayısı ne
   olursa olsun `mails:read` sahibine görünür; `withheld` eski istemciler
   için kalır, hep `false`. `_sort=open_rate` de
-  `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
-  kuralında kalır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
-  kişisiz toplamı 1 yıl sonra silinir).
+  `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) saklama
+  kuralıdır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
+  kişisiz toplamı 1 yıl sonra silinir). Aynı sayı, haber sonuçlarında ve
+  Leader'ın kendi ekip postasının sonucunda küçük grup sınırıdır (aşağıda).
 - **Gönderimleri karşılaştırma:** `GET /v1/mail_tasks/report`
   (`skynotify:mails:read`) gönderim listesinin satırlarını aynı süzgeç
   (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `source`, `q`, `status`)
@@ -496,8 +497,13 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `false`'tur. `skynotify:access` taşımayan Leader'da iki kural daha vardır:
   sonucu yalnız ekip postasında ve isteğin gittiği her ekibin hâlâ
   lideriyken görür (her okumada core'a sorulur; değilse ya da core cevap
-  vermezse `result` yoktur), takipli alıcı 10'dan azsa `tracking: null` ve
-  `tracking_withheld: true` döner. Kaç kişiye gittiği gizlenmez. Bekleyen, geri gönderilmiş, reddedilmiş ve süresi
+  vermezse `result` yoktur), postası gerçekten çıkmış ve hâlâ takipte olan
+  alıcı 10'dan azsa `tracking: null` ve `tracking_withheld: true` döner.
+  Haber sonuçlarıyla aynı kişiler sayılır: postası çıkmayan, hesabı silinen ve
+  takibi kapanan sayılmaz, `tracked_recipients` da ona bu sayıyı verir. 90
+  günden sonra saklanan toplamın alıcı sayısına bakılır. Kutuya öğe
+  yazılacak kişi 10'dan azsa `inbox.skipped` nedenleri `null` olur, yazılmayan
+  kişi sayısı `reason_withheld`'dedir. Kaç kişiye gittiği gizlenmez. Bekleyen, geri gönderilmiş, reddedilmiş ve süresi
   dolmuş istekte `result` yoktur. Sonuç okunamazsa (2 sn bütçe, DB
   hatası) istek yine `200` döner ve günlüğe yazılır: teslim toplamları
   okunamadıysa `result` hiç yoktur, yalnız takip okunamadıysa `tracking:
