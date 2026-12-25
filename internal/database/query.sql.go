@@ -4917,6 +4917,132 @@ func (q *Queries) GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNew
 	return i, err
 }
 
+const getNewsResults = `-- name: GetNewsResults :one
+WITH recipients AS (SELECT q.id,
+                           q.task_id,
+                           q.status,
+                           q.sent_at,
+                           q.created_at,
+                           (mt.tracking_requested AND q.status = 'sent'
+                               AND (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)) AS was_tracked,
+                           (mt.tracking_requested AND q.status = 'sent'
+                               AND q.tracking_token IS NOT NULL AND q.tracking_disabled_at IS NULL)      AS tracked
+                    FROM mail_queue q
+                             JOIN mail_tasks mt ON mt.id = q.task_id
+                    WHERE q.source_ref = $1::text),
+     sends AS (SELECT mt.id, mt.tracking_requested
+               FROM mail_tasks mt
+               WHERE mt.id IN (SELECT r.task_id FROM recipients r)),
+     events AS (SELECT count(DISTINCT e.queue_id) AS openers,
+                       count(DISTINCT e.queue_id) FILTER (WHERE e.kind = 'click' AND l.role = 'content') AS clickers
+                FROM recipients r
+                         JOIN mail_tracking_events e ON e.queue_id = r.id
+                         LEFT JOIN mail_task_links l ON l.id = e.link_id
+                WHERE r.tracked
+                  AND NOT e.automated_likely),
+     totals AS (SELECT count(*)                                              AS recipients,
+                       count(*) FILTER (WHERE r.status = 'sent')             AS sent,
+                       count(*) FILTER (WHERE EXISTS (SELECT 1
+                                                      FROM mail_bounces b
+                                                      WHERE b.queue_id = r.id
+                                                        AND b.kind = 'hard'
+                                                        AND b.recipient_matched)) AS undelivered,
+                       COALESCE(bool_or(r.status IN ('pending', 'processing')), false) AS waiting,
+                       COALESCE(min(r.sent_at), min(r.created_at), now())    AS first_sent_at,
+                       COALESCE(max(r.sent_at), max(r.created_at), now())    AS last_sent_at,
+                       count(*) FILTER (WHERE r.tracked)                     AS tracked,
+                       count(*) FILTER (WHERE r.was_tracked)                 AS tracked_mails,
+                       COALESCE(min(r.sent_at) FILTER (WHERE r.was_tracked), now()) AS first_tracked_at
+                FROM recipients r)
+SELECT (SELECT count(*) FROM sends)::bigint AS sends,
+       t.recipients::bigint                 AS recipients,
+       t.sent::bigint                       AS sent,
+       t.undelivered::bigint                AS undelivered,
+       (t.waiting OR EXISTS (SELECT 1
+                             FROM mail_tasks mt
+                             WHERE mt.source_ref = $1::text
+                               AND mt.cancelled_at IS NULL
+                               AND mt.schedule_state IN ('scheduled', 'firing')))::boolean AS waiting,
+       t.first_sent_at::timestamptz         AS first_sent_at,
+       t.last_sent_at::timestamptz          AS last_sent_at,
+       EXISTS (SELECT 1 FROM sends s WHERE s.tracking_requested)::boolean AS tracking_requested,
+       t.tracked::bigint                    AS tracked,
+       t.tracked_mails::bigint              AS tracked_mails,
+       t.first_tracked_at::timestamptz      AS first_tracked_at,
+       e.openers::bigint                    AS openers,
+       e.clickers::bigint                   AS clickers,
+       (NOT EXISTS (SELECT 1
+                    FROM sends s
+                             JOIN mail_task_links l ON l.task_id = s.id
+                    WHERE s.tracking_requested
+                    GROUP BY s.id
+                    HAVING NOT bool_or(l.role IS NOT NULL)))::boolean AS clicks_known
+FROM totals t
+         CROSS JOIN events e
+`
+
+type GetNewsResultsRow struct {
+	Sends             int64     `json:"sends"`
+	Recipients        int64     `json:"recipients"`
+	Sent              int64     `json:"sent"`
+	Undelivered       int64     `json:"undelivered"`
+	Waiting           bool      `json:"waiting"`
+	FirstSentAt       time.Time `json:"first_sent_at"`
+	LastSentAt        time.Time `json:"last_sent_at"`
+	TrackingRequested bool      `json:"tracking_requested"`
+	Tracked           int64     `json:"tracked"`
+	TrackedMails      int64     `json:"tracked_mails"`
+	FirstTrackedAt    time.Time `json:"first_tracked_at"`
+	Openers           int64     `json:"openers"`
+	Clickers          int64     `json:"clickers"`
+	ClicksKnown       bool      `json:"clicks_known"`
+}
+
+// What came of every News send of a record together (GET /v1/news_sends),
+// one row whatever was sent: the sends core made, the ones made by hand and
+// the extras to who was missing. A recipient is a row still under the
+// record's source_ref: an address has at most one (idx_mail_queue_news_once),
+// so no recipient is in the sum twice. A row that gave its source_ref up
+// (cancelled, or failed for a while with no retry left) is no recipient, nor
+// is one never queued to go.
+//
+// waiting: a row is still to go out, or a send of the record waits for its
+// time (it has no rows yet).
+//
+// first_sent_at, last_sent_at: for bounce.Reader.Known; when the rows were
+// queued while none went out.
+//
+// tracked: whose mail went out and is still tracked, as the counts kept after
+// 90 days have them: a person who withdrew is out of all three counts.
+// openers: likely people, a click of theirs included. clickers: at least one
+// click that does not look automated (GetTrackingReport's unique_clickers has
+// the scanners' too) on a link of the mail's own (role content); not known
+// (clicks_known) when a tracked send has links none of which has a role.
+// tracked_mails, first_tracked_at: the mails that went out tracked, the ones
+// closed since included, and when the first did: events begin to go 90 days
+// after it. Whether the counts are known is the caller's to say.
+func (q *Queries) GetNewsResults(ctx context.Context, sourceRef string) (GetNewsResultsRow, error) {
+	row := q.db.QueryRow(ctx, getNewsResults, sourceRef)
+	var i GetNewsResultsRow
+	err := row.Scan(
+		&i.Sends,
+		&i.Recipients,
+		&i.Sent,
+		&i.Undelivered,
+		&i.Waiting,
+		&i.FirstSentAt,
+		&i.LastSentAt,
+		&i.TrackingRequested,
+		&i.Tracked,
+		&i.TrackedMails,
+		&i.FirstTrackedAt,
+		&i.Openers,
+		&i.Clickers,
+		&i.ClicksKnown,
+	)
+	return i, err
+}
+
 const getNewsSendApprovalByKey = `-- name: GetNewsSendApprovalByKey :one
 SELECT request_sha256, result
 FROM news_send_approvals

@@ -508,6 +508,7 @@ func main() {
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend: handlers.NewNewsSendHandler(db, mailerService,
 			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
+		newsResults: handlers.NewNewsResultsHandler(db, bounceReaderConfig.Mailboxes),
 	})
 
 	// Paused (MAIL_SENDER=paused), this only puts back the processing rows
@@ -721,6 +722,7 @@ type apiHandlers struct {
 	notification  handlers.NotificationHandler
 	suppression   handlers.SuppressionHandler
 	newsSend      handlers.NewsSendHandler
+	newsResults   *handlers.NewsResultsHandler
 }
 
 // registerPersonAndAPIRoutes serves a person's own routes and Team mail's,
@@ -752,6 +754,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerSuppressionRoutes(api, auth, h.suppression)
 	registerNewsSendRoutes(api, auth, h.newsSend)
 	registerApprovedNewsRoutes(api, auth, h.newsSend, h.mail)
+	registerNewsResultsRoutes(api, auth, h.newsResults)
 }
 
 // registerListRoutes serves the mailing lists: written with

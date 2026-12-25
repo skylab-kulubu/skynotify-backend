@@ -283,7 +283,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | `skynotify:suppressions:manage`, `skynotify:unsubscribes:reactivate` | bastırma listesi, çıkışı geri alma |
 | `skynotify:audit:read` | hassas içerik açılış kaydı |
 | `skynotify:notifications:send` | `POST /v1/notifications` (servis hesabı) |
-| `skynotify:news:send` | `POST /v1/news_sends/approved` ve kendi gönderimlerinin sonucu `GET /v1/news_sends/{id}` (yalnız `core` servis hesabı) |
+| `skynotify:news:send` | `POST /v1/news_sends/approved` ve kendi gönderimlerinin sonucu `GET /v1/news_sends/{id}`, bir haberin bütün gönderimlerinin toplamı `GET /v1/news_sends?slug=` (yalnız `core` servis hesabı) |
 | `skynotify:account:erase` | `PUT /v1/account-erasures/{request_id}` (`core-erasure` servis hesabı) |
 | `skynotify:tracking:withdraw` | `PUT /v1/tracking-withdrawals/{sub}` (`core` servis hesabı; uyumluluk için duruyor) |
 

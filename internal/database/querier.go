@@ -481,6 +481,30 @@ type Querier interface {
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
 	// content is still kept, and whether any of its rows is still to go out.
 	GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error)
+	// What came of every News send of a record together (GET /v1/news_sends),
+	// one row whatever was sent: the sends core made, the ones made by hand and
+	// the extras to who was missing. A recipient is a row still under the
+	// record's source_ref: an address has at most one (idx_mail_queue_news_once),
+	// so no recipient is in the sum twice. A row that gave its source_ref up
+	// (cancelled, or failed for a while with no retry left) is no recipient, nor
+	// is one never queued to go.
+	//
+	// waiting: a row is still to go out, or a send of the record waits for its
+	// time (it has no rows yet).
+	//
+	// first_sent_at, last_sent_at: for bounce.Reader.Known; when the rows were
+	// queued while none went out.
+	//
+	// tracked: whose mail went out and is still tracked, as the counts kept after
+	// 90 days have them: a person who withdrew is out of all three counts.
+	// openers: likely people, a click of theirs included. clickers: at least one
+	// click that does not look automated (GetTrackingReport's unique_clickers has
+	// the scanners' too) on a link of the mail's own (role content); not known
+	// (clicks_known) when a tracked send has links none of which has a role.
+	// tracked_mails, first_tracked_at: the mails that went out tracked, the ones
+	// closed since included, and when the first did: events begin to go 90 days
+	// after it. Whether the counts are known is the caller's to say.
+	GetNewsResults(ctx context.Context, sourceRef string) (GetNewsResultsRow, error)
 	// A News send approved in core (POST /v1/news_sends/approved; migration
 	// 20261223190000): the answer its caller's Idempotency-Key was given, and the
 	// request it was used with.

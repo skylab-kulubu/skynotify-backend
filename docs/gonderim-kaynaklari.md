@@ -164,6 +164,23 @@ kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
 `skynotify:news:send` ile yalnız kendi gönderimlerini okur, ötekiler 404'tür:
 `mails:read` ona herkesin adresini ve postasını da açardı.
 
+**Haberin toplamı: `GET /v1/news_sends?slug=<slug>`.** Haberin bütün
+gönderimleri tek toplamda: core'dan onaylananlar, elle yapılanlar ve eksik
+kalanlara gidenler. Bir haber bir adrese bir kez gittiği için kimse iki kez
+sayılmaz. Kişi, adres, içerik ve bağlantı yoktur; core'un servis hesabı bu
+yüzden elle yapılan gönderimlerin toplamını da okur. Bilinmeyen slug sıfır
+döner.
+
+- `null` bilinmiyor, `0` gerçekten sıfır demektir.
+- `tracked`, `openers`, `clickers` yalnız postası çıkan ve hâlâ takip edilen
+  alıcıları sayar. Otomatik görünen açılma ve tıklama (güvenlik tarayıcıları)
+  sayılmaz; gönderim sayfasındaki `unique_clickers` onları da sayar.
+- Olaylar postadan 90 gün sonra silinmeye başlar. Haberin takipli ilk postası
+  90 günü doldurunca üç sayı birden `null` olur (`tracking_open_until`);
+  saklamak isteyen, sayıyı ondan önce okur.
+- `settled: false`: bekleyen ya da gönderilmekte olan posta, duraklatılmış
+  gönderim ya da saati bekleyen gönderim var.
+
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta
