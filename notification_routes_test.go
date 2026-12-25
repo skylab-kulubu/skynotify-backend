@@ -653,8 +653,8 @@ func TestAnUnsubscribeURLGoesOnlyWithAnOptionalBulkType(t *testing.T) {
 	}
 }
 
-// While every duyuru mail must carry its way out (SKYNOTIFY_BULK_PREFERENCE;
-// abonelik-cikisi 09), an e-mail recipient of an optional bulk-lane type
+// While every duyuru mail must carry its way out (SKYNOTIFY_BULK_PREFERENCE),
+// an e-mail recipient of an optional bulk-lane type
 // needs core's unsubscribe_url; one the e-mail does not go to does not, nor
 // does a required type's.
 func TestTheBulkPreferenceCheckNeedsANotificationsLink(t *testing.T) {

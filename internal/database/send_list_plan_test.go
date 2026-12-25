@@ -56,15 +56,15 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 	// The queries' arguments, in the order sqlc binds them.
 	list := func(search *string) []any {
 		// limit, offset, task_id, status, search, created_from,
-		// created_before, kind, template_id, list_id, sent_by.
-		return []any{int32(20), int32(0), nil, nil, search, nil, nil, nil, nil, nil, nil}
+		// created_before, kind, template_id, list_id, sent_by, source_ref.
+		return []any{int32(20), int32(0), nil, nil, search, nil, nil, nil, nil, nil, nil, nil}
 	}
 	sorted := func(sort string) []any {
 		// limit, offset, ascending, task_id, status, search, created_from,
-		// created_before, kind, template_id, list_id, sent_by, sort.
-		return []any{int32(20), int32(0), false, nil, nil, nil, nil, nil, nil, nil, nil, nil, sort}
+		// created_before, kind, template_id, list_id, sent_by, source_ref, sort.
+		return []any{int32(20), int32(0), false, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, sort}
 	}
-	count := func(search *string) []any { return []any{nil, search, nil, nil, nil, nil, nil, nil} }
+	count := func(search *string) []any { return []any{nil, search, nil, nil, nil, nil, nil, nil, nil} }
 	executionTime := regexp.MustCompile(`Execution Time: ([0-9.]+ ms)`)
 	for _, c := range []struct {
 		name, query string
@@ -82,7 +82,7 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 		{"_sort=open_rate", listMailTaskSendsSorted, sorted("open_rate"), false, ""},
 		{"_sort=open_rate, generic plan", listMailTaskSendsSorted, sorted("open_rate"), true, ""},
 		{"_order=asc", listMailTaskSendsSorted, append(sorted("")[:2:2], append([]any{true}, sorted("")[3:]...)...), false, ""},
-		// A person's mail history (B2): read down the address index, the
+		// A person's mail history: read down the address index, the
 		// page and the count alike, never by reading every queue row.
 		{"recipient history page", listRecipientHistory, []any{"Kisi49999@ornek.example.net", int32(20), int32(0)}, false, "idx_mail_queue_recipient_address"},
 		{"recipient history page, generic plan", listRecipientHistory, []any{"kisi49999@ornek.example.net", int32(20), int32(0)}, true, "idx_mail_queue_recipient_address"},

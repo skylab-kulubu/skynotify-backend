@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Account erasure (ADR-0051; spec §3.1). Deniz Yılmaz is erased: a Keycloak
+// Account erasure (ADR-0051). Deniz Yılmaz is erased: a Keycloak
 // subject and two addresses, one of them stored with capitals. Ayşe Kaya is
 // in the same lists, sends and requests and keeps everything, and so does
 // every row that does not name Deniz — but for another Deniz Yılmaz, whose
@@ -205,6 +205,14 @@ INSERT INTO mail_approval_events (id, approval_id, seq, kind, actor_sub, actor_n
 -- The in-app inbox: Deniz's own item goes; Ayşe's item naming Deniz goes; her
 -- other item stays.
 INSERT INTO notification_types (key, default_channels) VALUES ('team.joined', '{inbox}');
+-- Deniz changed one type, Ayşe another.
+INSERT INTO notification_types (key, revision, seeded_revision, operator_changed_at, operator_changed_by) VALUES
+    ('mail.changed', 2, 1, '2026-12-01T10:00:00Z', '` + erasedSub + `'),
+    ('mail.other', 2, 1, '2026-12-01T10:00:00Z', '` + otherSub + `');
+INSERT INTO notification_type_revisions (type, revision, author_kind, author_sub, author_name, snapshot) VALUES
+    ('mail.changed', 1, 'seed', NULL, NULL, '{}'),
+    ('mail.changed', 2, 'operator', '` + erasedSub + `', 'Deniz Yılmaz', '{}'),
+    ('mail.other', 2, 'operator', '` + otherSub + `', 'Ayşe Kaya', '{}');
 INSERT INTO notifications (id, type, sent_by, idempotency_key, request_sha256) VALUES
     ('80000000-0000-4000-8000-000000000001', 'team.joined', 'service-account-core', 'k1', 'x');
 INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title, summary, link, expires_at) VALUES
@@ -216,6 +224,11 @@ INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title,
     ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day');
 
 -- Deniz's two phones go; Ayşe's stays.
+-- Two News sends approved in core: Deniz approved one and submitted the other.
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by, requested_by,
+                                 self_approved, expected_version, result) VALUES
+    ('40000000-0000-4000-8000-00000000000a', 'service-account-core', 'news:1', 'x', 'core', '` + erasedSub + `', '` + otherSub + `', false, 1, '{}'),
+    ('40000000-0000-4000-8000-00000000000c', 'service-account-core', 'news:2', 'x', 'core', '` + otherSub + `', '` + erasedSub + `', false, 1, '{}');
 INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission) VALUES
     ('82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'skyapp', 'ios', 'fid', 'deniz-1', 'granted'),
     ('82000000-0000-4000-8000-000000000002', '` + erasedSub + `', 'skyapp', 'android', 'fcm_token', 'deniz-2', 'denied'),
@@ -230,6 +243,8 @@ var erasureTables = map[string]string{
 	"templates":                         "id::text",
 	"mailing_lists":                     "id::text",
 	"template_versions":                 "id::text",
+	"notification_types":                "key",
+	"notification_type_revisions":       "type || '/' || revision::text",
 	"template_content_sensitive_events": "id::text",
 	"sent_content_views":                "id::text",
 	"mail_tasks":                        "id::text",
@@ -247,6 +262,7 @@ var erasureTables = map[string]string{
 	"mail_suppression_removals":         "id::text",
 	"mail_unsubscribes":                 "address || '/' || stream",
 	"mail_unsubscribe_reactivations":    "id::text",
+	"news_send_approvals":               "idempotency_key",
 	"mail_attachments":                  "queue_id::text || '/' || position::text",
 }
 
@@ -354,27 +370,31 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 	after := snapshotErasureTables(t, store)
 
 	wantCounts := map[string]int64{
-		AccountErasureRecipientsDeleted:         2,
-		AccountErasureListMembershipsDeleted:    2,
-		AccountErasureQueueRowsDeleted:          1,
-		AccountErasureQueueRowsCleared:          2 + 1,
-		AccountErasureBodiesCleared:             3,
-		AccountErasureVariablesCleared:          4 + 1,
-		AccountErasureActorColumnsReplaced:      11 + 1 + 1,
-		AccountErasureNotesCleared:              3 + 1,
-		AccountErasureChangesCleared:            2,
-		AccountErasureApprovalRecipientsRemoved: 5,
-		AccountErasureApprovalPlaceholders:      3,
-		AccountErasureApprovalSendLinksDeleted:  1,
-		AccountErasureTrackingEventsDeleted:     0,
-		AccountErasureTrackingLinksCleared:      0,
-		AccountErasureInboxItemsDeleted:         1,
-		AccountErasureInboxItemsNamingDeleted:   1,
-		AccountErasureSuppressionsDeleted:       2,
-		AccountErasureUnsubscribesDeleted:       1,
-		AccountErasureAttachmentsDeleted:        2,
-		AccountErasureHistoryViewsDeleted:       0,
-		AccountErasureDevicesDeleted:            2,
+		AccountErasureRecipientsDeleted:          2,
+		AccountErasureListMembershipsDeleted:     2,
+		AccountErasureQueueRowsDeleted:           1,
+		AccountErasureQueueRowsCleared:           2 + 1,
+		AccountErasureBodiesCleared:              3,
+		AccountErasureVariablesCleared:           4 + 1,
+		AccountErasureActorColumnsReplaced:       11 + 1 + 1 + 2 + 2,
+		AccountErasureNotesCleared:               3 + 1,
+		AccountErasureChangesCleared:             2,
+		AccountErasureApprovalRecipientsRemoved:  5,
+		AccountErasureApprovalPlaceholders:       3,
+		AccountErasureApprovalSendLinksDeleted:   1,
+		AccountErasureTrackingEventsDeleted:      0,
+		AccountErasureTrackingLinksCleared:       0,
+		AccountErasureInboxItemsDeleted:          1,
+		AccountErasureInboxItemsNamingDeleted:    1,
+		AccountErasureSuppressionsDeleted:        2,
+		AccountErasureUnsubscribesDeleted:        1,
+		AccountErasureAttachmentsDeleted:         2,
+		AccountErasureHistoryViewsDeleted:        0,
+		AccountErasureDevicesDeleted:             2,
+		AccountErasureSchedulesStopped:           0,
+		AccountErasureScheduleRecipientsCleared:  0,
+		AccountErasureSendDraftsDeleted:          0,
+		AccountErasureSendDraftRecipientsRemoved: 0,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
@@ -390,9 +410,12 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		"mail_suppression_removals":         {"1"},
 		"mail_unsubscribes":                 {erasedPersonal + "/duyuru"},
 		"mail_unsubscribe_reactivations":    {"1", "2"},
+		"news_send_approvals":               {"news:1", "news:2"},
 		"templates":                         {"10000000-0000-4000-8000-000000000002"},
 		"mailing_lists":                     {"20000000-0000-4000-8000-000000000003"},
 		"template_versions":                 {"11000000-0000-4000-8000-000000000001"},
+		"notification_types":                {"mail.changed"},
+		"notification_type_revisions":       {"mail.changed/2"},
 		"template_content_sensitive_events": {"12000000-0000-4000-8000-000000000001"},
 		"sent_content_views":                {"13000000-0000-4000-8000-000000000001"},
 		"mail_tasks": {
@@ -448,10 +471,17 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 	t.Run("actor columns become Silinmiş kullanıcı", func(t *testing.T) {
 		for _, check := range []struct{ sql, want string }{
 			{`SELECT sent_by FROM mail_tasks WHERE id = '40000000-0000-4000-8000-00000000000a'`, DeletedUserSubject},
+			{`SELECT approved_by FROM news_send_approvals WHERE idempotency_key = 'news:1'`, DeletedUserSubject},
+			{`SELECT requested_by FROM news_send_approvals WHERE idempotency_key = 'news:1'`, otherSub},
+			{`SELECT approved_by FROM news_send_approvals WHERE idempotency_key = 'news:2'`, otherSub},
+			{`SELECT requested_by FROM news_send_approvals WHERE idempotency_key = 'news:2'`, DeletedUserSubject},
 			{`SELECT archived_by FROM templates WHERE id = '10000000-0000-4000-8000-000000000002'`, DeletedUserSubject},
 			{`SELECT archived_by FROM mailing_lists WHERE id = '20000000-0000-4000-8000-000000000003'`, DeletedUserSubject},
 			{`SELECT author_sub FROM template_versions WHERE id = '11000000-0000-4000-8000-000000000001'`, DeletedUserSubject},
 			{`SELECT author_name FROM template_versions WHERE id = '11000000-0000-4000-8000-000000000001'`, DeletedUserName},
+			{`SELECT author_sub FROM notification_type_revisions WHERE type = 'mail.changed' AND revision = 2`, DeletedUserSubject},
+			{`SELECT author_name FROM notification_type_revisions WHERE type = 'mail.changed' AND revision = 2`, DeletedUserName},
+			{`SELECT operator_changed_by FROM notification_types WHERE key = 'mail.changed'`, DeletedUserSubject},
 			{`SELECT actor_sub FROM template_content_sensitive_events WHERE id = '12000000-0000-4000-8000-000000000001'`, DeletedUserSubject},
 			{`SELECT actor_name FROM template_content_sensitive_events WHERE id = '12000000-0000-4000-8000-000000000001'`, DeletedUserName},
 			{`SELECT actor_sub FROM sent_content_views WHERE id = '13000000-0000-4000-8000-000000000001'`, DeletedUserSubject},
@@ -892,7 +922,7 @@ func TestEraseAccountWithoutAddressesStillReplacesTheSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts := receiptCounts(t, receipt); counts[AccountErasureActorColumnsReplaced] != 11+1+1 || counts[AccountErasureRecipientsDeleted] != 0 {
+	if counts := receiptCounts(t, receipt); counts[AccountErasureActorColumnsReplaced] != 11+1+1+2+2 || counts[AccountErasureRecipientsDeleted] != 0 {
 		t.Errorf("counts = %v", counts)
 	}
 	// The names the subject's own rows carry are still searched for.

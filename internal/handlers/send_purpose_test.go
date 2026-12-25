@@ -79,7 +79,7 @@ func TestChoosePurpose(t *testing.T) {
 }
 
 // While every duyuru send obeys the recipients' preferences
-// (SKYNOTIFY_BULK_PREFERENCE; abonelik-cikisi 09), a duyuru send that names its
+// (SKYNOTIFY_BULK_PREFERENCE), a duyuru send that names its
 // purpose states whether its main purpose is promotion; islem never does,
 // and a body that names no purpose (an older client) still gets its default.
 func TestChoosePurposeNeedsTheCommercialStatement(t *testing.T) {

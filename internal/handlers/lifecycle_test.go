@@ -58,11 +58,11 @@ func (*lifecycleMailerStub) Start(context.Context, int) {}
 
 func (m *lifecycleMailerStub) SenderPaused() bool { return m.paused }
 
-func (*lifecycleMailerStub) TrackingAvailable() bool { return false }
-
-func (*lifecycleMailerStub) TrackingApplies(context.Context, uuid.UUID, *uuid.UUID) bool {
-	return false
+func (*lifecycleMailerStub) EngineState(context.Context) (mailer.EngineState, error) {
+	return mailer.EngineState{}, nil
 }
+
+func (*lifecycleMailerStub) TrackingAvailable() bool { return false }
 
 func (m *lifecycleMailerStub) Enqueue(context.Context, database.CreateMailTaskParams) (uuid.UUID, error) {
 	m.enqueueCalls++
@@ -91,6 +91,18 @@ func (*lifecycleMailerStub) EnqueueTrackedSingle(context.Context, database.Creat
 
 func (*lifecycleMailerStub) EnqueueWithRecipients(context.Context, mailer.EnqueueWithRecipientsParams) (uuid.UUID, error) {
 	return uuid.New(), nil
+}
+
+func (*lifecycleMailerStub) Schedule(context.Context, mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return mailer.Scheduled{ID: uuid.New()}, nil
+}
+
+func (*lifecycleMailerStub) EnqueuePeople(context.Context, []database.CreateSingleMailTaskParams, bool, mailer.SendsHook) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (*lifecycleMailerStub) SchedulePeople(context.Context, []mailer.ScheduleParams, mailer.SendsHook) ([]mailer.Scheduled, error) {
+	return nil, nil
 }
 
 func (lifecycleKeycloakStub) ListGroups(context.Context) ([]*gocloak.Group, error) {
@@ -534,6 +546,14 @@ func TestArchivedInternalListDoesNotFallThroughToKeycloak(t *testing.T) {
 
 func (lifecycleKeycloakStub) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {
 	return []*gocloak.User{}, nil
+}
+
+func (lifecycleKeycloakStub) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return []string{}, nil
+}
+
+func (failingLifecycleKeycloakStub) ClientRolesOf(context.Context, string, string) ([]string, error) {
+	return nil, errors.New("unexpected Keycloak role lookup")
 }
 
 func (failingLifecycleKeycloakStub) ClientRoleMembers(context.Context, string, string) ([]*gocloak.User, error) {

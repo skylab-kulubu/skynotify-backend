@@ -62,16 +62,16 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 - **Kim takip edilir (gönderim kuyruğa yazılırken sabitlenir):** bayrak açık;
   gönderim `tracking: true` istedi (`POST /v1/mail_tasks`, bir kişinin
   `POST /v1/mail_tasks/single` gönderimi, listeye ya da kişilere Mail onayı
-  isteği); satır toplu şeritte; şablon System değil ve hassas değil
+  isteği). Şablon ve şerit fark etmez: System ya da hassas şablon
   (`mail_task_content_sensitive()`, içerik panelinin tek tanımı; kişilere
   giden gönderimde içeriği hakkında bir şey söylemeyen şablon hassas
-  sayılır). Servislerin postaları bu kurala değil `SKYNOTIFY_TRACKING_SYSTEM`'e
-  bağlıdır (aşağıda, "Sistem postaları"); `SKYNOTIFY_TRACKING_OPERATOR=on`
+  sayılır) yalnız piksel alır, hiçbir bağlantısı yeniden yazılmaz: tek
+  kullanımlık bağlantı yönlendirmeden geçmez. Servislerin postaları bu
+  kurala değil `SKYNOTIFY_TRACKING_SYSTEM`'e bağlıdır (aşağıda, "Sistem postaları"); `SKYNOTIFY_TRACKING_OPERATOR=on`
   iken bir kişinin her gönderimi istese de istemese de takip edilir ve bu
-  paragrafın şablon ve bağlantı kuralı yerine sistem postalarınınki geçer
-  (aşağıda, "Operatör postaları"). Bayrak kapalıyken ya da şablon
-  System/hassasken alan yok sayılır: yanıt, gönderim ve onay isteği `tracking: false` der, satırlara
-  neden yazılmaz. Sonra alıcının Keycloak `sub`'ı biliniyor
+  paragrafın bağlantı kuralı yerine "Operatör postaları"ndaki geçer
+  (aşağıda). Bayrak kapalıyken alan yok sayılır: yanıt, gönderim ve onay
+  isteği `tracking: false` der, satırlara neden yazılmaz. Sonra alıcının Keycloak `sub`'ı biliniyor
   (`recipient_sub`: Keycloak grubu üyeleri ve kişilere tek tek gönderimde
   adresten bulunan hesap, aşağıda) ve core izin veriyor.
   core'a gönderimin veritabanı işlemi **başlamadan önce** sorulur (Mail
@@ -106,8 +106,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   ona grup üyeleri gibi sorulur; geri alma ve hesap silme bu satırları da
   kapsar. Servis hesabı Keycloak'ta kullanıcı okuyabilmeli (`view-users`;
   `GET /users/{id}` için zaten gerekiyor). Takip isteyen ve alabilen
-  `/single` gönderimi toplu şeride girer (operatör postası); sistem şeridi
-  istekle hiçbir zaman takip edilmez. Bir servisin token'ıyla gelen
+  `/single` gönderimi toplu şeride girer (operatör postası). Bir servisin token'ıyla gelen
   `/single` (Keycloak, core, Forms: hesap ve işlem postaları) takip isteyemez:
   alan yok sayılır, posta sistem şeridinde kalır ve yalnız
   `SKYNOTIFY_TRACKING_SYSTEM=on` iken takip edilir (aşağıda). Forms kaynağı
@@ -117,9 +116,9 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   gönderimde herkes takip edilir, gönderim durmaz.
   Uyarı satırı `"event":"tracking_preferences_unavailable"` (`"cause":"core"`
   ya da sorulmadıysa `"not_asked"`) gönderim kimliğini ve kişi sayısını yazar,
-  kimseyi adlandırmaz. System ya da hassas şablonun gönderiminde core'a hiç
-  sorulmaz.
-- **Bağlantılar:** takip edilen satırı olan gönderimde, bütün alıcıların
+  kimseyi adlandırmaz.
+- **Bağlantılar:** takip edilen satırı olan, şablonu System ya da hassas
+  olmayan gönderimde, bütün alıcıların
   postasında aynı olan `http`/`https` bağlantıları (sırayla, en çok 100)
   kendi 8 baytlık belirteçleriyle `mail_task_links`'e yazılır. Değişkenle
   kişiselleşmiş bağlantı (alıcıdan alıcıya değişen), `mailto:`, `tel:`, `#…`,
@@ -133,7 +132,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   için değişkenle kişiselleşmiş bağlantılar da kaydedilir ve yeniden yazılır;
   `mail_task_links.url` o kişiyi adlandırabilir. Hesap silme, yalnız kişiye
   giden gönderimin bağlantılarını boşaltır.
-- **Her `<a>` ayrı bağlantıdır** (yeniden yazım bileti 22): bağlantının
+- **Her `<a>` ayrı bağlantıdır**: bağlantının
   kimliği "(adres, o adresin postadaki kaçıncı `<a>`'sı)". Aynı adrese giden
   iki düğme iki satır, iki belirteç; `UNIQUE (task_id, url)` kalktı
   (göç `20261206200000`). Bir adresin `<a>` sayısı postadan postaya farklıysa
@@ -172,7 +171,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   Belirteci açık satırın postası relay'e giderken `<body>`'nin hemen
   arkasına 1×1 piksel (`<base>/t/o/<belirteç>`) alır, kayıtlı bağlantılar
   `<base>/t/c/<belirteç>/<bağlantı>` olur; başka hiçbir bayt değişmez,
-  altlığa cümle ya da bağlantı eklenmez (T8). Düz metin değişmez. Belirteci
+  altlığa cümle ya da bağlantı eklenmez. Düz metin değişmez. Belirteci
   kapalı satır (`tracking_disabled_at`) temiz gider. Bayrak kuyruğa yazıldıktan
   sonra kapatıldıysa posta temiz gider ve belirteç `flag_off` ile kapanır.
   `mail_queue.sent_at` relay'in postayı aldığı an.
@@ -184,6 +183,15 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
   `mails:read`'i olmayan, yalnız onaya sunan kişi de görür); gönderim
   satırları, Mail onayı isteği ve `POST /v1/mail_tasks/single` yanıtı
   `tracking` alanı taşır.
+- **Hiç takip edilemeyen gönderim:** alıcısının kaydını tutmayan posta
+  (`erase_after_send`, [hesap-silme-ve-tek-posta](hesap-silme-ve-tek-posta.md)).
+  Satır posta gidince silinir, açılmanın yazılacağı bir kayıt kalmaz. Yanıt
+  nedeni `tracking_skip_reason: "erase_after_send"` ile söyler:
+  `POST /v1/mail_tasks/single` (öteki gönderimlerde alan yoktur),
+  `GET /v1/mail_tasks`, `GET /v1/mail_tasks/{id}` ve
+  `GET /v1/mail_tasks/{id}/tracking` (öteki gönderimlerde `null`). Bir
+  alıcının `tracking_skip_reason`'ı ayrıdır: o, takipli bir gönderimde o
+  kişinin neden takip edilmediğidir.
 - **Hesap silme** kişiye giden satırların olaylarını siler, belirteçlerini
   siler (`tracking_token` NULL), kişiyi adlandıran (yazıldığı gibi ya da URL çözülmüş) ya da yalnız
   ona giden gönderimin bağlantılarının adresini boşaltır; sayaçlar
@@ -229,8 +237,7 @@ açılmasını hiçbir zaman engellemez).
     `auth.*` ve kilitli anahtar sözcükleri, hassas işaretli şablon, içeriği
     hakkında bir şey söylemeyen tekil posta): **yalnız piksel**, hiçbir
     bağlantı yeniden yazılmaz, `mail_task_links`'e hiçbir şey yazılmaz.
-    (Saklama işinin D7 kuralı da hassas gönderimin bağlantı adreslerini
-    boşaltır.)
+    (Saklama işi de hassas gönderimin bağlantı adreslerini boşaltır.)
   - Öteki sistem postası: piksel, ve tıklama adresi **yalnız şablonun
     kendisinin olduğu gibi yazdığı** bağlantılarda: `href`'inde hiçbir
     şablon eylemi (`{{…}}`) olmayan, dolayısıyla her alıcının postasında
@@ -249,14 +256,18 @@ açılmasını hiçbir zaman engellemez).
   `POST /v1/mail_tasks/single` yanıtı alıcı gerçekten takip ediliyorsa
   (belirteç aldıysa) `tracking: true`, core hayır dediği için edilmiyorsa
   `tracking: false` der. Satır nedenleri, raporlar, geri alma, hesap silme ve saklama aynıdır.
-- **Kişi raporu:** sistem şeridindeki gönderimin (`mail_queue.priority > 0`:
-  servis tekil postası, SkyNotify'ın Mail onayı bildirimi) kişileri
+- **Kişi raporu:** sistemin gönderdiği postanın (sistem şeridinde,
+  `mail_queue.priority > 0`, ve bir kişi göndermedi: servis tekil postası,
+  SkyNotify'ın Mail onayı bildirimi) kişileri
   `GET /v1/mail_tasks/{id}/tracking/recipients`'te `skynotify:mails:read`
   ile okunur; `sent_by` bir kişiyi (bildirimi doğuran isteyen ya da karar
   veren) adlandırsa da o kişi rol olmadan okuyamaz: sistem postasının
-  gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin takipli
-  gönderimi her zaman toplu şerittedir; `/v1`'e erişen gönderen onun kişi
-  listesini rol olmadan da okur ("Kim okur").
+  gönderen kişisi yoktur ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)). Kişinin kendi
+  gönderimi hangi şeritte olursa olsun, `/v1`'e erişen gönderen onun kişi
+  listesini rol olmadan da okur ("Kim okur"). İstisna: 2026-11-24'ten önce
+  kuyruğa girmiş sistem şeridi tekil postasında gönderenin kişi mi servis mi
+  olduğu yazılı değildir; o posta sistem postası sayılır ve kişi listesi yalnız
+  `skynotify:mails:read` ile okunur.
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_SYSTEM=off` + yeniden dağıtım: yeni
   sistem postaları takipsiz. Bilinen sınır: kapatmadan önce kuyruğa girmiş
   (saniyeler içinde giden) sistem postası takipli gider, daha önce gitmiş
@@ -344,12 +355,11 @@ kalabilir, ayrı ayrı geri alınır.
   `duyuru`); bayrak kapalıyken kutusuz giden tekil posta sistem şeridine
   (`bilgi`) giderdi. `SKYNOTIFY_MAIL_PURPOSE=on` iken `islem` amaçlı
   operatör gönderimi de takiplidir, toplu şeritte bekler ve `bilgi@`'dan
-  çıkar (yukarıda "Gönderim amacı ve kategori"). Sistem şeridindeki bir posta bu bayrakla hiçbir zaman
-  takip edilmez (kişi raporu kuralı buna dayanır, yukarıda).
+  çıkar (yukarıda "Gönderim amacı ve kategori").
 - **Geri dönüş:** `SKYNOTIFY_TRACKING_OPERATOR=off` + yeniden dağıtım: form
   kutuyu yeniden gösterir, yeni gönderim yalnız isterse takip edilir.
   Bayrak açıkken gönderilmiş, henüz onaylanmamış onay isteği `tracking: true`
-  taşır ve onaylanınca istemiş gibi gider (System/hassas şablonda takipsiz;
+  taşır ve onaylanınca istemiş gibi gider (System/hassas şablonda yalnız pikselle;
   Forms kaynağı takipsiz).
   Kuyrukta bekleyen takipli satır için ve tam geri dönüş için yukarıdaki
   `SKYNOTIFY_TRACKING=off`.
@@ -376,8 +386,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   kovası 50 olay denemesi/sn (patlama 50), en çok 8 eşzamanlı DB işlemi,
   işlem başına 500 ms bütçe ve 2048 girdilik/30 sn negatif önbellek vardır.
   Kova dolunca piksel ve kayıtlı yönlendirme yanıtı değişmez, olay atlanır.
-- Sınıflandırıcı sürümü `1`: UA sınıfı ve teslim zamanı sezgileri tasarım
-  notu 07 §3.2'deki gibidir. 5 sn içinde 3 farklı bağlantıya tıklamada aynı
+- Sınıflandırıcı sürümü `1`: UA sınıfı ve teslim zamanı sezgileri
+  `internal/tracking/classifier.go`'dadır. 5 sn içinde 3 farklı bağlantıya tıklamada aynı
   sürümdeki bütün patlama `scanner_likely` olur. IP hiç okunmaz; ham UA ve
   Referer saklanmaz. `/t/o` ve `/t/c` hata/bozuk yol dahil kendi yanıtını
   üretir: günlük yalnız uç adı, sonuç sınıfı ve süre taşır.
@@ -389,7 +399,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   listesini (`GET /v1/mail_tasks/{id}/tracking/recipients`) okur; sayılar,
   kuyruk ve içerik yine `skynotify:mails:read` ister. Uç `/v1`'dedir:
   `skynotify:access` taşımayan ekip postası Leader'ı oraya erişemez, kendi
-  gönderiminin kişilerini de göremez. Sistem şeridindeki gönderimin gönderen
+  gönderiminin kişilerini de göremez. Sistemin gönderdiği postanın gönderen
   kişisi yoktur. `skynotify:mails:tracking:read` ve
   `SKYNOTIFY_SENDER_SEES_RECIPIENTS` bu sürümle kalktı (ortamda kalan
   anahtar okunmaz). Kuyruk (`GET /{id}/queue`) ve içerik uçları
@@ -422,6 +432,48 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   `mails:read` ile açıktır. `tracking.TotalsMinRecipients` (10) yalnız saklama
   kuralında kalır ([ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md): 10'dan az takipli gönderimin
   kişisiz toplamı 1 yıl sonra silinir).
+- **Gönderimleri karşılaştırma:** `GET /v1/mail_tasks/report`
+  (`skynotify:mails:read`) gönderim listesinin satırlarını aynı süzgeç
+  (`from`, `to`, `kind`, `template_id`, `list_id`, `sent_by`, `source`, `q`, `status`)
+  ve sırayla döner, her birinin toplamlarıyla; sayfa en çok 100 satır, toplam
+  `X-Total-Count`'ta. Yalnız sayı döner; SkyNotify'ın artık bilmediği sayı `0`
+  değil `null`'dır:
+
+  | Alan | Anlamı | Ne zaman `null` |
+  |---|---|---|
+  | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
+  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
+  | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
+  | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
+
+  Çıkış bağlantısı gönderimi taşımaz, bu yüzden çıkış, adresin çıkmadan önce
+  aldığı son duyuru postasına yazılır. Geri alınan çıkış sayılmaz.
+- **CSV indirme:**
+
+  | Uç | Satırlar | Rol |
+  |---|---|---|
+  | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamlarıyla | `skynotify:mails:read` |
+  | `GET /v1/suppressions.csv` | engellenen adresler listesinin `reason` ve `q` süzgecine uyan bütün satırlar | listeyi okuyan roller |
+
+  UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
+  Bilinmeyen değer boş hücredir (takipsiz posta, 90 günü geçmiş açılma). `=`,
+  `+`, `-`, `@` ile başlayan hücre formül sayılmasın diye başına `'` alır.
+  Tarih ya da sayı sanılacak metin de alır (`5.1.10` Türkçe Excel'de
+  `05.01.2010` olurdu); toplamlar sayı, zamanlar tarih kalır.
+  Dosya 500'er satır okunup gönderilir, bellekte bütünü tutulmaz; yarıda bir
+  sayfa okunamazsa bağlantı kesilir, dosya tammış gibi bitmez. Her indirme
+  dosyadan önce `csv_downloads`'a yazılır: kim, ne zaman, kaç satır, hangi
+  gönderim, hangi süzgeç (arama metni ve gönderen yazılmaz, yalnız verildiği);
+  kayıt yazılamazsa dosya verilmez. Kayıt
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS` saklanır. `GET /v1/csv_downloads` kayıtları
+  yeniden eskiye listeler (`kind`, `task_id`, `from`, `to`, `_start`, `_end`;
+  bir sayfa en çok 100 satır, uzun aralık 100'e kısalır); yalnız
+  `skynotify:audit:read` okur, `skynotify:mails:read` yetmez.
+  Bir kişi aynı anda bir dosya indirir, süreç aynı anda en çok iki dosya
+  gönderir; aşılınca `429 csv.download_limit` ve `Retry-After`. 10 dakikada
+  bitmeyen dosya kesilir. Adı alınamayan Keycloak grubu "Adı alınamadı" yazılır.
 - **Onaylanan isteğin sonucu:**
   `GET /v1/mail_approvals/{id}` onaylanıp gönderilmiş istekte `result`
   döner; isteyen `skynotify:mails:read` olmadan da okur (erişim kuralı aynı:
@@ -471,7 +523,7 @@ satırı `"event":"tracking_withdrawal_ignored"`. Aşağıdaki "Etki" maddesi
 2026-11-24 öncesini anlatır; sonraki sürümde uç kalkar.
 
 Kişi my.'da takibi kapatınca (`enabled=false`) core bu ucu çağırırdı (tek
-yön core → SkyNotify, postada kapatma bağlantısı yok, T8). Hesap silme
+yön core → SkyNotify, postada kapatma bağlantısı yok). Hesap silme
 ucunun kalıbı, **uygulama izni**: public `/v1` yolu (2026-12'ye kadar
 `/internal/v1/tracking-withdrawals`, iç ağa sınırlıydı; eski yol kaldırıldı),
 `skynotify:access` zincirinden önce kayıtlı; token realm'in JWKS'i ile yerelde
@@ -519,8 +571,9 @@ Saklama süreleri kararının ([ADR 0062](https://github.com/skylab-kulubu/e-sky
 `off` (varsayılan, hiçbir şey koşmaz), `dry-run` (her kuralı çalıştırır,
 işlemi geri alır: yalnız sayar), `apply` (değiştirir), `purge` (tam geri
 dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okunmaz
-`apply`'a alınır. 90 gün beklenmez: D7 yalnız `apply`'da
-çalışır, ilk 90 gün apply yalnız D7'ye dokunur.
+`apply`'a alınır. 90 gün beklenmez: maskelenmiş ya da hassas gönderimin
+bağlantı adresleri yalnız `apply`'da boşalır, ilk 90 gün apply yalnız bunu
+yapar.
 
 - **Zamanlama:** açılışta ve saatte bir "zamanı geldi mi" denetlenir; aynı
   kipte son 23 saatte `ok`/`partial`/`refused_large`/`would_refuse_large`
@@ -546,7 +599,7 @@ dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okun
      1 yıl yönlendirir;
   3. 1 yıllık bağlantıların adresi boşalır (`expired`); maskelenmiş ya da
      sonradan hassaslaşmış (`mail_task_content_sensitive()`) gönderimin
-     bütün bağlantılarının adresi boşalır (`erased`, inceleme D7);
+     bütün bağlantılarının adresi boşalır (`erased`);
   4. postası 90 günden eski alıcıların olayları silinir (geri dönüşsüz:
      açılma/tıklamayı kişiye bağlayan satır kalmaz);
   5. kuyrukta bekleyen ya da 90 gün içinde olan postası kalmayan gönderim
@@ -574,7 +627,8 @@ dönüş, aşağıda). Açılışta `dry-run`; 1–2 dry-run makbuzu okunur okun
   bakmadan; kişisiz toplamlar ve bağlantılar kalır, eski postaların
   bağlantıları yönlendirir. Her koşuda tekrarlanır (zararsız); iş bitince
   kip **`apply`'a** alınır (`off`'a değil: `off`'ta 1 yıllık bağlantı
-  boşaltması, 10'dan az alıcılı toplamın 1 yıllık silinmesi ve D7 de durur; bayrak kapalıyken `apply` zararsızdır). Elle SQL
+  boşaltması, 10'dan az alıcılı toplamın 1 yıllık silinmesi ve hassas gönderimin bağlantı
+  boşaltması da durur; bayrak kapalıyken `apply` zararsızdır). Elle SQL
   gerekmez.
 - **Bilinen sınırlar:** (1) kişisiz toplam ilk alıcının 90 günü dolduğu
   koşuda bir kez yazılır; aynı gönderimin sonra giden alıcılarının o andan

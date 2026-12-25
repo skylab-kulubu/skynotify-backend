@@ -43,34 +43,34 @@ var accessProfiles = map[string]struct {
 	can   []string
 }{
 	"board": {chainStaff, boardRoles, "roles", []string{
-		"template.read", "list.read", "send.read", "send.to_list", "send.to_people", "send.control_own", "send.control_any",
+		"template.read", "list.read", "send.read", "send.to_list", "send.to_people", "send.draft", "send.control_own", "send.control_any",
 		"send.retry_own", "send.retry_any", "send.retry_uncertain", "news.prepare", "news.send", "approval.read_own",
 		"approval.read_any", "approval.submit", "approval.submit_to_list", "approval.decide", "suppression.read",
 		"suppression.read_bounces", "suppression.read_reactivations", "suppression.remove", "suppression.reactivate"}},
 	"admin": {chainStaff, adminRoles, "roles", []string{
-		"template.read", "list.read", "send.read", "send.to_list", "send.to_people", "send.control_own", "send.control_any",
+		"template.read", "list.read", "send.read", "send.to_list", "send.to_people", "send.draft", "send.control_own", "send.control_any",
 		"send.retry_own", "send.retry_any", "news.prepare", "news.send", "approval.read_own", "approval.read_any",
 		"approval.submit", "approval.submit_to_list", "suppression.read", "suppression.read_bounces",
 		"suppression.read_reactivations", "suppression.remove", "suppression.reactivate"}},
 	// Reads everything, writes nothing.
 	"dk": {chainStaff, dkRoles, "roles", []string{
-		"template.read", "list.read", "send.read", "send.read_content_views", "approval.read_own", "approval.read_any",
-		"suppression.read", "suppression.read_bounces", "suppression.read_reactivations"}},
-	"leader":             {chainCaptain, leaderRoles, "roles", []string{"template.read", "approval.read_own", "approval.submit"}},
+		"template.read", "list.read", "send.read", "send.read_content_views", "csv_download.read", "test_mail.read", "approval.read_own",
+		"approval.read_any", "suppression.read", "suppression.read_bounces", "suppression.read_reactivations"}},
+	"leader":             {chainCaptain, leaderRoles, "roles", []string{"template.read", "send.draft", "approval.read_own", "approval.submit"}},
 	"team seat, no role": {chainLeader, nil, "team_seat", []string{"approval.read_own"}},
 	// Without skynotify:access another role is worth nothing.
 	"team seat, an approver's role": {chainLeader, []string{"skynotify:mails:approve", "skynotify:mails:read"}, "team_seat", []string{"approval.read_own"}},
 	"template author": {chainStaff, withRole(leaderRoles, "skynotify:templates:write"), "roles", []string{
-		"template.read", "template.write", "approval.read_own", "approval.submit"}},
+		"template.read", "template.write", "send.draft", "approval.read_own", "approval.submit"}},
 	"list author": {chainStaff, withRole(leaderRoles, "skynotify:lists:read", "skynotify:lists:write"), "roles", []string{
-		"template.read", "list.read", "list.write", "approval.read_own", "approval.submit", "approval.submit_to_list"}},
+		"template.read", "list.read", "list.write", "send.draft", "approval.read_own", "approval.submit", "approval.submit_to_list"}},
 	"approver": {chainStaff, []string{"skynotify:access", "skynotify:mails:approve"}, "roles", []string{
 		"send.retry_own", "send.retry_any", "send.retry_uncertain", "approval.read_own", "approval.read_any", "approval.decide"}},
 	// mails:write alone: their own sends only, no News send.
 	"sender": {chainStaff, []string{"skynotify:access", "skynotify:mails:write"}, "roles", []string{
-		"send.to_list", "send.to_people", "send.control_own", "send.retry_own", "news.prepare", "approval.read_own"}},
+		"send.to_list", "send.to_people", "send.draft", "send.control_own", "send.retry_own", "news.prepare", "approval.read_own"}},
 	"sender to people": {chainStaff, withRole(leaderRoles, "skynotify:mails:send"), "roles", []string{
-		"template.read", "send.to_people", "approval.read_own", "approval.submit"}},
+		"template.read", "send.to_people", "send.draft", "approval.read_own", "approval.submit"}},
 	"access only":               {chainMember, []string{"skynotify:access"}, "roles", []string{"approval.read_own"}},
 	"nobody":                    {chainMember, nil, "none", nil},
 	"nobody, a role, no access": {chainMember, []string{"skynotify:mails:write", "skynotify:mails:send"}, "none", nil},
@@ -85,8 +85,11 @@ var accessRoutes = map[string][3]string{
 	"list.write":              {fiber.MethodPost, "/v1/mailing_lists", "{}"},
 	"send.read":               {fiber.MethodGet, "/v1/mail_tasks"},
 	"send.read_content_views": {fiber.MethodGet, "/v1/mail_tasks/:id/content-views"},
+	"csv_download.read":       {fiber.MethodGet, "/v1/csv_downloads"},
+	"test_mail.read":          {fiber.MethodGet, "/v1/mail_test_sends"},
 	"send.to_list":            {fiber.MethodPost, "/v1/mail_tasks", "{}"},
 	"send.to_people":          {fiber.MethodPost, "/v1/mail_tasks/single", "{}"},
+	"send.draft":              {fiber.MethodPut, "/v1/mail_task_drafts/:id", "{}"},
 	"send.control_own":        {fiber.MethodPost, "/v1/mail_tasks/:id/pause"},
 	"send.retry_own":          {fiber.MethodPost, "/v1/mail_tasks/:id/retry-failed"},
 	"news.prepare":            {fiber.MethodPost, "/v1/news_sends/preview", "{}"},

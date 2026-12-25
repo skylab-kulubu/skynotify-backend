@@ -9,7 +9,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 )
 
-// A person's own e-mail delivery (hub ticket rabbitmq-olaylar 10; ADR 0073):
+// A person's own e-mail delivery (ADR 0073):
 // which of their own addresses mail does not reach, read with their own
 // token (middlewares.AuthenticatePerson) at /v1/me/email-delivery. Only the
 // caller's own rows: those suppressed with their sub, and those of the

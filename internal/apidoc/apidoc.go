@@ -116,8 +116,9 @@ func liftOperationExtensions(item any) {
 
 // problemContent moves an error body that is the Problem schema to
 // application/problem+json, as apperrors.WriteProblem sends it (swag writes
-// every body under @Produce's application/json). core's document does the
-// same (ADR-0102).
+// every body under @Produce's own type, a CSV route's errors too). A file body
+// is a string: swag's "file" is no type of OpenAPI 3.1. core's document does
+// the same.
 func problemContent(item any) {
 	m, ok := item.(map[string]any)
 	if !ok {
@@ -132,16 +133,21 @@ func problemContent(item any) {
 		for _, response := range responses {
 			r, _ := response.(map[string]any)
 			content, _ := r["content"].(map[string]any)
-			media, ok := content["application/json"].(map[string]any)
-			if !ok || len(content) != 1 {
+			if len(content) != 1 {
 				continue
 			}
-			schema, _ := media["schema"].(map[string]any)
-			if schema["$ref"] != "#/components/schemas/Problem" {
-				continue
+			for mediaType, body := range content {
+				media, _ := body.(map[string]any)
+				schema, _ := media["schema"].(map[string]any)
+				if schema["type"] == "file" {
+					schema["type"] = "string"
+				}
+				if schema["$ref"] == "#/components/schemas/Problem" {
+					delete(content, mediaType)
+					content[ProblemContentType] = media
+				}
+				break
 			}
-			delete(content, "application/json")
-			content[ProblemContentType] = media
 		}
 	}
 }

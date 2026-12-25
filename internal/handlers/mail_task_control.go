@@ -2,12 +2,11 @@ package handlers
 
 import (
 	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// A send's controls (hub ticket duyuru-haber 05, G4; README, "Kısma ve görev
+// A send's controls (README, "Kısma ve görev
 // düzeyinde işlemler"): pause, resume and cancel. Only a bulk send has them:
 // its rows wait in the bulk lane, while a single mail is sent at once. A
 // direct sender (DirectSender: a person with skynotify:mails:write and
@@ -20,6 +19,9 @@ var (
 		fiber.StatusConflict)
 	errMailTaskCancelled = apperrors.New("mail_task.cancelled",
 		"The send was cancelled: it cannot be paused or resumed.",
+		fiber.StatusConflict)
+	errMailTaskNotStarted = apperrors.New("mail_task.not_started",
+		"The send is scheduled and has not gone out yet: it can be edited or cancelled, not paused.",
 		fiber.StatusConflict)
 	errMailTaskFinished = apperrors.New("mail_task.finished",
 		"Every recipient of the send has been handled: nothing is left to pause or cancel.",
@@ -45,7 +47,7 @@ const (
 //	@Failure		400	{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled or mail_task.finished"
+//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled, mail_task.finished; for a scheduled send that has not gone out mail_task.not_started, schedule.not_scheduled (it could not go out)"
 //	@ID				pauseMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/pause [post]
@@ -62,7 +64,7 @@ func (h *mailHandlerImpl) PauseTask(c fiber.Ctx) error { return h.controlTask(c,
 //	@Failure		400	{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.cancelled"
+//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.cancelled; for a scheduled send that has not gone out mail_task.not_started, schedule.not_scheduled (it could not go out)"
 //	@ID				resumeMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/resume [post]
@@ -71,7 +73,7 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 // CancelTask godoc
 //
 //	@Summary		Cancel a send
-//	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). Who may pause it may cancel it.
+//	@Description	The send's pending recipients are written failed with 'cancelled', nothing tried (counted in recipient_counts.cancelled, never making the send read failed); rows being sent finish. A cancelled send stays cancelled (200). A scheduled send that has not gone out, a single mail too, is cancelled whole: it never goes out, and has no recipient to count. Who may pause it may cancel it. Inbox items the send wrote stay: inbox_written says how many.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"Task ID"
@@ -79,7 +81,7 @@ func (h *mailHandlerImpl) ResumeTask(c fiber.Ctx) error { return h.controlTask(c
 //	@Failure		400	{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID"
 //	@Failure		403	{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk or mail_task.finished"
+//	@Failure		409	{object}	apperrors.Problem	"mail_task.not_bulk, mail_task.finished; schedule.firing: the scheduled send is going out right now, try again in a moment; schedule.not_scheduled: it could not go out"
 //	@ID				cancelMailTask
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/cancel [post]
@@ -103,6 +105,9 @@ func (h *mailHandlerImpl) controlTask(c fiber.Ctx, control taskControl) error {
 		}
 		if !DirectSender(c) && task.SentBy != caller.sub {
 			return apperrors.ErrForbidden
+		}
+		if deref(task.ScheduleState) != "" && *task.ScheduleState != scheduleStateFired {
+			return controlSchedule(ctx, q, task, control, caller.sub, callerName)
 		}
 		if !task.Bulk {
 			return errMailTaskNotBulk
@@ -155,12 +160,5 @@ func (h *mailHandlerImpl) controlTask(c fiber.Ctx, control taskControl) error {
 	if err != nil {
 		return err
 	}
-	sends, err := h.db.ListMailTaskSends(ctx, database.ListMailTaskSendsParams{TaskID: &id, Limit: 1})
-	if err != nil {
-		return err
-	}
-	if len(sends) == 0 {
-		return pgx.ErrNoRows
-	}
-	return c.JSON(h.mailTaskItems(ctx, sends)[0])
+	return h.answerSend(c, id)
 }

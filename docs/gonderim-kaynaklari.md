@@ -37,12 +37,51 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
-  `already_received` sayılır. Aynı kayıt aynı kitleye ikinci kez
+  `already_received` sayılır. Adresini sonradan değiştiren kişi de almış
+  sayılır (`recipient_sub`); yalnız eski adresine ulaşmamış ve ulaşmayacak
+  olan (kalıcı ret, eşleşmiş kalıcı geri dönüş, bastırılmış adres, tercih)
+  yeni adresinde alır. Aynı kayıt aynı kitleye ikinci kez
   `409 news_send.already_sent` (`params.task_id`) döner; iptal edilmiş
   gönderim sayılmaz (iptal edilen alıcıya yeniden gönderilir, bkz.
   "Kısma ve görev düzeyinde işlemler"). Kuyruğa alırken
   başarısız yazılan satır (bastırılmış ya da çıkmış adres, render hatası)
   `source_ref` taşımaz.
+- **Eksik kalanlara gönder.** `POST /v1/news_sends/{id}/resend-missing`
+  (gövdesiz; doğrudan gönderen): bitmiş ya da iptal edilmiş gönderimin
+  kitlesi core'dan yeniden sorulur, kaydın postasını hiç almamış olanlara
+  (sonradan üye olan, adresi sonradan doğrulanan, satırı iptal edilen) gider.
+  - İçerik ilk gönderimindir: aynı değişkenler, aynı `source_version` ve anlık
+    görüntü. CMS'e sorulmaz; kaydın yeni sürümü gitmez. İçeriği saklama
+    süresinden sonra boşalmış gönderim `409 news_send.content_cleared`.
+  - Kimseye ikinci kez gitmez. Gitmiş, gitmiş olabilecek (`uncertain`) ve hata
+    almış satırların kişileri `already_received` sayılır; geçici hatalar ilk
+    gönderimde "başarısızları yeniden dene" ile döner. Tercih, çıkış ve
+    bastırma yeniden okunur: arada çıkan kişiye posta gitmez.
+  - Geçici hatayla kalan kişi, o satır artık yeniden denenemiyorsa eksik
+    sayılır: gönderimi iptal edilmişse ya da kuyruğa alınalı (zamanlanmışsa
+    başlayalı) 7 günü geçmişse. Satır kaydı bırakır (`source_ref` boşalır) ve
+    bir daha kuyruğa dönmez, böylece ikinci posta doğmaz. Sunucunun yanıtı
+    hiç gelmemiş satır (`send failed:`) bırakmaz: posta gitmiş olabilir. Elle
+    yeniden denenmiş satır da, önceki hatası böyleyse, belirsizse ya da artık
+    bilinmiyorsa bırakmaz.
+  - Gönderimin gidecek satırı varken (sürüyor, duraklatılmış, iptali bitiyor)
+    `409 news_send.still_sending`. Aynı kitleye süren bir ek gönderim varsa
+    `409 news_send.resend_open` (`params.task_id` o ek). Aynı anda gelen
+    isteklerden biri gönderir. Eksik yoksa ya da eksiklerin hiçbirine posta
+    gidemiyorsa (hepsi bastırılmış ya da çıkmış; `params.failed` sayısı) ek
+    yazılmaz: `422 news_send.no_recipients`.
+  - Ek, kendi görevidir: `source_ref` aynı, `source_audience` ilk
+    gönderiminki + `#ek-<n>`, `source_counts.resend_of` ilk gönderim. Ekten
+    istenen ek de ilk gönderimi tamamlar.
+- **Gönderimin kaynağı.** `GET /v1/mail_tasks` ve `GET /v1/mail_tasks/{id}`
+  haber gönderiminde `source` taşır (`ref`, `slug`, `version`,
+  `audience_type`, `teams`, `resend_of`). `source.current_version` kaydın
+  şimdiki sürümüdür; yalnız tek gönderimde, CMS'ten en çok 2 saniyede okunur,
+  okunamazsa `null` (görev yine 200). `source.current_state` nedenini söyler:
+  `published` (yayında), `not_published` (CMS'te bu slug'la yayımlanmış kayıt
+  yok: arşivlenmiş ya da silinmiş), `unavailable` (CMS yanıt vermedi). Üçünde
+  de "Eksik kalanlara gönder" açıktır; panel `not_published` iken uyarır. `GET /v1/mail_tasks?source=news:<slug>`
+  kaydın bütün gönderimlerini ve eklerini verir; CSV ve rapor ucu da alır.
 - **Posta.** System template `club.news` (skynotify-frontend, Template seed);
   yoksa `409 news_send.template_missing`. Kanonik slug 200 karakteri aşarsa
   `400 news_send.slug_too_long`. Birden çok ekipli gönderimde görevin
@@ -68,12 +107,62 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   - `POST /v1/news_sends/test`: postayı yalnız çağıranın token'daki doğrulanmış
     adresine gönderir; konu "[Deneme]" ile başlar, kaynağı yoktur ("bir kez"e
     ve rapora girmez). Örnek çıkış bağlantısı yalnız gövdededir, List-Unsubscribe
-    başlığı yoktur. Kişi başına dakikada en çok 3 (`429`).
+    başlığı yoktur. Kişi başına dakikada en çok 3 (`429`); test postasının
+    saatlik sınırına da sayılır, onun gibi kaydedilir ve gönderim listesinde
+    görünmez ([`test-postasi.md`](test-postasi.md)).
   - `POST /v1/news_sends/count`: core'un yalnız sayıları (`countOnly`, adres
     okunmaz): üyeler, takipçiler, atlananlar; `already_received` kaydın bugüne
     dek ulaştığı posta kutusu sayısı (bu kitleden atlanacakların üst sınırı;
     kesin sayı gönderimde); bu kitleye gönderim varsa `already_sent_task_id`.
   - `GET /v1/news_sends/availability`: `SKYNOTIFY_NEWS_SEND` açık mı.
+- **Kutu.** `MANUAL_INBOX_CHANNEL` açıkken `channels` ile kaydın başlığı,
+  özeti ve bağlantısı kişinin uygulama içi kutusuna da, ya da yalnız oraya
+  yazılır; bir kayıttan bir kişiye bir öğe
+  ([`inbox.md`](inbox.md#elle-gönderim-manual_inbox_channel)).
+
+### core'da onaylanan haber (`POST /v1/news_sends/approved`)
+
+Panelde onaylanan haberin postasını core'un servis hesabı gönderir. Mail
+onayına girmez, çünkü onay core'da oldu. Kişinin doğrudan gönderimi
+(`POST /v1/news_sends`) değişmez; iki yol aynı anahtarı (`SKYNOTIFY_NEWS_SEND`),
+aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
+
+- **Yetki.** `skynotify:news:send` rolü ve core'un kendi servis hesabı
+  (`client_id` = `azp` = `core`). Rolü taşısa da kişinin token'ı
+  (`auth.service_account_required`) ve başka servis hesabı 403 alır. Ayrı rol,
+  çünkü `skynotify:mails:write` kişilerde de vardır ve ucu tek başına core'a
+  daraltmaz. Rol Keycloak'ta core'a verilene kadar uç kimseye açık değildir.
+- **İstek.** `POST /v1/news_sends`'in alanları ve: `expected_version` (core'un
+  inscribed'a yayımladığı sürüm), `approved_in` (`core`), `approved_by`,
+  `requested_by` (Keycloak `sub`'ları; sunanın hesabı yoksa `null`),
+  `self_approved`. Kategori istekte yoktur, core'un kitle cevabından gelir.
+  Yalnız posta gider: `inbox` isteyen istek `400 send.inbox_not_supported`.
+- **Tekrar anahtarı.** `Idempotency-Key` başlığı zorunlu
+  (`400 news_send.idempotency_key_required`) ve gönderim durdukça saklanır.
+  Aynı anahtar ilk cevabı döner (`Idempotent-Replayed: true`), kayıt sonradan
+  arşivlenmiş olsa da; başka istekle `422 news_send.idempotency_key_reused`.
+  `expected_version`, `approved_by` ve `requested_by` karşılaştırılmaz: hesabı
+  silinen kişi yeniden denemeyi bozmaz.
+- **Sürüm.** Okunan kayıt beklenenden eskiyse 1 ve 2 saniye sonra yeniden
+  okunur; hâlâ eskiyse `503 news_send.record_behind` (`Retry-After: 30`).
+  Daha yeniyse o sürüm gider: `source.version` giden, `expected_version`
+  beklenen sürümdür. Arşivli ya da bilinmeyen kayıt
+  `409 news_send.not_published`.
+- **"Devamını oku"** `SKYNOTIFY_NEWS_READ_MORE=pages` iken kaydın
+  `canonicalUrl`'una gider (yalnız `https`; yoksa sitedeki sayfasına). `home`
+  iken sitede haber sayfası yoktur: `summary` isteği tam metin gider,
+  bağlantı ana sayfadır. Cevaptaki `format` giden biçimdir.
+- **Yeniden deneme.** `503` ve `409 news_send.cancel_finishing` aynı anahtarla
+  yeniden denenir; öteki 4xx cevaplar kesindir. `409 news_send.already_sent`
+  bu kitleye daha önce giden gönderimin kimliğini verir (`params.task_id`).
+- **Kayıt.** Onaylayan, sunan, anahtar ve cevap `news_send_approvals`'ta, görevle
+  aynı işlemde yazılır.
+
+**Sonuç: `GET /v1/news_sends/{id}`.** Haber gönderiminin durumu, sayıları,
+kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
+`skynotify:mails:read` her haber gönderimini okur. core'un servis hesabı
+`skynotify:news:send` ile yalnız kendi gönderimlerini okur, ötekiler 404'tür:
+`mails:read` ona herkesin adresini ve postasını da açardı.
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
@@ -116,8 +205,9 @@ hiçbir SkyNotify ucuna giremez. Onaylanan isteğinin sonucunu
 **Kişinin ekipleri.** `GET /v1/me/team_audiences` lider olduğu ekipleri yol
 sırasında verir: `id`, `path`, `code`, `display_name`, ağaç (`parent_id`,
 `depth`), sabit kategori (`team:<id>:duyuru`) ve alıcı sayısı (ekibin ve alt
-ekiplerinin e-postası olan üyeleri, Leader grupları dahil, kişi başı bir; adres
-ve ad yok). Anahtar kapalıyken `404 team_mail.off`.
+ekiplerinin hesabı açık, e-postası doğrulanmış üyeleri, Leader grupları dahil,
+kişi başı bir; adres ve ad yok; atlananlar `group_skipped`'te,
+[gonderim-motoru.md](gonderim-motoru.md#grubun-atlanan-üyeleri)). Anahtar kapalıyken `404 team_mail.off`.
 
 **Onay isteği.** `team_ids` (1..50) `mail_list_id`, `recipients` ve
 `form_source_id` yerine seçilir; `skynotify:lists:read` gerekmez. Her ekip

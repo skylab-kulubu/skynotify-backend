@@ -190,7 +190,7 @@ func TestTheServerAppLogsMeasuresAndTracesEveryRequestByItsRoute(t *testing.T) {
 	}
 }
 
-// SkyNotify's zerolog lines follow the contract (§2.1): time in UTC with
+// SkyNotify's zerolog lines follow the contract: time in UTC with
 // milliseconds, level in lower case, msg, service, and the request's and the
 // trace's ids from the event's context.
 func TestTheServiceLoggerWritesTheContractsFields(t *testing.T) {

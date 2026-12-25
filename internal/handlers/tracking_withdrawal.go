@@ -14,14 +14,13 @@ import (
 )
 
 // TrackingWithdrawalHandler serves PUT /v1/tracking-withdrawals/{sub}: core
-// telling SkyNotify that a person turned open and click tracking off on my.
-// (hub ticket iletisim-servisi 14c and 16; design note 07 §4.6, §4.7). It is
+// telling SkyNotify that a person turned open and click tracking off on my. It is
 // a public route with an application permission: core's service account token
 // with skynotify:tracking:withdraw, never a person's (until 2026-12 it was
 // /internal/v1/tracking-withdrawals, on the Docker network only).
-// Since B9 (ADR-0074 addendum of 2026-11-24: every mail is tracked, an
-// objection no longer stops it) the route is kept for one release only, so
-// a core from before B9 still gets its success: it checks the caller and
+// Since every mail is tracked (ADR-0074 addendum of 2026-11-24: an objection
+// no longer stops it) the route is kept for one release only, so
+// a core from before that still gets its success: it checks the caller and
 // the subject as before, answers 204 and changes nothing. No token is
 // closed and no opening or click is deleted. The route then goes.
 type TrackingWithdrawalHandler struct {
@@ -58,7 +57,7 @@ const (
 // Withdraw godoc
 //
 //	@Summary		Tracking withdrawal (core): answered, nothing changes
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Since B9 every mail is tracked: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.
+//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with SkyNotify's role skynotify:tracking:withdraw, issued for skynotify, may call it. A person's token is refused with 403 whatever roles it holds (Kişinin token'ı rolü taşısa da 403 alır). Every mail is tracked since 2026-11-24: the route checks the caller and the subject, answers 204 and changes nothing. Each caller has a budget of 120 calls a minute (429 with Retry-After). Errors are RFC 7807 problems with a fixed code and never echo the subject.
 //	@Tags			Servisler arası
 //	@Produce		json
 //	@Param			sub	path	string	true	"The person's Keycloak subject (lower-case UUID)"
@@ -73,7 +72,7 @@ const (
 //	@x-badges		[{"name":"Uygulama izni (yalnız servis hesabı)"}]
 //	@Router			/tracking-withdrawals/{sub} [put]
 //
-// Withdraw answers the withdrawal and does nothing (B9). The subject is never
+// Withdraw answers the withdrawal and does nothing. The subject is never
 // logged or echoed: logs carry fixed codes only.
 func (h TrackingWithdrawalHandler) Withdraw(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")

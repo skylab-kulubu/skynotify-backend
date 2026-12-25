@@ -17,7 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
-// Open and click tracking's withdrawal and retention (design note 07 §4.7).
+// Open and click tracking's withdrawal and retention.
 
 const (
 	retentionTemplate          = "10000000-0000-4000-8000-0000000000aa"
@@ -314,7 +314,7 @@ func retentionCounts(r *TrackingRetentionReport) TrackingRetentionCounts {
 // and their events go; a send all of whose mail is past it closes. The counts
 // of a send of fewer than 10 go a year after it was created. A link goes a
 // year after it was written (expired), and at once when its send is masked
-// or sensitive now (D7, erased). A dry run counts exactly what apply then
+// or sensitive now (erased). A dry run counts exactly what apply then
 // changes, from the same statements, and changes nothing.
 func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 	s := retentionStore(t)
@@ -355,7 +355,7 @@ func TestTrackingRetentionDryRunCountsWhatApplyChanges(t *testing.T) {
 		VALUES ($1, 3, 2, 2, 1, now() - interval '275 days')`, old.task); err != nil {
 		t.Fatal(err)
 	}
-	// A recent send masked since (D7), and one whose template turned sensitive.
+	// A recent send masked since, and one whose template turned sensitive.
 	masked := seedSend(t, s, retentionTemplate, 10, []int{10}, tracked(10, 1, 1))
 	if _, err := s.Conn.Exec(ctx, `UPDATE mail_tasks SET content_masked_at = now() WHERE id = $1`, masked.task); err != nil {
 		t.Fatal(err)
@@ -662,7 +662,7 @@ func TestTrackingRetentionPurgeDeletesEveryEvent(t *testing.T) {
 	}
 }
 
-// The retention run empties links (expired, D7) of a send another recipient
+// The retention run empties links (expired or erased) of a send another recipient
 // of which may be clicking: it takes the send's queue rows before any link,
 // so it waits for the click, and the click never waits behind its link lock.
 func TestTrackingRetentionWaitsForAnInFlightClick(t *testing.T) {

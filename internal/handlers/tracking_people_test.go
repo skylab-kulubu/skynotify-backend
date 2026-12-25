@@ -14,7 +14,7 @@ func TestTrackingPeopleReadableByMailsReadAndTheSender(t *testing.T) {
 	const sender = "6d3c3a52-1f1b-4c1e-9d6a-1d0c9b7e2a10"
 	const other = "0b8a0f43-6f7e-4d3a-8f2b-5c1d2e3f4a50"
 	person := database.TrackingTaskAccessRow{SentBy: sender}
-	system := database.TrackingTaskAccessRow{SentBy: sender, SystemLane: true}
+	system := database.TrackingTaskAccessRow{SentBy: sender, SystemMail: true}
 	reader := []string{"skynotify:access", MailsReadRole}
 	access := []string{"skynotify:access"}
 	oldRole := []string{"skynotify:access", "skynotify:mails:tracking:read"}

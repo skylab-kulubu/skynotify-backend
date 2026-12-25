@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
 // summaryTimeZone is where the club is. "Sent today" on the home screen has to
@@ -50,6 +52,15 @@ const (
 	SendStatusSending SendStatus = "sending"
 	// SendStatusSent: none failed, none queued, at least one sent.
 	SendStatusSent SendStatus = "sent"
+	// SendStatusScheduled: a scheduled send that has not gone out yet, its
+	// recipients not read.
+	SendStatusScheduled SendStatus = "scheduled"
+	// SendStatusFireFailed: a scheduled send that could not go out and will
+	// not: it reached nobody (SendSchedule.Error says why).
+	SendStatusFireFailed SendStatus = "fire_failed"
+	// SendStatusCancelled: a scheduled send cancelled before its time: it
+	// reached nobody. One cancelled after it went out reads by its recipients.
+	SendStatusCancelled SendStatus = "cancelled"
 )
 
 const (
@@ -87,12 +98,12 @@ func parseSendStatusFilter(raw string) (*string, error) {
 	switch status {
 	case "":
 		return nil, nil
-	case SendStatusFailed, SendStatusSending, SendStatusSent:
+	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed, SendStatusCancelled:
 		value := string(status)
 		return &value, nil
 	default:
 		return nil, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"status": "must be one of failed, sending, sent",
+			"status": "must be one of failed, sending, sent, scheduled, fire_failed, cancelled",
 		})
 	}
 }
@@ -126,9 +137,9 @@ type QueueCounts struct {
 // QueueTotals is a send's recipients by status, and how many of them the
 // suppression list touched: suppressed (written failed, never sent: their
 // address is suppressed; counted in failed too), suppressed_but_sent (account
-// mail sent to a suppressed address anyway, flagged; counted in their status)
-// and undelivered (sent, then a delivery status notification said the
-// address does not exist; counted in sent).
+// mail sent to a suppressed address anyway, flagged; counted in their status),
+// undelivered (the address does not take the mail, refused while sending or
+// reported so later) and refused (the ones refused while sending).
 type QueueTotals struct {
 	QueueCounts
 	// Written failed, never sent, skipped: the address is suppressed — a bounce, an unsubscribe, a missing contact consent (in failed too).
@@ -143,8 +154,10 @@ type QueueTotals struct {
 	Ambiguous int64 `json:"ambiguous"`
 	// Account mail sent to a suppressed address anyway, flagged (in its status too).
 	SuppressedButSent int64 `json:"suppressed_but_sent"`
-	// Sent, then a delivery status notification said the address does not exist (in sent too).
-	Undelivered int64 `json:"undelivered"`
+	// The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
+	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
+	// The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.
+	Refused *int64 `json:"refused" extensions:"x-nullable"`
 	// Skipped, never sent: the send was cancelled while the recipient was still pending (in failed too).
 	Cancelled int64 `json:"cancelled"`
 }
@@ -155,6 +168,12 @@ type SendCounts struct {
 	Failed  int64 `json:"failed"`
 	Sending int64 `json:"sending"`
 	Sent    int64 `json:"sent"`
+	// Scheduled for later and not gone out yet.
+	Scheduled int64 `json:"scheduled"`
+	// Scheduled sends that could not go out.
+	FireFailed int64 `json:"fire_failed"`
+	// Scheduled sends cancelled before their time.
+	Cancelled int64 `json:"cancelled"`
 }
 
 // DailySent is the mail sent on one calendar day in the summary's time zone.
@@ -219,10 +238,120 @@ type SendSummary struct {
 	// True while SKYNOTIFY_LIST_CONSENT=on, as tracking-mode says it: the list send form shows the own event statement box.
 	ListConsentAvailable bool `json:"list_consent_available"`
 	// Until when the bulk lane takes nothing because the relay throttled the account (SMTP 421, 432, 4.7.x; Graph 429, 503; SKYNOTIFY_THROTTLE_PAUSE): lists, groups and News sends wait, single mail goes. Null when not held.
-	BulkHeldUntil *time.Time     `json:"bulk_held_until"`
-	SendCounts    SendCounts     `json:"send_counts"`
-	DailySent     []DailySent    `json:"daily_sent"`
-	RecentSends   []MailTaskItem `json:"recent_sends"`
+	BulkHeldUntil *time.Time `json:"bulk_held_until"`
+	// The sender engine as it stands: its lanes, the send budget, and what needs someone. kind does not narrow it.
+	Engine      SendEngine     `json:"engine"`
+	SendCounts  SendCounts     `json:"send_counts"`
+	DailySent   []DailySent    `json:"daily_sent"`
+	RecentSends []MailTaskItem `json:"recent_sends"`
+}
+
+// SendEngine is the sender engine as it stands: counts and times only, never a
+// person, an address or a send.
+type SendEngine struct {
+	Lanes  EngineLanes  `json:"lanes"`
+	Budget EngineBudget `json:"budget"`
+	// The paused sends, by why.
+	PausedSends EnginePausedSends `json:"paused_sends"`
+	// Recipients of the last 7 days whose mail may have gone out: nobody sends them again unless someone retries their send's failures with include_uncertain.
+	UncertainRecipients int64 `json:"uncertain_recipients"`
+	// Failed recipients of the last 7 days a retry of their send's failures would put back now (retryable, over every send).
+	RetryableRecipients int64 `json:"retryable_recipients"`
+	// The scheduled sends that have not gone out yet.
+	Schedules   EngineSchedules   `json:"schedules"`
+	Last24Hours EngineLast24Hours `json:"last_24_hours"`
+}
+
+// EngineLanes are the queue's two lanes: bulk (lists, groups, approved and
+// News sends) and system (single mail a person waits for). Their pending and
+// processing add up to queue_counts.
+type EngineLanes struct {
+	Bulk   EngineLane `json:"bulk"`
+	System EngineLane `json:"system"`
+}
+
+// EngineLane is one lane of the queue.
+type EngineLane struct {
+	// Recipients still to be sent, a paused send's too.
+	Pending    int64 `json:"pending"`
+	Processing int64 `json:"processing"`
+	// For how many seconds the longest waiting recipient has been due; null when none is due (a paused send's are not, nor one waiting for its next attempt).
+	OldestPendingSeconds *int64 `json:"oldest_pending_seconds"`
+}
+
+// EngineBudget is the send budget's two windows: the last minute
+// (SKYNOTIFY_RATE_PER_MINUTE) and the last 24 hours
+// (SKYNOTIFY_DAILY_RECIPIENT_BUDGET).
+type EngineBudget struct {
+	Minute EngineBudgetWindow `json:"minute"`
+	Day    EngineBudgetWindow `json:"day"`
+}
+
+// EngineBudgetWindow is what one window of the send budget took, as the
+// budget counts it, and its limit.
+type EngineBudgetWindow struct {
+	// What both lanes took. May pass limit: the system lane never waits for the budget.
+	Used int `json:"used"`
+	// 0: no limit.
+	Limit int `json:"limit"`
+	// What the bulk lane took.
+	BulkUsed int `json:"bulk_used"`
+	// The bulk lane's share of limit: at it, bulk mail waits. 0: no limit.
+	BulkLimit int `json:"bulk_limit"`
+}
+
+// EnginePausedSends counts the paused sends by why.
+type EnginePausedSends struct {
+	Operator int64 `json:"operator"`
+	// Paused by SkyNotify: too many recipients failed at the relay.
+	FailureRate int64 `json:"failure_rate"`
+}
+
+// EngineSchedules is the scheduled sends still to go out.
+type EngineSchedules struct {
+	// How many wait for their time, or for another attempt.
+	Waiting int64 `json:"waiting"`
+	// How many of them go out within 7 days.
+	Next7Days int64 `json:"next_7_days"`
+	// When the next one is due; null with none waiting. Of one that could not go out yet it is the next attempt, of one going out now the time another process may take it over. More than a minute in the past: no process fires them.
+	NextAt *time.Time `json:"next_at"`
+}
+
+// EngineLast24Hours counts what the engine lived through in the last 24
+// hours.
+type EngineLast24Hours struct {
+	// Replies of the relay that held the bulk lane (bulk_held_until).
+	Throttles int64 `json:"throttles"`
+	// Sends that paused themselves, their failure rate past the threshold.
+	FailurePauses int64 `json:"failure_pauses"`
+	// Retries of a send's failures someone asked for.
+	RetryRequests int64 `json:"retry_requests"`
+	// Recipients whose mail may have gone out, written so.
+	Uncertain int64 `json:"uncertain"`
+	// Scheduled sends that went out at their time.
+	SchedulesFired int64 `json:"schedules_fired"`
+	// Scheduled sends given up on: they reached nobody.
+	ScheduleFailures int64 `json:"schedule_failures"`
+}
+
+func sendEngine(state mailer.EngineState) SendEngine {
+	lane := func(s mailer.LaneState) EngineLane {
+		out := EngineLane{Pending: s.Pending, Processing: s.Processing}
+		if s.OldestDue != nil {
+			seconds := int64(s.OldestDue.Seconds())
+			out.OldestPendingSeconds = &seconds
+		}
+		return out
+	}
+	return SendEngine{
+		Lanes:               EngineLanes{Bulk: lane(state.Bulk), System: lane(state.System)},
+		Budget:              EngineBudget{Minute: EngineBudgetWindow(state.Minute), Day: EngineBudgetWindow(state.Day)},
+		PausedSends:         EnginePausedSends{Operator: state.PausedByOperator, FailureRate: state.PausedByFailureRate},
+		UncertainRecipients: state.Uncertain,
+		RetryableRecipients: state.Retryable,
+		Schedules:           EngineSchedules{Waiting: state.Schedules.Waiting, Next7Days: state.Schedules.NextWeek, NextAt: state.Schedules.Next},
+		Last24Hours:         EngineLast24Hours(state.Last24Hours),
+	}
 }
 
 // TrackingMode is how SkyNotify tracks a person's send: what the send form needs
@@ -239,12 +368,14 @@ type TrackingMode struct {
 	PromotionalAvailable bool `json:"promotional_available"`
 	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
 	ListConsentAvailable bool `json:"list_consent_available"`
+	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
+	InboxAvailable bool `json:"inbox_available"`
 }
 
 // GetTrackingMode godoc
 //
 //	@Summary		How a person's send is tracked
-//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, and promotional_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
+//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available and inbox_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
@@ -253,13 +384,13 @@ type TrackingMode struct {
 //	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
-	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable()})
+	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox})
 }
 
 // GetSummary godoc
 //
 //	@Summary		Summarise mail sends
-//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts stays the whole queue's. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent).
+//	@Description	Queue rows (one per recipient) by status; sender_paused, true while MAIL_SENDER=paused holds the sender back (after a restore from backup: mail is queued and stays pending, none is sent); tracking_available, true while SKYNOTIFY_TRACKING=on (a send may ask for open and click tracking); tracking_always, true while SKYNOTIFY_TRACKING_OPERATOR=on too (every person's send is tracked, the field is ignored, the send form shows no box); sends by derived status, each equal to the X-Total-Count of the send list filtered by it; mail sent per Europe/Istanbul day over the last days (zero-filled, oldest first, ending today), each split by stream (by_stream: system, duyuru, islem); and the latest sends. kind, as the send list takes it (kind=bulk,single for what people sent), narrows send_counts, daily_sent and recent_sends to the sends of those kinds; queue_counts and engine stay the whole queue's. engine is the sender engine as it stands: each lane's waiting recipients and for how long the longest waiting one has been due, the minute's and the day's send budget (used and limit), the paused sends, the recipients that need someone (uncertain, retryable), and the last 24 hours' throttles, failure rate pauses, retries by hand, uncertain recipients and scheduled sends that went out or could not; engine.schedules are the scheduled sends still to go out. Derived status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (a send scheduled for later that has not gone out), fire_failed (one that could not go out and will not), cancelled (one cancelled before its time).
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			days	query		int			false	"Days in the daily series, ending today in Europe/Istanbul (1-90)"													default(30)
@@ -328,6 +459,16 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		return err
 	}
 
+	engine, err := h.mailer.EngineState(c.Context())
+	if err != nil {
+		return err
+	}
+
+	recentSends, err := h.mailTaskItems(c.Context(), sends)
+	if err != nil {
+		return err
+	}
+
 	return c.JSON(SendSummary{
 		TimeZone: summaryTimeZone,
 		QueueCounts: QueueCounts{
@@ -342,25 +483,33 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		PurposeAvailable:     h.mailer.PurposeAvailable(),
 		ListConsentAvailable: h.mailer.ListConsentAvailable(),
 		BulkHeldUntil:        heldUntil,
+		Engine:               sendEngine(engine),
 		SendCounts: SendCounts{
-			Failed:  sendCounts.Failed,
-			Sending: sendCounts.Sending,
-			Sent:    sendCounts.Sent,
+			Failed:     sendCounts.Failed,
+			Sending:    sendCounts.Sending,
+			Sent:       sendCounts.Sent,
+			Scheduled:  sendCounts.Scheduled,
+			FireFailed: sendCounts.FireFailed,
+			Cancelled:  sendCounts.Cancelled,
 		},
 		DailySent:   dailySent,
-		RecentSends: h.mailTaskItems(c.Context(), sends),
+		RecentSends: recentSends,
 	})
 }
 
 // mailTaskItems shapes sends the one way every screen shows them, naming the
 // Keycloak groups among them in one bounded lookup.
-func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) []MailTaskItem {
+func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.ListMailTaskSendsRow) ([]MailTaskItem, error) {
+	reader, err := bounce.ReadReader(ctx, h.db, h.bounceMailboxes)
+	if err != nil {
+		return nil, err
+	}
 	groupNames := h.keycloakGroupNames(ctx, sends)
 	items := make([]MailTaskItem, len(sends))
 	for i, send := range sends {
 		access, expires := h.contentAccess(sendContent{
 			sensitive: send.ContentSensitive,
-			createdAt: send.CreatedAt,
+			since:     send.ContentSince,
 			clearedAt: send.ContentClearedAt,
 			maskedAt:  send.ContentMaskedAt,
 		})
@@ -385,7 +534,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 			MailListName:     send.MailListName,
 			TemplateKey:      send.TemplateKey,
 			Status:           SendStatus(send.Status),
-			RecipientCounts:  recipientCounts(send),
+			RecipientCounts:  recipientCounts(send, reader),
 			Audience:         sendAudience(send, groupNames),
 			Kind:             send.Kind,
 			Tracking:         send.TrackingRequested,
@@ -396,15 +545,23 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 				CommercialContentAbsent: send.CommercialContentAbsent,
 				OwnEventStatement:       send.OwnEventStatement,
 			},
-			PausedAt:     send.PausedAt,
-			PausedReason: send.PausedReason,
-			CancelledAt:  send.CancelledAt,
+			TrackingSkipReason: trackingSkipReason(send.EraseAfterSend),
+			Schedule:           sendSchedule(send),
+			PausedAt:           send.PausedAt,
+			PausedReason:       send.PausedReason,
+			CancelledAt:        send.CancelledAt,
+			Source:             sendSource(send),
+			Channels:           send.Channels,
+		}
+		if counts := inboxOf[mailer.InboxCounts](send.InboxCounts); counts != nil {
+			items[i].InboxWritten = counts.Written
 		}
 	}
-	return items
+	return items, nil
 }
 
-func recipientCounts(send database.ListMailTaskSendsRow) QueueTotals {
+func recipientCounts(send database.ListMailTaskSendsRow, reader bounce.Reader) QueueTotals {
+	now := time.Now()
 	return QueueTotals{
 		QueueCounts: QueueCounts{
 			Pending:    send.Pending,
@@ -418,9 +575,19 @@ func recipientCounts(send database.ListMailTaskSendsRow) QueueTotals {
 		Inactive:          send.Inactive,
 		Ambiguous:         send.Ambiguous,
 		SuppressedButSent: send.SuppressedButSent,
-		Undelivered:       send.Undelivered,
+		Undelivered:       knownCount(reader.Known(send.FirstSentAt, send.LastSentAt, now), send.Undelivered),
+		Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
 		Cancelled:         send.Cancelled,
 	}
+}
+
+// orElse is a, or b without it: a scheduled single mail has no recipient row
+// until it goes out, and says itself whom it is for.
+func orElse(a, b *string) *string {
+	if a == nil {
+		return b
+	}
+	return a
 }
 
 func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*string) SendAudience {
@@ -432,8 +599,8 @@ func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*
 	case send.MailListID == nil:
 		return SendAudience{
 			Kind:              audienceSingle,
-			RecipientFullName: send.SingleRecipientFullName,
-			RecipientEmail:    send.SingleRecipientEmail,
+			RecipientFullName: orElse(send.SingleRecipientFullName, send.ScheduleRecipientName),
+			RecipientEmail:    orElse(send.SingleRecipientEmail, send.ScheduleRecipientEmail),
 		}
 	case send.InternalMailList:
 		source := sourceInternal

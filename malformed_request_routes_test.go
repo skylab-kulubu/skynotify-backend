@@ -58,7 +58,7 @@ var ownIDAnswers = map[string]string{
 
 // notUUIDs are the path parameters that are no UUID, with a value each route
 // takes.
-var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName"}
+var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName", "revision": "1"}
 
 // bodiless are the writes that read no body.
 var bodiless = map[string]bool{
@@ -73,6 +73,7 @@ var bodiless = map[string]bool{
 	"POST /v1/me/inbox/:id/unread":                       true,
 	"POST /v1/me/inbox/read-all":                         true,
 	"POST /v1/me/inbox/seen-all":                         true,
+	"POST /v1/news_sends/:id/resend-missing":             true,
 	"POST /v1/templates/:id/restore":                     true,
 	"POST /v1/templates/:id/versions/:versionId/discard": true,
 	"POST /v1/templates/:id/versions/:versionId/restore": true,
@@ -120,6 +121,7 @@ func handledRoutes(t *testing.T) (*fiber.App, []handledRoute) {
 	// allRoutes leaves these two off, and off they answer before the body.
 	on := map[string]any{
 		"POST /v1/mail_tasks/skip-count": handlers.NewMailHandler(nil, countingMailer{}, nil).CountSkips,
+		"POST /v1/news_sends/approved":   handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).SendApproved,
 		"POST /v1/news_sends":            handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Send,
 	}
 	var routes []handledRoute

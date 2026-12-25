@@ -106,7 +106,7 @@ func TestEveryWayToQueueFreezesALockedKeyAsSensitive(t *testing.T) {
 }
 
 // A send queued while its template's key was locked stays sensitive when the
-// key changes and the row says false (#61 review D1): its links stay
+// key changes and the row says false: its links stay
 // uncounted and each opening of its content is recorded.
 func TestALockedSendStaysSensitiveWhenItsTemplateLosesTheLock(t *testing.T) {
 	db := frozenQueue(t)

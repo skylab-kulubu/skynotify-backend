@@ -42,10 +42,16 @@ type AccessCan struct {
 	SendRead bool `json:"send.read" validate:"required"`
 	// Read who opened a sensitive send's content.
 	SendReadContentViews bool `json:"send.read_content_views" validate:"required"`
+	// Read who downloaded a CSV file.
+	CSVDownloadRead bool `json:"csv_download.read" validate:"required"`
+	// Read who sent a test mail.
+	TestMailRead bool `json:"test_mail.read" validate:"required"`
 	// Send to a mailing list or to Forms respondents without approval.
 	SendToList bool `json:"send.to_list" validate:"required"`
-	// Send to named people without approval.
+	// Send to named people without approval, and send a test mail (POST /mail_tasks/test).
 	SendToPeople bool `json:"send.to_people" validate:"required"`
+	// Write drafts of a send, their own (PUT /mail_task_drafts/{id}).
+	SendDraft bool `json:"send.draft" validate:"required"`
 	// Pause, resume and cancel the sends they made themselves.
 	SendControlOwn bool `json:"send.control_own" validate:"required"`
 	// Pause, resume and cancel anyone's send.
@@ -58,7 +64,7 @@ type AccessCan struct {
 	SendRetryUncertain bool `json:"send.retry_uncertain" validate:"required"`
 	// Prepare a News send: preview, test mail, count.
 	NewsPrepare bool `json:"news.prepare" validate:"required"`
-	// Send a News record.
+	// Send a News record, also to who was missing from an earlier send of it.
 	NewsSend bool `json:"news.send" validate:"required"`
 	// Follow the approval requests they submitted.
 	ApprovalReadOwn bool `json:"approval.read_own" validate:"required"`
@@ -150,8 +156,11 @@ func accessCan(c fiber.Ctx, entry middlewares.Entry, caller approvalCaller) Acce
 		ListWrite:                    WriteLists.allows(c),
 		SendRead:                     ReadSends.allows(c),
 		SendReadContentViews:         ReadContentViews.allows(c),
+		CSVDownloadRead:              ReadCSVDownloads.allows(c),
+		TestMailRead:                 ReadTestMails.allows(c),
 		SendToList:                   SendToLists.allows(c),
 		SendToPeople:                 SendToPeople.allows(c),
+		SendDraft:                    WriteDrafts.allows(c),
 		SendControlOwn:               ControlOwnSends.allows(c),
 		SendControlAny:               DirectSender(c),
 		SendRetryOwn:                 RetryOwnSends.allows(c),

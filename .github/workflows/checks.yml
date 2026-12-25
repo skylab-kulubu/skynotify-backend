@@ -12,7 +12,8 @@ name: Checks
 #   - A push to main whose tree a green run already tested with every job: a pull request run whose
 #     head was the tree it tested (the branch was up to date with main, so GitHub's merge commit is
 #     the head's tree, and the squash onto main is that tree too), or a manual run of a branch.
-# The tests run in three parallel jobs, split by package; the static checks and the OpenAPI
+# The tests run in parallel jobs, split by package and the root package's in three parts; the job
+# "test (root)" checks that the parts ran each of its tests once. The static checks and the OpenAPI
 # document share one job. One required check: gate.
 on:
   pull_request:
@@ -267,7 +268,7 @@ jobs:
       # Application permission badge, relative servers, defined tags, Problem
       # errors); a breaking change against the base branch is reported as a
       # warning and a PR comment, never red. The rules are e-skylab's, pinned to
-      # a commit. Route coverage is TestEveryRouteIsDocumented in the root shard.
+      # a commit. Route coverage is TestEveryRouteIsDocumented in the root package.
       - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@efde4c0681713d0b75ce7026d72aba6f7249b12d
         with:
           document: docs/openapi.json
@@ -293,9 +294,10 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-${{ github.run_id }}
 
-  # go test in three jobs: internal/handlers, the root package, and every other package (on
-  # 2026-10-19 they took about 220, 175 and 130 seconds of a 290-second single job). "rest" is
-  # every package the other two do not name, so a new package is always tested.
+  # go test in parallel jobs: internal/handlers, the root package in three parts (alone it took over
+  # 13 minutes on 2026-12-23), and every other package. "rest" is every package the others do not
+  # name, so a new package is always tested. The root package's tests are dealt out in turn, in the
+  # order go test lists them, so a new test falls into a part by itself.
   test:
     name: test (${{ matrix.shard }})
     needs: scope
@@ -305,7 +307,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [handlers, root, rest]
+        shard: [handlers, root-1, root-2, root-3, rest]
     steps:
       # The integration tests start their own throwaway PostgreSQL and Redis
       # containers through the runner's Docker (internal/testpostgres), so
@@ -342,17 +344,41 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
+          ROOT_PARTS: 3 # as many as the matrix has root-N
         run: |
           module=$(go list -m)
+          run=()
           all=$(go list ./...)
           case $SHARD in
             handlers) packages=$(grep -xF "$module/internal/handlers" <<<"$all") ;;
-            root) packages=$(grep -xF "$module" <<<"$all") ;;
+            root-*)
+              packages=$(grep -xF "$module" <<<"$all")
+              mkdir "$RUNNER_TEMP/root-tests"
+              listed=$(go test -list . "$packages")
+              grep -E '^(Test|Example|Fuzz)' <<<"$listed" > "$RUNNER_TEMP/root-tests/all-$SHARD"
+              part=$(awk -v parts="$ROOT_PARTS" -v part="${SHARD#root-}" 'NR % parts == part % parts' "$RUNNER_TEMP/root-tests/all-$SHARD")
+              test -n "$part"
+              run=(-run "^($(paste -sd '|' - <<<"$part"))\$") ;;
             rest) packages=$(grep -vxF -e "$module/internal/handlers" -e "$module" <<<"$all") ;;
           esac
           echo "$packages"
           # shellcheck disable=SC2086 # one package per word
-          go test -count=1 -timeout 15m -v $packages 2>&1 | tee "$RUNNER_TEMP/test.log"
+          go test -count=1 -timeout 15m -v "${run[@]}" $packages 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: List the root tests that ran
+        if: startsWith(matrix.shard, 'root-')
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          sed -nE 's/^--- (PASS|FAIL|SKIP): ([^ ]+) .*/\2/p' "$RUNNER_TEMP/test.log" > "$RUNNER_TEMP/root-tests/ran-$SHARD"
+
+      - if: startsWith(matrix.shard, 'root-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: root-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/root-tests
+          retention-days: 1
+          overwrite: true
 
       # internal/oidc's key cache and issuer check run goroutines of their own
       # (a background key read, the waiters of one read): their tests run
@@ -370,11 +396,41 @@ jobs:
             exit 1
           fi
 
+  # The root package's parts together ran every test the package has, each once: what go test lists
+  # without a filter against what the parts' logs say ran. A test in no part or in two fails here.
+  root:
+    name: test (root)
+    needs: [scope, test]
+    if: needs.scope.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: root-tests-*
+          path: root-tests
+          merge-multiple: true
+
+      - name: Every root test ran once
+        run: |
+          set -euo pipefail
+          cd root-tests
+          for list in all-*; do
+            cmp all-root-1 "$list"
+          done
+          test -s all-root-1
+          sort all-root-1 > expected
+          sort ran-* > ran
+          wc -l ran-*
+          # Lines with - ran in no part; lines with + ran twice.
+          diff -u expected ran
+          echo "$(wc -l < expected) root tests, each run once" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The one required check. Fails when a job failed or was cancelled; in full mode every job must
   # have passed.
   gate:
     if: always()
-    needs: [scope, static, test]
+    needs: [scope, static, test, root]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

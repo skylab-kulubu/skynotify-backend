@@ -43,9 +43,14 @@ type singlePost struct {
 
 func postSingle(t *testing.T, app *fiber.App, sub string, service bool, key string, send map[string]any) singlePost {
 	t.Helper()
+	return postMail(t, app, "/v1/mail_tasks/single", bearer(t, sub, service, "skynotify:access", "skynotify:mails:send"), key, send)
+}
+
+func postMail(t *testing.T, app *fiber.App, path, token, key string, send map[string]any) singlePost {
+	t.Helper()
 	body, _ := json.Marshal(send)
-	request := httptest.NewRequest(http.MethodPost, "/v1/mail_tasks/single", bytes.NewReader(body))
-	request.Header.Set("Authorization", "Bearer "+bearer(t, sub, service, "skynotify:access", "skynotify:mails:send"))
+	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	if key != "" {
 		request.Header.Set(handlers.IdempotencyKeyHeader, key)

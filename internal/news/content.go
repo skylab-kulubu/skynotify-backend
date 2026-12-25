@@ -1,6 +1,7 @@
 package news
 
 import (
+	"fmt"
 	"html"
 	"net/url"
 	"regexp"
@@ -8,7 +9,7 @@ import (
 	"strings"
 )
 
-// The two ways a record is mailed (SPEC §5.7 madde 5).
+// The two ways a record is mailed.
 const (
 	// FormatFull: the whole body in the mail.
 	FormatFull = "full"
@@ -39,7 +40,7 @@ var (
 )
 
 // BodyHTML is a record's body as HTML: as it is when it holds markup (the
-// schema's second version, SPEC §5.3), else the plain text of a record from
+// schema's second version), else the plain text of a record from
 // before it turned into paragraphs, as the conversion to paragraphs writes them: a
 // blank line parts paragraphs, a line break is <br>, &, < and > escaped. The
 // mailer narrows it to its allowlist when it renders (safeHTML).
@@ -72,7 +73,7 @@ func KindLabel(kind string) string {
 }
 
 // Subject is the mail's subject: the one asked for, else the record's
-// title, a duyuru's after "Duyuru: " (SPEC §5.7 madde 6).
+// title, a duyuru's after "Duyuru: ".
 func Subject(record Record, asked string) string {
 	if asked = strings.TrimSpace(asked); asked != "" {
 		return asked
@@ -83,7 +84,7 @@ func Subject(record Record, asked string) string {
 	return record.Title
 }
 
-// ReadMoreURL is where the mail's "Devamını oku" goes.
+// ReadMoreURL is where SKYNOTIFY_NEWS_READ_MORE sends "Devamını oku".
 func ReadMoreURL(mode string, record Record) string {
 	if mode != ReadMorePages {
 		return SiteURL + "/"
@@ -142,10 +143,24 @@ type MailOptions struct {
 	ReadMore string
 	// ImageHosts are the hosts a cover may come from (SKYNOTIFY_NEWS_IMAGE_HOSTS).
 	ImageHosts []string
+	// OwnPage opens "Devamını oku" on the record's canonicalUrl when it has
+	// an https one (a send approved in core); only with ReadMorePages, since
+	// until then the site has no such page.
+	OwnPage bool
 }
 
-// Variables are the club.news template's variables for a send of record
-// (SPEC §5.7 madde 3): the same for every recipient. Each recipient's own
+// readMore is where the mail's "Devamını oku" goes.
+func (o MailOptions) readMore(record Record) string {
+	if o.OwnPage && o.ReadMore == ReadMorePages {
+		if page := webLink(record.CanonicalURL); strings.HasPrefix(page, "https://") {
+			return page
+		}
+	}
+	return ReadMoreURL(o.ReadMore, record)
+}
+
+// Variables are the club.news template's variables for a send of record.
+// They are the same for every recipient. Each recipient's own
 // AudienceReason, CategoryLabel and UnsubscribeUrl come from core.
 func Variables(record Record, format, subject, preheader string, options MailOptions) map[string]any {
 	full := format == FormatFull
@@ -163,7 +178,7 @@ func Variables(record Record, format, subject, preheader string, options MailOpt
 		"HeroAlt":     record.HeroAlt,
 		"CtaHref":     "",
 		"CtaLabel":    "",
-		"ReadMoreUrl": ReadMoreURL(options.ReadMore, record),
+		"ReadMoreUrl": options.readMore(record),
 		"KindLabel":   KindLabel(record.Kind),
 	}
 	if full {
@@ -196,8 +211,37 @@ func AudienceKey(kind string, teams []string) string {
 	return AudienceTypeTeams + ":" + strings.Join(slices.Compact(sorted), ",")
 }
 
-// SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail
-// (SPEC §5.7 madde 7): the Account center's preferences page, which changes
+// resendSuffix ends an extra send's audience key: #ek-<n>, the n-th send of
+// the record to who was missing from an earlier send to that audience.
+var resendSuffix = regexp.MustCompile(`#ek-[0-9]+$`)
+
+// ResendAudienceKey is the audience key of the n-th extra send to the
+// audience of key.
+func ResendAudienceKey(key string, n int) string {
+	return fmt.Sprintf("%s#ek-%d", BaseAudienceKey(key), n)
+}
+
+// BaseAudienceKey is key without an extra send's #ek-<n>.
+func BaseAudienceKey(key string) string {
+	return resendSuffix.ReplaceAllString(key, "")
+}
+
+// ParseAudienceKey reads AudienceKey's text back, an extra send's too; false
+// when it is not one.
+func ParseAudienceKey(key string) (kind string, teams []string, ok bool) {
+	key = BaseAudienceKey(key)
+	if key == AudienceTypeMembers {
+		return AudienceTypeMembers, nil, true
+	}
+	named, isTeams := strings.CutPrefix(key, AudienceTypeTeams+":")
+	if !isTeams || named == "" {
+		return "", nil, false
+	}
+	return AudienceTypeTeams, strings.Split(named, ","), true
+}
+
+// SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail:
+// the Account center's preferences page, which changes
 // nothing when visited. A real send's link is core's, each recipient's own.
 const SampleUnsubscribeURL = "https://my.yildizskylab.com/communication-preferences"
 

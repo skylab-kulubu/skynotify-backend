@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Retention of open and click tracking (design note 07 §4.7; docs/data-lifecycle.md, open and click tracking).
+// Retention of open and click tracking (docs/data-lifecycle.md, open and click tracking).
 
 // EventRetentionDays is how long a person's openings and clicks are kept,
 // from their mail going out (mail_queue.sent_at): 90 days (since
@@ -25,7 +25,7 @@ const EventRetention = EventRetentionDays * 24 * time.Hour
 // people are kept for good (ADR-0074). A send with fewer
 // keeps its counts too, and the retention run deletes them a year after the
 // send was created (mail_tasks.created_at), as its content.
-// It no longer limits who sees a send's counts (K6).
+// It no longer limits who sees a send's counts.
 const TotalsMinRecipients = 10
 
 // RetentionMode is what the retention run does: SKYNOTIFY_TRACKING_RETENTION.

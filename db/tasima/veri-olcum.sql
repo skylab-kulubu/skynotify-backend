@@ -1,4 +1,4 @@
--- SkyNotify ad taşıması (ADR 0091, hub bileti skynotify-ad 02): veri ölçümü.
+-- SkyNotify ad taşıması (ADR 0091): veri ölçümü.
 --
 -- Salt okur. Satırlarda saklı üç eski ad kimliğini ve yeni karşılıklarını
 -- sayar; veri-ileri.sql / veri-geri.sql'in taşıdığı her sütun için, her adımda

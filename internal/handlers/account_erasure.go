@@ -35,7 +35,7 @@ type ErasureTokenVerifier interface {
 }
 
 // AccountErasureHandler serves PUT /v1/account-erasures/{request_id}: core's
-// Erasure command for SkyNotify (ADR-0051; account erasure spec §2). It is a
+// Erasure command for SkyNotify (ADR-0051). It is a
 // public route with an application permission: core-erasure's service account
 // token with skynotify:account:erase, never a person's (until 2026-12 it was
 // /internal/v1/account-erasures, on the Docker network only). It is
@@ -84,12 +84,12 @@ const (
 	erasureMaxBodyBytes   = 4096
 	erasureMaxEmails      = 3
 	erasureMaxEmailLength = 254
-	// Core clamps Retry-After to 30 s .. 15 min (spec §2.4).
+	// Core clamps Retry-After to 30 s .. 15 min.
 	erasureRetryAfter        = 30
 	erasureGateOffRetryAfter = 300
 )
 
-// AccountErasureCommand is the command's body (spec §2.2), for the API
+// AccountErasureCommand is the command's body, for the API
 // document: parseErasureCommand reads it strictly.
 type AccountErasureCommand struct {
 	// The command's id: the same as the path's.
@@ -131,7 +131,7 @@ type AccountErasureReceipt struct {
 //	@Router			/account-erasures/{request_id} [put]
 //
 // Erase runs the command. Logs carry the request id and a fixed code only:
-// never the body, the subject, an address or a name (spec §2.7).
+// never the body, the subject, an address or a name.
 func (h AccountErasureHandler) Erase(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	requestID, validPath := parseCanonicalishUUID(c.Params("request_id"))
@@ -239,7 +239,7 @@ type erasureCommand struct {
 	emails    []string
 }
 
-// parseErasureCommand reads the command body (spec §2.2): exactly
+// parseErasureCommand reads the command body: exactly
 // request_id, subject_id and emails, each once, in a JSON object of at most
 // 4 KB. subject_id is a canonical UUID and never Silinmiş kullanıcı; emails
 // holds 0..3 addresses, each whole — they are searched for in mail text, so

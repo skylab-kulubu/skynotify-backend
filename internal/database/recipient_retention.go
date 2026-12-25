@@ -784,10 +784,13 @@ type recipientRetentionRule struct {
 }
 
 // sensitiveVariablesDue is a sensitive send (t) whose variables are due to be
-// emptied: created @sensitive_days ago or more, none of its rows still to go
+// emptied: made @sensitive_days ago or more (a scheduled one: gone out, given
+// up or cancelled), none of its rows still to go
 // out, its content not emptied already (the content sweep empties the
 // variables with it) and its variables not emptied yet.
-const sensitiveVariablesDue = `t.created_at <= @now::timestamptz - make_interval(days => @sensitive_days::int)
+const sensitiveVariablesDue = `COALESCE(t.schedule_state, '') NOT IN ('scheduled', 'firing')
+		  AND mail_task_content_since(t.schedule_state, t.created_at, t.scheduled_at, t.fired_at, t.cancelled_at)
+		      <= @now::timestamptz - make_interval(days => @sensitive_days::int)
 		  AND t.content_cleared_at IS NULL
 		  AND t.body_variables <> '{}'::jsonb
 		  AND mail_task_content_sensitive(t.id)
