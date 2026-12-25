@@ -795,32 +795,11 @@ func TestAnAccountsConsentCoversTheirVerifiedAddresses(t *testing.T) {
 				t.Errorf("taken %d, want %s alone", len(taken), tc.goes)
 			}
 			for _, email := range tc.answered {
-				if got := rowTo(t, db, task, email); email != tc.goes && (got.status != "failed" || got.error != "suppressed: no_announcement_consent" || got.attempts != 0) {
-					t.Errorf("%s: %+v, want failed with suppressed: no_announcement_consent", email, got)
+				if got := rowTo(t, db, task, email); email != tc.goes && (got.status != "failed" || got.error != samePerson || got.attempts != 0) {
+					t.Errorf("%s: %+v, want failed with %s", email, got, samePerson)
 				}
 			}
 		})
-	}
-}
-
-// The addresses of one person taken in different turns still get one mail.
-func TestAPersonsAddressesInTwoTurnsGetOneMail(t *testing.T) {
-	captureMailerLogs(t)
-	db := suppressionQueue(t)
-	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
-	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("deniz@std.example.edu", "deniz.kisisel@example.com")...)
-	if _, err := db.Conn.Exec(context.Background(),
-		`UPDATE mail_queue SET next_attempt_at = NOW() + INTERVAL '1 hour' WHERE task_id = $1 AND recipient_email = 'deniz.kisisel@example.com'`, task); err != nil {
-		t.Fatal(err)
-	}
-	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
-		t.Errorf("the School e-mail first: taken %d, want none, the other address is the one that goes", len(taken))
-	}
-	if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1 AND status = 'pending'`, task); err != nil {
-		t.Fatal(err)
-	}
-	if taken := takenTo(gatedTurn(t, m)); len(taken) != 1 || taken["deniz.kisisel@example.com"].ID == uuid.Nil {
-		t.Errorf("the other address after it: taken %d, want it alone", len(taken))
 	}
 }
 

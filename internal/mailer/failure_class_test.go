@@ -328,6 +328,7 @@ func TestFailureClassOfMatchesSQL(t *testing.T) {
 		{"reserved_domain: not sent, the address is in a domain reserved by RFC 2606/6761", "reserved"},
 		{"suppressed: bounce 5.1.1", "suppressed"},
 		{"suppressed: operator manual", "suppressed"},
+		{"suppressed: same_person", "same_person"},
 		{"suppressed: unsubscribed", "preference"},
 		{"suppressed: no_promotional_consent", "preference"},
 		{"suppressed: no_announcement_consent", "preference"},
