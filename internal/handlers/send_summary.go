@@ -210,7 +210,7 @@ type SendAudience struct {
 	// The original snapshot count, fixed when Forms prepared the source.
 	RecipientCount *int       `json:"recipient_count,omitempty"`
 	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
-	// mailing_list, single, form, or — only on a Mail onayı request — people.
+	// mailing_list, single, form, or — only on a Mail onayı request — people. A News send is a mailing_list with a name alone, its audience's: "Kayıtlı herkes", "2026–2027 yılı üyeleri" or the teams; mail_list_id and source are null.
 	Kind              string     `json:"kind" enums:"mailing_list,single,people,form"`
 	MailListID        *uuid.UUID `json:"mail_list_id"`
 	Name              *string    `json:"name"`
@@ -592,8 +592,13 @@ func orElse(a, b *string) *string {
 	return a
 }
 
+// sendAudience is who a send went to. A News send went to its audience, never
+// to a person: the rows of its people name none here.
 func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*string) SendAudience {
 	switch {
+	case send.SourceRef != nil:
+		name := newsAudienceName(deref(send.SourceAudience), send.SourceCounts)
+		return SendAudience{Kind: audienceMailingList, Name: &name}
 	case send.FormSourceID != nil:
 		source := "forms"
 		return SendAudience{Kind: "form", Source: &source, Name: send.FormTitle, FormSourceID: send.FormSourceID,

@@ -412,9 +412,8 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	}
 }
 
-// audienceName is who a send went to: its list, group or form, or its one
-// person. A send to several people with no list (a News send) names none; a
-// group Keycloak did not name says so.
+// audienceName is who a send went to: its list, group, form or News audience, or
+// its one person. A group Keycloak did not name says so.
 func audienceName(item SendReportItem) string {
 	names := []*string{item.Audience.Name}
 	if item.Recipients == 1 {

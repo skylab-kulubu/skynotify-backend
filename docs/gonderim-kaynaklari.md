@@ -54,6 +54,10 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   (`source_audience = year_members:<season_id>`): gelecek yılın üyeleri başka
   kitledir, eksik kalanlara gönderim de ilk gönderimin yılını sorar. Hesabı
   olmayan üyeye haber postası gitmez; sayısı `counts.skipped.no_account`'tadır.
+- **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
+  kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
+  "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
+  `mail_list_id` ve `source` boştur.
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
