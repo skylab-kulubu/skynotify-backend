@@ -64,6 +64,10 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	}
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
+		// The client asks nothing about no address, and answers nothing.
+		if address == "" {
+			continue
+		}
 		account, refused := f.accounts[address], f.refused[category+" "+address]
 		matched[address] = consent.Match{Matched: account, Sub: f.subs[address], Member: account && !f.memberUnsaid && f.members[address],
 			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused}
