@@ -19,7 +19,14 @@ type fakeConsents struct {
 	mu        sync.Mutex
 	audiences map[string][]consent.Item
 	accounts  map[string]bool
-	down      bool
+	// members are the accounts core says are a Member's; memberUnsaid is a
+	// core from before it says so.
+	members      map[string]bool
+	memberUnsaid bool
+	// yearMembers are the addresses core says are a year member's, with an
+	// account or without; nil is a core that says nothing of the year.
+	yearMembers map[string]bool
+	down        bool
 	// resolveDown fails recipients:resolve alone.
 	resolveDown bool
 	// slow: core takes its time, until the caller gives up.
@@ -43,16 +50,18 @@ func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.
 	return f.audiences[purpose], nil
 }
 
-func (f *fakeConsents) Matched(_ context.Context, category string, addresses []string) (map[string]bool, error) {
+func (f *fakeConsents) Matched(_ context.Context, category string, addresses []string) (map[string]consent.Match, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "resolve "+category+" "+strings.Join(addresses, ","))
 	if f.down || f.resolveDown {
 		return nil, errors.New("core answered 503")
 	}
-	matched := map[string]bool{}
+	matched := map[string]consent.Match{}
 	for _, address := range addresses {
-		matched[address] = f.accounts[address]
+		account := f.accounts[address]
+		matched[address] = consent.Match{Matched: account, Member: account && !f.memberUnsaid && f.members[address],
+			YearMember: f.yearMembers[address], MemberUnsaid: account && f.memberUnsaid}
 	}
 	return matched, nil
 }
@@ -487,7 +496,7 @@ func queueToOne(t *testing.T, m mailer.Transactional, template uuid.UUID, purpos
 
 // With SKYNOTIFY_LIST_CONSENT on the rule a list's duyuru follows holds for
 // every duyuru: a send
-// to a Forms source's respondents and a person's mail to one address go to
+// to people and a person's mail to one address go to
 // an address without an account only with its announcement consent;
 // "suppressed: no_announcement_consent" otherwise. An account's address
 // goes, and so does a mail to a row that knows its account. islem mail is
@@ -636,6 +645,178 @@ func TestAnAnnouncementToOneAddressWaitsForCore(t *testing.T) {
 	}
 	if got := rowTo(t, db, task, "misafir@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 		t.Errorf("%+v, want failed, consent: unavailable, nothing tried", got)
+	}
+}
+
+// respondentsCore knows a Member, two accounts that are no Member's, one of
+// which consented to announcements, and a guest who consented.
+func respondentsCore() *fakeConsents {
+	core := announcementCore()
+	core.accounts = map[string]bool{"uye@example.com": true, "hesapli@example.com": true, "onayli@example.com": true}
+	core.members = map[string]bool{"uye@example.com": true}
+	core.audiences[consent.PurposeEventInvitations] = append(core.audiences[consent.PurposeEventInvitations],
+		consent.Item{Email: "onayli@example.com", TextVersion: "davet-v2", WithdrawURL: "https://api.example.org/v1/consents/withdraw?token=o"})
+	return core
+}
+
+// respondents are the people respondentsCore knows and a guest it does not;
+// the row of the account without a consent knows its account, as a tracked
+// send's does.
+func respondents() []mailer.RecipientInfo {
+	sub := uuid.New()
+	return []mailer.RecipientInfo{
+		{FullName: "Uye", Email: "Uye@example.com"},
+		{FullName: "Hesapli", Email: "hesapli@example.com", Sub: &sub},
+		{FullName: "Onayli", Email: "onayli@example.com"},
+		{FullName: "Rizali", Email: "rizali@example.com"},
+		{FullName: "Misafir", Email: "misafir@example.com"},
+	}
+}
+
+// enqueueToForm queues a send to a Forms source of recipients.
+func enqueueToForm(t *testing.T, db *database.Store, m mailer.Transactional, template uuid.UUID, purpose mailer.SendPurpose, recipients ...mailer.RecipientInfo) uuid.UUID {
+	t.Helper()
+	source := uuid.New()
+	emails, names := make([]string, len(recipients)), make([]string, len(recipients))
+	for i, r := range recipients {
+		emails[i], names[i] = r.Email, r.FullName
+	}
+	if _, err := db.Conn.Exec(context.Background(), `
+		WITH source AS (
+			INSERT INTO mail_form_sources (id, owner_sub, form_id, form_title, prepared_at, expires_at, response_count,
+			                               recipient_count, skipped_count, duplicate_count, snapshot_hash)
+			VALUES ($1, 'gonderen', gen_random_uuid(), 'Form', NOW(), NOW() + INTERVAL '30 minutes', cardinality($2::text[]),
+			        cardinality($2::text[]), 0, 0, sha256('form'::bytea))
+			RETURNING id)
+		INSERT INTO mail_form_source_recipients (source_id, position, email, full_name)
+		SELECT source.id, person.position, person.email, person.name
+		FROM source, unnest($2::text[], $3::text[]) WITH ORDINALITY AS person(email, name, position)`, source, emails, names); err != nil {
+		t.Fatal(err)
+	}
+	task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+		SentBy: laneSender, TemplateID: template, FormSourceID: &source, BodyVariables: []byte(`{"code":"123456"}`),
+		Recipients: recipients, Purpose: purpose,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// A Forms source's duyuru goes to a respondent who is no Member, with an
+// account or without, only with the announcement consent, whatever
+// SKYNOTIFY_LIST_CONSENT and the template say; a Member goes without one. A
+// row that knows its account is not a Member's for that.
+func TestAFormsAnnouncementNeedsTheConsentOfWhoIsNoMember(t *testing.T) {
+	captureMailerLogs(t)
+	for name, tc := range map[string]struct {
+		listConsent bool
+		template    uuid.UUID
+	}{
+		"list consent off":    {false, initialTemplate},
+		"list consent on":     {true, initialTemplate},
+		"an account template": {false, accountTemplate},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: tc.listConsent, Core: respondentsCore()}, purposesOn())
+			task := enqueueToForm(t, db, m, tc.template, duyuruSend(true), respondents()...)
+			taken := takenTo(gatedTurn(t, m))
+			if len(taken) != 3 {
+				t.Errorf("taken %d, want the Member and the two who consented", len(taken))
+			}
+			for _, email := range []string{"Uye@example.com", "onayli@example.com", "rizali@example.com"} {
+				if taken[email].ID == uuid.Nil {
+					t.Errorf("%s: %+v, want it sent", email, rowTo(t, db, task, email))
+				}
+			}
+			for _, email := range []string{"hesapli@example.com", "misafir@example.com"} {
+				if got := rowTo(t, db, task, email); got.status != "failed" || got.error != "suppressed: no_announcement_consent" || got.attempts != 0 {
+					t.Errorf("%s: %+v, want failed with suppressed: no_announcement_consent", email, got)
+				}
+			}
+			if status := sendStatus(t, db, task); status != "sending" {
+				t.Errorf("send status %q, want sending: the held are skipped, not failed", status)
+			}
+		})
+	}
+}
+
+// The rule is a Forms source's duyuru's alone: its islem send goes to every
+// respondent, and so does a duyuru to people who are no Forms source's while
+// SKYNOTIFY_LIST_CONSENT is off. Core is asked about neither.
+func TestTheRespondentRuleHoldsNothingElse(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := respondentsCore()
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+	mailer.PrepareTurns(m, 30) // room for the eleven bulk rows in one turn
+	enqueueToForm(t, db, m, initialTemplate, islemSend(), respondents()...)
+	enqueuePurposed(t, m, duyuruSend(true), respondents()...)
+	queueToOne(t, m, formsTemplate, islemSend(), false, "Misafir", "misafir@example.com")
+	if taken := mailer.Turn(context.Background(), m); len(taken) != 11 {
+		t.Errorf("taken %d, want all eleven", len(taken))
+	}
+	if asked := core.calls(); len(asked) != 0 {
+		t.Errorf("core asked %v", asked)
+	}
+}
+
+// Core not answering holds no respondent for good: each waits, the Member too.
+func TestAFormsAnnouncementWaitsForCore(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: &fakeConsents{down: true}}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), respondents()...)
+	if taken := gatedTurn(t, m); len(taken) != 0 {
+		t.Errorf("taken %d, want none", len(taken))
+	}
+	for _, r := range respondents() {
+		waitingRow(t, db, task, r.Email, 50*time.Second)
+	}
+}
+
+// A core that does not say who is a Member exempts no one: a respondent with
+// an account and without a consent waits, backed off, and is closed undecided
+// after 48 hours; the consented go and the guest without one is held. A
+// list's account holder still goes, and so does Forms' own mail.
+func TestACoreThatDoesNotSayWhoIsAMemberExemptsNoRespondent(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := respondentsCore()
+	core.memberUnsaid = true
+	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: core}, purposesOn())
+	mailer.PrepareTurns(m, 20)
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), respondents()...)
+	toAccount := queueToOne(t, m, initialTemplate, duyuruSend(true), true, "Uye", "uye@example.com")
+	confirmation := queueToOne(t, m, formsTemplate, islemSend(), false, "Hesapli", "hesapli@example.com")
+
+	sent := map[uuid.UUID][]string{}
+	for _, row := range gatedTurn(t, m) {
+		sent[row.TaskID] = append(sent[row.TaskID], row.RecipientEmail)
+	}
+	if len(sent[task]) != 2 || len(sent[toAccount]) != 1 || len(sent[confirmation]) != 1 {
+		t.Errorf("taken %v, want the two who consented, the mail to an account and the confirmation", sent)
+	}
+	unsaid := []string{"Uye@example.com", "hesapli@example.com"}
+	for _, email := range unsaid {
+		waitingRow(t, db, task, email, 50*time.Second)
+	}
+	if got := rowTo(t, db, task, "misafir@example.com"); got.error != "suppressed: no_announcement_consent" {
+		t.Errorf("the guest without consent: %+v", got)
+	}
+
+	if _, err := db.Conn.Exec(context.Background(),
+		`UPDATE mail_queue SET created_at = NOW() - INTERVAL '49 hours', next_attempt_at = NOW() WHERE task_id = $1 AND status = 'pending'`, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := gatedTurn(t, m); len(taken) != 0 {
+		t.Errorf("after 48 hours: taken %d, want none", len(taken))
+	}
+	for _, email := range unsaid {
+		if got := rowTo(t, db, task, email); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
+			t.Errorf("%s after 48 hours: %+v, want failed, consent: unavailable", email, got)
+		}
 	}
 }
 

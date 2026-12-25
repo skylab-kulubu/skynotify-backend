@@ -54,6 +54,9 @@ const (
 	// text names them.
 	AccountErasureInboxItemsDeleted       = "inbox_items_deleted"
 	AccountErasureInboxItemsNamingDeleted = "inbox_items_naming_deleted"
+	// The push deliveries (docs/push.md) for the person, or whose text names
+	// them, deleted.
+	AccountErasurePushDeliveriesDeleted = "push_deliveries_deleted"
 	// The person's phones (docs/devices.md) deleted.
 	AccountErasureDevicesDeleted = "device_registrations_deleted"
 	// Mail attachments (ADR 0082): every file record of mail to the person,
@@ -326,6 +329,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted, AccountErasureDevicesDeleted,
 		AccountErasureSchedulesStopped, AccountErasureScheduleRecipientsCleared,
 		AccountErasureSendDraftsDeleted, AccountErasureSendDraftRecipientsRemoved,
+		AccountErasurePushDeliveriesDeleted,
 	} {
 		counts[key] = 0
 	}
@@ -341,6 +345,11 @@ func nameIn(text string) string {
 
 // A queue row's rendered mail names the person.
 var mailNames = "(" + nameIn("q.subject") + " OR " + nameIn("q.body") + " OR " + nameIn("COALESCE(q.body_html, '')") + ")"
+
+// undecidedNaming is a request (a) waiting to be decided, or to be resubmitted,
+// whose variables or inbox text name the person.
+var undecidedNaming = `a.state IN ('pending', 'returned')
+		        AND (` + nameIn("a.body_variables::text") + ` OR ` + nameIn("COALESCE(a.inbox::text, '')") + `)`
 
 // scheduledToPerson is a scheduled single mail (t) for the person that has not
 // gone out: its recipient is on the send until it does. Never NULL.
@@ -504,6 +513,30 @@ var keepNamesSteps = []erasureStep{
 		      FROM stopped`,
 	},
 	{
+		// So does an approved Mail onayı request that waits for its time: the
+		// person submitted it, or it goes to them or names them.
+		name:  "scheduled requests by, to or naming the person",
+		count: AccountErasureSchedulesStopped,
+		sql: `WITH stopped AS (UPDATE mail_approvals a
+		          SET schedule_state = 'fire_failed',
+		              fire_error = 'account_erased',
+		              schedule_due_at = NULL
+		          WHERE a.schedule_state = 'scheduled'
+		            AND (a.submitter_sub = @subject
+		                 OR EXISTS (SELECT 1 FROM mail_approval_recipients r WHERE r.approval_id = a.id AND lower(r.email) = ANY (@emails::text[]))
+		                 OR ` + nameIn("a.body_variables::text") + ` OR ` + nameIn("COALESCE(a.inbox::text, '')") + `)
+		          RETURNING a.id),
+		          counted AS (INSERT INTO mail_engine_events (kind)
+		              SELECT 'schedule_fire_failed' FROM stopped)
+		      INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+		      SELECT s.id,
+		             (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = s.id),
+		             'schedule_failed',
+		             'Hesap silindiği için gönderilmedi.',
+		             now()
+		      FROM stopped s`,
+	},
+	{
 		// Before the person's queued rows go: a send to the person alone —
 		// Keycloak's reset and verification mails among them — holds values
 		// for them only, the link included, whether or not they name them.
@@ -528,12 +561,43 @@ var keepNamesSteps = []erasureStep{
 		        AND ` + nameIn("inbox::text"),
 	},
 	{
+		// An undecided request about to lose its variables or its inbox text
+		// is not the one an approver may have open: its history says so, and
+		// its revision, which goes up with it, refuses their decision. Its
+		// lock first: the event is numbered after what was written before it.
+		name: "undecided requests naming the person",
+		sql: `SELECT a.id FROM mail_approvals a
+		      WHERE ` + undecidedNaming + `
+		      ORDER BY a.id FOR UPDATE`,
+	},
+	{
+		name: "events of undecided requests naming the person",
+		sql: `INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+		      SELECT a.id,
+		             (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = a.id),
+		             'edited',
+		             'Hesap silindiği için içeriği boşaltıldı.',
+		             now()
+		      FROM mail_approvals a
+		      WHERE ` + undecidedNaming,
+	},
+	{
 		name:  "approval variables",
 		count: AccountErasureVariablesCleared,
 		sql: `UPDATE mail_approvals
 		      SET body_variables = '{}'::jsonb
 		      WHERE body_variables <> '{}'::jsonb
 		        AND ` + nameIn("body_variables::text"),
+	},
+	{
+		// What a request's inbox items are to say, when it names the person:
+		// an undecided one is then not sent until the text is written again.
+		name:  "approval inbox text",
+		count: AccountErasureVariablesCleared,
+		sql: `UPDATE mail_approvals
+		      SET inbox = NULL
+		      WHERE inbox IS NOT NULL
+		        AND ` + nameIn("inbox::text"),
 	},
 	{
 		name:  "the person's send drafts",
@@ -571,6 +635,21 @@ var keepNamesSteps = []erasureStep{
 		name:  "the person's inbox items",
 		count: AccountErasureInboxItemsDeleted,
 		sql:   `DELETE FROM inbox_items WHERE user_id = @subject::uuid`,
+	},
+	{
+		// Before the person's phones go, which would take theirs along
+		// uncounted, and before the inbox items naming the person: a body
+		// cut in the middle of the name is found by its item's whole text.
+		name:  "push deliveries to or naming the person",
+		count: AccountErasurePushDeliveriesDeleted,
+		sql: `DELETE FROM push_deliveries p
+		      WHERE p.user_id = @subject::uuid
+		         OR ` + nameIn("p.title") + ` OR ` + nameIn("p.body") + ` OR ` + nameIn("COALESCE(p.data ->> 'link', '')") + `
+		         OR EXISTS (SELECT 1
+		                    FROM inbox_items i
+		                    WHERE i.notification_id = p.notification_id
+		                      AND i.user_id = p.user_id
+		                      AND ` + nameIn("i.summary") + `)`,
 	},
 	{
 		name:  "the person's devices",
@@ -988,7 +1067,10 @@ var dropAddressSteps = []erasureStep{
 	},
 	{
 		// Sent and failed mail to the person stays as a row, so every count
-		// of a send stays; everything in it about them goes.
+		// of a send stays; everything in it about them goes. A News send's row
+		// gives up its source_ref, as a cancelled one does: erased rows share
+		// one empty address, and idx_mail_queue_news_once takes a record's
+		// address once.
 		name:  "mail to the person",
 		count: AccountErasureQueueRowsCleared,
 		sql: `UPDATE mail_queue q
@@ -1000,7 +1082,8 @@ var dropAddressSteps = []erasureStep{
 		          error = NULL,
 		          last_failure = NULL,
 		          recipient_sub = NULL,
-		          list_unsubscribe_url = NULL
+		          list_unsubscribe_url = NULL,
+		          source_ref = NULL
 		      WHERE q.status IN ('sent', 'failed')
 		        AND ` + toPerson,
 	},

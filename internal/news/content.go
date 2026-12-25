@@ -197,13 +197,17 @@ func Variables(record Record, format, subject, preheader string, options MailOpt
 }
 
 // AudienceKey is a send's audience as mail_tasks.source_audience keeps it:
-// members, or teams: and the named teams sorted, each once, so the same
-// audience asked in another order is the same send.
-func AudienceKey(kind string, teams []string) string {
-	if kind == AudienceTypeMembers {
+// members, year_members: and the year's Season, or teams: and the named teams
+// sorted, each once, so the same audience asked in another order is the same
+// send, and another year's members are another audience.
+func AudienceKey(asked AudienceRequest) string {
+	switch asked.Type {
+	case AudienceTypeMembers:
 		return AudienceTypeMembers
+	case AudienceTypeYearMembers:
+		return AudienceTypeYearMembers + ":" + asked.SeasonID
 	}
-	sorted := append([]string(nil), teams...)
+	sorted := append([]string(nil), asked.Teams...)
 	for i := range sorted {
 		sorted[i] = strings.TrimSpace(sorted[i])
 	}
@@ -226,18 +230,21 @@ func BaseAudienceKey(key string) string {
 	return resendSuffix.ReplaceAllString(key, "")
 }
 
-// ParseAudienceKey reads AudienceKey's text back, an extra send's too; false
-// when it is not one.
-func ParseAudienceKey(key string) (kind string, teams []string, ok bool) {
+// ParseAudienceKey reads AudienceKey's text back, an extra send's too: the
+// type, the teams and the year; false when it is not one.
+func ParseAudienceKey(key string) (AudienceRequest, bool) {
 	key = BaseAudienceKey(key)
 	if key == AudienceTypeMembers {
-		return AudienceTypeMembers, nil, true
+		return AudienceRequest{Type: AudienceTypeMembers}, true
+	}
+	if season, ok := strings.CutPrefix(key, AudienceTypeYearMembers+":"); ok {
+		return AudienceRequest{Type: AudienceTypeYearMembers, SeasonID: season}, season != ""
 	}
 	named, isTeams := strings.CutPrefix(key, AudienceTypeTeams+":")
 	if !isTeams || named == "" {
-		return "", nil, false
+		return AudienceRequest{}, false
 	}
-	return AudienceTypeTeams, strings.Split(named, ","), true
+	return AudienceRequest{Type: AudienceTypeTeams, Teams: strings.Split(named, ",")}, true
 }
 
 // SampleUnsubscribeURL is the unsubscribe link of a preview and a test mail:
@@ -247,16 +254,20 @@ const SampleUnsubscribeURL = "https://my.yildizskylab.com/communication-preferen
 
 // SampleAudience is what a preview and a test mail say about why the reader
 // got it, in the shape core's audience writes it (core docs/news-audience.md,
-// "Answer"): for every Member core's own words, for teams the first team's
-// code (the last part of its Group path) as core names a team without its
-// Turkish name. A real send's words are core's, each recipient's own.
-func SampleAudience(audienceType string, teams []string, kind string) (reason, categoryLabel string) {
+// "Answer"): for everyone and for a year's members core's own words (year is
+// the year's name), for teams the first team's code (the last part of its
+// Group path) as core names a team without its Turkish name. A real send's
+// words are core's, each recipient's own.
+func SampleAudience(audienceType string, teams []string, year, kind string) (reason, categoryLabel string) {
 	kindLabel := "Haberler"
 	if kind == KindAnnouncement {
 		kindLabel = "Duyurular"
 	}
+	if audienceType == AudienceTypeYearMembers {
+		return year + " yılı üyesi olduğun için", "Kulüp geneli · " + kindLabel
+	}
 	if audienceType != AudienceTypeTeams || len(teams) == 0 {
-		return "SKY LAB üyesi olduğun için", "Kulüp geneli · " + kindLabel
+		return "SKY LAB hesabın olduğu için", "Kulüp geneli · " + kindLabel
 	}
 	team := strings.TrimSpace(teams[0])
 	if i := strings.LastIndex(team, "/"); i >= 0 {

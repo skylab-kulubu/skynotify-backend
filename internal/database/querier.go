@@ -61,6 +61,9 @@ type Querier interface {
 	// firing is counted too. too_late: so long after its time that no attempt is
 	// made any more (no process ran, or each died firing it).
 	ClaimDueSchedule(ctx context.Context, arg ClaimDueScheduleParams) (ClaimDueScheduleRow, error)
+	// One due phone per claim. Unknown modes, including the old NULL rows, are
+	// never claimed. The attempt number fences even a re-claim by the same worker.
+	ClaimPushDelivery(ctx context.Context, deliveryMode string) (ClaimPushDeliveryRow, error)
 	// Empties the content of up to batch_size sends none of whose rows is still to
 	// go out (pending or processing) once they are older than retention_days,
 	// sensitive or not: a sensitive send's content is kept as long as any other's,
@@ -265,6 +268,8 @@ type Querier interface {
 	// The person's devices past the limit, the longest unseen first; never the
 	// one just written.
 	DeleteDevicesOverLimit(ctx context.Context, arg DeleteDevicesOverLimitParams) error
+	// The sweep: a finished delivery is kept 7 days.
+	DeleteDonePushDeliveries(ctx context.Context, at time.Time) (int64, error)
 	// The inbox sweep: at most batch_size items past their expiry.
 	DeleteExpiredInboxItems(ctx context.Context, arg DeleteExpiredInboxItemsParams) (int64, error)
 	DeleteExpiredMailFormSources(ctx context.Context, arg DeleteExpiredMailFormSourcesParams) (int64, error)
@@ -301,12 +306,17 @@ type Querier interface {
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
 	// three years after they were written: the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
-	// A token is one installation's: the row another id holds with it goes,
-	// whoever it was.
-	DeleteOtherDevicesOfToken(ctx context.Context, arg DeleteOtherDevicesOfTokenParams) error
+	// What a registration takes the place of: the row another id holds with the
+	// token, whoever it was, and the id's own row when it was another person's.
+	// The push deliveries still waiting for that person go with it.
+	DeleteReplacedDevices(ctx context.Context, arg DeleteReplacedDevicesParams) error
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.
 	DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSuppressionRow, error)
+	// A typed FCM UNREGISTERED reply in live mode can remove only the exact
+	// registration that was sent to. Renewing even the same token protects it.
+	// Cascading deletes remove the deliveries, including this one.
+	DeleteUnregisteredPushDevice(ctx context.Context, arg DeleteUnregisteredPushDeviceParams) (int64, error)
 	// The sweep: the devices not seen for 270 days.
 	DeleteUnseenDevices(ctx context.Context, at time.Time) (int64, error)
 	DeleteUnsubscribe(ctx context.Context, id uuid.UUID) (int64, error)
@@ -318,14 +328,25 @@ type Querier interface {
 	// keeps the time it was. The caller holds the template row's lock and has
 	// checked that the version is a draft of this template.
 	DiscardTemplateDraft(ctx context.Context, arg DiscardTemplateDraftParams) error
+	// An approval that no longer holds: the request waits for one again, as
+	// submitted now, still for the time it had.
+	DropMailApproval(ctx context.Context, arg DropMailApprovalParams) (MailApproval, error)
 	// Ends a notification's inbox items now: what they were about is over. The
 	// inbox shows none of them any more, and its sweep deletes them.
 	EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (int64, error)
+	// Ends a request's schedule without a send: fire_failed, with why, or cancelled.
+	EndMailApprovalSchedule(ctx context.Context, arg EndMailApprovalScheduleParams) (MailApproval, error)
+	// The sweep: what nobody sent in time is over.
+	ExpirePushDeliveries(ctx context.Context, at time.Time) (int64, error)
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
 	// The send of the draft, or else the one the key was used for.
 	FindMailTaskDraftSend(ctx context.Context, arg FindMailTaskDraftSendParams) (FindMailTaskDraftSendRow, error)
+	// Accept only this still-live lease. A retry that cannot fit within the
+	// original deadline becomes terminal without another claim.
+	// An expired row keeps why it last waited, for whoever is asked about it.
+	FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
 	// A NULL search lists every list; else those whose name or description
@@ -349,9 +370,10 @@ type Querier interface {
 	GetBounceReaderRecord(ctx context.Context, mailboxes []string) (GetBounceReaderRecordRow, error)
 	// The claimed e-mail rows among ids whose send a contact consent may hold
 	// back (internal/mailer/consent_gate.go): a duyuru send (a promotional one,
-	// commercial_content_absent false, and any other to an address without an
-	// account), or a send to an internal list (one queued before purposes too).
-	// With the send's template (account mail is never held), purpose, category,
+	// commercial_content_absent false, one to a Forms source's respondents, and
+	// any other to an address without an account), or a send to an internal list
+	// (one queued before purposes too). With the send's template (account mail is
+	// held only when promotional or a Forms source's), purpose, category,
 	// whether it is a test mail to its own sender, the own event statement (only
 	// a list's or a Keycloak group's send, mail_list_id, may make it), and the
 	// recipient's account, when the row knows it. A send without a purpose that
@@ -387,6 +409,9 @@ type Querier interface {
 	// internal one (a Keycloak group's is Keycloak's to give), the people it goes
 	// to and the sends it queued, each in order.
 	GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApprovalRow, error)
+	// What a request is at now, and what its last submission made it. The caller
+	// holds its row lock.
+	GetMailApprovalRevision(ctx context.Context, approvalID uuid.UUID) (GetMailApprovalRevisionRow, error)
 	// The engine as it stands (GET /mail_tasks/summary, /v1/metrics): each lane's
 	// rows still to go out, for how long its longest waiting row has been due (-1
 	// when none is; a paused send's rows are parked, never due), the sends paused by reason,
@@ -479,14 +504,18 @@ type Querier interface {
 	GetMailingListByIdIncludingArchived(ctx context.Context, id uuid.UUID) (MailingList, error)
 	// The News send whose missing recipients are asked for (POST
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
-	// content is still kept, and whether any of its rows is still to go out.
+	// content is still kept, and whether it, or any of its rows, is still to go out.
 	GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNewsResendSourceRow, error)
 	// A News send approved in core (POST /v1/news_sends/approved; migration
 	// 20261223190000): the answer its caller's Idempotency-Key was given, and the
 	// request it was used with.
 	GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendApprovalByKeyParams) (GetNewsSendApprovalByKeyRow, error)
+	// The approval a scheduled News send already goes out by, when core approved a
+	// version for its audience before.
+	GetNewsSendApprovalByTask(ctx context.Context, taskID uuid.UUID) (GetNewsSendApprovalByTaskRow, error)
 	// The send of a News record to an audience that holds a new one back, if
-	// there is one: a send not cancelled (open or done), else a cancelled one
+	// there is one: a send not cancelled (scheduled, open or done; one that could
+	// not go out holds nothing back), else a cancelled one
 	// whose rows are still queued or being sent (a cancel leaves the rows being
 	// sent to finish; a retry or an expired lease puts one back for the reaper
 	// to cancel). A cancelled send whose rows are all done holds nothing back:
@@ -594,6 +623,12 @@ type Querier interface {
 	InsertNotificationType(ctx context.Context, arg InsertNotificationTypeParams) (int64, error)
 	// A revision already recorded stays as it is.
 	InsertNotificationTypeRevision(ctx context.Context, arg InsertNotificationTypeRevisionParams) error
+	// One delivery for each phone of the people that may show it, with the title
+	// of the person's inbox item and the start of its summary, both without the
+	// white space (Go's unicode.IsSpace) around them; an event.message one
+	// carries no link. Answers how many people got at least one. A phone
+	// being deleted right now is left out: its registration is not waited for.
+	InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error)
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error
 	// The items of a send made by hand, one a person, under the send's own type
@@ -622,6 +657,9 @@ type Querier interface {
 	// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
 	ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error)
 	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
+	// The approved requests whose time has come, longest due first. Nothing is
+	// taken: whoever locks one and finds it still waiting sends it.
+	ListDueMailApprovals(ctx context.Context, arg ListDueMailApprovalsParams) ([]uuid.UUID, error)
 	// A page of one person's inbox, newest first: the items after the cursor
 	// (created_at, id), archived ones as archived says (exclude, include, only),
 	// none past its expiry.
@@ -676,8 +714,9 @@ type Querier interface {
 	// as mail_task_status derives it, and its recipients by status. A NULL task_id
 	// lists every send and a NULL filter keeps every send (GET /mail_tasks):
 	// search matches the template's name, key or subject, the list's name, the
-	// Forms form's title, an approved send's requester, or, on a send to people
-	// (no list, no Forms source, not a News send), a recipient's address or name
+	// Forms form's title, a News send's audience by its name, an approved send's
+	// requester, or, on a send to people (no list, no Forms source, not a News
+	// send), a recipient's address or name
 	// (a scheduled one's before it fires too), as skynotify_search_fold() compares
 	// them; created_from and created_before
 	// bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
@@ -700,6 +739,9 @@ type Querier interface {
 	// its events are gone), sends with no rate last. Every matching send is
 	// read to order them; the default order uses ListMailTaskSends.
 	ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskSendsSortedParams) ([]ListMailTaskSendsSortedRow, error)
+	// What an approved request's sends wrote to inboxes, one row a send that goes
+	// there (mail_tasks.inbox_counts).
+	ListMailTasksInboxCounts(ctx context.Context, taskIds []uuid.UUID) ([][]byte, error)
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
@@ -735,6 +777,10 @@ type Querier interface {
 	// The Authoring mode of each template's Main source as it is sent: its
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
+	// The push channel (docs/push.md).
+	// Which of the people have a phone, and whether any of it may show a
+	// notification.
+	ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]ListPushPeopleRow, error)
 	// Who opened one recipient's mail of a sensitive send, oldest first, down
 	// idx_sent_content_views_task.
 	ListQueueItemContentViews(ctx context.Context, arg ListQueueItemContentViewsParams) ([]ListQueueItemContentViewsRow, error)
@@ -833,6 +879,9 @@ type Querier interface {
 	ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error)
 	// The reactivations, newest first.
 	ListUnsubscribeReactivations(ctx context.Context, arg ListUnsubscribeReactivationsParams) ([]MailUnsubscribeReactivation, error)
+	// Whom else core is asked about in the same call (docs/push.md): the people
+	// whose due deliveries of the type wait too, the longest waiting first.
+	ListWaitingPushPeople(ctx context.Context, arg ListWaitingPushPeopleParams) ([]uuid.UUID, error)
 	// Bounces and the suppression list (README,
 	// "Geri dönen posta ve bastırma listesi").
 	// The queue row a delivery status notification names, locked FOR SHARE until
@@ -872,6 +921,9 @@ type Querier interface {
 	// it first makes this wait and then read firing. seconds_left is until its
 	// time, by the database's clock.
 	LockMailTaskSchedule(ctx context.Context, id uuid.UUID) (LockMailTaskScheduleRow, error)
+	// The next undecided request whose time came before an approval, not told so
+	// yet, that no one is deciding right now.
+	LockMissedMailApproval(ctx context.Context, asOf time.Time) (MailApproval, error)
 	// Holds a News record's sends back from each other until the transaction
 	// ends: the send that checks who already got the record's mail and queues
 	// the rest is the only one doing so (idx_mail_queue_news_once is the net).
@@ -935,6 +987,10 @@ type Querier interface {
 	// Pauses a send by an operator; a paused send stays paused, as it was. Its
 	// pending rows are parked: never due until it is resumed.
 	PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (int64, error)
+	// Read the current address and its registration time together, immediately
+	// before sending. The caller closes a refused delivery in the same short
+	// transaction. Skip a busy registration rather than race a change of owner.
+	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
 	// idx_mail_queue_pending_bulk. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
@@ -967,6 +1023,8 @@ type Querier interface {
 	// caller holds the row's lock and has checked that the version is a draft of
 	// this template.
 	PublishTemplateDraft(ctx context.Context, arg PublishTemplateDraftParams) (Template, error)
+	// The sender's queue: what waits in one mode, and since when.
+	ReadPushQueueMetrics(ctx context.Context, deliveryMode string) (ReadPushQueueMetricsRow, error)
 	// Records one poll of a mailbox: its delta link when the poll reached the
 	// end (NULL keeps the one before, so a poll that failed half way starts
 	// again from there), when, its error (NULL: none) and what the reports it
@@ -1077,6 +1135,14 @@ type Querier interface {
 	RemoveRecipientFromMailingListByID(ctx context.Context, arg RemoveRecipientFromMailingListByIDParams) error
 	// Replaces a draft as it was at revision; no row when it has moved on.
 	ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskDraftParams) (int64, error)
+	// The approval of the version a scheduled News send goes out with now, in place
+	// of the one of the version before. The caller holds the send's row and has
+	// found the key unused, under LockNewsSource.
+	ReplaceNewsSendApproval(ctx context.Context, arg ReplaceNewsSendApprovalParams) error
+	// The version of its record core approved for the audience of a scheduled News
+	// send, in place of the one it was scheduled with, beside SetMailTaskSchedule
+	// in its transaction. It is a mail, whatever the send was to be.
+	ReplaceScheduledNews(ctx context.Context, arg ReplaceScheduledNewsParams) error
 	// Puts a send's failed bulk rows worth another try back to pending: the
 	// transient ones, and the uncertain ones when asked (the mail may have gone
 	// out). Never a row refused for good, suppressed, said no to,
@@ -1119,11 +1185,16 @@ type Querier interface {
 	// Resumes a paused send: its parked rows are due now, its failures so far
 	// are accepted, the failure rate counts afresh.
 	ResumeMailTask(ctx context.Context, id uuid.UUID) (int64, error)
+	// An attempt that failed and is made again at next_at; attempts is how many
+	// there were before it, so that one attempt is counted once.
+	RetryMailApprovalSchedule(ctx context.Context, arg RetryMailApprovalScheduleParams) (int64, error)
 	// Puts the claimed send back for another attempt delay_seconds from now, or at
 	// the end of its time (give_up_seconds after it was to go out) when that is
 	// sooner, so the last attempt is made then. No row when its time is up already
 	// (GiveUpSchedule), or the claim is not this process's any more.
 	RetrySchedule(ctx context.Context, arg RetryScheduleParams) (time.Time, error)
+	// An approved request waits for its time; approved_hash is what was approved.
+	ScheduleMailApproval(ctx context.Context, arg ScheduleMailApprovalParams) (MailApproval, error)
 	// Turns a send just opened, in the transaction that opened it, into a
 	// scheduled one: it goes out at scheduled_at with the version its template
 	// publishes now, whatever is published later. The caller holds the template
@@ -1139,12 +1210,18 @@ type Querier interface {
 	// is the grant's withdraw link, which ends the promotional consent.
 	// links[i] is ids[i]'s.
 	SetClaimedRowsUnsubscribeURL(ctx context.Context, arg SetClaimedRowsUnsubscribeURLParams) (int64, error)
+	// An approver's edit of where a request goes and what its inbox items say.
+	SetMailApprovalChannels(ctx context.Context, arg SetMailApprovalChannelsParams) (MailApproval, error)
+	SetMailApprovalFired(ctx context.Context, arg SetMailApprovalFiredParams) error
 	// A NULL deadline leaves the request's deadline as it is.
 	SetMailApprovalState(ctx context.Context, arg SetMailApprovalStateParams) (MailApproval, error)
 	// Team mail at its approval: the Teams whose leadership the submitter still
 	// holds, in path order, the first being the request's group too. The caller
 	// holds its row lock.
 	SetMailApprovalTeams(ctx context.Context, arg SetMailApprovalTeamsParams) (MailApproval, error)
+	// When a request goes out, before its approval says so: NULL for at the
+	// approval. Its caller holds the row lock, as every query's below.
+	SetMailApprovalTime(ctx context.Context, arg SetMailApprovalTimeParams) (MailApproval, error)
 	SetMailApprovalVariables(ctx context.Context, arg SetMailApprovalVariablesParams) (MailApproval, error)
 	// failure_class: transient (the attempts ran out) or permanent (the relay
 	// or Graph refused the address), docs/delivery-failures.md. As with sent, the
@@ -1162,8 +1239,11 @@ type Querier interface {
 	SetMailQueueItemSent(ctx context.Context, arg SetMailQueueItemSentParams) (int64, error)
 	SetMailTaskInbox(ctx context.Context, arg SetMailTaskInboxParams) error
 	SetMailTaskInboxCounts(ctx context.Context, arg SetMailTaskInboxCountsParams) error
+	// A scheduled News send's numbers, when it fires.
+	SetMailTaskNewsCounts(ctx context.Context, arg SetMailTaskNewsCountsParams) error
 	// A News send's source (POST /v1/news_sends):
-	// written in the transaction that queues the send, after its rows.
+	// written in the transaction that queues the send, after its rows; a scheduled
+	// one's when it is scheduled, without its numbers.
 	SetMailTaskNewsSource(ctx context.Context, arg SetMailTaskNewsSourceParams) error
 	SetMailTaskNotification(ctx context.Context, arg SetMailTaskNotificationParams) error
 	// An edit of a scheduled send; the caller holds its row (LockMailTaskSchedule).
@@ -1181,6 +1261,9 @@ type Querier interface {
 	// so the two are one: a process that dies before it commits wrote neither. The
 	// one person a single mail went to is on its row now, not here.
 	SetScheduleFired(ctx context.Context, arg SetScheduleFiredParams) (int64, error)
+	// The record a scheduled News send goes out with, beside SetMailTaskSchedule in
+	// its transaction: the version it is refreshed to, and what its inbox items say.
+	SetScheduledNewsRecord(ctx context.Context, arg SetScheduledNewsRecordParams) error
 	// Required variable sets are sorted byte by byte (COLLATE "C"), the order the
 	// handler sorts a contract set in and a missing list comes in, whatever the
 	// database's collation.
@@ -1256,8 +1339,7 @@ type Querier interface {
 	UpdateNotificationType(ctx context.Context, arg UpdateNotificationTypeParams) (NotificationType, error)
 	UpdateRecipient(ctx context.Context, arg UpdateRecipientParams) (Recipient, error)
 	UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) (Template, error)
-	// Writes or refreshes a device. One that was another person's is the
-	// caller's from now on, as a new one.
+	// Writes or refreshes the person's device.
 	UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error)
 	// A notification type's text on a channel other than e-mail (the inbox), as the Template seed states it with the type.
 	UpsertNotificationVariant(ctx context.Context, arg UpsertNotificationVariantParams) (NotificationVariant, error)

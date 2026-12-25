@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Nerzal/gocloak/v13"
@@ -57,7 +56,9 @@ type clientImpl struct {
 	clientSecret string
 	realm        string
 
-	mu          sync.Mutex
+	// tokenTurn holds one value while a caller reads or renews the token; a
+	// caller waits for it no longer than its context.
+	tokenTurn   chan struct{}
 	token       string
 	tokenExpiry time.Time
 }
@@ -92,6 +93,7 @@ func NewClient(realmURL, adminURL, clientID, clientSecret string) Client {
 		clientID:     clientID,
 		clientSecret: clientSecret,
 		realm:        realm,
+		tokenTurn:    make(chan struct{}, 1),
 	}
 }
 
@@ -137,8 +139,12 @@ func ParseAdminURL(raw string) (string, error) {
 }
 
 func (c *clientImpl) getToken(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	select {
+	case c.tokenTurn <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.tokenTurn }()
 
 	if c.token != "" && time.Now().Before(c.tokenExpiry) {
 		return c.token, nil

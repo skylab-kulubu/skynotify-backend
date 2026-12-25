@@ -40,7 +40,7 @@ var (
 //	@Failure		400	{object}	apperrors.Problem	"Bad Request; news_send.team_unknown: a team of the audience is no team any more; send.inbox_not_enabled: the send went to the inbox alone and MANUAL_INBOX_CHANNEL is off"
 //	@Failure		403	{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		409	{object}	apperrors.Problem	"news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record"
+//	@Failure		409	{object}	apperrors.Problem	"news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record; news_send.year_not_set, news_send.year_changed: the membership year of the audience is over"
 //	@Failure		422	{object}	apperrors.Problem	"news_send.no_recipients (params: the counts, and failed, how many missing recipients were held back at queueing): nobody is missing, or none of them can be mailed; no send is made"
 //	@Failure		503	{object}	apperrors.Problem	"news_send.not_enabled; news_send.audience_unavailable: nothing was queued"
 //	@ID				resendMissingNews
@@ -81,7 +81,7 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	audienceType, teams, ok := news.ParseAudienceKey(base)
+	asked, ok := news.ParseAudienceKey(base)
 	if !ok {
 		return errNewsSendUnknownSource
 	}
@@ -99,9 +99,8 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 	}
 
 	// core is asked before the transaction, as for a first send.
-	audience, err := h.resolve(ctx, news.AudienceRequest{
-		Type: audienceType, Teams: teams, NewsKind: record.Kind, Visibility: record.Audience,
-	})
+	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
+	audience, err := h.resolve(ctx, asked)
 	if err != nil {
 		return err
 	}
@@ -162,7 +161,7 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 		h.mailer.Wake()
 	}
 	h.wroteInbox(result)
-	logNewsSend(ctx, result, audienceType)
+	logNewsSend(ctx, result, asked.Type)
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 

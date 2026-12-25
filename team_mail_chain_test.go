@@ -171,6 +171,8 @@ var teamSeatRoutes = map[string]string{
 	"POST /v1/mail_approvals/:id/resubmit": `{"template_id":"` + uuid.NewString() + `","team_ids":["` + chainTeam.String() + `"]}`,
 	"POST /v1/mail_approvals/:id/accept":   "",
 	"POST /v1/mail_approvals/:id/decline":  "",
+	"POST /v1/mail_approvals/:id/withdraw": "",
+	"POST /v1/mail_approvals/:id/cancel":   "",
 	"GET /v1/templates/by-key/:key":        "",
 	"GET /v1/me/inbox":                     "",
 	"GET /v1/me/inbox/counts":              "",

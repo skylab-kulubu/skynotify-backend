@@ -21,7 +21,7 @@ func (s *Store) RegisterDevice(ctx context.Context, device UpsertDeviceRegistrat
 		if err := q.LockDeviceRegistration(ctx, LockDeviceRegistrationParams{ID: device.ID, UserID: device.UserID, App: device.App, Token: device.Token}); err != nil {
 			return err
 		}
-		if err := q.DeleteOtherDevicesOfToken(ctx, DeleteOtherDevicesOfTokenParams{App: device.App, Token: device.Token, ID: device.ID}); err != nil {
+		if err := q.DeleteReplacedDevices(ctx, DeleteReplacedDevicesParams{App: device.App, Token: device.Token, ID: device.ID, UserID: device.UserID}); err != nil {
 			return err
 		}
 		var err error
