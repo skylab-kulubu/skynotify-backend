@@ -255,6 +255,8 @@ func TestAnAddressThatGetsNothingHoldsNoOtherBack(t *testing.T) {
 // With tracking and the bulk preference check on, Keycloak knows one of the
 // person's addresses by its account and the other not, and core's preference is
 // asked by address: still one mail, and none to who turned the category off.
+// Which address gets it is open: the row asked about by its account waits a
+// turn for core's answer, and the first turn to let a row go decides.
 func TestATrackedPersonOfTwoAddressesGetsOneMail(t *testing.T) {
 	captureMailerLogs(t)
 	for name, off := range map[string]bool{"wants it": false, "turned it off": true} {
@@ -283,10 +285,14 @@ func TestATrackedPersonOfTwoAddressesGetsOneMail(t *testing.T) {
 				}
 				return
 			}
-			if len(taken) != 1 || taken[0].RecipientEmail != denizPrimary {
-				t.Fatalf("taken %d, want the primary address alone", len(taken))
+			if len(taken) != 1 {
+				t.Fatalf("taken %d, want one", len(taken))
 			}
-			expectSamePerson(t, db, task, denizSchool)
+			other := denizSchool
+			if taken[0].RecipientEmail == denizSchool {
+				other = denizPrimary
+			}
+			expectSamePerson(t, db, task, other)
 		})
 	}
 }

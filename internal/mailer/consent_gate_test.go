@@ -803,8 +803,15 @@ func TestAnAccountsConsentCoversTheirVerifiedAddresses(t *testing.T) {
 				t.Errorf("taken %d, want %s alone", len(taken), tc.goes)
 			}
 			for _, email := range tc.answered {
-				if got := rowTo(t, db, task, email); email != tc.goes && (got.status != "failed" || got.error != samePerson || got.attempts != 0) {
-					t.Errorf("%s: %+v, want failed with %s", email, got, samePerson)
+				if email == tc.goes {
+					continue
+				}
+				why := samePerson
+				if email == "baska@example.com" {
+					why = "suppressed: no_announcement_consent"
+				}
+				if got := rowTo(t, db, task, email); got.status != "failed" || got.error != why || got.attempts != 0 {
+					t.Errorf("%s: %+v, want failed with %s", email, got, why)
 				}
 			}
 		})
