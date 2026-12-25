@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	elifSub  = uuid.MustParse("7d3c1f6e-0000-4000-8000-00000000c3c3")
-	denizSub = uuid.MustParse("7d3c1f6e-0000-4000-8000-00000000d4d4")
+	lastWordElif  = uuid.MustParse("7d3c1f6e-0000-4000-8000-00000000c3c3")
+	lastWordDeniz = uuid.MustParse("7d3c1f6e-0000-4000-8000-00000000d4d4")
 )
 
 // lastWordQueue is a queue where every address left the duyuru stream two
@@ -30,14 +30,14 @@ func lastWordQueue(t *testing.T) (*database.Store, *fakeVerdicts, mailer.Transac
 		t.Fatal(err)
 	}
 	core := preferenceCore()
-	core.accounts = map[string]string{"uye@example.com": ayseSub.String(), "elif@example.com": elifSub.String(),
-		"deniz@example.com": denizSub.String(), "baris@example.com": barisSub.String(), "mehmet@example.com": ayseSub.String()}
-	core.turnedOn = map[string]time.Time{ayseSub.String(): time.Now().Add(-time.Hour), elifSub.String(): time.Now().Add(-3 * time.Hour)}
+	core.accounts = map[string]string{"uye@example.com": ayseSub.String(), "elif@example.com": lastWordElif.String(),
+		"deniz@example.com": lastWordDeniz.String(), "baris@example.com": barisSub.String(), "mehmet@example.com": ayseSub.String()}
+	core.turnedOn = map[string]time.Time{ayseSub.String(): time.Now().Add(-time.Hour), lastWordElif.String(): time.Now().Add(-3 * time.Hour)}
 	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn,
 		mailer.WithSendLanes(mailer.SendLanes{Purpose: true}),
 		mailer.WithPreferenceGate(mailer.PreferenceGate{On: true, Core: core, Links: skynotifyLinks(t)}),
 		operatorTracking(tracking.ModeOff, coreSays(), &fakeAccounts{accounts: map[string]uuid.UUID{
-			"uye@example.com": ayseSub, "deniz@example.com": denizSub, "baris@example.com": barisSub}}))
+			"uye@example.com": ayseSub, "deniz@example.com": lastWordDeniz, "baris@example.com": barisSub}}))
 	mailer.PrepareTurns(m, 20)
 	mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, nil)
 	return db, core, m
@@ -86,7 +86,7 @@ func TestThePersonsLastWordHoldsForEveryDuyuruSend(t *testing.T) {
 	toPeople := enqueuePurposed(t, m, purpose,
 		mailer.RecipientInfo{FullName: "Uye", Email: "uye@example.com"},
 		mailer.RecipientInfo{FullName: "Elif", Email: "elif@example.com"},
-		mailer.RecipientInfo{FullName: "Deniz", Email: "deniz@example.com", Sub: &denizSub},
+		mailer.RecipientInfo{FullName: "Deniz", Email: "deniz@example.com", Sub: &lastWordDeniz},
 		mailer.RecipientInfo{FullName: "Barış", Email: "baris@example.com", Sub: &barisSub},
 		mailer.RecipientInfo{FullName: "Misafir", Email: "misafir@example.com"},
 		mailer.RecipientInfo{FullName: "Mehmet", Email: "mehmet@example.com"},
