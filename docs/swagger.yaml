@@ -2632,8 +2632,8 @@ components:
         duplicate_email:
           type: integer
         no_account:
-          description: Members of the year without an account yet, on year_members
-            alone.
+          description: 'Members of the year without an account whom core left out,
+            on year_members alone: 0 with a core that answers counts.without_account.'
           type: integer
         no_email:
           type: integer
@@ -11555,7 +11555,7 @@ paths:
         with an account or without; or some teams with their sub-teams and followers;
         core leaves out who turned the category off, a disabled, unverified or address-less
         account, and answers why each gets it and each account''s own unsubscribe
-        link; who has no account gets the mail at the address they gave, with Notify''s
+        link; who has no account gets the mail at the address they gave, with SkyNotify''s
         link), and queues the club.news template to each in the bulk lane, as a duyuru
         of core''s category with List-Unsubscribe from that link. The send keeps the
         record as it was (source.version; a later edit changes the web, never the
