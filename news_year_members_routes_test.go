@@ -273,6 +273,12 @@ func TestAScheduledSendToAYearsMembersKeepsItsYear(t *testing.T) {
 				t.Errorf("a second one: %d %s", s.status, s.raw)
 			}
 
+			reader := bearer(t, yk, false, "skynotify:access", "skynotify:mails:read")
+			if status, report, raw := w.report(reader, task.String()); status != fiber.StatusOK || report.Status != handlers.SendStatusScheduled ||
+				report.ScheduledAt == nil || !report.ScheduledAt.Equal(w.page(task).Schedule.ScheduledAt) || !strings.Contains(raw, `"fire_error":null`) {
+				t.Errorf("its report before its time: %d %s", status, raw)
+			}
+
 			w.elapse(task, 12*time.Minute)
 			w.audiences.err = tc.core
 			fired, went := w.fire(), 0
@@ -281,6 +287,12 @@ func TestAScheduledSendToAYearsMembersKeepsItsYear(t *testing.T) {
 			}
 			if page := w.page(task); fired != went || page.Schedule.State != tc.state || page.error() != tc.code || page.Source.Year == nil {
 				t.Fatalf("%d fired, %s %q, want %s %q", fired, page.Schedule.State, page.error(), tc.state, tc.code)
+			}
+			// The report says why only once it is given up, and when only while it waits.
+			why := map[bool]string{true: tc.code}[tc.state == "fire_failed"]
+			_, report, raw := w.report(reader, task.String())
+			if (report.FireError != nil) != (why != "") || why != "" && *report.FireError != why || (report.ScheduledAt != nil) != (tc.state == "scheduled") {
+				t.Errorf("its report after: %s", raw)
 			}
 			if asked := w.audiences.asked[len(w.audiences.asked)-1]; asked.Type != news.AudienceTypeYearMembers || asked.SeasonID != thisSeason || asked.Teams != nil {
 				t.Errorf("core was asked for %+v", asked)

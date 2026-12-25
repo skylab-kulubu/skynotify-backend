@@ -2776,11 +2776,40 @@
                     "failures": {
                         "$ref": "#/components/schemas/handlers.FailureCounts"
                     },
+                    "fire_error": {
+                        "description": "Why the send could not go out (status fire_failed), as schedule.error of GET /mail_tasks/{id} says it; null otherwise, also while a failed attempt is tried again.",
+                        "enum": [
+                            "sender_not_allowed",
+                            "audience_unavailable",
+                            "audience_empty",
+                            "template_unavailable",
+                            "content_invalid",
+                            "content_gone",
+                            "category_unknown",
+                            "account_erased",
+                            "restored",
+                            "too_late",
+                            "record_archived",
+                            "membership_year_over",
+                            "not_enabled",
+                            "keycloak_unavailable",
+                            "preference_unavailable",
+                            "record_unavailable",
+                            "internal_error"
+                        ],
+                        "type": "string",
+                        "x-nullable": true
+                    },
                     "id": {
                         "type": "string"
                     },
                     "recipient_counts": {
                         "$ref": "#/components/schemas/handlers.QueueTotals"
+                    },
+                    "scheduled_at": {
+                        "description": "When the send goes out, while it waits for its time (status scheduled); null otherwise.",
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "source": {
                         "$ref": "#/components/schemas/handlers.NewsSendSource"
@@ -14350,7 +14379,7 @@
         },
         "/news_sends/{id}": {
             "get": {
-                "description": "The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.",
+                "description": "The send's status and numbers, when a scheduled one goes out or why it could not, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.",
                 "operationId": "getNewsSend",
                 "parameters": [
                     {
