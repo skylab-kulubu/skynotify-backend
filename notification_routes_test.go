@@ -29,6 +29,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
@@ -778,6 +779,57 @@ func TestAnOptionalMailGoesToAnAddressWithoutAnAccount(t *testing.T) {
 	w.app = app
 	if s := w.post(token, "renewal-2", notification("club.membership-renewal", guest("zeynep@example.org"))); s.status != fiber.StatusServiceUnavailable || s.error.Code != "notification.unsubscribe_link_unavailable" {
 		t.Errorf("without a link: %d %s", s.status, s.raw)
+	}
+}
+
+// foundAccounts is a Keycloak that has an account for the addresses.
+type foundAccounts map[string]uuid.UUID
+
+func (a foundAccounts) VerifiedAccountByEmail(_ context.Context, address string) (*uuid.UUID, error) {
+	if sub, ok := a[address]; ok {
+		return &sub, nil
+	}
+	return nil, nil
+}
+
+// With tracking and the bulk preference check on too, as when Keycloak has an
+// account for the address by now, the mail to an address stays the address's:
+// SkyNotify's link, and none once they took it, before it was queued or after.
+func TestATrackedOptionalMailToAnAddressObeysItsRecord(t *testing.T) {
+	prefs := &routePreferences{}
+	w := newNotificationWorld(t, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}), mailer.WithPreferenceGate(mailer.PreferenceGate{On: true}),
+		mailer.WithTracking(mailer.Tracking{
+			Config: tracking.Config{Mode: tracking.ModeOn, Operator: tracking.ModeOn, System: tracking.ModeOn,
+				BaseURL: "https://api.example.test/api/skynotify", CoreURL: "http://core.invalid"},
+			Preferences: prefs, Accounts: foundAccounts{"elif@example.net": personAyse, "kapali@example.net": personMehmet},
+		}))
+	prefs.store = w.store
+	w.seedRenewal()
+	w.closed("2 hours", "kapali@example.net")
+	guest := func(email string) map[string]any {
+		return map[string]any{"email": email, "name": "Elif Ak", "allowed_channels": []string{"email"}}
+	}
+	s := w.post(bearer(t, coreService, true, coreRoles...), "renewal-tracked", notification("club.membership-renewal", guest("elif@example.net"), guest("kapali@example.net")))
+	if s.status != fiber.StatusCreated || s.result.Channels["email"].Queued != 1 {
+		t.Fatalf("status %d %s", s.status, s.raw)
+	}
+	link, _ := addressLink("elif@example.net")
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'elif@example.net' AND recipient_sub IS NULL AND status = 'pending' AND list_unsubscribe_url = $1`, link); n != 1 {
+		t.Error("the mail to the address has not SkyNotify's link")
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'kapali@example.net' AND status = 'failed' AND error = 'suppressed: unsubscribed'`); n != 1 {
+		t.Error("an address that left is not passed over")
+	}
+	w.closed("0 seconds", "elif@example.net")
+	if _, err := w.store.Conn.Exec(t.Context(), `UPDATE mail_queue SET status = 'processing', claimed_at = now(), claimed_by = 'test' WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	var id uuid.UUID
+	if err := w.store.Conn.QueryRow(t.Context(), `SELECT id FROM mail_queue WHERE status = 'processing'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := w.store.GetUnsubscribedClaimedRows(t.Context(), database.GetUnsubscribedClaimedRowsParams{Ids: []uuid.UUID{id}, ClaimedBy: "test"}); err != nil || len(left) != 1 {
+		t.Errorf("who left once it was queued: %+v, %v", left, err)
 	}
 }
 
