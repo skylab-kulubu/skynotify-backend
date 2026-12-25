@@ -2,7 +2,8 @@
 
 core ne olduğunu ve kime gideceğini söyler, SkyNotify hangi kanaldan ve hangi
 metinle gideceğini seçer ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Kanallar e-posta ve uygulama içi kutu
-([`inbox.md`](inbox.md)); push ve SMS sonra gelir.
+([`inbox.md`](inbox.md)) ve anlık bildirim ([`push.md`](push.md); bugün
+kapalı); SMS sonra gelir.
 
 ## Kısaca
 
@@ -11,7 +12,8 @@ kanalı seçer (tür varsayılanı ∩ core'un izin verdiği kanallar ∩ adres)
 kuyruğa alır. `Idempotency-Key` zorunlu; yalnız servis hesabı ve
 `skynotify:notifications:send`. Türleri Template seed yazar
 (`PUT /v1/notification_types/{key}`); operatör kanallarını ve kutu metnini
-değiştirebilir (`PATCH`). Kanallar e-posta ve uygulama içi kutu.
+değiştirebilir (`PATCH`). Kanallar e-posta, uygulama içi kutu ve
+anlık bildirim.
 
 ## Bildirim türü (`notification_types`)
 
@@ -20,7 +22,7 @@ değiştirebilir (`PATCH`). Kanallar e-posta ve uygulama içi kutu.
 | `key` | Template key'in alfabesi (`event.cancelled`). Türün e-posta varyantı aynı anahtarlı şablondur. |
 | `category` | Tercih kategorisi; `null` kategorisiz. |
 | `required` | Zorunlu tür tercihe bakmaz (giriş kodu, bilet, sertifika). |
-| `default_channels` | Türün kanalları: `email`, `inbox` (veritabanında `CHECK`). |
+| `default_channels` | Türün kanalları: `email`, `inbox`, `push` (veritabanında `CHECK`; `push` yalnız `inbox` ile, yoksa `400 notification_type.push_requires_inbox`). |
 | `lane` | Kuyruk şeridi: `system` (toplu gönderimi hiç beklemez) ya da `bulk` (işçilerin en çok %70'i). |
 | `archived_at` | Doluysa tür kullanımda değildir. |
 | `inbox` | Türün kutu metni (`title`, `summary`, `link`); metni yoksa `null`. Kanallarda `inbox` yokken duran metin kullanılmaz. `notification_variants`'ta tutulur. |
@@ -61,6 +63,8 @@ değiştirir. Kategori, zorunluluk, şerit ve örnek değişkenler seed'indir;
 - `email` yalnız aynı anahtarda arşivlenmemiş bir şablon varken eklenir:
   yoksa `422 notification_type.email_template_missing`. Geri yüklemede de
   geçerlidir.
+- `push` yalnız `inbox` ile birlikte durur, yoksa
+  `400 notification_type.push_requires_inbox`.
 - `inbox` kanalı açıkken metin zorunludur. Kanal kapanınca metin silinmez,
   yalnız kullanılmaz; kanal yeniden açılınca geri gelir. Metin kuralları
   [`inbox.md`](inbox.md#operatörün-metni).
@@ -109,7 +113,7 @@ Content-Type: application/json
 - `allowed_channels`: core'un kişinin tercihine göre izin verdiği kanallar
   (`email`, `inbox`, `push`, `sms`). İsteğe bağlı türde her alıcıda zorunludur
   (`[]` hiçbir kanal; alan yoksa `400 notification.allowed_channels_required`,
-  `params.recipient` sırası). Zorunlu türde yok sayılır.
+  `params.recipient` sırası). Zorunlu türde yalnız `push` için okunur.
 - `unsubscribe_url` (isteğe bağlı): kişinin core'un imzaladığı tek tık çıkış
   bağlantısı (`https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=…`;
   core'un kitle ucunun `unsubscribeUrl`'i). Yalnız **isteğe bağlı** ve
@@ -151,6 +155,9 @@ Kutu (`inbox`) tercihe bakmaz: türün kanallarında varsa isteğe bağlı türd
 her alıcıya öğe yazılır, adres gerekmez ve Keycloak'a sorulmaz
 ([`inbox.md`](inbox.md)).
 
+Anlık bildirim (`push`) tersine her zaman tercihe bakar: zorunlu türde de yalnız
+`allowed_channels`'ında `push` olan kişiye gider ([`push.md`](push.md)).
+
 SkyNotify'ın tanımadığı bir kanal (daha yeni bir sürümün türe eklediği, sonra
 eski imaja dönülen) e-posta sayılmaz: atlanır, yanıtın `channels`'ında yer
 almaz ve bir uyarı satırı yazılır (aşağıda "Gözlem"); türün öteki kanalları
@@ -169,8 +176,11 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | `no_address` | İstekte de Keycloak'ta da adres yok |
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
+Push'un kendi nedenleri (`push_off`, `no_device`, `permission_denied`,
+`directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
+
 İstekte adres verilmişse Keycloak'a sorulmaz: adresi veren çağıran onun
-doğruluğundan sorumludur. Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve
+doğruluğundan sorumludur. Adres için sorulan Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve
 saklanmaz: `503 notification.directory_unavailable`, aynı anahtarla yeniden
 denenir.
 
@@ -243,7 +253,7 @@ Tanınmayan kanal `warn` düzeyinde kendi satırını yazar (reddedilen istekte
 `notification_id` yoktur):
 
 ```json
-{"level":"warn","event":"notification_channel_unknown","type":"event.cancelled","channel":"push","recipients":12,"notification_id":"…"}
+{"level":"warn","event":"notification_channel_unknown","type":"event.cancelled","channel":"sms","recipients":12,"notification_id":"…"}
 ```
 
 SkyNotify'da bugün metrik ucu yok; tür ve kanal başına kuyruk derinliği ve

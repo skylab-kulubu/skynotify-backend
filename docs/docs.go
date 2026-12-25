@@ -723,18 +723,18 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "failed": {
-                        "description": "Recipients whose message did not render: for e-mail written failed on the send, for inbox no item.",
+                        "description": "Recipients whose message did not render: for e-mail written failed on the send, for inbox and push nothing.",
                         "type": "integer"
                     },
                     "queued": {
-                        "description": "Recipients queued on the channel; for inbox, the items written.",
+                        "description": "Recipients queued on the channel; for inbox, the items written; for push, the people with a delivery to at least one phone.",
                         "type": "integer"
                     },
                     "skipped": {
                         "additionalProperties": {
                             "type": "integer"
                         },
-                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified.",
+                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, directory_unavailable.",
                         "type": "object"
                     },
                     "task_id": {
@@ -5782,7 +5782,7 @@ const docTemplate = `{
             "requests.NotificationRecipient": {
                 "properties": {
                     "allowed_channels": {
-                        "description": "The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it.",
+                        "description": "The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it for email and inbox. push goes only to a person whose list holds push, for a required type too.",
                         "example": [
                             "email"
                         ],
@@ -5842,7 +5842,7 @@ const docTemplate = `{
             "requests.PatchNotificationType": {
                 "properties": {
                     "default_channels": {
-                        "description": "The channels the type goes by: email, inbox, at least one; left out, as they are. A required type keeps email.",
+                        "description": "The channels the type goes by: email, inbox, push, at least one; left out, as they are. A required type keeps email; push needs inbox.",
                         "example": [
                             "email",
                             "inbox"
@@ -5978,7 +5978,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "default_channels": {
-                        "description": "The channels the type goes by: email, inbox. inbox goes whatever the person's preferences say.",
+                        "description": "The channels the type goes by: email, inbox, push. inbox goes whatever the person's preferences say; push needs inbox and says what the inbox item says.",
                         "example": [
                             "email",
                             "inbox"
@@ -14432,7 +14432,7 @@ const docTemplate = `{
                 ]
             },
             "patch": {
-                "description": "An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.",
+                "description": "An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key; push needs inbox. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.",
                 "operationId": "patchNotificationType",
                 "parameters": [
                     {
@@ -14477,7 +14477,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error (code not_editable: category, required, lane, sample_variables); notification_type.inbox_variant_required"
+                        "description": "validation.error (code not_editable: category, required, lane, sample_variables); notification_type.push_requires_inbox; notification_type.inbox_variant_required"
                     },
                     "403": {
                         "content": {
@@ -14531,7 +14531,7 @@ const docTemplate = `{
                 ]
             },
             "put": {
-                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
+                "description": "Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox, push; push needs inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).",
                 "operationId": "putNotificationType",
                 "parameters": [
                     {
@@ -14585,7 +14585,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
+                        "description": "validation.error; notification_type.invalid_category; notification_type.push_requires_inbox; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
                     },
                     "403": {
                         "content": {
@@ -14907,7 +14907,7 @@ const docTemplate = `{
         },
         "/notifications": {
             "post": {
-                "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
+                "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
                 "operationId": "sendNotification",
                 "parameters": [
                     {
@@ -15000,7 +15000,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "notification.directory_unavailable: Keycloak did not answer; nothing was queued"
+                        "description": "notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; nothing was queued"
                     }
                 },
                 "security": [
