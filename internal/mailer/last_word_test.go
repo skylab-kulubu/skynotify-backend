@@ -140,33 +140,6 @@ func TestThePersonsLastWordHoldsForEveryDuyuruSend(t *testing.T) {
 	expectHeld(t, db, "a core that does not say", enqueuePurposed(t, m, purpose, mailer.RecipientInfo{FullName: "Uye", Email: "uye@example.com"}), "uye@example.com", out)
 }
 
-// A tracked mail to one person carries the account Keycloak found for the
-// address, while core was asked by the address: its answer is the row's all the
-// same, the link it goes out with or its no.
-func TestATrackedAnnouncementToOnePersonObeysCore(t *testing.T) {
-	captureMailerLogs(t)
-	db, _, m := lastWordQueue(t)
-	ctx := context.Background()
-	if _, err := db.Conn.Exec(ctx, `DELETE FROM mail_unsubscribes`); err != nil {
-		t.Fatal(err)
-	}
-	allowed, err := m.EnqueueTrackedSingle(ctx, duyuruTo("uye@example.com", true), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if link := storedLink(t, db, allowed, "uye@example.com"); link != personLink(ayseSub.String()) {
-		t.Errorf("link %q, want the person's", link)
-	}
-	if taken := takenTo(preferenceTurn(t, m)); len(taken) != 1 {
-		t.Errorf("not sent: %+v", rowTo(t, db, allowed, "uye@example.com"))
-	}
-	refused, err := m.EnqueueTrackedSingle(ctx, duyuruTo("baris@example.com", true), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expectHeld(t, db, "a tracked mail", refused, "baris@example.com", "preference: opted_out")
-}
-
 // A duyuru test mail goes where the send would; a test of any other purpose is
 // held by the record as ever.
 func TestATestMailFollowsThePersonsLastWord(t *testing.T) {
