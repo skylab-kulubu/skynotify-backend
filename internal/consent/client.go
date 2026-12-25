@@ -338,6 +338,8 @@ type Match struct {
 	// (ReasonOptedOut, ReasonInactive, ReasonAmbiguous); empty when it may, or
 	// when it is no account's.
 	Refused string
+	// TurnedOnAt is Result.TurnedOnAt.
+	TurnedOnAt time.Time
 }
 
 // Matched says, for each of addresses (normalized; each asked once), whose it
@@ -375,6 +377,7 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 				YearMember:   result.YearMember && (!result.Matched || (named && result.Allowed)),
 				MemberUnsaid: named && result.Member == nil,
 				Refused:      result.refused(),
+				TurnedOnAt:   result.TurnedOnAt,
 			}
 		}
 	}

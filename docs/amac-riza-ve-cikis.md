@@ -140,7 +140,8 @@ izni olan kişiye gider:
   yazılan okul adresi). Hesapsız verilmiş rıza yalnız verildiği adreste geçer.
   Aynı gönderimde rızanın kendi adresi de varsa posta oraya gider. Rızanın
   adresi duyuru akışından çıkmışsa kişinin öteki adreslerine de gitmez
-  (`suppressed: unsubscribed`).
+  (`suppressed: unsubscribed`); kişi bu türü çıkıştan sonra Hesap Merkezi'nde
+  kendisi açtıysa (core'un `turnedOnAt` alanı) gider.
   Kulüp üyesinde ve yıl üyesinde rıza aranmaz, tercih kuralı geçerlidir
   ("Toplu postada tercih"); aidat kaydı olan ama hesabı olmayan adreste
   SkyNotify'ın kendi çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler

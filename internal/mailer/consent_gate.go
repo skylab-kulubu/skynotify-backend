@@ -300,10 +300,13 @@ type gatedRow struct {
 	unsaid bool
 	// person is the account a respondent's address belongs to (uuid.Nil: core
 	// names none), consented the address that account's own consent mails, empty
-	// without one, and granted says the row goes by that consent alone.
-	person    uuid.UUID
-	consented string
-	granted   bool
+	// without one, granted says the row goes by that consent alone, and
+	// turnedOnAt is when the person last turned the category on themselves
+	// (zero: never, or core does not say).
+	person     uuid.UUID
+	consented  string
+	granted    bool
+	turnedOnAt time.Time
 }
 
 // asked is the category core is asked about the row's address in. Whose an
@@ -593,14 +596,15 @@ func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
 	if err != nil {
 		return
 	}
-	row.person, row.consented = person, c.grants[account.Sub]
+	row.person, row.consented, row.turnedOnAt = person, c.grants[account.Sub], account.TurnedOnAt
 	v.persons = append(v.persons, row)
 }
 
 // settlePersons decides (in q's transaction) about the respondents who go by
 // their account's consent: the mail goes as one to the address the consent
-// mails would. Not when that address left the duyuru stream, nor when the send
-// mails it.
+// mails would. Not when that address left the duyuru stream, unless the person
+// turned the category on themselves after that (unsubscribe.Closed), nor when
+// the send mails it.
 func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *verdict) error {
 	var tasks []uuid.UUID
 	var consented []string
@@ -629,14 +633,15 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *
 	if err != nil {
 		return fmt.Errorf("read the unsubscribe record: %w", err)
 	}
-	closed := make(map[string]bool, len(left))
+	leftAt := make(map[string]time.Time, len(left))
 	for _, row := range left {
-		closed[row.Address] = true
+		leftAt[row.Address] = row.CreatedAt
 	}
 	for _, row := range v.persons {
+		at, out := leftAt[row.consented]
 		switch {
 		case !row.granted:
-		case closed[row.consented]:
+		case out && unsubscribe.Closed(at, row.turnedOnAt):
 			v.held[row.id] = unsubscribedError
 		case row.address != row.consented && mails[mailed{row.task, row.consented}]:
 			v.held[row.id] = samePersonError
