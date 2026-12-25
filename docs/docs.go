@@ -2754,6 +2754,10 @@ const docTemplate = `{
                     },
                     "total": {
                         "type": "integer"
+                    },
+                    "year": {
+                        "$ref": "#/components/schemas/handlers.NewsSendYear",
+                        "description": "On year_members, the year whose members they are; absent on any other."
                     }
                 },
                 "type": "object"
@@ -2779,11 +2783,45 @@ const docTemplate = `{
                     "failures": {
                         "$ref": "#/components/schemas/handlers.FailureCounts"
                     },
+                    "fire_error": {
+                        "description": "Why the send could not go out (status fire_failed), as schedule.error of GET /mail_tasks/{id} says it; null otherwise, also while a failed attempt is tried again.",
+                        "enum": [
+                            "sender_not_allowed",
+                            "audience_unavailable",
+                            "audience_empty",
+                            "template_unavailable",
+                            "content_invalid",
+                            "content_gone",
+                            "category_unknown",
+                            "account_erased",
+                            "restored",
+                            "too_late",
+                            "record_archived",
+                            "membership_year_over",
+                            "not_enabled",
+                            "keycloak_unavailable",
+                            "preference_unavailable",
+                            "record_unavailable",
+                            "internal_error"
+                        ],
+                        "type": "string",
+                        "x-nullable": true
+                    },
                     "id": {
                         "type": "string"
                     },
                     "recipient_counts": {
                         "$ref": "#/components/schemas/handlers.QueueTotals"
+                    },
+                    "remaining": {
+                        "description": "How many people the mail has not gone to because the send is stopped: on paused those still waiting, one being sent included; on cancelled_partway those the cancel skipped, 0 when nobody was still waiting, final once recipient_counts.processing is 0. An extra send to them (resend-missing) does not lower it. Null when stopped is, and on cancelled_before_time: its recipients were never read.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "scheduled_at": {
+                        "description": "When the send goes out, while it waits for its time (status scheduled); null otherwise.",
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "source": {
                         "$ref": "#/components/schemas/handlers.NewsSendSource"
@@ -2791,6 +2829,16 @@ const docTemplate = `{
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus",
                         "description": "The send's derived status, as on GET /mail_tasks/{id}."
+                    },
+                    "stopped": {
+                        "description": "Whether someone stopped the send: paused (it waits until it is resumed in SkyNotify), cancelled_partway (cancelled once it had begun), cancelled_before_time (a scheduled send that never began). Null when nobody did, and for a paused send with nobody left to send to. Read it before status, which does not tell: a paused send reads sending, or failed when a recipient failed (one paused by its failure rate always does).",
+                        "enum": [
+                            "paused",
+                            "cancelled_partway",
+                            "cancelled_before_time"
+                        ],
+                        "type": "string",
+                        "x-nullable": true
                     }
                 },
                 "type": "object"
@@ -2881,6 +2929,10 @@ const docTemplate = `{
                     "duplicate_email": {
                         "type": "integer"
                     },
+                    "no_account": {
+                        "description": "Members of the year without an account yet, on year_members alone.",
+                        "type": "integer"
+                    },
                     "no_email": {
                         "type": "integer"
                     },
@@ -2921,6 +2973,21 @@ const docTemplate = `{
                     },
                     "version": {
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.NewsSendYear": {
+                "properties": {
+                    "label": {
+                        "description": "The year's name.",
+                        "example": "2026–2027",
+                        "type": "string"
+                    },
+                    "season_id": {
+                        "description": "What season_id takes to send to this year's members.",
+                        "format": "uuid",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -3916,7 +3983,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "kind": {
-                        "description": "mailing_list, single, form, or — only on a Mail onayı request — people.",
+                        "description": "mailing_list, single, form, or — only on a Mail onayı request — people. A News send is a mailing_list with a name alone, its audience's: \"Kayıtlı herkes\", \"2026–2027 yılı üyeleri\" or the teams; mail_list_id and source are null.",
                         "enum": [
                             "mailing_list",
                             "single",
@@ -4112,7 +4179,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "error": {
-                        "description": "Why the last attempt failed, or why it was given up: record_archived (a News record no longer published), not_enabled (News sends are off), sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable, record_unavailable (the CMS did not answer) and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
+                        "description": "Why the last attempt failed, or why it was given up: record_archived (a News record no longer published), membership_year_over (a News send to the members of a year that is not the current one any more), not_enabled (News sends are off), sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable, record_unavailable (the CMS did not answer) and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
                         "enum": [
                             "sender_not_allowed",
                             "audience_unavailable",
@@ -4125,6 +4192,7 @@ const docTemplate = `{
                             "restored",
                             "too_late",
                             "record_archived",
+                            "membership_year_over",
                             "not_enabled",
                             "keycloak_unavailable",
                             "preference_unavailable",
@@ -4170,10 +4238,11 @@ const docTemplate = `{
             "handlers.SendSource": {
                 "properties": {
                     "audience_type": {
-                        "description": "Who it was sent to: every Member, or the teams named.",
+                        "description": "Who it was sent to: everyone registered, the members of the membership year, or the teams named.",
                         "enum": [
                             "members",
-                            "teams"
+                            "teams",
+                            "year_members"
                         ],
                         "type": "string"
                     },
@@ -4216,7 +4285,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "teams": {
-                        "description": "The teams' Group paths; empty for members.",
+                        "description": "The teams' Group paths; empty for the others.",
                         "items": {
                             "type": "string"
                         },
@@ -4226,6 +4295,11 @@ const docTemplate = `{
                     "version": {
                         "description": "The record's version the mail was made of.",
                         "type": "integer"
+                    },
+                    "year": {
+                        "$ref": "#/components/schemas/handlers.NewsSendYear",
+                        "description": "The membership year of year_members; null for the others.",
+                        "x-nullable": true
                     }
                 },
                 "type": "object"
@@ -5052,7 +5126,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "list_consent_available": {
-                        "description": "True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.",
+                        "description": "True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, one person, an approved send); islem mail is not held. On or off, a duyuru to a Forms source goes to a respondent who is neither a Member nor a member of the current membership year, with an account or without, only with that consent. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.",
                         "type": "boolean"
                     },
                     "promotional_available": {
@@ -5795,8 +5869,13 @@ const docTemplate = `{
             },
             "requests.NewsSendAudience": {
                 "properties": {
+                    "season_id": {
+                        "description": "With year_members, the year, as counts.year of POST /news_sends/count named it: required to send, and refused (409 news_send.year_changed) once it is not the current one. Refused with the others.",
+                        "format": "uuid",
+                        "type": "string"
+                    },
                     "teams": {
-                        "description": "With teams, 1 to 32 teams, each a team's Keycloak Group path (/UYELER/\u003carea\u003e/\u003cteam\u003e) or id; refused with members.",
+                        "description": "With teams, 1 to 32 teams, each a team's Keycloak Group path (/UYELER/\u003carea\u003e/\u003cteam\u003e) or id; refused with the others.",
                         "items": {
                             "type": "string"
                         },
@@ -5805,10 +5884,11 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "type": {
-                        "description": "members: every Member (category club:\u003ckind\u003e). teams: the named teams, their sub-teams and their followers (team:\u003cid\u003e:\u003ckind\u003e).",
+                        "description": "members: everyone registered, whether they paid or not (category club:\u003ckind\u003e). year_members: who paid the membership year's fee and has an account (the same category). teams: the named teams, their sub-teams and their followers (team:\u003cid\u003e:\u003ckind\u003e).",
                         "enum": [
                             "members",
-                            "teams"
+                            "teams",
+                            "year_members"
                         ],
                         "type": "string"
                     }
@@ -9414,7 +9494,7 @@ const docTemplate = `{
         },
         "/mail_tasks": {
             "get": {
-                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
+                "description": "Get a list of all mail tasks with pagination, newest first, each with its derived status, recipients by status and audience. Every filter given keeps only the sends that match it, and X-Total-Count counts them. q (valid UTF-8, no NUL, at most 200 characters) matches the template's name, key or subject, the list's name, the Forms form's title, a News send's audience as audience.name says it, an approved send's requester or, on a send to people (no list, no Forms source, not a News send), a recipient's address or name; in any case, Turkish capitals included, with I, ı, İ and i read as one letter. kind, one or several (kind=bulk,single, or kind=bulk\u0026kind=single; any case), keeps the sends of any kind named: bulk (a list, a group, a Forms source, an approved send, a News send), system (mail a service or SkyNotify sent: a core notification, a service account's single mail, a Mail onayı notice; a single send queued before 2026-11-24 counts as system when it went in the system lane), single (a person's single mail). _sort=open_rate orders by the share of tracked recipients who likely opened (unique_likely_human_opens / tracked_recipients, as GET /mail_tasks/{id}/tracking reads them), sends with no rate last; like the counts, it is open to anyone with skynotify:mails:read. Keycloak group names are looked up within 2 seconds for the whole page and are null past that.",
                 "operationId": "listMailTasks",
                 "parameters": [
                     {
@@ -9873,7 +9953,7 @@ const docTemplate = `{
         },
         "/mail_tasks/form-source": {
             "post": {
-                "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry.",
+                "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry. A duyuru send goes to a respondent who is neither a Member nor a member of the current membership year (as core says), with an account or without, only with their announcement consent; the others are written failed, suppressed: no_announcement_consent, and counted skipped. An islem send goes to every respondent.",
                 "operationId": "sendFormMailSource",
                 "requestBody": {
                     "content": {
@@ -13688,7 +13768,7 @@ const docTemplate = `{
         },
         "/news_sends": {
             "post": {
-                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.",
+                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered; year_members: who paid the fee of the membership year season_id names and has an account; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.",
                 "operationId": "sendNews",
                 "requestBody": {
                     "content": {
@@ -13722,7 +13802,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason)"
+                        "description": "validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason)"
                     },
                     "403": {
                         "content": {
@@ -13752,7 +13832,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.already_sent (params.task_id); news_send.already_scheduled (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                        "description": "news_send.already_sent (params.task_id); news_send.already_scheduled (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
                     },
                     "422": {
                         "content": {
@@ -13841,7 +13921,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.idempotency_key_required; attachment.not_allowed; send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long; schedule.variables_missing (params.missing): as schedule.content_invalid"
+                        "description": "validation.error; news_send.idempotency_key_required; attachment.not_allowed; send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid; news_send.slug_too_long; schedule.variables_missing (params.missing): as schedule.content_invalid"
                     },
                     "403": {
                         "content": {
@@ -13861,7 +13941,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported"
+                        "description": "news_send.not_published: archived; news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed; schedule.not_supported"
                     },
                     "422": {
                         "content": {
@@ -13941,7 +14021,7 @@ const docTemplate = `{
         },
         "/news_sends/count": {
             "post": {
-                "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. With inbox among the channels inbox is how many people may get an item.",
+                "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.skipped.no_account its members without an account yet, whom no send reaches. With inbox among the channels inbox is how many people may get an item.",
                 "operationId": "countNewsSendRecipients",
                 "requestBody": {
                     "content": {
@@ -13975,7 +14055,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid; news_send.team_unknown"
+                        "description": "validation.error; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid"
                     },
                     "403": {
                         "content": {
@@ -14005,7 +14085,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.private_record; news_send.template_missing"
+                        "description": "news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
                     },
                     "503": {
                         "content": {
@@ -14065,7 +14145,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid"
+                        "description": "validation.error; news_send.teams_invalid; news_send.year_invalid"
                     },
                     "403": {
                         "content": {
@@ -14095,7 +14175,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.private_record; news_send.template_missing"
+                        "description": "news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
                     },
                     "503": {
                         "content": {
@@ -14105,7 +14185,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable"
+                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
                     }
                 },
                 "security": [
@@ -14121,7 +14201,7 @@ const docTemplate = `{
         },
         "/news_sends/scheduled": {
             "post": {
-                "description": "POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out. Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.",
+                "description": "POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out; one to a membership year's members goes to nobody once that year is not the current one (membership_year_over). Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.",
                 "operationId": "scheduleNews",
                 "requestBody": {
                     "content": {
@@ -14185,7 +14265,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
+                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed; schedule.not_supported: off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE)"
                     },
                     "422": {
                         "content": {
@@ -14255,7 +14335,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "validation.error; news_send.teams_invalid"
+                        "description": "validation.error; news_send.teams_invalid; news_send.year_invalid"
                     },
                     "403": {
                         "content": {
@@ -14285,7 +14365,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.no_test_address; news_send.private_record; news_send.template_missing"
+                        "description": "news_send.no_test_address; news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
                     },
                     "429": {
                         "content": {
@@ -14305,7 +14385,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.not_enabled; news_send.cms_unavailable"
+                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
                     }
                 },
                 "security": [
@@ -14321,7 +14401,7 @@ const docTemplate = `{
         },
         "/news_sends/{id}": {
             "get": {
-                "description": "The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.",
+                "description": "The send's status and numbers, when a scheduled one goes out or why it could not, whether it was paused or cancelled and how many people that left out, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.",
                 "operationId": "getNewsSend",
                 "parameters": [
                     {
@@ -14452,7 +14532,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record"
+                        "description": "news_send.still_sending (params.task_id); news_send.resend_open (params.task_id: the extra send still going out); news_send.not_a_news_send; news_send.content_cleared; news_send.template_missing; news_send.private_record; news_send.year_not_set, news_send.year_changed: the membership year of the audience is over"
                     },
                     "422": {
                         "content": {

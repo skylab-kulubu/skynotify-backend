@@ -370,9 +370,10 @@ type Querier interface {
 	GetBounceReaderRecord(ctx context.Context, mailboxes []string) (GetBounceReaderRecordRow, error)
 	// The claimed e-mail rows among ids whose send a contact consent may hold
 	// back (internal/mailer/consent_gate.go): a duyuru send (a promotional one,
-	// commercial_content_absent false, and any other to an address without an
-	// account), or a send to an internal list (one queued before purposes too).
-	// With the send's template (account mail is never held), purpose, category,
+	// commercial_content_absent false, one to a Forms source's respondents, and
+	// any other to an address without an account), or a send to an internal list
+	// (one queued before purposes too). With the send's template (account mail is
+	// held only when promotional or a Forms source's), purpose, category,
 	// whether it is a test mail to its own sender, the own event statement (only
 	// a list's or a Keycloak group's send, mail_list_id, may make it), and the
 	// recipient's account, when the row knows it. A send without a purpose that
@@ -713,8 +714,9 @@ type Querier interface {
 	// as mail_task_status derives it, and its recipients by status. A NULL task_id
 	// lists every send and a NULL filter keeps every send (GET /mail_tasks):
 	// search matches the template's name, key or subject, the list's name, the
-	// Forms form's title, an approved send's requester, or, on a send to people
-	// (no list, no Forms source, not a News send), a recipient's address or name
+	// Forms form's title, a News send's audience by its name, an approved send's
+	// requester, or, on a send to people (no list, no Forms source, not a News
+	// send), a recipient's address or name
 	// (a scheduled one's before it fires too), as skynotify_search_fold() compares
 	// them; created_from and created_before
 	// bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,

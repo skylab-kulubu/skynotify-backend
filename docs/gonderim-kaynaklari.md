@@ -31,9 +31,34 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 - **Kitle core'dan.** `POST /v1/audiences/resolve` (core `docs/news-audience.md`),
   SkyNotify'ın servis hesabıyla, 500'lük sayfalarla. core tercihi kapalı,
   devre dışı, doğrulanmamış ve adressiz hesabı dışarıda bırakır, kişiye
-  kendi çıkış bağlantısını ve "neden aldın" metnini verir. Bağlantısız kişi
+  kendi çıkış bağlantısını ve "neden aldın" metnini verir. Kitle üçtür:
+
+  | `audience.type` | Kim | Kategori |
+  |---|---|---|
+  | `members` | kayıtlı herkes, aidat ödesin ödemesin | `club:<tür>` |
+  | `year_members` | `season_id`'nin söylediği yılın aidatını ödemiş, hesabı olan kişi | `club:<tür>` |
+  | `teams` | adı verilen ekipler, alt ekipleri ve takipçileri | `team:<id>:<tür>` |
+
+  Bağlantısız kişi
   kuyruğa alınmaz (`skipped.no_unsubscribe_url`). core cevap vermezse hiçbir
   şey yazılmaz: `503 news_send.audience_unavailable`.
+- **Yılın üyeleri (`year_members`).** Yılı core belirler. Canlı sayı
+  `season_id` olmadan da sorulur ve o günün yılını döner
+  (`counts.year.season_id`, `counts.year.label`); gönderim ve core'un onaylı
+  gönderimi bu `season_id`'yi taşır (`400 news_send.year_invalid`). Gönderim
+  anında o yıl geçerli değilse hiçbir şey yazılmaz: yıl tanımlı değilse
+  `409 news_send.year_not_set`, başka yıl başlamışsa
+  `409 news_send.year_changed`. core bu kitleyi tanımıyorsa ya da yıl üyeliği
+  core'da kapalıysa `503 news_send.audience_unavailable`. Hiçbir durumda
+  `members`'a ya da başka bir yıla dönülmez. Kitlenin adı yılı içerir
+  (`source_audience = year_members:<season_id>`): gelecek yılın üyeleri başka
+  kitledir, eksik kalanlara gönderim de ilk gönderimin yılını sorar. Hesabı
+  olmayan üyeye haber postası gitmez; sayısı `counts.skipped.no_account`'tadır.
+- **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
+  kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
+  "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
+  `mail_list_id` ve `source` boştur. Liste aynı adla da aranır (`q`); yıl kısa
+  çizgiyle de yazılabilir (`2026-2027`).
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
@@ -77,7 +102,7 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
     istenen ek de ilk gönderimi tamamlar.
 - **Gönderimin kaynağı.** `GET /v1/mail_tasks` ve `GET /v1/mail_tasks/{id}`
   haber gönderiminde `source` taşır (`ref`, `slug`, `version`,
-  `audience_type`, `teams`, `resend_of`). `source.current_version` kaydın
+  `audience_type`, `teams`, `year`, `resend_of`). `source.current_version` kaydın
   şimdiki sürümüdür; yalnız tek gönderimde, CMS'ten en çok 2 saniyede okunur,
   okunamazsa `null` (görev yine 200); `source.changed` gönderimin sürümünden
   farklı olduğunu söyler. `source.current_state` nedenini söyler:
@@ -172,6 +197,31 @@ kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
 `skynotify:news:send` ile yalnız kendi gönderimlerini ve onayladığı sürümle giden
 zamanlanmış gönderimi okur, ötekiler 404'tür:
 `mails:read` ona herkesin adresini ve postasını da açardı.
+
+Zamanlanmış gönderimde iki alan daha vardır, ötekilerde boştur:
+
+| Alan | Ne zaman dolu | Değer |
+|---|---|---|
+| `scheduled_at` | `status` `scheduled` | gidiş saati |
+| `fire_error` | `status` `fire_failed` | neden gidemediği: [`schedule.error` kodları](zamanlanmis-gonderim.md) |
+
+Yeniden denenen gönderimde `fire_error` boştur; yalnız vazgeçilince dolar.
+
+Duraklatılan ya da iptal edilen gönderimi `stopped` söyler; okuyan önce
+`stopped`'a, sonra `status`'a bakar. Duraklatılan gönderimin `status`'u
+`sending`'dir, gitmeyen adres varsa `failed`: hata oranından kendiliğinden
+duraklayan gönderim `failed` ve `stopped: paused` döner.
+
+| `stopped` | Ne oldu | `remaining` |
+|---|---|---|
+| `paused` | duraklatıldı, sürdürülünce devam eder | bekleyen kişi (gönderilmekte olan dahil) |
+| `cancelled_partway` | başladıktan sonra iptal edildi | iptal yüzünden gitmeyen kişi; iptalde bekleyen kalmamışsa `0` |
+| `cancelled_before_time` | saatinden önce iptal edildi | boş: kitle hiç okunmadı |
+
+Öteki gönderimlerde ve bekleyeni kalmamış duraklatılmış gönderimde ikisi de
+boştur. `cancelled_partway` sayısı, gönderilmekte olan alıcı
+(`recipient_counts.processing`) bitene kadar artabilir. Eksik kalanlara sonradan
+gönderilmesi onu düşürmez.
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 

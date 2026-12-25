@@ -107,6 +107,10 @@ zamanı gelince kitlesine gider.
 - **Kitle.** core'dan zamanlarken (ekipler doğrulansın, sayılar görünsün diye)
   ve zamanı gelince yeniden sorulur. Kaydı o arada başka bir gönderimle alanlar
   `already_received` sayılır, ikinci kez almaz.
+- **Yılın üyeleri.** Bir üyelik yılının üyelerine kurulan gönderim o yılı tutar
+  (`source.year` kurulduğu andan bellidir). Zamanı geldiğinde yıl değişmişse ya da
+  tanımlı yıl yoksa kimseye gitmez ve hemen vazgeçilir (`membership_year_over`);
+  yeni yılın üyelerine ya da başka kitleye dönülmez.
 - **Bir kez.** Bekleyen gönderim kaydı o kitleye tutar: aynı kayıt aynı kitleye
   ikinci kez zamanlanamaz ve hemen gönderilemez (`409 news_send.already_scheduled`,
   `params.task_id`). İptal edilen ya da gidemeyen gönderim artık tutmaz.
@@ -253,6 +257,7 @@ ve kendiliğinden gitmez; istenirse yenisi yapılır.
 | `leadership_lost` | isteği sunan seçilen ekiplerin artık lideri değil | hayır |
 | `template_republished` | onaylanan isteğin şablonu sonradan yeniden yayınlandı | hayır |
 | `record_archived` | haber artık yayında ya da herkese açık değil | hayır |
+| `membership_year_over` | haberin gideceği üyelik yılı artık geçerli değil ya da şu an tanımlı yıl yok | hayır |
 | `not_enabled` | bu tür gönderim kapatılmış (`SKYNOTIFY_NEWS_SEND`, onaylı istekte `MANUAL_INBOX_CHANNEL` ya da ekip postası) | hayır |
 | `audience_unavailable` | liste arşivlenmiş ya da grup, haberde ekip silinmiş | hayır |
 | `audience_empty` | listede ya da grupta posta gönderilebilecek kimse yok ([atlanan üyeler](gonderim-motoru.md#grubun-atlanan-üyeleri)); yalnız kutuya giden gönderimde öğe alacak kimse yok; haberi almamış kimse kalmamış | hayır |

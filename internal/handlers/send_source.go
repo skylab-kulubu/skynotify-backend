@@ -45,10 +45,12 @@ type SendSource struct {
 	CurrentState *string `json:"current_state" enums:"published,not_published,unavailable" extensions:"x-nullable"`
 	// The record's version now is not the one the mail was made of, on GET /mail_tasks/{id} only: a scheduled send still goes out as it was scheduled. False while the CMS does not say.
 	Changed bool `json:"changed"`
-	// Who it was sent to: every Member, or the teams named.
-	AudienceType string `json:"audience_type" enums:"members,teams"`
-	// The teams' Group paths; empty for members.
+	// Who it was sent to: everyone registered, the members of the membership year, or the teams named.
+	AudienceType string `json:"audience_type" enums:"members,teams,year_members"`
+	// The teams' Group paths; empty for the others.
 	Teams []string `json:"teams"`
+	// The membership year of year_members; null for the others.
+	Year *NewsSendYear `json:"year" extensions:"x-nullable"`
 	// On an extra send to who was missing (POST /news_sends/{id}/resend-missing), the send it completes; null otherwise.
 	ResendOf *uuid.UUID `json:"resend_of" extensions:"x-nullable"`
 }
@@ -60,12 +62,12 @@ func sendSource(send database.ListMailTaskSendsRow) *SendSource {
 	}
 	source := &SendSource{
 		Kind: "news", Ref: *send.SourceRef, Slug: strings.TrimPrefix(*send.SourceRef, newsSourcePrefix),
-		Version: *send.SourceVersion, Teams: []string{}, ResendOf: resendOf(send.SourceCounts),
+		Version: *send.SourceVersion, Teams: []string{}, Year: yearOf(send.SourceCounts), ResendOf: resendOf(send.SourceCounts),
 	}
 	if send.SourceAudience != nil {
-		if audienceType, teams, ok := news.ParseAudienceKey(*send.SourceAudience); ok {
-			source.AudienceType = audienceType
-			source.Teams = append(source.Teams, teams...)
+		if audience, ok := news.ParseAudienceKey(*send.SourceAudience); ok {
+			source.AudienceType = audience.Type
+			source.Teams = append(source.Teams, audience.Teams...)
 		}
 	}
 	return source
