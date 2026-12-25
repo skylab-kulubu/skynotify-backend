@@ -350,9 +350,9 @@ hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıc�
 adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa (eski postanın
 bağlantısından da, tek tıkla da) `created_at` yenilenir ve kayıt yine geçerlidir.
 Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
-Bilinen sınır: kulüp duyurusu üyede varsayılan olarak açıktır; Hesap
-Merkezi'nde anahtar zaten açık göründüğü için kişinin onu kapatıp yeniden açması
-gerekir.
+Hesap Merkezi'nin anahtarı da bunu gösterir: core kaydın zamanını
+`POST /v1/news_sends/address-closure` ile sorar, kişi sonradan açmadıysa anahtar
+kapalı görünür ([Kapalı adres](gonderim-kaynaklari.md)).
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.

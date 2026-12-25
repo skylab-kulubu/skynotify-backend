@@ -50,6 +50,15 @@ type CountNewsSend struct {
 	Channels []string `json:"channels" enums:"email,inbox"`
 }
 
+// NewsAddressClosure asks since when News mail is closed to an account's own
+// addresses (POST /v1/news_sends/address-closure).
+type NewsAddressClosure struct {
+	// The address the account's mail goes to.
+	Email string `json:"email" validate:"required,max=320" example:"ayse@example.com"`
+	// The account's other verified addresses, at most 5.
+	OtherEmails []string `json:"other_emails" validate:"max=5,dive,required,max=320" example:"ayse@std.example.edu"`
+}
+
 // SendApprovedNews mails a published News record that was approved in core
 // (POST /v1/news_sends/approved).
 type SendApprovedNews struct {

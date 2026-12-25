@@ -512,6 +512,11 @@ type Querier interface {
 	GetMailingListAddresses(ctx context.Context, mailListID uuid.UUID) ([]string, error)
 	GetMailingListById(ctx context.Context, id uuid.UUID) (MailingList, error)
 	GetMailingListByIdIncludingArchived(ctx context.Context, id uuid.UUID) (MailingList, error)
+	// When News mail was last closed to an account, by the rule a News send leaves
+	// them out with: the record of the account's own address, and of another
+	// address of theirs a News mail went to before the account was opened
+	// (ListNewsAddressesWithoutAccount). No row: it is open.
+	GetNewsAddressClosure(ctx context.Context, arg GetNewsAddressClosureParams) (time.Time, error)
 	// The News send whose missing recipients are asked for (POST
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
 	// content is still kept, and whether it, or any of its rows, is still to go out.

@@ -5320,6 +5320,37 @@ func (q *Queries) GetMailingListByIdIncludingArchived(ctx context.Context, id uu
 	return i, err
 }
 
+const getNewsAddressClosure = `-- name: GetNewsAddressClosure :one
+SELECT u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+  AND (u.address = $1::text
+    OR (u.address = ANY ($2::text[])
+        AND EXISTS (SELECT 1
+                    FROM mail_queue q
+                    WHERE lower(q.recipient_email) = u.address
+                      AND q.source_ref IS NOT NULL
+                      AND q.recipient_sub IS NULL)))
+ORDER BY u.created_at DESC
+LIMIT 1
+`
+
+type GetNewsAddressClosureParams struct {
+	Address        string   `json:"address"`
+	OtherAddresses []string `json:"other_addresses"`
+}
+
+// When News mail was last closed to an account, by the rule a News send leaves
+// them out with: the record of the account's own address, and of another
+// address of theirs a News mail went to before the account was opened
+// (ListNewsAddressesWithoutAccount). No row: it is open.
+func (q *Queries) GetNewsAddressClosure(ctx context.Context, arg GetNewsAddressClosureParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getNewsAddressClosure, arg.Address, arg.OtherAddresses)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getNewsResendSource = `-- name: GetNewsResendSource :one
 SELECT mt.id,
        mt.body_variables,
