@@ -698,10 +698,14 @@ func enqueueToForm(t *testing.T, db *database.Store, m mailer.Transactional, tem
 		FROM source, unnest($2::text[], $3::text[]) WITH ORDINALITY AS person(email, name, position)`, source, emails, names); err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+	params := mailer.EnqueueWithRecipientsParams{
 		SentBy: laneSender, TemplateID: template, FormSourceID: &source, BodyVariables: []byte(`{"code":"123456"}`),
 		Recipients: recipients, Purpose: purpose,
-	})
+	}
+	if m.OperatorTrackingAlways() {
+		params.Tracking, params.Preferences = true, m.ResolvePeopleTracking(context.Background(), recipients)
+	}
+	task, err := m.EnqueueWithRecipients(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
