@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -65,5 +66,14 @@ func TestAnApprovedSendsHashDoesNotKnowTheYear(t *testing.T) {
 	params.Audience.SeasonID = &other
 	if one == hash() {
 		t.Error("two years' sends have one hash")
+	}
+}
+
+// A News send's report and a send's page name the same reasons.
+func TestTheReportNamesTheSameFireErrors(t *testing.T) {
+	report, _ := reflect.TypeFor[NewsSendReport]().FieldByName("FireError")
+	page, _ := reflect.TypeFor[SendSchedule]().FieldByName("Error")
+	if got, want := report.Tag.Get("enums"), page.Tag.Get("enums"); got != want || want == "" {
+		t.Errorf("fire_error is one of %q, schedule.error one of %q", got, want)
 	}
 }

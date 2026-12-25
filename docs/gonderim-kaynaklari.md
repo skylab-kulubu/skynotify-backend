@@ -197,6 +197,15 @@ kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
 zamanlanmış gönderimi okur, ötekiler 404'tür:
 `mails:read` ona herkesin adresini ve postasını da açardı.
 
+Zamanlanmış gönderimde iki alan daha vardır, ötekilerde boştur:
+
+| Alan | Ne zaman dolu | Değer |
+|---|---|---|
+| `scheduled_at` | `status` `scheduled` | gidiş saati |
+| `fire_error` | `status` `fire_failed` | neden gidemediği: [`schedule.error` kodları](zamanlanmis-gonderim.md) |
+
+Yeniden denenen gönderimde `fire_error` boştur; yalnız vazgeçilince dolar.
+
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta

@@ -434,7 +434,11 @@ type NewsSendReport struct {
 	// The send's derived status, as on GET /mail_tasks/{id}.
 	Status      SendStatus     `json:"status" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
 	CancelledAt *time.Time     `json:"cancelled_at" extensions:"x-nullable"`
-	Source      NewsSendSource `json:"source"`
+	// When the send goes out, while it waits for its time (status scheduled); null otherwise.
+	ScheduledAt *time.Time `json:"scheduled_at" extensions:"x-nullable"`
+	// Why the send could not go out (status fire_failed), as schedule.error of GET /mail_tasks/{id} says it; null otherwise, also while a failed attempt is tried again.
+	FireError *string        `json:"fire_error" enums:"sender_not_allowed,audience_unavailable,audience_empty,template_unavailable,content_invalid,content_gone,category_unknown,account_erased,restored,too_late,record_archived,membership_year_over,not_enabled,keycloak_unavailable,preference_unavailable,record_unavailable,internal_error" extensions:"x-nullable"`
+	Source    NewsSendSource `json:"source"`
 	// Who it was for when it was queued.
 	Counts          NewsSendCounts `json:"counts"`
 	RecipientCounts QueueTotals    `json:"recipient_counts"`
@@ -446,7 +450,7 @@ type NewsSendReport struct {
 // GetNewsSend godoc
 //
 //	@Summary		A News send's result
-//	@Description	The send's status and numbers, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.
+//	@Description	The send's status and numbers, when a scheduled one goes out or why it could not, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.
 //	@Tags			Haber gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"The send's id (POST /news_sends, POST /news_sends/approved)"
@@ -489,6 +493,14 @@ func (h *mailHandlerImpl) GetNewsSend(c fiber.Ctx) error {
 		Source: NewsSendSource{Ref: source.SourceRef, Slug: strings.TrimPrefix(source.SourceRef, newsSourcePrefix),
 			Version: source.SourceVersion, Kind: source.SourceRecordKind},
 		RecipientCounts: items[0].RecipientCounts, Failures: failureCountsOf(classes)}
+	if schedule := items[0].Schedule; schedule != nil {
+		switch report.Status {
+		case SendStatusScheduled:
+			report.ScheduledAt = &schedule.ScheduledAt
+		case SendStatusFireFailed:
+			report.FireError = schedule.Error
+		}
+	}
 	// A scheduled send has no numbers until it goes out.
 	if len(source.SourceCounts) > 0 {
 		if err := json.Unmarshal(source.SourceCounts, &report.Counts); err != nil {
