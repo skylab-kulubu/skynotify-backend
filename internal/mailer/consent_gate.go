@@ -38,9 +38,10 @@ import (
 //   - a News send's mail to a member who has no account goes to the address of
 //     their record while core says it is a member's of the current membership
 //     year, whatever the switches say. An address that is not any more (the
-//     record was cancelled, the year is over), or that has become the one of an
-//     account that turned the announcements off, gets it only with the
-//     announcement consent of the next rule;
+//     record was cancelled, the year is over) gets it only with the
+//     announcement consent of the next rule. One that has become an account's
+//     since the mail was queued obeys that account's preference for the send's
+//     own category, as core says it now: no consent goes past the person's no;
 //   - with SKYNOTIFY_LIST_CONSENT on, any other duyuru mail (to an internal
 //     list, a person's mail to one address, an approved send; a list's
 //     queued before purposes too), to an address
@@ -206,8 +207,8 @@ func (m *mailerImpl) ListConsentAvailable() bool { return m.consents.ListConsent
 type consentCache struct {
 	mu sync.Mutex
 	// promotional: address → withdraw link; invited: the addresses whose
-	// announcement consent counts; accounts: address → whose core says it
-	// is. Each with when it was read.
+	// announcement consent counts; accounts: category and address
+	// (verdictKey) → whose core says it is. Each with when it was read.
 	promotional   map[string]string
 	promotionalAt time.Time
 	invited       map[string]bool
@@ -246,7 +247,8 @@ func (a cachedAccount) exempts(row gatedRow) bool {
 // consentNeeds is what a fetch reads.
 type consentNeeds struct {
 	promotional, invited bool
-	addresses            map[string]bool
+	// addresses: category → the addresses to ask about in it.
+	addresses map[string]map[string]bool
 }
 
 func (n consentNeeds) empty() bool { return !n.promotional && !n.invited && len(n.addresses) == 0 }
@@ -269,9 +271,23 @@ type gatedRow struct {
 	// news: a News send's recipient without an account, whom only the
 	// membership year exempts from it.
 	news bool
+	// category is the category core is asked about the address in: a News
+	// send's own, club:duyuru for every other (empty).
+	category string
 	// unsaid: core answered without the part the decision needs, so asking
 	// again at once would not help.
 	unsaid bool
+}
+
+// asked is the category core is asked about the row's address in. Whose an
+// address is and Member do not depend on it, and a team deleted since would
+// fail the question: only a News send, whose category is the club's when it
+// has recipients without an account, asks in its own.
+func (r gatedRow) asked() string {
+	if r.category == "" {
+		return clubAnnouncements
+	}
+	return r.category
 }
 
 // verdict is what the gate decides about a row.
@@ -310,6 +326,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 			gated.queued = *row.CreatedAt
 		}
 		gated.respondent, gated.news = row.ToForm, row.News
+		if row.News && row.RecipientSub == nil && row.Category != nil {
+			gated.category = *row.Category
+		}
 		switch m.consentNeedOf(consentFacts{
 			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, toForm: row.ToForm, news: row.News, purpose: row.Purpose,
 			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
@@ -464,9 +483,11 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 	}
 	invitedKnown := c.fresh(c.invitedAt)
 	for _, row := range announcements {
-		account, accountKnown := c.accounts[row.address]
+		account, accountKnown := c.accounts[verdictKey(row.asked(), row.address)]
 		accountKnown = accountKnown && c.fresh(account.at)
 		switch {
+		case accountKnown && row.news && account.Refused != "":
+			v.held[row.id] = preferenceErrorPrefix + account.Refused
 		case accountKnown && account.exempts(row):
 			switch {
 			case row.respondent && account.Member:
@@ -474,7 +495,9 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 			case row.respondent, row.news:
 				v.yearMembers++
 			}
-		case invitedKnown && c.invited[row.address]:
+		// Whether it is an account's that said no comes first for a News
+		// send's.
+		case invitedKnown && c.invited[row.address] && (accountKnown || !row.news):
 		case accountKnown && invitedKnown && row.respondent && account.MemberUnsaid:
 			row.unsaid = true
 			v.waiting = append(v.waiting, row)
@@ -483,9 +506,12 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 		default:
 			if !accountKnown {
 				if c.needs.addresses == nil {
-					c.needs.addresses = map[string]bool{}
+					c.needs.addresses = map[string]map[string]bool{}
 				}
-				c.needs.addresses[row.address] = true
+				if c.needs.addresses[row.asked()] == nil {
+					c.needs.addresses[row.asked()] = map[string]bool{}
+				}
+				c.needs.addresses[row.asked()][row.address] = true
 			}
 			if !invitedKnown {
 				c.needs.invited = true
@@ -662,26 +688,25 @@ func (m *mailerImpl) fetchInto(ctx context.Context, c *consentCache, needs conse
 		c.invited, c.invitedAt = invited, c.now()
 		c.mu.Unlock()
 	}
-	if len(needs.addresses) > 0 {
-		addresses := make([]string, 0, len(needs.addresses))
-		for address := range needs.addresses {
+	for category, wanted := range needs.addresses {
+		addresses := make([]string, 0, len(wanted))
+		for address := range wanted {
 			addresses = append(addresses, address)
 		}
-		// Whose an address is and Member do not depend on the category;
-		// YearMember does: whoever turned the club's announcements off is not
-		// exempt by the fee. The send's own category is the preference gate's.
-		matched, err := m.consents.Core.Matched(asking, clubAnnouncements, addresses)
+		// YearMember depends on the category: whoever turned it off is not
+		// exempt by the fee.
+		matched, err := m.consents.Core.Matched(asking, category, addresses)
 		if err != nil {
 			return err
 		}
 		c.mu.Lock()
 		at := c.now()
 		for address, match := range matched {
-			c.accounts[address] = cachedAccount{Match: match, at: at}
+			c.accounts[verdictKey(category, address)] = cachedAccount{Match: match, at: at}
 		}
-		for address, account := range c.accounts {
+		for key, account := range c.accounts {
 			if !c.fresh(account.at) {
-				delete(c.accounts, address)
+				delete(c.accounts, key)
 			}
 		}
 		c.mu.Unlock()
@@ -738,7 +763,7 @@ func (m *mailerImpl) writeHeld(ctx context.Context, q *database.Queries, logger 
 			return fmt.Errorf("hold rows without a consent: %w", err)
 		}
 		logger.Info().Int("count", len(ids)).Str("reason", reason).
-			Msg("Recipients without the contact consent their mail needs: written failed, never sent")
+			Msg("Recipients without the contact consent their mail needs, or whose account turned it off: written failed, never sent")
 	}
 	return nil
 }

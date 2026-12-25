@@ -779,10 +779,11 @@ type Querier interface {
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
 	// The mailboxes a News send went to as those of members who had no account
-	// (their rows name none), for core to say whose they are now: received says a
-	// row of this record went, may have gone or is still to go there, by the rule
-	// of ListNewsSourcePeople, opted_out that the announcements were turned off
-	// there. An address that says neither is left out.
+	// (their rows name none), for core to say whose they are now: of_record says
+	// this record has a row there (whether it counts as received is
+	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), opted_out
+	// that the announcements were turned off there. An address that says neither
+	// is left out.
 	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.
@@ -797,8 +798,10 @@ type Querier interface {
 	// account whose only row never went and never will (refused for good, its
 	// address suppressed, a preference), or went and came back for good (a hard
 	// bounce matched to it), is not among them: the mail never reached the old
-	// address, and the new one has had none.
-	ListNewsSourcePeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)
+	// address, and the new one has had none. owners[i] is the account addresses[i]
+	// has become since a row without an account went there
+	// (ListNewsAddressesWithoutAccount): that row is the account's.
+	ListNewsSourcePeople(ctx context.Context, arg ListNewsSourcePeopleParams) ([]uuid.UUID, error)
 	// Who changed the types that are as an operator left them, of one type or,
 	// without a key, of all.
 	ListNotificationTypeOperators(ctx context.Context, key *string) ([]ListNotificationTypeOperatorsRow, error)

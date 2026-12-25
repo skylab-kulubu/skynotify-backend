@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 )
 
@@ -190,6 +192,55 @@ func TestAnAccountOpenedSinceGetsTheRecordNoSecondTime(t *testing.T) {
 	w.nobodyTwice()
 	if asked := w.owners.asked; len(asked) == 0 || asked[0] != "club:duyuru elif@example.net" {
 		t.Errorf("core was asked whose %v are", asked)
+	}
+}
+
+// Whose mail never went, and never will by a retry, gets the record once they
+// opened an account, by the first extra send: a passing failure of a send that
+// was cancelled or is past its retry window. A mail that may have gone, or that
+// a retry can still send, counts as received.
+func TestAnAccountOpenedSinceGetsTheRecordThatNeverWent(t *testing.T) {
+	const elif, deniz = "1a000000-0000-4000-8000-000000000061", "1a000000-0000-4000-8000-000000000062"
+	for name, tc := range map[string]struct {
+		over func(w *newsWorld, id uuid.UUID)
+		goes int
+	}{
+		"cancelled": {func(w *newsWorld, id uuid.UUID) { w.cancels(id) }, 1},
+		"retry window passed": {func(w *newsWorld, id uuid.UUID) {
+			w.exec(`UPDATE mail_tasks SET created_at = now() - interval '7 days 1 minute' WHERE id = $1`, id)
+		}, 1},
+		"a retry may send it": {func(*newsWorld, uuid.UUID) {}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newNewsScheduleWorld(t)
+			w.withPaid("members", paid("elif@example.net"), paid("deniz@example.net"))
+			first := w.post(w.token, newsSend("kayitlar", "members"))
+			if first.status != fiber.StatusCreated || first.result.Queued != 5 {
+				t.Fatalf("first: %d %s", first.status, first.raw)
+			}
+			w.fails(first.result.ID, "elif@example.net", "smtp_deferred: 421 4.3.2", "transient")
+			w.fails(first.result.ID, "deniz@example.net", mailer.SendFailedPrefix+" graph: context deadline exceeded", "transient")
+			w.finish(first.result.ID)
+			tc.over(w.newsWorld, first.result.ID)
+
+			w.opened("elif@example.net", elif)
+			w.opened("deniz@example.net", deniz)
+			w.audience("members", func(people []news.Person) []news.Person {
+				return append(slices.DeleteFunc(people, func(p news.Person) bool { return p.UserID == "" }),
+					member(elif, "elif.okul@example.org", "SKY LAB üyesi olduğun için", "club:duyuru"),
+					member(deniz, "deniz.okul@example.org", "SKY LAB üyesi olduğun için", "club:duyuru"), newMember("63"))
+			})
+			extra := w.resend(w.token, first.result.ID)
+			if extra.status != fiber.StatusCreated || extra.result.Queued != 1+tc.goes || extra.result.Counts.AlreadyReceived != 5-tc.goes {
+				t.Fatalf("extra: %d %s", extra.status, extra.raw)
+			}
+			for sub, want := range map[string]int{elif: tc.goes, deniz: 0} {
+				if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_sub = $1`, sub); n != want {
+					t.Errorf("%s has %d mails, want %d", sub, n, want)
+				}
+			}
+			w.nobodyTwice()
+		})
 	}
 }
 

@@ -141,7 +141,7 @@ func (h *newsSendHandlerImpl) Fire(ctx context.Context, claim *mailer.ScheduleCl
 		return &mailer.ScheduleFailure{Code: mailer.FireAudienceUnavailable, Final: true}
 	}
 	asked.NewsKind, asked.Visibility = claim.RecordKind, record.Audience
-	audience, had, err := h.resolve(ctx, asked, claim.SourceRef)
+	audience, joined, err := h.resolve(ctx, asked, claim.SourceRef)
 	switch {
 	case errors.Is(err, errNewsPrivate):
 		return &mailer.ScheduleFailure{Code: mailer.FireRecordArchived, Final: true, Err: err}
@@ -155,7 +155,7 @@ func (h *newsSendHandlerImpl) Fire(ctx context.Context, claim *mailer.ScheduleCl
 	}
 	counts := countsOf(audience)
 	toInbox := claim.ToInbox()
-	send := newsQueueing{sourceRef: claim.SourceRef, had: had}
+	send := newsQueueing{sourceRef: claim.SourceRef, joined: joined}
 	if toInbox {
 		send.inbox = &mailer.InboxSend{Only: !claim.ToEmail()}
 	}

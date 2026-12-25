@@ -100,7 +100,7 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 
 	// core is asked before the transaction, as for a first send.
 	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
-	audience, had, err := h.resolve(ctx, asked, *source.SourceRef)
+	audience, joined, err := h.resolve(ctx, asked, *source.SourceRef)
 	if err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 		return h.queueMissing(ctx, q, newsQueueing{
 			sentBy: sentBy, templateID: template.ID, variables: source.BodyVariables, snapshot: source.SourceSnapshot,
 			sourceRef: *source.SourceRef, version: *source.SourceVersion, audienceKey: news.ResendAudienceKey(base, last+1),
-			recipients: recipients, had: had, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
+			recipients: recipients, joined: joined, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
 		}, &counts, &result)
 	})
 	if err != nil {

@@ -4840,36 +4840,37 @@ WHERE mt.id = q.task_id
 -- account whose only row never went and never will (refused for good, its
 -- address suppressed, a preference), or went and came back for good (a hard
 -- bounce matched to it), is not among them: the mail never reached the old
--- address, and the new one has had none.
+-- address, and the new one has had none. owners[i] is the account addresses[i]
+-- has become since a row without an account went there
+-- (ListNewsAddressesWithoutAccount): that row is the account's.
 -- name: ListNewsSourcePeople :many
-SELECT DISTINCT q.recipient_sub::uuid AS recipient_sub
-FROM mail_queue q
-WHERE q.source_ref = sqlc.arg(source_ref)::text
-  AND q.recipient_sub IS NOT NULL
-  AND NOT (q.status = 'failed' AND q.manual_retries = 0
-    AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
-  AND NOT (q.status IN ('sent', 'failed')
-    AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched));
+SELECT DISTINCT p.recipient_sub
+FROM (SELECT COALESCE(q.recipient_sub,
+                      (sqlc.arg(owners)::uuid[])[array_position(sqlc.arg(addresses)::text[], lower(btrim(q.recipient_email)))])::uuid AS recipient_sub
+      FROM mail_queue q
+      WHERE q.source_ref = sqlc.arg(source_ref)::text
+        AND NOT (q.status = 'failed' AND q.manual_retries = 0
+          AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
+        AND NOT (q.status IN ('sent', 'failed')
+          AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))) p
+WHERE p.recipient_sub IS NOT NULL;
 
 -- The mailboxes a News send went to as those of members who had no account
--- (their rows name none), for core to say whose they are now: received says a
--- row of this record went, may have gone or is still to go there, by the rule
--- of ListNewsSourcePeople, opted_out that the announcements were turned off
--- there. An address that says neither is left out.
+-- (their rows name none), for core to say whose they are now: of_record says
+-- this record has a row there (whether it counts as received is
+-- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), opted_out
+-- that the announcements were turned off there. An address that says neither
+-- is left out.
 -- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.received, (u.address IS NOT NULL)::boolean AS opted_out
+SELECT g.address, g.of_record, (u.address IS NOT NULL)::boolean AS opted_out
 FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
-             COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text
-                 AND NOT (q.status = 'failed' AND q.manual_retries = 0
-                     AND COALESCE(q.failure_class, mail_failure_class(q.error)) IN ('permanent', 'suppressed', 'preference'))
-                 AND NOT (q.status IN ('sent', 'failed')
-                     AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))), false)::boolean AS received
+             COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text), false)::boolean AS of_record
       FROM mail_queue q
       WHERE q.source_ref IS NOT NULL
         AND q.recipient_sub IS NULL
       GROUP BY 1) g
          LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
-WHERE g.received
+WHERE g.of_record
    OR u.address IS NOT NULL
 ORDER BY g.address;
 

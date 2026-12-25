@@ -127,6 +127,7 @@ func TestAYearsMembersAreNeverAnotherAudience(t *testing.T) {
 		"no year now":              {http.StatusConflict, `{"code":"audience_year_not_set"}`, ErrYearNotSet},
 		"another year now":         {http.StatusConflict, `{"code":"audience_year_changed"}`, ErrYearChanged},
 		"memberships off":          {http.StatusServiceUnavailable, `{"code":"audience_year_members_off"}`, nil},
+		"the records unread now":   {http.StatusServiceUnavailable, `{"code":"audience_year_members_unavailable"}`, nil},
 		"a core from before them":  {http.StatusBadRequest, `{"code":"audience_invalid"}`, nil},
 		"everyone, without a year": {http.StatusOK, everyone, nil},
 		"the next year's members":  {http.StatusOK, yearAnswer("2a000000-0000-4000-8000-000000002728", "2027–2028"), nil},

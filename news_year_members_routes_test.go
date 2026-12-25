@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +54,25 @@ func yearSend(slug, season string) map[string]any {
 		audience["season_id"] = season
 	}
 	return map[string]any{"slug": slug, "audience": audience, "format": "full", "commercial_content_absent": true}
+}
+
+// recordsUnread is what the real client makes of core not reading the
+// membership records now.
+func recordsUnread(t *testing.T) error {
+	t.Helper()
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"code":"audience_year_members_unavailable"}`)
+	}))
+	defer core.Close()
+	_, err := news.NewCore(core.URL, staticTokens{}, nil).Resolve(context.Background(),
+		news.AudienceRequest{Type: news.AudienceTypeYearMembers, SeasonID: thisSeason, NewsKind: news.KindAnnouncement, Visibility: news.AudiencePublic})
+	if err == nil {
+		t.Fatal("an audience came from records core could not read")
+	}
+	return err
 }
 
 func (w *newsWorld) wroteNothing(when string) {
@@ -157,6 +179,7 @@ func TestASendToAYearsMembersNeverWidens(t *testing.T) {
 		"another year now":      {news.ErrYearChanged, fiber.StatusConflict, "news_send.year_changed"},
 		"off, or an older core": {errors.New("core refused the audience: 400 audience_invalid"), fiber.StatusServiceUnavailable, "news_send.audience_unavailable"},
 		"core does not answer":  {errors.New("core did not answer"), fiber.StatusServiceUnavailable, "news_send.audience_unavailable"},
+		"records unread now":    {recordsUnread(t), fiber.StatusServiceUnavailable, "news_send.audience_unavailable"},
 	} {
 		w.audiences.err = test.core
 		body := yearSend("kayitlar", thisSeason)
@@ -252,6 +275,7 @@ func TestAScheduledSendToAYearsMembersKeepsItsYear(t *testing.T) {
 		"another year began":     {news.ErrYearChanged, "membership_year_over", "fire_failed"},
 		"the year ended":         {news.ErrYearNotSet, "membership_year_over", "fire_failed"},
 		"the audience is closed": {errors.New("core refused the audience: 400 audience_invalid"), "preference_unavailable", "scheduled"},
+		"the records are unread": {recordsUnread(t), "preference_unavailable", "scheduled"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newNewsScheduleWorld(t)
@@ -304,6 +328,14 @@ func TestAScheduledSendToAYearsMembersKeepsItsYear(t *testing.T) {
 			told := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = $1 AND body_html LIKE '%2026–2027 yılı üyeleri | membership_year_over | Seçilen üyelik yılı%'`, yusuf.email)
 			if want := map[bool]int{true: 1}[tc.state == "fire_failed"]; told != want {
 				t.Errorf("the sender was told %d times, want %d", told, want)
+			}
+			if tc.state == "scheduled" {
+				// Core reads them again: the same send goes.
+				w.audiences.err = nil
+				w.elapse(task, 2*time.Minute)
+				if fired, page := w.fire(), w.page(task); fired != 1 || page.Schedule.State != "fired" {
+					t.Errorf("tried again: %d fired, %s %q", fired, page.Schedule.State, page.error())
+				}
 			}
 		})
 	}

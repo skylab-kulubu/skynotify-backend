@@ -60,8 +60,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   SkyNotify'ın kendi adres bağlantısıdır, bağlantı kapalıysa ona gönderilmez
   (`skipped.no_unsubscribe_url`). Bu soruyu bilmeyen core onu vermez, sayısını
   `counts.skipped.no_account`'ta söyler. Posta giderken core'a yeniden sorulur:
-  kaydı iptal edilmiş, yılı bitmiş ya da adresi bu arada duyuruları kapatmış
-  bir hesabın olmuşsa posta gitmez
+  kaydı iptal edilmiş ya da yılı bitmişse posta gitmez; adresi bu arada bir
+  hesabın olmuşsa o hesabın haberin türü için tercihi geçerlidir
   ([rıza kuralı](amac-riza-ve-cikis.md#tanıtım-postası-ve-hesapsız-liste-alıcısı-skynotify_promotional-skynotify_list_consent)).
   Sonradan hesap açan kişi, hesabının adresi başka olsa da, aldığı haberi ikinci
   kez almaz ve postadaki bağlantıdan kapattıysa yeni haber de almaz (gelen
