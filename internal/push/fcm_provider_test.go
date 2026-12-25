@@ -162,6 +162,44 @@ func TestFCMProviderGrantAndRefresh(t *testing.T) {
 	})
 }
 
+// Apple refusing Firebase's APNs key says nothing about the access token: only
+// a bare 401 asks for a new one. The caller still reads the whole reply.
+func TestFCMProviderKeepsTheTokenOnAnAppleError(t *testing.T) {
+	const apple = `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}`
+	fields, _ := providerAccount(t)
+	tokens, reply := 0, ""
+	p, err := newFCMProvider(providerProject, providerJSON(t, fields), providerTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == fcmTokenURL {
+			tokens++
+			return providerReply(200, `{"access_token":"example","token_type":"Bearer","expires_in":3600}`), nil
+		}
+		return providerReply(401, reply), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		reply  string
+		tokens int // asked for by the time this one is sent
+	}{{apple, 1}, {apple, 1}, {`{"error":{"status":"UNAUTHENTICATED"}}`, 1}, {apple, 2}, {apple, 2}} {
+		reply = tc.reply
+		tr, err := p.prepare(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, providerTarget, nil)
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || string(body) != tc.reply || tokens != tc.tokens {
+			t.Fatalf("read %q, error %v, after %d tokens, want %d", body, err, tokens, tc.tokens)
+		}
+	}
+}
+
 func TestFCMProviderBoundaries(t *testing.T) {
 	fields, _ := providerAccount(t)
 	calls := 0

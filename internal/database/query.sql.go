@@ -3377,7 +3377,7 @@ UPDATE push_deliveries p
 SET status          = o.outcome,
     lease_until     = NULL,
     done_at         = CASE WHEN o.outcome <> 'pending' THEN clock_timestamp() END,
-    error_code      = CASE WHEN o.outcome <> 'expired' THEN NULLIF($1::text, '') END,
+    error_code      = COALESCE(NULLIF($1::text, ''), CASE WHEN o.outcome = 'expired' THEN p.error_code END),
     next_attempt_at = CASE WHEN o.outcome = 'pending' THEN $2::timestamptz ELSE p.next_attempt_at END
 FROM owned o
 WHERE p.id = o.id AND o.lease_until > clock_timestamp()
@@ -3396,6 +3396,7 @@ type FinishPushDeliveryParams struct {
 
 // Accept only this still-live lease. A retry that cannot fit within the
 // original deadline becomes terminal without another claim.
+// An expired row keeps why it last waited, for whoever is asked about it.
 func (q *Queries) FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error) {
 	row := q.db.QueryRow(ctx, finishPushDelivery,
 		arg.ErrorCode,

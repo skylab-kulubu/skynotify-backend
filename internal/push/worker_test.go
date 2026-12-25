@@ -258,7 +258,7 @@ func TestPushWorkerRecipient(t *testing.T) {
 		{"empty owner", "failed", "refused", "refused", nil},
 		{"invalid payload", "failed", "invalid_input", "failed", nil},
 		{"unavailable", "pending", "directory_unavailable", "retry", errDirectoryUnavailable},
-		{"cannot retry", "expired", "", "expired", errDirectoryUnavailable},
+		{"cannot retry", "expired", "directory_unavailable", "expired", errDirectoryUnavailable},
 		{"expired at finish", "pending", "directory_unavailable", "expired", errDirectoryUnavailable},
 		{"cancelled", "", "", "", context.Canceled},
 		{"reclaimed", "", "", "", nil},
@@ -437,7 +437,7 @@ func TestPushWorkerResult(t *testing.T) {
 		{"busy", On, 500, "", "90", "pending", "fcm_retry", 91 * time.Second},
 		{"unavailable", Validate, 503, "", "", "pending", "fcm_retry", 31 * time.Second},
 		{"network", On, 0, "", "", "pending", "fcm_retry", 31 * time.Second},
-		{"too late", On, 429, "", "999999999999999999999", "expired", "", 0},
+		{"too late", On, 429, "", "999999999999999999999", "expired", "fcm_retry", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testDeliveries()
@@ -868,6 +868,9 @@ func TestPushWorkerClientSetup(t *testing.T) {
 			}
 			if tc.status == "pending" && (s.finished.ErrorCode != "fcm_auth_unavailable" || !s.finished.NextAttemptAt.Equal(now.Add(31*time.Second))) {
 				t.Fatal("setup failures should retry from the current time with their own error class")
+			}
+			if tc.status == "expired" && s.finished.ErrorCode != "fcm_auth_unavailable" {
+				t.Fatal("an expired delivery must keep why it was not sent")
 			}
 			// A committed setup failure warns with fixed text and is counted
 			// apart from FCM's own retries.

@@ -4082,6 +4082,7 @@ WHERE p.id = sqlc.arg(id)::uuid AND p.status = 'pending'
 
 -- Accept only this still-live lease. A retry that cannot fit within the
 -- original deadline becomes terminal without another claim.
+-- An expired row keeps why it last waited, for whoever is asked about it.
 -- name: FinishPushDelivery :one
 WITH owned AS (SELECT p.id, p.lease_until,
                       CASE WHEN sqlc.arg(status)::text = 'pending'
@@ -4097,7 +4098,7 @@ UPDATE push_deliveries p
 SET status          = o.outcome,
     lease_until     = NULL,
     done_at         = CASE WHEN o.outcome <> 'pending' THEN clock_timestamp() END,
-    error_code      = CASE WHEN o.outcome <> 'expired' THEN NULLIF(sqlc.arg(error_code)::text, '') END,
+    error_code      = COALESCE(NULLIF(sqlc.arg(error_code)::text, ''), CASE WHEN o.outcome = 'expired' THEN p.error_code END),
     next_attempt_at = CASE WHEN o.outcome = 'pending' THEN sqlc.arg(next_attempt_at)::timestamptz ELSE p.next_attempt_at END
 FROM owned o
 WHERE p.id = o.id AND o.lease_until > clock_timestamp()

@@ -121,7 +121,7 @@ func TestPushDeliveryStoreLeaseAndRetry(t *testing.T) {
 	defer cancel()
 	old, dry := f.add("", "event.message"), f.add(Validate, "event.message")
 	expired := f.add(On, "event.message")
-	f.exec(`UPDATE push_deliveries SET expires_at = now() WHERE id = $1`, expired)
+	f.exec(`UPDATE push_deliveries SET expires_at = now(), error_code = 'fcm_forbidden' WHERE id = $1`, expired)
 	first, second := f.add(On, "event.message"), f.add(On, "event.message")
 	f.exec(`UPDATE push_deliveries SET next_attempt_at = now() - interval '1 hour' WHERE id = $1`, first)
 
@@ -183,11 +183,12 @@ func TestPushDeliveryStoreLeaseAndRetry(t *testing.T) {
 	if status, err := f.Finish(ctx, l, deliveryResult{Status: "pending", ErrorCode: "fcm_retry", NextAttemptAt: l.LeaseUntil.Add(48 * time.Hour)}); err != nil || status != "expired" {
 		t.Fatal("retry beyond deadline must return the stored expired status")
 	}
-	f.expect(`SELECT status = 'expired' AND error_code IS NULL FROM push_deliveries WHERE id = $1`, second)
+	f.expect(`SELECT status = 'expired' AND error_code = 'fcm_retry' FROM push_deliveries WHERE id = $1`, second)
 	f.expect(`SELECT attempts = 0 AND delivery_mode IS NULL FROM push_deliveries WHERE id = $1`, old)
 	if n, err := f.db.ExpirePushDeliveries(ctx, time.Now().Add(48*time.Hour)); err != nil || n != 2 {
 		t.Fatalf("swept %d rows, want old and expired: %v", n, err)
 	}
+	f.expect(`SELECT status = 'expired' AND error_code = 'fcm_forbidden' FROM push_deliveries WHERE id = $1`, expired)
 }
 
 func TestPushDeliveryStorePrepare(t *testing.T) {
@@ -217,6 +218,7 @@ func TestPushDeliveryStorePrepare(t *testing.T) {
 		{"wrong item", `UPDATE push_deliveries SET data = data - 'inbox_id' WHERE status = 'pending'`, "failed", "inbox_missing"},
 		{"missing item", `DELETE FROM inbox_items`, "failed", "inbox_missing"},
 		{"delivery deadline", `UPDATE push_deliveries SET expires_at = now() WHERE status = 'pending'`, "expired", ""},
+		{"delivery deadline after waiting", `UPDATE push_deliveries SET expires_at = now(), error_code = 'core_channel_refused' WHERE status = 'pending'`, "expired", "core_channel_refused"},
 		{"item deadline", `UPDATE inbox_items SET expires_at = now()`, "expired", ""},
 		{"block", `INSERT INTO account_blocks (sub_digest, reason, source, blocked_at)
 				SELECT sha256(convert_to(user_id::text, 'UTF8')), 'erasure', 'core_event', now() FROM device_registrations`, "failed", "disabled"},

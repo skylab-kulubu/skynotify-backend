@@ -268,7 +268,7 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	switch err {
 	case nil:
 		result = w.result(l, d, outcome, floor, now)
-		if authUnavailable && result.Status == "pending" {
+		if authUnavailable {
 			result.ErrorCode = "fcm_auth_unavailable"
 		}
 	case errRecipientRefused:
@@ -278,15 +278,13 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	case errDirectoryUnavailable, errPreferenceUnavailable, errChannelRefused:
 		unavailable = err
 		result = w.result(l, d, fcmRetry, 0, now)
-		if result.Status == "pending" {
-			switch err {
-			case errDirectoryUnavailable:
-				result.ErrorCode = "directory_unavailable"
-			case errPreferenceUnavailable:
-				result.ErrorCode = "preference_unavailable"
-			case errChannelRefused:
-				result.ErrorCode = "core_channel_refused"
-			}
+		switch err {
+		case errDirectoryUnavailable:
+			result.ErrorCode = "directory_unavailable"
+		case errPreferenceUnavailable:
+			result.ErrorCode = "preference_unavailable"
+		case errChannelRefused:
+			result.ErrorCode = "core_channel_refused"
 		}
 	case errFCMExpired:
 		result.Status = "expired"
@@ -380,13 +378,13 @@ func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor t
 	case fcmValidated:
 		return deliveryResult{Status: "validated"}
 	case fcmRetry, fcmUnauthorized, fcmForbidden:
-		next := retryAt(now, d.Input.ExpiresAt, l.Attempts, floor, w.jitter)
-		if next.IsZero() {
-			return deliveryResult{Status: "expired"}
-		}
 		code := "fcm_retry"
 		if outcome == fcmForbidden {
 			code = "fcm_forbidden"
+		}
+		next := retryAt(now, d.Input.ExpiresAt, l.Attempts, floor, w.jitter)
+		if next.IsZero() {
+			return deliveryResult{Status: "expired", ErrorCode: code}
 		}
 		return deliveryResult{Status: "pending", ErrorCode: code, NextAttemptAt: next}
 	case fcmUnregistered:

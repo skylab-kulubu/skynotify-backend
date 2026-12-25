@@ -89,7 +89,7 @@ Bildirimin kendi işleminde yazılır; aynı `Idempotency-Key` ikinci satır yaz
 | `body` | Kutu öğesinin özeti (`summary`), baştaki ve sondaki boşluklar olmadan, en çok 240 karakter: uzunsa ilk 239'unun sonundaki boşluklar atılır, `…` eklenir |
 | `data` | `type`, `inbox_id` ve varsa `link`; hepsi metin. `event.message`'ta `link` yok |
 | `expires_at` | 3 gün ya da bildirimin `expires_at`'i, hangisi erkense |
-| `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` |
+| `status` | `pending`, sonra `sent`, `validated`, `failed` (`error_code`) ya da `expired` (`error_code` son bekleme nedenidir) |
 
 ### Etkinlik mesajı (`event.message`)
 
@@ -128,7 +128,7 @@ az kalmışsa sıfır yazılır. İşçi süre dolduktan sonra yeni istek başla
 | HTTP 400 | `failed`, hata kodu `fcm_rejected`. Cihaz kaydı korunur |
 | HTTP 403 ve `SENDER_ID_MISMATCH` | Adres başka bir Firebase projesinin. `failed`, hata kodu `sender_id_mismatch`. Sayaç ve uyarı |
 | Diğer 403 | Kalan süre elverirse en erken 5 dakika sonra yeniden denenir, hata kodu `fcm_forbidden`. **Bütün kuyruk 5 dakika bekler.** Sayaç ve uyarı |
-| Düz 401 | Belirteç yenilenir, kalan süre elverirse yeniden denenir (`fcm_retry`). Yeni belirteç de reddedilirse yetkilendirme hazırlanamamış sayılır |
+| Düz 401 (Apple hatası olmayan) | Belirteç yenilenir, kalan süre elverirse yeniden denenir (`fcm_retry`). Yeni belirteç de reddedilirse yetkilendirme hazırlanamamış sayılır |
 | HTTP 429, bütün 5xx yanıtları veya bağlantı hatası | Kalan süre elverirse yeniden denenir, hata kodu `fcm_retry` |
 | Erişim belirteci alınamadı veya yetkilendirme hazırlanamadı | FCM'e istek gitmez. Kalan süre elverirse yeniden denenir, hata kodu `fcm_auth_unavailable`. **Bütün kuyruk 1 dakika bekler.** Ayrı sayaç ve uyarı |
 | Diğer yanıtlar, düz 404 dahil | `failed`, hata kodu `fcm_unknown`. Cihaz kaydı korunur |
@@ -170,7 +170,8 @@ ve türün tercih kategorisiyle (`event:updates`, `event:reminders`,
 kullanılır. Bir soru, o türden bekleyen en çok 1000 kişiyi birlikte sorar.
 core'un henüz tanımadığı yeni hesabın satırı da yanıt gelmemiş gibi bekler.
 core `push` kanalını tanımıyorsa (`400`) satır aynı biçimde bekler, hata kodu
-`core_channel_refused`.
+`core_channel_refused`. core'da tercih anahtarı (`COMMUNICATION_PREFERENCE_KEY`)
+yoksa uç `503` verir ve push bekler.
 
 Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
 satırları da silinir. Son okumayla ağ isteği arasında kısa bir aralık kalır:

@@ -1,6 +1,7 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/base64"
@@ -213,8 +214,17 @@ func (a *fcmAuthorized) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, errFCMAuth
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		a.token.rejected.Store(true)
+	if resp.StatusCode == http.StatusUnauthorized && resp.Body != nil {
+		// Apple refusing Firebase's APNs key is a 401 too, but a new token
+		// would not change it. What is read here is given back to the caller.
+		head, _ := io.ReadAll(io.LimitReader(resp.Body, maxFCMResponseBytes+1))
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+		if fcmErrorCode(head) != "THIRD_PARTY_AUTH_ERROR" {
+			a.token.rejected.Store(true)
+		}
 	}
 	resp.Request = r
 	return resp, nil
