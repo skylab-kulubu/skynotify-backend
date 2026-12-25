@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -161,7 +162,12 @@ func TestRemovingASuppressionRecordsWhoWithoutTheAddress(t *testing.T) {
 // mail sent anyway) and undelivered (sent, then reported not to exist). The
 // suppressed recipient is skipped in the send's status.
 func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
-	app, _ := suppressionApp(t, "skynotify:access", "skynotify:mails:read")
+	app, store := suppressionApp(t, "skynotify:access", "skynotify:mails:read")
+	// The reader that recorded Ayşe's report.
+	if _, err := store.Conn.Exec(context.Background(), `INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since)
+		VALUES ('bilgi@bildirim.example.org', 'on', now(), now() - interval '30 days')`); err != nil {
+		t.Fatal(err)
+	}
 	response, body := call(t, app, fiber.MethodGet, "/v1/mail_tasks/"+suppressionTask)
 	if response.StatusCode != fiber.StatusOK {
 		t.Fatalf("GET send = %d: %s", response.StatusCode, body)
@@ -169,11 +175,12 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	var send struct {
 		Status          string `json:"status"`
 		RecipientCounts struct {
-			Sent              int64 `json:"sent"`
-			Failed            int64 `json:"failed"`
-			Suppressed        int64 `json:"suppressed"`
-			SuppressedButSent int64 `json:"suppressed_but_sent"`
-			Undelivered       int64 `json:"undelivered"`
+			Sent              int64  `json:"sent"`
+			Failed            int64  `json:"failed"`
+			Suppressed        int64  `json:"suppressed"`
+			SuppressedButSent int64  `json:"suppressed_but_sent"`
+			Undelivered       *int64 `json:"undelivered"`
+			Refused           *int64 `json:"refused"`
 		} `json:"recipient_counts"`
 	}
 	if err := json.Unmarshal([]byte(body), &send); err != nil {
@@ -181,7 +188,8 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	}
 	counts := send.RecipientCounts
 	if send.Status != "sent" || counts.Sent != 2 || counts.Failed != 1 || counts.Suppressed != 1 ||
-		counts.SuppressedButSent != 1 || counts.Undelivered != 1 {
+		counts.SuppressedButSent != 1 || counts.Undelivered == nil || *counts.Undelivered != 1 ||
+		counts.Refused == nil || *counts.Refused != 0 {
 		t.Errorf("send = %s", body)
 	}
 
@@ -210,7 +218,7 @@ func TestASendCountsItsSuppressedAndUndeliveredRecipients(t *testing.T) {
 	}
 }
 
-// The bounce rate (login-ux spec §8's "bounce > 5%" threshold) and the NDR
+// The bounce rate (over 5% is the threshold) and the NDR
 // reader's state are read with skynotify:suppressions:manage: of the e-mails
 // sent in the last days, how many a report said did not reach their address,
 // and each mailbox's last poll and counts, without its delta link.
@@ -219,8 +227,8 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 	ctx := context.Background()
 	if _, err := store.Conn.Exec(ctx, `
 		UPDATE mail_queue SET sent_at = now() - interval '1 day' WHERE status = 'sent';
-		INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, reports, hard)
-		VALUES ('hesap@bildirim.example.org', 'on', 'https://graph.microsoft.com/v1.0/users/x/mailFolders/inbox/messages/delta?$deltatoken=secret-place', now(), 3, 1)`); err != nil {
+		INSERT INTO mail_bounce_reader_state (mailbox, mode, delta_link, last_polled_at, last_read_at, records_since, reports, hard)
+		VALUES ('hesap@bildirim.example.org', 'on', 'https://graph.microsoft.com/v1.0/users/x/mailFolders/inbox/messages/delta?$deltatoken=secret-place', now(), now() - interval '2 days', now() - interval '32 days', 3, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	response, body := call(t, app, http.MethodGet, "/v1/suppressions/bounces?days=7")
@@ -239,6 +247,9 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 			Mode    string `json:"mode"`
 			Reports int64  `json:"reports"`
 			Hard    int64  `json:"hard"`
+
+			LastPolledAt *time.Time `json:"last_polled_at"`
+			LastReadAt   *time.Time `json:"last_read_at"`
 		} `json:"reader"`
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
@@ -247,6 +258,9 @@ func TestTheBounceRateAndTheReadersStateNeedTheRole(t *testing.T) {
 	if got.Days != 7 || got.Sent != 2 || got.Hard != 1 || got.HardRate != 0.5 || len(got.Reader) != 1 ||
 		got.Reader[0].Mailbox != "hesap@bildirim.example.org" || got.Reader[0].Reports != 3 || got.Reader[0].Hard != 1 {
 		t.Errorf("bounces = %+v", got)
+	}
+	if r := got.Reader[0]; r.LastPolledAt == nil || r.LastReadAt == nil || !r.LastReadAt.Before(*r.LastPolledAt) {
+		t.Errorf("last polled %v, last read %v; want the read two days before", r.LastPolledAt, r.LastReadAt)
 	}
 	for _, secret := range []string{"deltatoken", "secret-place", "ayse", "@uzak"} {
 		if strings.Contains(body, secret) {

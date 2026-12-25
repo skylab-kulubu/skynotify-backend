@@ -30,7 +30,8 @@ const swagFixture = `{
   "tags": [{"name": "Servisler arası"}],
   "paths": {
     "/account-erasures/{id}": {"put": {"operationId": "eraseAccount", "responses": {"204": {"description": "ok"}, "403": {"description": "no", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}, "x-badges": [{"name": "Uygulama izni (yalnız servis hesabı)"}]}}},
-    "/forms": {"get": {"operationId": "listForms", "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}, "400": {"description": "no", "content": {"application/json": {"schema": {"type": "string"}}}}}}}
+    "/forms": {"get": {"operationId": "listForms", "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}, "400": {"description": "no", "content": {"application/json": {"schema": {"type": "string"}}}}}}},
+    "/forms.csv": {"get": {"operationId": "downloadForms", "responses": {"200": {"description": "ok", "content": {"text/csv": {"schema": {"type": "file"}}}}, "403": {"description": "no", "content": {"text/csv": {"schema": {"$ref": "#/components/schemas/Problem"}}}}}}}
   },
   "components": {
     "schemas": {"Problem": {"type": "object"}},
@@ -148,6 +149,16 @@ func TestBuildServesProblemBodiesAsProblemJSON(t *testing.T) {
 	}
 	if got := content("/forms", "get", "200"); got != "application/problem+json" {
 		t.Errorf("200 content = %s (a Problem body is problem+json whatever its status)", got)
+	}
+	if got := content("/forms.csv", "get", "403"); got != "application/problem+json" {
+		t.Errorf("a CSV route's 403 content = %s", got)
+	}
+	if got := content("/forms.csv", "get", "200"); got != "text/csv" {
+		t.Errorf("a CSV file's content = %s", got)
+	}
+	file, _ := json.Marshal(paths["/forms.csv"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"])
+	if !strings.Contains(string(file), `"schema":{"type":"string"}`) {
+		t.Errorf("a file body is %s, want a string", file)
 	}
 }
 

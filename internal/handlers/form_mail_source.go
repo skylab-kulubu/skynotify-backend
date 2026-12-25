@@ -71,9 +71,11 @@ func WithFormSourceClock(now func() time.Time) MailHandlerOption {
 	}
 }
 
-// Only the new source bodies reject unknown fields. In particular, a browser
-// cannot turn a source send into a caller-supplied recipient or actor list.
-func bindFormSourceBody(c fiber.Ctx, out any) error {
+// bindKnownFields reads a body that may hold no field out does not know: a
+// Forms source's, which a browser must not turn into a caller-supplied
+// recipient or actor list, and a draft's, which would be kept and later sent
+// without what it said.
+func bindKnownFields(c fiber.Ctx, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(c.Body()))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
@@ -208,7 +210,7 @@ func formSourceRecipientInfos(rows []database.MailFormSourceRecipient) []mailer.
 // (the transaction then refuses it, or tracks no one), or — direct, a send
 // that consumes the source — it is consumed already: the send is a retry,
 // answered with the send it made, and no one is asked again.
-func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transactional, sourceID uuid.UUID, owner string, templateID uuid.UUID, direct bool) *mailer.TrackingPreferences {
+func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transactional, sourceID uuid.UUID, owner string, direct bool) *mailer.TrackingPreferences {
 	if !m.OperatorTrackingAlways() {
 		return nil
 	}
@@ -220,7 +222,7 @@ func formSourceTracking(ctx context.Context, db *database.Store, m mailer.Transa
 	if err != nil {
 		return nil
 	}
-	return m.ResolvePeopleTracking(ctx, templateID, formSourceRecipientInfos(rows))
+	return m.ResolvePeopleTracking(ctx, formSourceRecipientInfos(rows))
 }
 
 // formSourcePreferences is what core says, while the bulk preference check
@@ -306,7 +308,7 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 func (h *mailHandlerImpl) CreateFormSource(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	var p requests.CreateFormMailSource
-	if err := bindFormSourceBody(c, &p); err != nil {
+	if err := bindKnownFields(c, &p); err != nil {
 		return err
 	}
 	to, err := validateFormSource(p, h.formSourceLimit)
@@ -399,7 +401,7 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Produce		json
 //	@Success		201	{object}	handlers.CreatedMailTask	"New task"
 //	@Success		200	{object}	handlers.CreatedMailTask	"Same task for an exact retry"
-//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed"
+//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed; send.inbox_not_enabled, send.inbox_needs_accounts: a Forms source holds addresses only"
 //	@Failure		403	{object}	apperrors.Problem			"Current skynotify:mails:write permission required: skynotify:mails:send opens single mails only, its holder submits the source for approval"
 //	@Failure		404	{object}	apperrors.Problem			"No such source owned by the caller"
 //	@Failure		409	{object}	apperrors.Problem			"Source invalidated, consumed differently or busy"
@@ -411,7 +413,13 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 //	@Router			/mail_tasks/form-source [post]
 func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	var p requests.SendFormSource
-	if err := bindFormSourceBody(c, &p); err != nil {
+	if err := bindKnownFields(c, &p); err != nil {
+		return err
+	}
+	if p.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
+	if err := refuseInbox(h.manualInbox, p.InboxUnsupported, errInboxNeedsAccounts); err != nil {
 		return err
 	}
 	m, ok := h.mailer.(mailer.Transactional)
@@ -445,7 +453,7 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 		return err
 	}
 	tracked := m.OperatorTrackingAlways()
-	preferences := formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, p.TemplateID, true)
+	preferences := formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, true)
 	verdicts, err := formSourcePreferences(c.Context(), h.db, m, p.FormSourceID, owner, purpose, true)
 	if err != nil {
 		return err

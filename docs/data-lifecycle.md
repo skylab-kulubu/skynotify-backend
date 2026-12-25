@@ -218,6 +218,14 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   with its send. The key is the caller's and is kept as sent: callers name
   the record (a ticket, a response, an erasure request), never an address, a
   name or a person's subject (README "Tek postada tekrar anahtarı").
+- `mail_task_drafts` — a person's draft of a send
+  ([gonderim-taslagi.md](gonderim-taslagi.md)): `owner_sub`, the people it names
+  (address and name) and what they wrote. Read by its owner alone. Deleted when
+  it is sent, when its owner deletes it, and by the content sweep 30 days after
+  its last write.
+- `mail_task_draft_sends` — that a draft was sent: its id, `owner_sub`, the
+  owner's `Idempotency-Key` and the answer (the sends' ids). No address and no
+  content. Deleted by the content sweep after 72 hours.
 - `mail_attachments` — a Mail attachment ([ADR 0082](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0082-the-ticket-qr-is-signed-and-static-the-ticket-page-is-a-link-and-core-renders-the-pdf.md); README "Posta eki"): a
   file a service sent with its mail to one person, today core's ticket PDF,
   which names the person. The file (`content`) is kept only while its queue
@@ -246,6 +254,10 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
 - `archived_by` on templates and mailing lists — who archived.
 - `template_versions.author_sub` with `author_name` — who wrote a version, and
   the name their token carried then.
+- `notification_type_revisions.author_sub` with `author_name` — who wrote a
+  revision of a notification type, and the name their token carried;
+  `notification_types.operator_changed_by` is the subject of the operator the
+  type is as they left it. Kept with the type.
 - `template_content_sensitive_events.actor_sub` with `actor_name` — who changed
   whether a template's sends show their content.
 - `sent_content_views.actor_sub` with `actor_name` — who opened a sensitive
@@ -264,6 +276,24 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   sweep, and sooner with the address: by Account erasure, and by the recipient
   retention run when it empties the address of someone without an account
   (see [Recipients without an account](#recipients-without-an-account)).
+- `csv_downloads` — who downloaded a CSV file (`GET
+  /v1/mail_tasks/{id}/recipients.csv`, `/v1/mail_tasks.csv`,
+  `/v1/suppressions.csv`): `actor_sub` with `actor_name`, when, how many rows,
+  the send, and the filters; of a search text or a sender only that one was
+  given. Written before the file is sent. Read with `skynotify:audit:read`
+  alone (`GET /v1/csv_downloads`). Kept
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it.
+- `mail_test_sends` — who sent a test mail (`POST /v1/mail_tasks/test`, `POST
+  /v1/news_sends/test`): `actor_sub` with `actor_name`, when, of which template
+  version, to how many addresses and how many of them it went to; no address.
+  Written with the mail, and when it went to none. Read with
+  `skynotify:audit:read` alone (`GET /v1/mail_test_sends`). Kept
+  `SENT_CONTENT_VIEWS_RETENTION_DAYS`, then the content sweep deletes it. The
+  mail's own row is emptied once its outcome is written (`erase_after_send`;
+  a News record's test keeps its row as any send does).
+- `news_send_approvals.approved_by` and `requested_by` — who approved and who
+  submitted a News send that was approved in core (`POST
+  /v1/news_sends/approved`): Keycloak subjects, no name. Kept with the send.
 - `mail_approvals.submitter_sub`, `submitter_name` and `submitter_email` — who
   submitted a request, and the name and verified address their token carried
   (`submitter_email_unverified` says the token carried an address Keycloak
@@ -327,7 +357,7 @@ run does:
 | `mail_form_source_recipients.email`, `full_name` of a respondent without an account | as the send or the request made from the snapshot | emptied in place (`cleared_at`): the snapshot's count stays |
 | `mail_approval_recipients.email`, `full_name` of a person without an account | while the request is going or for `MAIL_CONTENT_RETENTION_DAYS` after it last changed, and while a send of it keeps its content | emptied in place (`cleared_at`): its position, and so `task_ids[i]`, stays |
 | addresses of people without an account in `mail_approvals.body_variables` and `mail_approval_events.changes` | as the request's people | masked (`••••••`); a recipient's name beside its masked address in `changes` is emptied; the request and its events stay |
-| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
+| `mail_tasks.body_variables` of a sensitive send (`mail_task_content_sensitive()`: a reset or verification link, a code) | 30 days from the send's `created_at` (a scheduled one: from when it went out, could not or was cancelled) ([ADR 0062](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0062-retention-periods-and-periodic-destruction.md): system mail's variables, 30 days), once none of its rows is still to go out | `{}` (`sensitive_sends`, `sensitive_variables_cleared`, under the brake); no Keycloak lookup. Its rows' rendered mail stays until the content sweep empties it (`MAIL_CONTENT_RETENTION_DAYS`) |
 | `recipient_retention_runs` | without end: one row per run, counts and times only | — |
 
 Without an account means all three: the row names no subject
@@ -358,6 +388,7 @@ bastırma listesi"):
 | `mail_suppressions` (lower-cased address, `recipient_sub`, `source`, `reason_code` — codes only —, first and last seen, count, last queue row, `exempt_flagged_at`) | until an operator removes it (`DELETE /v1/suppressions/{id}`) or the person is erased: nothing removes it by itself | Account erasure deletes the person's |
 | `mail_suppression_removals` (who, when, the removed row's source, code, count and first seen) — no address | **three years** from `removed_at`, as the record of a reversed unsubscribe, then deleted by the content sweep (every 5 minutes) | Account erasure replaces the actor with Silinmiş kullanıcı |
 | `mail_queue.suppressed_but_sent` | with the row | — |
+| `mail_engine_events` (a throttle, a failure rate pause, a retry by hand, an uncertain row: its kind and when) — no person, address or send | **90 days**, then deleted by the content sweep (every 5 minutes) | — |
 | `mail_bounce_reader_state` (a sender mailbox — the club's, not a person's —, the reader's mode, Graph's delta link, last poll, its error as Graph's status and code, counts) — no personal data | while the reader reads the mailbox | — |
 
 A recipient at a suppressed address is written failed when the send is
@@ -415,8 +446,8 @@ Off unless `SKYNOTIFY_TRACKING=on` (README, "Açılma ve tıklama takibi"). What
 | `mail_queue.tracking_token` | 90 days from `sent_at`, then dropped (NULL; `tracking_disabled_at` says when): nothing ties the addresses of the recipient's old mail to them, and the links still redirect by their own token | dropped by the retention run, and at once on withdrawal and Account erasure |
 | `mail_queue.tracking_skip_reason`, `tracking_disabled_at`, `sent_at` | with the row | — |
 | `mail_tracking_events` | **90 days** from the recipient's `sent_at` (`tracking.EventRetentionDays` = 90). Past it no event is written or shown, and once the run has deleted them nothing ties an opening or a click to a person (no IP address is ever read) | deleted by the retention run; withdrawal (core, my.) and Account erasure delete the person's at once |
-| `mail_task_tracking_totals` | every send's counts without people: without end with ≥10 tracked recipients (T4); with fewer, one year from the send's `created_at`, as its content; written by the retention run, from all the send's events, before the first of them goes | the retention run deletes a send's counts of fewer than 10 a year on; the reports show them to anyone with `skynotify:mails:read` , a system-lane send's only to who may read its people |
-| `mail_task_links.url`, `label` | one year from the link's `created_at` (T3) | emptied together by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out (review D7) and Account erasure of a person its address or label names: emptied (`erased`). A label is the link's text as every recipient's mail has it (a text that differs between recipients is `personal` and not kept). `label_source` and `role` stay: no personal data, and the counts that stay are read by the role |
+| `mail_task_tracking_totals` | every send's counts without people: without end with ≥10 tracked recipients; with fewer, one year from the send's `created_at`, as its content; written by the retention run, from all the send's events, before the first of them goes | the retention run deletes a send's counts of fewer than 10 a year on; the reports show them to anyone with `skynotify:mails:read` , a system-lane send's only to who may read its people |
+| `mail_task_links.url`, `label` | one year from the link's `created_at` | emptied together by the retention run (`url_cleared_reason` `expired`); a send masked or sensitive since it went out and Account erasure of a person its address or label names: emptied (`erased`). A label is the link's text as every recipient's mail has it (a text that differs between recipients is `personal` and not kept). `label_source` and `role` stay: no personal data, and the counts that stay are read by the role |
 | `tracking_retention_runs` | without end: one row per run, counts and times only | — |
 
 **Withdrawal** (`PUT /v1/tracking-withdrawals/{sub}`, until 2026-12
@@ -440,9 +471,10 @@ off).
 
 The mail kept (`body_html`) never holds the pixel or a click address: they
 are put in as the mail goes to the relay, so the content panel shows the
-mail as rendered and looking at it is never an opening. A person's single
-mail that does not ask, System templates and sensitive templates are never
-tracked as asked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default) the
+mail as rendered and looking at it is never an opening. A System or
+sensitive template a person sends tracked as asked gets the pixel only, none of
+its links rewritten; a mail that keeps no record of its recipient
+(`erase_after_send`) is never tracked. With `SKYNOTIFY_TRACKING_SYSTEM=on` (off by default) the
 mail services send — account and transaction mail, Forms
 confirmations, core's notifications, SkyNotify's approval notices — is tracked
 too, with the same tables, retention and withdrawal: the pixel always, a
@@ -455,7 +487,10 @@ variable put in a link (a reset, verification or login link).
 SkyNotify is the club's one communication service; the in-app inbox is one of
 its channels ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Contract: [`inbox.md`](inbox.md).
 
-- **What is kept.** One row per person per notification whose type goes to
+- **What is kept.** One row per person per send made by hand to the inbox
+  (the send's own title, summary and link, the same for everyone; the send
+  keeps them in `mail_tasks.inbox` as long as its content, and its numbers in
+  `inbox_counts`), and one per person per notification whose type goes to
   the inbox: the type's inbox text rendered once for the notification (a
   title, a summary, and a link: an in-app path or an https address on
   yildizskylab.com), not a copy of the ticket, certificate or
@@ -728,8 +763,11 @@ person is cleared whole, never masked.
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
+| `news_send_approvals` | `approved_by` or `requested_by` = S | that column Silinmiş kullanıcı; the key and the answer (ids and counts) stay |
 | `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
-| `mail_tasks.body_variables` | names E or N, or every row of the send is to E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
+| `mail_tasks`, scheduled and not gone out | `schedule_recipient_email` in E, or `body_variables` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event, one of the engine's `schedule_fire_failed`); its sender gets no mail; its variables as below. One a process is writing the rows of right now is waited for, then its pending rows to them are deleted. A send S scheduled themselves for others waits, and is given up at its time: its sender has no account |
+| `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |
+| `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
 | `mail_approvals.body_variables` | names E or N | `{}` |
 | `mail_approval_recipients` | `email` in E | deleted; see below |
@@ -737,6 +775,8 @@ person is cleared whole, never masked.
 | `mail_approval_events.note` | actor S, or names E or N | NULL; `[silindi]` on a `rejected` event, whose reason cannot be empty |
 | `mail_approval_events.changes` | names E or N — either shape, `{recipient_email, recipient_full_name}` from before requests went to several people or `{recipients: […]}` | NULL |
 | `template_versions` | `author_sub` = S | `author_sub` and `author_name` Silinmiş kullanıcı |
+| `notification_type_revisions` | `author_sub` = S | `author_sub` and `author_name` Silinmiş kullanıcı |
+| `notification_types` | `operator_changed_by` = S | Silinmiş kullanıcı |
 | `template_content_sensitive_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `templates`, `mailing_lists` | `archived_by` = S | Silinmiş kullanıcı |
 | `mail_tracking_events` | of a `mail_queue` row to the person (address in E or `recipient_sub` = S) | deleted |
@@ -748,10 +788,18 @@ person is cleared whole, never masked.
 | `mail_unsubscribes` | `address` in E | deleted |
 | `recipient_history_views` | `address_sha256` of an address in E | deleted (`history_views_deleted`) |
 | `recipient_history_views` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `csv_downloads` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `mail_test_sends` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
+| `mail_task_drafts` | `owner_sub` = S | deleted (`send_drafts_deleted`) |
+| `mail_task_draft_sends` | `owner_sub` = S | deleted |
+| `mail_task_drafts`, anyone else's | `recipients` has an address in E | that person taken out (`send_draft_recipients_removed`); a draft to them alone loses its `body_variables` and `inbox` too; `revision` goes up |
+| `mail_task_drafts.body_variables`, anyone else's | names E or N | `{}`; `revision` goes up |
+| `mail_task_drafts.inbox`, anyone else's | names E or N | NULL; `revision` goes up |
 | `mail_unsubscribe_reactivations` | `actor_sub` = S | Silinmiş kullanıcı |
 | `mail_unsubscribe_reactivations.reason` | names E or N | `[silindi]` |
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
+| `mail_tasks.inbox` | the send's inbox text names E or N | NULL (counted in `variables_cleared`); a send still waiting for its time is stopped |
 | `device_registrations` | `user_id` = S | deleted |
 | `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 
@@ -804,7 +852,9 @@ bastırma listesi").
   `suppressions_deleted`, `inbox_items_deleted`,
   `inbox_items_naming_deleted`, `unsubscribes_deleted`,
   `attachments_deleted`, `history_views_deleted`,
-  `device_registrations_deleted`. The counts
+  `device_registrations_deleted`, `schedules_stopped`,
+  `schedule_recipients_cleared`, `send_drafts_deleted`,
+  `send_draft_recipients_removed`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),
@@ -897,6 +947,14 @@ one run.
    ```
 
    See below for what it prints.
+
+   Do this step soon after step 3. A paused SkyNotify still acts on the dump's
+   scheduled sends whose time has come: it gives up one more than 2 hours late
+   and queues its sender the mail that says it could not go out
+   (`mail.schedule-failed`). That mail may be misleading, since the send may
+   have gone out between the dump and the restore. It is queued after the
+   restore instant, so this command leaves it and it goes out at step 6: tell
+   those senders.
 5. **Replay.** Core replays its erasures ([ADR 0053](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0053-erasure-is-replayed-after-a-restore-from-matching-backups.md)) with its own
    tool, `core-backend replay-from-backup` (core #138): every request
    completed after the dump was taken. Core keeps no address of an erased
@@ -963,6 +1021,7 @@ processing: 0
 tasks: 3
 oldest created_at: 2026-09-24T18:02:11Z
 newest created_at: 2026-09-25T23:40:05Z
+scheduled before --before, not gone out: 1
 queued at or after --before, left alone: 2
 ```
 
@@ -974,6 +1033,13 @@ queued at or after --before, left alone: 2
   is later, `--before` is past the restore instant and would close mail queued
   since: correct it before `--apply`.
 - `without created_at, counted in: N`: printed only when there are such rows.
+- `scheduled before --before, not gone out`: the scheduled sends the dump held
+  ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md)). `--apply` gives them up
+  (`fire_failed`, `restored`): one may have gone out, been cancelled or been to
+  an erased person since the dump. Whoever still wants it schedules it again.
+- `scheduled before --before, fired since: N (rows not sent: M)`: printed only
+  when a scheduled send's time came between the restore and this command. Its
+  rows are closed like the dump's.
 - `queued at or after --before, left alone`: mail queued since the restore.
   It goes out at step 6.
 - `note: …`: printed when `MAIL_SENDER` is not paused. `--apply` would refuse.

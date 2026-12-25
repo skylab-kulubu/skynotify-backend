@@ -1,4 +1,4 @@
--- SkyNotify ad taşıması (ADR 0091, hub bileti skynotify-ad 02): veri göçü, ileri.
+-- SkyNotify ad taşıması (ADR 0091): veri göçü, ileri.
 --
 -- Satırlarda saklı eski ad kimliklerini yeni adlarına taşır:
 --

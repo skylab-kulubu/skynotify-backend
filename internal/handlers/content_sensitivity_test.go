@@ -108,7 +108,7 @@ func TestCredentialTemplatesAreLockedSensitive(t *testing.T) {
 		// Flows that may move here: a mail-and-code sign-in, a login link, a reset.
 		"auth.email-code", "login.link", "otp.mail", "place.login-link", "core.login-code", "forms.guest-verify-email",
 		"core.magic-link", "core.password-reset", "club.invite", "forms.email-otp",
-		// D2: a ticket or a link, and sign-in / log-in written with a dash.
+		// A ticket or a link, and sign-in / log-in written with a dash.
 		"event.ticket-issued", "core.email-change-link", "place.sign-in-link", "core.log-in", "forms.sign-in",
 		"place.one-time-link", "core.signin-code",
 	} {

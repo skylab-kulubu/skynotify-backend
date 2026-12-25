@@ -14,8 +14,8 @@ import (
 )
 
 // PUT /v1/tracking-withdrawals/{sub}: core telling SkyNotify a person
-// turned open and click tracking off on my. (design note 07 §4.6). Since every mail is tracked (2026-11-24) it checks the
-// caller and the subject as before, answers 204 and changes nothing (the
+// turned open and click tracking off on my. Since every mail is tracked
+// (2026-11-24) it checks the caller and the subject as before, answers 204 and changes nothing (the
 // handler holds no store to change anything with). Until 2026-12 it was
 // /internal/v1/tracking-withdrawals, reachable only on the Docker network.
 

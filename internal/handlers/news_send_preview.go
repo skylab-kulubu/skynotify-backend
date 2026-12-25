@@ -16,8 +16,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
-// NewsTestsPerMinute bounds a person's test mails (hub ticket duyuru-haber
-// 07): at most this many in a minute.
+// NewsTestsPerMinute bounds a person's test mails: at most this many in a minute.
 const NewsTestsPerMinute = 3
 
 // newsTestPrefix opens a test mail's subject.
@@ -36,6 +35,8 @@ type NewsSendAvailability struct {
 	Available bool `json:"available"`
 	// Where the mail's "Sitede oku" opens: home (the site's home page) or pages (the record's own page).
 	ReadMore string `json:"read_more" enums:"home,pages"`
+	// True while MANUAL_INBOX_CHANNEL=on: a News send may name inbox among its channels.
+	InboxAvailable bool `json:"inbox_available"`
 }
 
 // Availability godoc
@@ -50,7 +51,7 @@ type NewsSendAvailability struct {
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
-	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore})
+	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox})
 }
 
 // newsMail is a News send's mail before any recipient: the record, its
@@ -128,7 +129,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 // Test godoc
 //
 //	@Summary		Send a News send's mail to yourself
-//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After). commercial_content_absent is not asked here.
+//	@Description	Queues the mail a send of these fields would make to your own verified primary e-mail (the token's) and to nobody else: the body has no address field. The subject opens with "[Deneme]"; the unsubscribe link is the sample one (the preferences page, which changes nothing). It goes as a duyuru from the duyuru mailbox, as the send would, but is no News send: it has no source, counts in no report of the record and is no mailbox's "already received". At most 3 a minute per person (429 news_send.test_rate_limited, Retry-After), and 20 test mails an hour, those of POST /mail_tasks/test included (429 mail_test.rate_limited). Not on the send list and in none of its counts; who sent it is recorded, never the address. commercial_content_absent is not asked here. It writes no inbox item, whatever channels says.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -138,7 +139,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:mails:write"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
 //	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
-//	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited"
+//	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited; mail_test.rate_limited"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
 //	@ID				sendNewsTest
 //	@Security		keycloak
@@ -177,8 +178,8 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 	ctx := c.Context()
 	var taskID uuid.UUID
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
-		// One person's tests one at a time, so the count holds.
-		if err := q.LockNewsSource(ctx, "test:"+sentBy); err != nil {
+		// One person's tests one at a time, so the counts hold.
+		if _, err := mailer.AllowTestMail(ctx, q, sentBy); err != nil {
 			return err
 		}
 		recent, err := q.CountRecentNewsTests(ctx, database.CountRecentNewsTestsParams{SentBy: sentBy, TemplateID: mail.template.ID})
@@ -193,10 +194,20 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 			SentBy: sentBy, TemplateID: mail.template.ID, BodyVariables: variables,
 			Recipients: []mailer.RecipientInfo{recipient}, Purpose: purpose,
 			// To the caller's own verified address alone: the bulk preference
-			// check leaves it be (abonelik-cikisi 09).
+			// check leaves it be.
 			SelfTest: true,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		rows, err := q.CountMailTaskRows(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		return q.RecordTestMail(ctx, database.RecordTestMailParams{
+			Kind: mailer.TestKindNews, TaskID: &taskID, TemplateID: mail.template.ID, TemplateVersionID: mail.template.PublishedVersionID,
+			Recipients: 1, Queued: int(rows.Queued), ActorSub: sentBy, ActorName: localText(c, "user_name"),
+		})
 	})
 	if err != nil {
 		return err
@@ -213,12 +224,14 @@ type NewsSendCount struct {
 	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.
 	AlreadySentTaskID *uuid.UUID     `json:"already_sent_task_id"`
 	Source            NewsSendSource `json:"source"`
+	// Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
+	Inbox *int `json:"inbox" extensions:"x-nullable"`
 }
 
 // Count godoc
 //
 //	@Summary		Count who a News send would reach
-//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued.
+//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. With inbox among the channels inbox is how many people may get an item.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -243,6 +256,10 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	teams := params.Audience.Teams
 	if (params.Audience.Type == news.AudienceTypeMembers) != (len(teams) == 0) {
 		return errNewsTeams
+	}
+	inbox, _, err := asksInbox(h.options.Inbox, requests.SendChannels{Channels: params.Channels})
+	if err != nil {
+		return err
 	}
 	ctx := c.Context()
 	record, _, err := h.load(ctx, params.Slug)
@@ -271,10 +288,13 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 		return errNewsAudienceUnavailable
 	}
 	answer.Counts = countsOf(news.Audience{Counts: counts, Skipped: skipped})
-	received, err := h.db.ListNewsSourceAddresses(ctx, sourceRef)
+	received, err := h.db.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
 	if err != nil {
 		return err
 	}
 	answer.Counts.AlreadyReceived = len(received)
+	if inbox {
+		answer.Inbox = &answer.Counts.Total
+	}
 	return c.JSON(answer)
 }

@@ -227,11 +227,11 @@ func TestAnApprovedSendKeepsTheSubmittersTracking(t *testing.T) {
 	}
 }
 
-// A send that can never be tracked — a System template, or one whose content
-// is sensitive — says so: tracking false, though asked for with the flag on,
-// in the answer, the send and a request for approval alike.
-func TestASendThatCannotBeTrackedSaysSo(t *testing.T) {
-	w, prefs := trackedWorld(t, true)
+// A send of a System template, or one whose content is sensitive, is tracked
+// as asked: tracking true in the answer, the send and a request for approval
+// alike, a token for whom core allows and none of its links.
+func TestASystemOrSensitiveSendIsTrackedWithoutItsLinks(t *testing.T) {
+	w, _ := trackedWorld(t, true)
 	ctx := context.Background()
 	for _, change := range []string{
 		`UPDATE templates SET system = true WHERE id = $1`,
@@ -243,24 +243,22 @@ func TestASendThatCannotBeTrackedSaysSo(t *testing.T) {
 		send := w.listSend()
 		send["mail_list_id"] = w.group
 		send["tracking"] = true
-		var created struct {
-			ID       uuid.UUID `json:"id"`
-			Tracking *bool     `json:"tracking"`
-		}
+		send["body_variables"].(map[string]any)["BodyHtml"] = `<p><a href="https://forms.example.test/r/duzenle?token=tek-kullanimlik">Düzenle</a></p>`
+		var created createdSend
 		status, raw := w.call("yusuf", fiber.MethodPost, "/v1/mail_tasks", send, &created)
-		if status != fiber.StatusCreated || created.Tracking == nil || *created.Tracking {
-			t.Fatalf("%s: POST /v1/mail_tasks = %d %s, want tracking false", change, status, raw)
+		if status != fiber.StatusCreated || created.Tracking == nil || !*created.Tracking {
+			t.Fatalf("%s: POST /v1/mail_tasks = %d %s, want tracking true", change, status, raw)
 		}
-		if requested, rows := w.trackingOf(created.ID); requested || len(rows[elif.email].token) != 0 {
+		if requested, rows := w.trackingOf(created.ID); !requested || len(rows[elif.email].token) != tracking.RecipientTokenBytes {
 			t.Errorf("%s: the send says tracking %v, rows %+v", change, requested, rows)
 		}
-		var submitted map[string]any
-		if status, raw := w.call("elif", fiber.MethodPost, "/v1/mail_approvals", send, &submitted); status != fiber.StatusCreated || submitted["tracking"] != false {
-			t.Errorf("%s: submit = %d %s, want tracking false", change, status, raw)
+		if n := w.linkCount(created.ID); n != 0 {
+			t.Errorf("%s: %d links registered, want none", change, n)
 		}
-	}
-	if prefs.asked != 0 {
-		t.Errorf("core asked %d times about sends that cannot be tracked", prefs.asked)
+		var submitted map[string]any
+		if status, raw := w.call("elif", fiber.MethodPost, "/v1/mail_approvals", send, &submitted); status != fiber.StatusCreated || submitted["tracking"] != true {
+			t.Errorf("%s: submit = %d %s, want tracking true", change, status, raw)
+		}
 	}
 }
 

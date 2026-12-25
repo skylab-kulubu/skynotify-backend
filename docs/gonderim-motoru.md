@@ -8,6 +8,8 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 değer başlatmayı durdurur. `paused` iken mail kuyruğa yazılır ama gönderilmez:
 dağıtıcı ve işçiler başlamaz, açılışta bir uyarı logu çıkar, API ve `/ready`
 normal çalışır. `GET /v1/mail_tasks/summary` `sender_paused: true` döner.
+Zamanı gelen zamanlanmış gönderim yine tetiklenir ve kuyrukta bekler
+([`docs/zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)).
 Yedekten geri yükleme bu değerle başlar. Sonra dump'ın getirdiği kuyruk
 göndermeden kapatılır: `skynotify-backend queue-close-restored --before <RFC3339>`
 önce kuru çalışır, `--apply` ile geri yükleme anından önceki `pending` ve
@@ -220,6 +222,32 @@ başlık yazmaz, `off` yolu (eski `SMTP_FROM`) da yazmaz.
 Gönderim bütçesi (`SKYNOTIFY_RATE_PER_MINUTE`) şeritlerden bağımsız, hepsi için
 ortaktır; Exchange'in dakikada 30 ileti sınırı kutu başınadır.
 
+## Grubun atlanan üyeleri
+
+Keycloak grubuna giden posta (`POST /v1/mail_tasks`, zamanlanmış gönderim,
+onaylı gönderim, ekip postası) hesabı kapalı, e-posta adresi olmayan ya da adresi doğrulanmamış üyeye
+gitmez. Kutuya da giden gönderimde ([inbox.md](inbox.md#elle-gönderim-manual_inbox_channel)) kapalı ve doğrulanmamış üye
+kutudan da düşer; adresi olmayan üye öğesini alır, atlanmış sayılmaz.
+Atlanan üyelere kuyrukta satır açılmaz; kaç kişi oldukları yanıtın
+`group_skipped` alanındadır: `disabled`, `no_email`, `unverified`. Bir üye bir
+kez, bu sıradaki ilk nedeniyle sayılır; ad ve adres yazılmaz.
+
+- Alan şu yanıtlarda var: `POST /v1/mail_tasks`, `POST /v1/mail_tasks/skip-count`,
+  `GET /v1/mail_approvals/{id}` ve `GET /v1/me/team_audiences`. Alıcı sayıları
+  (`recipients`, `recipient_count`) ve `GET /v1/mailing_lists/{id}/recipients`
+  atlananları içermez. İç listede ve kişilere gönderimde alan yoktur.
+- Sayı okunduğu andaki üyeliğe göredir, gönderimin kaydında tutulmaz: rapor, CSV
+  ve gönderimin alıcı sayıları yalnız kuyruk satırlarını sayar. Zamanlanmış
+  gönderimde kural gönderim anında uygulanır; sayı yalnız günlüktedir
+  (`event=group_skipped`).
+- Keycloak'ın üye yanıtı `enabled` ve `emailVerified`'ı her zaman taşır. Alan
+  gelmezse üye atlanmaz; yalnız açıkça `false` olan atlanır.
+- Gönderilebilecek üyesi kalmayan grup boş grup gibidir: doğrudan gönderim
+  `404`, onay `mail_approval.audience_empty`, zamanlanmış gönderim
+  `audience_empty`.
+- Tekil posta (`POST /v1/mail_tasks/single`: giriş kodu, e-posta doğrulama,
+  sertifika) bu kurala girmez; doğrulama postası doğrulanmamış adrese gider.
+
 ## Mail kuyruğu kirası (`MAIL_QUEUE_LEASE`)
 
 Dağıtıcı bir kuyruk satırını, kanalı ne olursa olsun, aldığında satır o
@@ -353,6 +381,9 @@ geçmişini eskiden yeniye verir:
 |---|---|---|
 | `approval_*` | gönderimin geldiği Mail onayı isteğinin olayları (`submitted`, `approved`, `rejected`…) | `actor`, `note`, `approval_id` |
 | `created` | gönderim oluşturuldu | `actor` (`person`, `service` ya da `system` = SkyNotify; adı `Notify`) |
+| `scheduled`, `rescheduled` | gönderim zamanlandı; zamanı, değişkenleri ya da takibi değişti | `actor`, `scheduled_at` |
+| `schedule_failed` | zamanlanmış gönderim gidemedi, artık gitmez | `reason` (gönderimin `schedule.error`'ı) |
+| `fired` | zamanlanmış gönderimin alıcıları okundu ve kuyruğa girdi | |
 | `queued` | ilk kuyruk satırı | `counts.recipients` |
 | `paused` | duraklatıldı | `actor` (hata oranında yok), `reason` `operator`/`failure_rate` |
 | `resumed` | sürdürüldü | `actor` |
@@ -364,7 +395,7 @@ geçmişini eskiden yeniye verir:
 
 - Aynı andaki olaylar tablodaki sırayla gelir. Hata gövdesi problem+json:
   bilinmeyen gönderim 404, bozuk kimlik 400.
-- Duraklatma, sürdürme, iptal ve yeniden denemeler `mail_task_events`'e
+- Zamanlama, duraklatma, sürdürme, iptal ve yeniden denemeler `mail_task_events`'e
   (göç `20261202150000`) yazılır; öbürleri gönderimin kendi satırlarından
   okunur. Göçten önceki duraklatma ve iptal yalnız gönderimin bugünkü
   sütunlarından (`paused_by`, `cancelled_by`) görünür; o zamanki sürdürme ve
@@ -452,6 +483,9 @@ okuma kaydı sayfanın kendi okumasıdır.
   tekil posta `409 mail_task.not_bulk`. İptal edilmiş gönderim duraklatılamaz ya
   da sürdürülemez (`409 mail_task.cancelled`). Bütün alıcıları bitmiş gönderim
   duraklatılamaz ya da iptal edilemez (`409 mail_task.finished`).
+- Zamanını bekleyen gönderim (tekil dahil) iptal edilir, duraklatılıp
+  sürdürülemez (`409 mail_task.not_started`)
+  ([`docs/zamanlanmis-gonderim.md`](zamanlanmis-gonderim.md)).
 - Kim: doğrudan gönderen (kişi; `skynotify:mails:write` ve `skynotify:mails:send` birlikte: ADMIN, YK; servis hesabı hiçbir zaman) her gönderimi; `skynotify:mails:write` yalnız
   kendi gönderdiğini (`sent_by`). Ötekine 403.
 - Her duraklatma, sürdürme ve iptal kimin yaptığıyla (`actor_sub`, token'daki
@@ -463,6 +497,8 @@ okuma kaydı sayfanın kendi okumasıdır.
 - Haber gönderiminde iptal edilen satır `source_ref`'ini bırakır: o alıcı
   "zaten aldı" sayılmaz. Aynı haber aynı kitleye yeniden gönderilince yalnız
   almamış olanlara gider (gitmiş ya da gönderilmekte olan satırlar dışlanır).
+  Elle geri alınmış satır, önceki hatası belirsizse (`uncertain`) ya da birden
+  çok geri alındıysa `source_ref`'ini korur: ilk postası gitmiş olabilir.
   İptal edilen gönderimin satırları hâlâ gönderiliyorsa ya da kuyruktaysa
   yeniden gönderim `409 news_send.cancel_finishing` (`params.task_id`) alır;
   iptal bitince açılır. Göç `20261031120000` eski iptal satırlarını temizler,
@@ -485,7 +521,7 @@ okuma kaydı sayfanın kendi okumasıdır.
 - Eski imaj (yayın sırasında start-first) duraklatılmış gönderimin park
   edilmemiş satırlarını almaya devam edebilir; yeni imaj açılınca durur.
 
-**Başarısızları yeniden dene (motor 05).** `POST /v1/mail_tasks/{id}/retry-failed`
+**Başarısızları yeniden dene.** `POST /v1/mail_tasks/{id}/retry-failed`
 `{"include_uncertain": false}` (gövde isteğe bağlı). Ayrıntı:
 [`docs/delivery-failures.md`](delivery-failures.md#retrying-a-sends-failures).
 
@@ -493,7 +529,7 @@ okuma kaydı sayfanın kendi okumasıdır.
   `pending`'e döner: 5 otomatik deneme baştan (`attempts = 0`), hata
   `last_failure`'da kalır. `include_uncertain` belirsiz (`uncertain`)
   satırları da döndürür; posta iki kez gidebilir, yalnız
-  `skynotify:mails:approve` (MK5), ötekine `403 mail_task.retry_uncertain_forbidden`.
+  `skynotify:mails:approve`, ötekine `403 mail_task.retry_uncertain_forbidden`.
 - Kalıcı ret, bastırılmış, tercih/çıkış, ayrılmış alan adı, render ve iptal
   hiçbir parametreyle dönmez. Satır başına en çok 3 elle deneme
   (`manual_retries`); 4.'sü `left.exhausted`. Posta eki taşıyan satır dönmez
@@ -520,3 +556,55 @@ okuma kaydı sayfanın kendi okumasıdır.
   gönderimde onaycı düğmeyi bununla görür) ve `retry_rounds`. Reddedilecek
   gönderimde ikisi de 0. `/queue` satırında `last_failure` ve
   `manual_retries`. Göç `20261203120000` (yalnız ekleme).
+
+## Motorun durumu ve ölçüleri
+
+Motorun o anki durumu iki yerden okunur, ikisi de aynı işlevle
+(`internal/mailer/engine.go`, `EngineState`) ve veritabanından: kaç replika
+olursa olsun aynı sayılar görünür. Kişi, adres, gönderim ya da şablon adı
+hiçbirinde yoktur.
+
+**Panel:** `GET /v1/mail_tasks/summary` yanıtındaki `engine`
+(`skynotify:mails:read`):
+
+| Alan | Anlamı |
+|---|---|
+| `lanes.bulk`, `lanes.system` | Şeridin `pending` ve `processing` satırları; `oldest_pending_seconds`, vakti gelmiş en eski satırın kaç saniyedir beklediği (duraklatılmış gönderimin ve sonraki denemesini bekleyen satırın vakti gelmemiştir; vakti gelmiş satır yoksa `null`) |
+| `budget.minute`, `budget.day` | `used` / `limit` iki şeridin, `bulk_used` / `bulk_limit` toplu şeridin payı. Bütçenin kendi hesabıdır; `limit` `0` ise sınır yoktur |
+| `paused_sends` | Duraklatılmış gönderimler: `operator`, `failure_rate` |
+| `uncertain_recipients`, `retryable_recipients` | Son 7 günün belirsiz ve "yeniden dene" ile geri konabilecek toplu alıcıları |
+| `schedules` | Zamanlanmış gönderimler: `waiting` (henüz gitmemiş), `next_7_days` (bunların 7 gün içinde gidecekleri), `next_at` (en yakınının zamanı, gidemeyenin sonraki denemesi; yoksa `null`) |
+| `last_24_hours` | Son 24 saatte `throttles` (toplu şeridi bekleten kısma yanıtı), `failure_pauses`, `retry_requests`, `uncertain`, `schedules_fired`, `schedule_failures` (zamanlanmış gönderimlerin gideni ve vazgeçileni; hesap silmenin durdurduğu da sayılır, geri yüklemenin kapattığı sayılmaz) |
+
+Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka bir
+şey yok. 90 gün saklanır. Bir gönderimin kendi geçmişi `mail_task_events`'tedir.
+
+**Ölçüler:** `GET /v1/metrics`, Prometheus metni. Yalnız kabın içinden
+(`127.0.0.1`) okunur; ağdan ya da ingress'ten gelen istek 404 alır.
+
+| Ölçü | Tür | Kaynak |
+|---|---|---|
+| `skynotify_sent_total{lane,channel}` | sayaç | süreç |
+| `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
+| `skynotify_throttle_events_total` | sayaç | süreç |
+| `skynotify_schedule_fire_failures_total` (vazgeçilen zamanlanmış gönderim) | sayaç | süreç |
+| `skynotify_inbox_items_written_total{source}` (`notification`, `approval`, `send`) | sayaç | süreç |
+| `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
+| `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |
+| `skynotify_bulk_held`, `skynotify_bulk_held_until_seconds` (Unix zamanı, bekleme yoksa `0`) | gösterge | veritabanı |
+| `skynotify_tasks_paused{reason}`, `skynotify_uncertain_rows`, `skynotify_retryable_rows` | gösterge | veritabanı |
+| `skynotify_schedules{state}` (`scheduled`, `firing`), `skynotify_schedules_due` (zamanı gelmiş ama gitmemiş; yeniden denenen de sayılır) | gösterge | veritabanı |
+| `skynotify_engine_state_read` | gösterge | son veritabanı okuması başarılıysa `1` |
+
+`lane` kuyruğun şerididir: `bulk` ya da `system`. Süreç sayaçları süreç
+başlayınca sıfırlanır; birden çok replikada sayaçlar toplanır, göstergeler
+toplanmaz. Göstergeler en çok 15 saniye eskidir. Veritabanı 2 saniyede yanıt
+vermezse göstergeler yazılmaz, `skynotify_engine_state_read` `0` olur, sayaçlar
+yine gelir.
+
+`skynotify_send_failures_total` yalnız kesin vazgeçilen satırları sayar: yeniden
+denenecek geçici hata sayılmaz, denemeler bitince `transient` olarak bir kez
+sayılır. Kirası dolan toplu satır `uncertain` sayılır; onu gönderen süreç
+sonucu sonradan yazarsa satır ikinci kez sayılabilir (gittiyse
+`skynotify_sent_total`'da, kesin hataysa kendi sınıfında). Kesin sayı için
+gönderimin satırlarına bakın, sayaçlar eğilimi gösterir.

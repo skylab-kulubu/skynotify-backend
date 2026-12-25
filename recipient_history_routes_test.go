@@ -17,7 +17,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
-// A person's mail history (skymail-yeni-tasarim B2): GET
+// A person's mail history: GET
 // /v1/recipients/history, as production registers it.
 
 const historyReader = "8a3b2c1d-0000-4000-8000-0000000000dd"

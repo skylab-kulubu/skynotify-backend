@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,7 @@ func TestAdminURLKeepsItsContextPath(t *testing.T) {
 const (
 	recordedGroupID  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	recordedClientID = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+	recordedMemberID = "11111111-1111-1111-1111-111111111111"
 )
 
 // exerciseAdminREST calls every method of the client: gocloak's own calls and
@@ -127,6 +129,13 @@ func exerciseAdminREST(t *testing.T, kc keycloak.Client) {
 	if _, err := kc.ClientRoleMembers(ctx, "skynotify", "skynotify:mails:approve"); err != nil {
 		t.Fatalf("ClientRoleMembers: %v", err)
 	}
+	if roles, err := kc.ClientRolesOf(ctx, "skynotify", recordedMemberID); err != nil || !slices.Equal(roles, []string{"skynotify:mails:write"}) {
+		t.Fatalf("ClientRolesOf: %v, %v", roles, err)
+	}
+	// A user Keycloak does not have holds nothing.
+	if roles, err := kc.ClientRolesOf(ctx, "skynotify", recordedGroupID); err != nil || len(roles) != 0 {
+		t.Fatalf("ClientRolesOf a user that is not there: %v, %v", roles, err)
+	}
 }
 
 type recordingKeycloak struct {
@@ -143,7 +152,7 @@ func newRecordingKeycloak(t *testing.T, prefix string) *recordingKeycloak {
 	t.Helper()
 	kc := &recordingKeycloak{}
 	group := map[string]any{"id": recordedGroupID, "name": "UYELER", "path": "/UYELER"}
-	member := map[string]any{"id": "11111111-1111-1111-1111-111111111111", "email": "uye@example.com", "enabled": true}
+	member := map[string]any{"id": recordedMemberID, "email": "uye@example.com", "enabled": true}
 	kc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		kc.mu.Lock()
 		kc.requests = append(kc.requests, r.Method+" "+r.URL.Path)
@@ -173,6 +182,8 @@ func newRecordingKeycloak(t *testing.T, prefix string) *recordingKeycloak {
 			_ = json.NewEncoder(w).Encode([]any{member})
 		case path == admin+"/clients":
 			_ = json.NewEncoder(w).Encode([]any{map[string]any{"id": recordedClientID, "clientId": "skynotify"}})
+		case path == admin+"/users/"+recordedMemberID+"/role-mappings/clients/"+recordedClientID+"/composite":
+			_ = json.NewEncoder(w).Encode([]any{map[string]any{"name": "skynotify:mails:write"}})
 		case path == role+"/groups":
 			_ = json.NewEncoder(w).Encode([]any{group})
 		default:
@@ -207,6 +218,7 @@ func (kc *recordingKeycloak) assertServedEveryFamily(t *testing.T, prefix string
 		"GET " + admin + "/clients",
 		"GET " + role + "/users",
 		"GET " + role + "/groups",
+		"GET " + admin + "/users/" + recordedMemberID + "/role-mappings/clients/" + recordedClientID + "/composite",
 	} {
 		found := false
 		for _, request := range got {

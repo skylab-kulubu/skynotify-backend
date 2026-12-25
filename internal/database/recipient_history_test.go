@@ -7,8 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// The record of who read a person's mail history (recipient_history_views,
-// skymail-yeni-tasarim B2).
+// The record of who read a person's mail history (recipient_history_views).
 
 // Account erasure deletes the reads of the person's addresses, however the
 // reader wrote the address, and replaces the person where they read someone

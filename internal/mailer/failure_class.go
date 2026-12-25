@@ -64,6 +64,13 @@ func sendFailureClass(err error) string {
 	return FailureTransient
 }
 
+// SendFailedPrefix starts the error of an attempt that ended without the
+// relay's or Graph's answer. Mostly nothing went out, so its class is
+// transient and it is tried again; but the answer may be what was lost, after
+// the mail was taken. A News record's row that failed so is never given to
+// another send (ReleaseNewsFailedRows).
+const SendFailedPrefix = "send failed:"
+
 // failureClassOf is the class of a row failed with reason, as
 // mail_failure_class() reads it in SQL (20261202190000): the fixed reasons
 // SkyNotify writes, then the prefixes of the relay's and Graph's replies. A
@@ -89,7 +96,7 @@ func failureClassOf(reason string) string {
 	case strings.HasPrefix(reason, "render "):
 		return FailureRender
 	case strings.HasPrefix(reason, "smtp_deferred:"), strings.HasPrefix(reason, "graph_deferred:"),
-		strings.HasPrefix(reason, "send failed:"), strings.HasPrefix(reason, "dial failed:"):
+		strings.HasPrefix(reason, SendFailedPrefix), strings.HasPrefix(reason, "dial failed:"):
 		return FailureTransient
 	}
 	return FailurePermanent

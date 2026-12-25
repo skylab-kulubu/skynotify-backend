@@ -52,8 +52,11 @@ func SendOnce(ctx context.Context, m Transactional, job database.MailQueue) erro
 	return sender.Send(ctx, job)
 }
 
-// WindowRoom is the room one send window leaves the bulk lane.
-var WindowRoom = windowRoom
+// WindowRoom is the room one send window of limit leaves the bulk lane.
+func WindowRoom(limit int, elapsed float64, curBulk, curSystem, prevBulk, prevSystem int) int {
+	used := slidingUsage(elapsed, curBulk, curSystem, prevBulk, prevSystem)
+	return limitRoom(limit, used.bulk, used.total)
+}
 
 // SetClock makes m's send budget read now instead of the database's clock.
 // Call it before Start.
@@ -237,3 +240,7 @@ var SendFailureClass = sendFailureClass
 
 // FailureClassOf is the class a row failed with a reason reads as.
 var FailureClassOf = failureClassOf
+
+// ForgetEngineState makes m's next Prometheus read the engine's state again,
+// as 15 seconds later.
+func ForgetEngineState(m Transactional) { m.(*mailerImpl).metrics.readAt = time.Time{} }

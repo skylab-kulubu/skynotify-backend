@@ -12,7 +12,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// A person's mail history (hub ticket skymail-yeni-tasarim B2): GET
+// A person's mail history: GET
 // /recipients/history?email=, every mail SkyNotify queued to an address — its
 // send, whether it went, whether it was opened or clicked — newest first.
 // Every read is recorded before it is answered (recipient_history_views),

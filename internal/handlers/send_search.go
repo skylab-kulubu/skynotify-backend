@@ -73,6 +73,7 @@ func (q sendListQuery) list(limit, offset int32) database.ListMailTaskSendsParam
 		TemplateID:    q.filter.TemplateID,
 		ListID:        q.filter.ListID,
 		SentBy:        q.filter.SentBy,
+		SourceRef:     q.filter.SourceRef,
 	}
 }
 
@@ -91,11 +92,12 @@ func (q sendListQuery) sorted(limit, offset int32) database.ListMailTaskSendsSor
 		TemplateID:    q.filter.TemplateID,
 		ListID:        q.filter.ListID,
 		SentBy:        q.filter.SentBy,
+		SourceRef:     q.filter.SourceRef,
 	}
 }
 
 // parseSendListQuery reads status, q, from, to, kind, template_id, list_id,
-// sent_by, _sort and _order. Every invalid value is named in one validation
+// sent_by, source, _sort and _order. Every invalid value is named in one validation
 // error; open_rate needs no role beyond the route's skynotify:mails:read.
 func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 	var out sendListQuery
@@ -113,24 +115,7 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 		out.filter.Search = search
 	}
 
-	zone := summaryLocation()
-	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
-		if from, ok := parseSearchInstant(raw, zone, false); ok {
-			out.filter.CreatedFrom = &from
-		} else {
-			invalid["from"] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
-		}
-	}
-	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
-		if before, ok := parseSearchInstant(raw, zone, true); ok {
-			out.filter.CreatedBefore = &before
-		} else {
-			invalid["to"] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
-		}
-	}
-	if out.filter.CreatedFrom != nil && out.filter.CreatedBefore != nil && !out.filter.CreatedFrom.Before(*out.filter.CreatedBefore) {
-		invalid["to"] = "must not be before from"
-	}
+	out.filter.CreatedFrom, out.filter.CreatedBefore = createdRange(c, invalid)
 
 	if kinds, ok := sendKindsParam(c); ok {
 		out.filter.Kinds = kinds
@@ -157,6 +142,14 @@ func parseSendListQuery(c fiber.Ctx) (sendListQuery, error) {
 			invalid["sent_by"] = "must be valid UTF-8 text without NUL, at most 255 bytes"
 		} else {
 			out.filter.SentBy = &raw
+		}
+	}
+
+	if raw := strings.TrimSpace(c.Query("source")); raw != "" {
+		if validSourceRef(raw) {
+			out.filter.SourceRef = &raw
+		} else {
+			invalid["source"] = "must be news:<slug>, valid UTF-8 without NUL"
 		}
 	}
 
@@ -223,6 +216,29 @@ func searchParam(raw string) (*string, bool) {
 		return nil, false
 	}
 	return &q, true
+}
+
+// createdRange reads from and to, both optional, as the first instant asked for
+// and the first one after the last; what is not valid is named in invalid.
+func createdRange(c fiber.Ctx, invalid map[string]interface{}) (from, before *time.Time) {
+	zone := summaryLocation()
+	read := func(name string, end bool) *time.Time {
+		raw := strings.TrimSpace(c.Query(name))
+		if raw == "" {
+			return nil
+		}
+		at, ok := parseSearchInstant(raw, zone, end)
+		if !ok {
+			invalid[name] = "must be a date (YYYY-MM-DD, Europe/Istanbul) or an RFC 3339 time"
+			return nil
+		}
+		return &at
+	}
+	from, before = read("from", false), read("to", true)
+	if from != nil && before != nil && !from.Before(*before) {
+		invalid["to"] = "must not be before from"
+	}
+	return from, before
 }
 
 // parseSearchInstant reads from or to: a calendar day in zone, or an RFC 3339

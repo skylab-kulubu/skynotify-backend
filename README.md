@@ -224,6 +224,9 @@ flowchart LR
   kurallarını uygular, işçiye verir; işçi satırın kanalının göndericisine
   (SMTP ya da Graph) verir, sonucu yine kira sahibi olarak yazar
   ([`docs/gonderim-motoru.md`](docs/gonderim-motoru.md)).
+- **Zamanlanmış gönderim** satır yazmadan bekler; her süreç 30 saniyede bir
+  zamanı gelene bakar, onu kira ile alan tek süreç alıcıları o an okuyup kuyruğa
+  yazar ([`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md)).
 - **Arka plan işleri** aynı süreçte koşar: içerik süpürmesi, takip ve hesapsız
   alıcı saklaması, NDR okuyucu, kutu süpürmesi. Saklama işleri ve NDR okuyucu
   çok replikada advisory lock ile tek süreçte koşar.
@@ -280,6 +283,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 | `skynotify:suppressions:manage`, `skynotify:unsubscribes:reactivate` | bastırma listesi, çıkışı geri alma |
 | `skynotify:audit:read` | hassas içerik açılış kaydı |
 | `skynotify:notifications:send` | `POST /v1/notifications` (servis hesabı) |
+| `skynotify:news:send` | `POST /v1/news_sends/approved` ve kendi gönderimlerinin sonucu `GET /v1/news_sends/{id}` (yalnız `core` servis hesabı) |
 | `skynotify:account:erase` | `PUT /v1/account-erasures/{request_id}` (`core-erasure` servis hesabı) |
 | `skynotify:tracking:withdraw` | `PUT /v1/tracking-withdrawals/{sub}` (`core` servis hesabı; uyumluluk için duruyor) |
 
@@ -287,7 +291,7 @@ Terimler e-skylab [`CONTEXT.md`](https://github.com/skylab-kulubu/e-skylab/blob/
 |---|---|
 | Şablonlar | `/v1/templates`, `/v1/templates/by-key/{key}`, sürümler, taslaklar, zorunlu değişkenler |
 | Listeler | `/v1/mailing_lists` |
-| Gönderimler | `/v1/mail_tasks` (`/single`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
+| Gönderimler | `/v1/mail_tasks` (`/single`, `/test`, `/scheduled/list`, `/scheduled/single`, `/{id}/schedule`, `/form-source`, `/skip-count`, `/summary`, `/{id}/queue`, `/{id}/queue/{itemId}`, `/{id}/events`, `/{id}/tracking`, `/{id}/pause\|resume\|cancel\|retry-failed`) |
 | Mail onayı | `/v1/mail_approvals` |
 | Kaynaklar | `/v1/form_mail_sources`, `/v1/news_sends`, `/v1/me/team_audiences` |
 | Bildirimler | `/v1/notifications`, `/v1/notification_types` |
@@ -373,7 +377,8 @@ SKY LAB'ın iç gözlemlenebilirlik sözleşmesi, [skykit-go](https://github.com
 - **Ölçüler:** `GET /v1/metrics`'e
   `http_server_request_duration_seconds{method,route,status_code}`,
   `http_server_active_requests` ve Go çalışma zamanının `go_*`, `process_*`
-  aileleri eklendi.
+  aileleri eklendi. Gönderim motorunun `skynotify_*` ölçüleri:
+  [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md#motorun-durumu-ve-ölçüleri).
 
 ## Yerel geliştirme
 
@@ -412,6 +417,7 @@ belgeleriyle:
 | Amaç, rıza, tercih, çıkış | `SKYNOTIFY_MAIL_PURPOSE`, `SKYNOTIFY_PROMOTIONAL`, `SKYNOTIFY_LIST_CONSENT`, `SKYNOTIFY_BULK_PREFERENCE`, `SKYNOTIFY_UNSUBSCRIBE_*`, `CORE_URL` | [amac-riza-ve-cikis](docs/amac-riza-ve-cikis.md) |
 | Gönderim kaynakları | `SKYNOTIFY_NEWS_*`, `SKYNOTIFY_TEAM_SEND`, `SKYNOTIFY_FORMS_SOURCE_*` | [gonderim-kaynaklari](docs/gonderim-kaynaklari.md) |
 | Mail onayı kutuda | `SKYNOTIFY_APPROVAL_INBOX` | [inbox](docs/inbox.md#mail-onayı-skynotify_approval_inbox) |
+| Elle gönderim kutuda | `MANUAL_INBOX_CHANNEL` | [inbox](docs/inbox.md#elle-gönderim-manual_inbox_channel) |
 | İçerik ve saklama | `MAIL_CONTENT_RETENTION_DAYS`, `SENT_CONTENT_VIEWS_RETENTION_DAYS`, `SKYNOTIFY_RECIPIENT_RETENTION*` | [icerik-ve-saklama](docs/icerik-ve-saklama.md) |
 | Takip | `SKYNOTIFY_TRACKING*` | [takip](docs/takip.md) |
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
@@ -439,7 +445,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 - `static`: `gofmt`, `go vet`, `sqlc diff`, imajın derlediği gibi `go build`; aynı işte
   OpenAPI belgesi: yeniden üretip farkı kırmızı sayar, e-skylab'ın OpenAPI kapısıyla denetler.
 - `events`: `asyncapi.json`'u AsyncAPI ayrıştırıcısıyla ve örneklerini şemalarına karşı denetler, core'un belgesinin kopyasını sabit özetiyle karşılaştırır.
-- `test`: `go test` üç paralel işte (`handlers`, kök paket, geri kalan);
+- `test`: `go test` paralel işlerde (`handlers`, üç parçada kök paket, geri kalan);
   atlanan tek bir test bile işi düşürür (Docker'sız kalan test yeşil görünmesin).
 - Kipler: main'e PR **fast** (yalnız Markdown ya da `LICENSE` değiştiyse Go işleri
   koşmaz; `full-ci` etiketi her şeyi koşturur), main push'u **full**;
@@ -528,6 +534,9 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/api-ve-kimlik.md`](docs/api-ve-kimlik.md) | hata gövdesi, API belgesi, ters proxy ve IP, Keycloak rolleri ve Admin REST, `/v1` token audience'ı |
 | [`docs/hesap-silme-ve-tek-posta.md`](docs/hesap-silme-ve-tek-posta.md) | hesap silme ucu, kayıt bırakmayan posta, `Idempotency-Key`, posta eki |
 | [`docs/gonderim-motoru.md`](docs/gonderim-motoru.md) | `MAIL_SENDER`, kanallar ve SMTP hataları, gönderen şeritleri (Graph, XOAUTH2), kuyruk kirası, öncelik, bütçe, kısma, görev işlemleri, olaylar, kişi geçmişi, yeniden deneme |
+| [`docs/zamanlanmis-gonderim.md`](docs/zamanlanmis-gonderim.md) | ileri tarihli gönderim: uçlar, tetikleme, yeniden deneme, neden gitmedi, saklama |
+| [`docs/gonderim-taslagi.md`](docs/gonderim-taslagi.md) | yarım kalan gönderim: kim görür, iki sekme, bir kez gönderme, 30 gün saklama |
+| [`docs/test-postasi.md`](docs/test-postasi.md) | henüz yapılmamış gönderimin postasını birkaç adreste görmek: kime gitmez, saatlik sınır, kayıt |
 | [`docs/geri-donen-posta.md`](docs/geri-donen-posta.md) | NDR okuyucu, eşleme, bastırma listesi, kişinin kendi ucu |
 | [`docs/amac-riza-ve-cikis.md`](docs/amac-riza-ve-cikis.md) | gönderim amacı ve kategori, tanıtım ve hesapsız alıcı rızası, toplu postada tercih, tek tık çıkış ucu |
 | [`docs/gonderim-kaynaklari.md`](docs/gonderim-kaynaklari.md) | haberden gönderim, ekip postası, Forms kaynağı, serbest duyuruda alıcının adı |
@@ -554,7 +563,7 @@ belgededir:
 | Hata gövdesi (RFC 9457); API belgesi (`/docs/openapi.json`); Ters proxy ve istemci IP'si; Keycloak; `/v1` token audience'ı | [api-ve-kimlik](docs/api-ve-kimlik.md) |
 | Health endpoints | [health-and-shutdown](docs/health-and-shutdown.md#in-short) |
 | Hesap silme; Kayıt bırakmayan posta (`erase_after_send`); Tek postada tekrar anahtarı (`Idempotency-Key`); Posta eki | [hesap-silme-ve-tek-posta](docs/hesap-silme-ve-tek-posta.md) |
-| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene) | [gonderim-motoru](docs/gonderim-motoru.md) |
+| Mail göndericisi (`MAIL_SENDER`); Kanallar; Gönderen şeritleri (Bounce eşlemesi, Graph'ın yanıtı, Tek tık çıkış başlığı); Mail kuyruğu kirası; Öncelik şeritleri; Gönderim bütçesi; Kısma ve görev düzeyinde işlemler (Gönderim olayları, Kişi geçmişi, Başarısızları yeniden dene); Motorun durumu ve ölçüleri | [gonderim-motoru](docs/gonderim-motoru.md) |
 | Geri dönen posta ve bastırma listesi | [geri-donen-posta](docs/geri-donen-posta.md) |
 | Gönderim amacı ve kategori; Tanıtım postası ve hesapsız liste alıcısı; Toplu postada tercih; Tek tık çıkış ucu | [amac-riza-ve-cikis](docs/amac-riza-ve-cikis.md) |
 | Bildirimler | [notifications](docs/notifications.md#kısaca) |

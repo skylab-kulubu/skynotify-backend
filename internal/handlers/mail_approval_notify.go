@@ -142,12 +142,13 @@ func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view data
 		requester = deref(view.MailApproval.SubmitterEmail)
 	}
 	link := h.requestURL(view)
+	count, _ := h.recipientCount(ctx, view)
 	return h.notify(ctx, approvalRequestedKey, notice.by, approvers, map[string]interface{}{
 		"RequesterName":  requester,
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
-		"RecipientCount": countText(h.recipientCount(ctx, view)),
+		"RecipientCount": countText(count),
 		"PreviewUrl":     link + "#preview",
 		"ApproveUrl":     link,
 	})
@@ -213,7 +214,8 @@ func countText(n *int64) string {
 // it would reach now, as mail.approval-requested says it.
 func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, view database.GetMailApprovalRow) string {
 	if view.MailApproval.State != database.MailApprovalStateApproved || view.MailApproval.MailListID == nil || len(view.TaskIds) != 1 {
-		return countText(h.recipientCount(ctx, view))
+		count, _ := h.recipientCount(ctx, view)
+		return countText(count)
 	}
 	queued, err := h.db.CountMailQueueItemsByTaskId(ctx, database.CountMailQueueItemsByTaskIdParams{TaskID: view.TaskIds[0]})
 	if err != nil {
@@ -262,25 +264,30 @@ func (h *mailApprovalHandlerImpl) approvers(ctx context.Context) (approvers []ma
 // first is queued: the action waits at most the system's 2 seconds for
 // them, however many approvers there are.
 func (h *mailApprovalHandlerImpl) notify(ctx context.Context, key, sentBy string, to []mailer.RecipientInfo, variables map[string]interface{}) *MailApprovalNotification {
+	return queueNotice(ctx, h.db, h.mailer, key, sentBy, to, variables)
+}
+
+// queueNotice is notify, for any of SkyNotify's own notices.
+func queueNotice(ctx context.Context, db *database.Store, mail mailer.Transactional, key, sentBy string, to []mailer.RecipientInfo, variables map[string]interface{}) *MailApprovalNotification {
 	notification := &MailApprovalNotification{TemplateKey: key}
 	fail := func(problem string) *MailApprovalNotification {
 		notification.Problem = &problem
 		return notification
 	}
 	templateKey := key
-	template, err := h.db.GetTemplateByKey(ctx, &templateKey)
+	template, err := db.GetTemplateByKey(ctx, &templateKey)
 	if err != nil {
-		log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("no System template to notify about a mail approval with")
+		log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("no System template to notify with")
 		return fail("template_unavailable")
 	}
 	raw, err := json.Marshal(variables)
 	if err != nil {
 		return fail("enqueue_failed")
 	}
-	system := h.mailer.SystemTrackingAvailable()
+	system := mail.SystemTrackingAvailable()
 	var preferences *mailer.TrackingPreferences
 	if system {
-		preferences = h.mailer.ResolveSystemTracking(ctx, to)
+		preferences = mail.ResolveSystemTracking(ctx, to)
 	}
 	for _, recipient := range to {
 		// SkyNotify's own mail is a service's (mail_task_kind(): system).
@@ -297,12 +304,12 @@ func (h *mailApprovalHandlerImpl) notify(ctx context.Context, key, sentBy string
 		// SKYNOTIFY_TRACKING_SYSTEM is on.
 		var err error
 		if system {
-			_, _, err = h.mailer.EnqueueSystemSingle(ctx, arg, preferences)
+			_, _, err = mail.EnqueueSystemSingle(ctx, arg, preferences)
 		} else {
-			_, err = h.mailer.EnqueueSingle(ctx, arg)
+			_, err = mail.EnqueueSingle(ctx, arg)
 		}
 		if err != nil {
-			log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("could not queue a mail approval notification")
+			log.Warn().Ctx(ctx).Err(err).Str("template_key", key).Msg("could not queue a notification")
 			fail("enqueue_failed")
 			continue
 		}

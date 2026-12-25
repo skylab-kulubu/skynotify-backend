@@ -21,11 +21,17 @@ import (
 // applied as they are and stay so.
 const lockTimeoutSince = 20261203120000
 
+// builtConcurrently is a file that is one CONCURRENTLY index statement and
+// nothing else. It cannot set lock_timeout: with a second statement the file
+// would run in a transaction, where PostgreSQL refuses CONCURRENTLY; and the
+// lock it waits for holds back no read or write.
+var builtConcurrently = regexp.MustCompile(`(?i)^\s*(CREATE\s+(UNIQUE\s+)?|DROP\s+)INDEX\s+CONCURRENTLY\b[^;]*;?\s*$`)
+
 var setsLockTimeout = regexp.MustCompile(`(?i)\bSET\s+(LOCAL\s+)?lock_timeout\b`)
 
 // withoutLockTimeout names the migrations of fsys (at its root) ending in
 // suffix and newer than since whose SQL, comments left out, does not set
-// lock_timeout.
+// lock_timeout, other than a lone CONCURRENTLY index statement.
 func withoutLockTimeout(fsys fs.FS, suffix string, since int64) ([]string, error) {
 	names, err := fs.Glob(fsys, "*"+suffix)
 	if err != nil {
@@ -55,7 +61,7 @@ func withoutLockTimeout(fsys fs.FS, suffix string, since int64) ([]string, error
 			sql.WriteString(line)
 			sql.WriteString("\n")
 		}
-		if !setsLockTimeout.MatchString(sql.String()) {
+		if !setsLockTimeout.MatchString(sql.String()) && !builtConcurrently.MatchString(sql.String()) {
 			out = append(out, name)
 		}
 	}
@@ -83,13 +89,17 @@ func TestWithoutLockTimeout(t *testing.T) {
 		"20261207130000_local.up.sql":     {Data: []byte("set local lock_timeout to '5s';\nALTER TABLE mail_tasks ADD COLUMN c INT;")},
 		"20261207140000_missing.up.sql":   {Data: []byte("ALTER TABLE mail_tasks ADD COLUMN d INT;")},
 		"20261207150000_commented.up.sql": {Data: []byte("-- SET lock_timeout = '5s';\nALTER TABLE mail_tasks ADD COLUMN e INT;")},
+		"20261207151000_index.up.sql":     {Data: []byte("-- One statement.\nCREATE INDEX CONCURRENTLY i ON mail_tasks (a)\n    WHERE a IS NOT NULL;\n")},
+		"20261207152000_two.up.sql":       {Data: []byte("CREATE INDEX CONCURRENTLY i ON mail_tasks (a);\nALTER TABLE mail_tasks ADD COLUMN f INT;")},
+		"20261207153000_plain.up.sql":     {Data: []byte("CREATE INDEX i ON mail_tasks (a);")},
 		"20261207160000_other.down.sql":   {Data: []byte("ALTER TABLE mail_tasks DROP COLUMN e;")},
 	}
 	got, err := withoutLockTimeout(fsys, ".up.sql", 20261203120000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"20261207140000_missing.up.sql", "20261207150000_commented.up.sql"}
+	want := []string{"20261207140000_missing.up.sql", "20261207150000_commented.up.sql",
+		"20261207152000_two.up.sql", "20261207153000_plain.up.sql"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

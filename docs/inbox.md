@@ -73,9 +73,45 @@ dönmeden önce `inbox`'ı türlerden çıkarın.
   (`400 notification_type.inbox_variant_invalid`, `params.part`): öğe açık
   yönlendirme olamaz. Render edilen bağlantı aynı kuralla yeniden denetlenir
   (boşluk ve kontrol karakteri de yok); tutmazsa öğe yazılmaz.
+- Metin sonsuz ya da büyüyen bir şey çalıştıramaz: aşağıdaki `not_allowed`
+  kuralı seed için de geçerlidir
+  (`400 notification_type.inbox_variant_invalid`, `params.part`, `params.name`).
 - Metin düz metindir; istemciler HTML olarak yorumlamaz.
 - Okuma: `GET /v1/notification_types[/{key}]` her türde `inbox` döner (`null`:
-  kutuya gitmez).
+  metni yok). Türün kutuya gidip gitmediğini `default_channels` söyler.
+
+### Operatörün metni
+
+`PATCH /v1/notification_types/{key}`
+([`notifications.md`](notifications.md#operatörün-değişikliği)) metni
+yukarıdaki kurallarla denetler, ama `422` ile: metin
+`sample_variables`'la render edilir.
+
+- `sample_variables`'ta olmayan üst düzey değişken
+  `422 notification_type.unknown_variable` (`params.name`, `params.field`).
+- Söz dizimi, sınır ya da bağlantı hatası
+  `422 notification_type.inbox_variant_invalid` (`params.errors`: `field` ve
+  `code`: `syntax`, `not_allowed`, `render`, `empty`, `too_long`,
+  `link_not_allowed`).
+- `not_allowed` (`name`: ne olduğu): `define`, `block`, `template`; metin
+  üreten fonksiyonlar (`print`, `printf`, `html`…); bir değişkenin adı dışında
+  bir şey üzerinde `range` (sayı, `$n`, `.`) ve iç içe `range`. `range .Items`
+  ve `range $i, $x := .Items` serbesttir.
+- Render 64 KB'ta kesilir (`too_long`).
+- Türün `sample_variables`'ı yoksa yalnız söz dizimi ve bağlantı denetlenir;
+  yanıtta `warnings: ["no_sample"]` vardır.
+- Kutu kanalı kapalıyken verilen metin de denetlenir ve saklanır,
+  kullanılmaz.
+
+### Önizleme
+
+`POST /v1/notification_types/{key}/inbox/preview` (`skynotify:templates:read`),
+gövde `{"inbox"?, "variables"?}`. `inbox` yoksa türün metni, `variables` yoksa
+`sample_variables` kullanılır; `variables` en çok 64 KB JSON'dur. Yanıt render edilmiş `{title, summary, link}`;
+render edilmiyorsa `422 notification_type.inbox_variant_invalid` ve
+`params.errors`'ta her alanın hatası (`unknown_variable` ve `not_allowed`'da
+`name` da). Hiçbir
+şey yazılmaz, gönderilmez.
 
 ## Gönderim (`POST /v1/notifications`)
 
@@ -118,6 +154,96 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
   Öğe yazılmadan karara bağlanan istek için bekleme öğesi yazılmaz.
 - Posta gibi en iyi çaba: öğe yazılamazsa onay işlemi etkilenmez, API yanıtı
   (`notification`) yalnız postayı anlatır.
+
+## Elle gönderim (`MANUAL_INBOX_CHANNEL`)
+
+`off` (varsayılan) ya da `on`; başka değer açılışı durdurur. Açıkken elle
+yapılan bir gönderim postanın yanında, ya da onun yerine, kutuya da yazar.
+Kapalıyken `inbox` isteyen istek `400 send.inbox_not_enabled` alır, ötekiler
+eskisi gibidir (`channels: ["sms"]` bile yok sayılır).
+
+`POST /v1/mail_tasks` (Keycloak grubuna), `POST /v1/mail_tasks/scheduled/list`
+(gruba) ve `POST /v1/news_sends`:
+
+```json
+{
+  "channels": ["email", "inbox"],
+  "inbox": {"title": "Buluşma cuma günü", "summary": "Saat 18.00", "link": "/events/1"}
+}
+```
+
+- `channels`: `email` (yazılmazsa bu), `inbox` ya da ikisi. Yalnız `inbox`
+  ise hiç posta kuyruğa girmez, gönderim "gönderildi" okunur. `template_id`
+  yine zorunludur, ama değişkenlerine bakılmaz.
+- `inbox.title` zorunlu, en çok 200 karakter; `summary` en çok 1000. Haberde
+  yazılmayan alan kayıttan gelir: başlık, özet, "Devamını oku" adresi.
+- Metin herkese aynı, yazıldığı gibi gider: değişken, e-posta adresi, cep
+  telefonu ve kulübün dışında bir web adresi taşıyamaz. `link` türün kutu
+  metnindeki kurala uyar (uygulama içi yol ya da `yildizskylab.com`).
+  `400 send.inbox_invalid`, `params.part` (`title`, `summary`, `link`) ve
+  `params.reason` (`empty`, `too_long`, `variable`, `contact`, `web_address`,
+  `link_not_allowed`, `render`). Kişi adı denetlenemez; yazan sorumludur.
+- Öğe 90 gün kalır.
+
+**Kime.** Postanın kitlesine, hesabıyla:
+
+| Alıcı | Posta | Öğe |
+|---|---|---|
+| hesabı ve adresi olan | gider | yazılır |
+| adresi bastırılmış, ayrılmış ya da hiç yok | gitmez | yazılır |
+| grubun kapalı ya da adresi doğrulanmamış üyesi | gitmez | yazılmaz (`group_skipped`) |
+| kategoriyi kapatmış ya da duyuru akışından çıkmış | gitmez | yazılmaz (`preference`) |
+| hesabı kapalı ya da siliniyor | gitmez | yazılmaz (`disabled`) |
+| kaydın öğesini başka bir gönderimden almış (haber) | "bir kez" kuralı | yazılmaz (`already_received`) |
+
+Bir haber bir kitleye bir kez gönderilir, kanalı ne olursa olsun: yalnız kutuya
+giden haber aynı kitleye sonradan postalanamaz (`409 news_send.already_sent`).
+İki kanal da isteniyorsa ilk gönderimde ikisi birlikte seçilir.
+
+Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
+Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
+
+**Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
+taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim ve
+core'da onaylanan haber (`POST /v1/news_sends/approved`)
+`400 send.inbox_not_supported`. Ticari içerikli gönderim
+`400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
+hemen yazılır.
+
+**Taslak.** [Gönderim taslağı](gonderim-taslagi.md) `channels` ve `inbox`'ı
+saklar; gönderilirken buradaki kurallar geçerlidir.
+
+**Ne zaman ve kaç kez.** Öğeler kuyruk satırlarıyla aynı işlemde yazılır,
+zamanlanmış gönderimde zamanı gelince. Bir gönderim bir kişiye en çok bir öğe
+yazar (tekil indeks).
+
+- "Başarısızları yeniden dene" yalnız postayı kuyruğa alır.
+- "Eksik kalanlara gönder" ilk gönderimin kanallarına ve metnine uyar, öğesi
+  olana ikincisini yazmaz.
+- Test postası ve haber denemesi öğe yazmaz.
+- İptal, gidecek postayı durdurur; yazılmış öğeler kalır (yanıtta
+  `inbox_written`).
+- Yalnız kutuya giden gönderim kimseye öğe yazamayacaksa yapılmaz:
+  `422 send.inbox_no_recipients` (haberde `news_send.no_recipients`),
+  zamanlanmışta `audience_empty`.
+
+**Sayılar.** `POST /v1/mail_tasks/skip-count` ve `POST /v1/news_sends/count`
+`inbox` döner. `GET /v1/mail_tasks/{id}`: `channels`, `inbox` (metin),
+`inbox_counts` (`written`, `skipped`). Sayılar gönderimde durur, öğeler
+silinince de kalır. Kimin aldığı ve okuduğu hiçbir uçta yoktur. Panel
+kanalı `GET /v1/mail_tasks/tracking-mode` ve
+`GET /v1/news_sends/availability` yanıtındaki `inbox_available` ile gösterir.
+
+**Öğenin türü.** `type` haberde `news.sent`, öteki gönderimde
+`operator.send`. Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
+Template seed), ama öğe türün metnini değil gönderiminkini taşır ve yazılması
+tohuma bağlı değildir: tohumsuz ortamda öğe aynen yazılır ve okunur, yalnız
+panelin tür listesinde görünmez. İstemci tanımadığı türü genel simgeyle
+göstermelidir.
+
+**Kapatınca.** Yeni gönderim kutuyu isteyemez, "eksik kalanlara gönder" öğe
+yazmaz (yalnız kutuya gitmiş gönderimde `400 send.inbox_not_enabled`). Önceden
+zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir.
 
 ## Kişinin kendi uçları
 
@@ -199,8 +325,18 @@ hepsini okundu → `POST /v1/me/inbox/read-all`. Cihaz kaydı
   [`data-lifecycle.md`](data-lifecycle.md#account-erasure).
 - Öğelerin içeriği hiçbir operatör ucunda görünmez; loglarda kişi, metin ve
   bağlantı yazılmaz.
+- Elle gönderimin kutu metni gönderimde, içeriğiyle aynı süre durur
+  ([`icerik-ve-saklama.md`](icerik-ve-saklama.md)); silinen kişiyi anıyorsa
+  hesap silmede boşalır.
 
 ## Geri dönüş
+
+Elle gönderimin göçleri (`20261223180000`–`20261223180200`) yalnız ekler: eski
+imaj kutuyu okumaya ve yazmaya devam eder. Kutuya da giden gönderim eski
+imajda yalnız postasıyla görünür. Bekleyen zamanlanmış gönderimi eski imaj
+**postayla** gönderir, öğe yazmaz: imajı geri almadan önce kutuya gidenleri
+iptal edin. Down göçü bu öğeleri siler. Yalnız kutuya gidecek taslak da eski
+imajdan postayla gider ([`gonderim-taslagi.md`](gonderim-taslagi.md#göç-ve-geri-dönüş)).
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken

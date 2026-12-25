@@ -10,7 +10,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
 
-// The suppression list applied (hub spec skynotify-bounce-isleme §4; README, "Geri dönen posta ve bastırma listesi"). An address a relay
+// The suppression list applied (README, "Geri dönen posta ve bastırma listesi"). An address a relay
 // refused for good (smtpReply.permanent) or a delivery status notification
 // reported as not existing (internal/bounce) is in mail_suppressions. When a
 // send is queued, a recipient at such an address is written failed with

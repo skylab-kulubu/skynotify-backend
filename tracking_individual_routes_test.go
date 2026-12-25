@@ -215,11 +215,10 @@ func TestASingleSendGoesOnWhenKeycloakDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// A single send of a template that may never be tracked says tracking false
-// and goes in the system lane, asking no one: a System template, a sensitive
-// one, and — to one person — one that says nothing of its content, which
-// single mail reads as sensitive.
-func TestASingleSendThatCannotBeTrackedSaysSo(t *testing.T) {
+// A single send that asks is tracked whatever its template says — a System
+// one, a sensitive one, and one that says nothing of its content, which single
+// mail reads as sensitive — in the bulk lane, with none of its links.
+func TestASingleSendOfAnyTemplateIsTrackedAsAsked(t *testing.T) {
 	w, prefs := accountsWorld(t, true)
 	sensitive, notSensitive := true, false
 	for _, c := range []struct {
@@ -232,24 +231,26 @@ func TestASingleSendThatCannotBeTrackedSaysSo(t *testing.T) {
 		{"says nothing", false, nil},
 	} {
 		w.setFreeBasic(c.system, c.sensitive)
-		created := w.sendSingle(w.singleSendTo(elif.email, "Elif", true))
-		if requested, row := w.onlyRow(created.ID); *created.Tracking || requested || row.sub != "" || row.reason != "" {
+		send := w.singleSendTo(elif.email, "Elif", true)
+		send["body_variables"].(map[string]any)["BodyHtml"] = `<p><a href="https://forms.example.test/r/duzenle?token=tek-kullanimlik">Düzenle</a></p>`
+		created := w.sendSingle(send)
+		if requested, row := w.onlyRow(created.ID); !*created.Tracking || !requested || row.sub != elif.sub || len(row.token) != tracking.RecipientTokenBytes {
 			t.Errorf("%s: answer %v, the send says tracking %v, row %+v", c.name, *created.Tracking, requested, row)
 		}
-		if w.laneOf(created.ID) != mailer.PrioritySystem {
-			t.Errorf("%s: the send is in lane %d, want the system lane", c.name, w.laneOf(created.ID))
+		if n := w.linkCount(created.ID); n != 0 || w.laneOf(created.ID) != mailer.PriorityBulk {
+			t.Errorf("%s: %d links in lane %d, want none in the bulk lane", c.name, n, w.laneOf(created.ID))
 		}
 	}
-	if prefs.asked != 0 || w.directory.accountAsks != 0 {
-		t.Errorf("core asked %d times, Keycloak %d", prefs.asked, w.directory.accountAsks)
+	if prefs.asked != 3 || w.directory.accountAsks != 3 {
+		t.Errorf("core asked %d times, Keycloak %d; want 3 each", prefs.asked, w.directory.accountAsks)
 	}
 }
 
 // A request for approval to people takes tracking as one to a list does.
 // Approved, each person's send asks for it; Keycloak (each address once)
 // and core are asked before the request is locked. Elif is tracked, Ayşe has
-// no account and is tracked too. A template that says nothing of its content is sensitive for
-// people: the request says tracking false.
+// no account and is tracked too. A template that says nothing of its content is
+// tracked as well.
 func TestARequestToPeopleTakesTracking(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		w, prefs := accountsWorld(t, on)
@@ -303,8 +304,8 @@ func TestARequestToPeopleTakesTracking(t *testing.T) {
 	send := w.peopleSend(ayseKaya)
 	send["tracking"] = true
 	var submitted map[string]any
-	if status, raw := w.call("elif", fiber.MethodPost, "/v1/mail_approvals", send, &submitted); status != fiber.StatusCreated || submitted["tracking"] != false {
-		t.Fatalf("a request to people of a template that says nothing = %d %s, want tracking false", status, raw)
+	if status, raw := w.call("elif", fiber.MethodPost, "/v1/mail_approvals", send, &submitted); status != fiber.StatusCreated || submitted["tracking"] != true {
+		t.Fatalf("a request to people of a template that says nothing = %d %s, want tracking true", status, raw)
 	}
 }
 

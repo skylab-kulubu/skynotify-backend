@@ -190,7 +190,7 @@ func TestWhoMayControlASend(t *testing.T) {
 	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
 		t.Fatalf("DK's pause answered %+v, want 403", got)
 	}
-	// skynotify:announcements:send left Keycloak's seed (YETKI-MATRISI §3 D-1): it opens nothing now.
+	// skynotify:announcements:send left Keycloak's seed: it opens nothing now.
 	app, _ = controlApp(t, controlOther, "skynotify:access", "skynotify:announcements:send")
 	if got := control(t, app, controlList, "pause"); got.Status != fiber.StatusForbidden {
 		t.Fatalf("the old announcements role's pause answered %+v, want 403", got)

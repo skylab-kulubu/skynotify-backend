@@ -18,8 +18,7 @@ import (
 )
 
 // Mail onayı (ADR-0031, CONTEXT.md): a send a User without send permission
-// submits, held in SkyNotify until an approver decides it. The rules are
-// Yusuf's (ticket 18):
+// submits, held in SkyNotify until an approver decides it. The rules:
 //
 //   - an approver holds MailApproverRole, a client role apart from sending;
 //   - a request undecided seven days after it was last submitted expires, its
@@ -31,21 +30,21 @@ import (
 //     declines it and may resubmit. Every edit is recorded and told to the
 //     submitter; an approval without one sends the request as submitted.
 //
-// A request goes to a mailing list or to 1..100 people (Yusuf, 2026-09-24);
+// A request goes to a mailing list or to 1..100 people;
 // the approver decides it once, and each person gets a send of their own.
 //
-// Submitting takes reading what is submitted (Yusuf, 2026-09-24): the
+// Submitting takes reading what is submitted: the
 // template, and the list when it goes to one. No role of its own is needed:
 // the one thing that makes a send need approval is that its author lacks send
 // permission, which is exactly who the ADR is for.
 const (
-	// MailApproverRole is the client role of an approver (ticket 18, decision 1).
+	// MailApproverRole is the client role of an approver.
 	MailApproverRole = "skynotify:mails:approve"
-	// What submitting a request takes, besides skynotify:access (ticket 21 /
-	// Yusuf's decision, 2026-09-24: submitting needs reading what is submitted).
+	// What submitting a request takes, besides skynotify:access:
+	// reading what is submitted.
 	templatesReadRole = "skynotify:templates:read"
 	listsReadRole     = "skynotify:lists:read"
-	// How long a submission waits for a decision (ticket 18, decision 2).
+	// How long a submission waits for a decision.
 	mailApprovalDeadline = 7 * 24 * time.Hour
 	// All the time a notification gives Keycloak to name the approvers, or a
 	// group's name and size, however many calls that takes.
@@ -211,7 +210,7 @@ type MailApprovalItem struct {
 	TeamIDs []uuid.UUID `json:"team_ids"`
 	// What happened to it last.
 	LastEvent *MailApprovalEvent `json:"last_event"`
-	// The submitter asked for open and click tracking, with SkyNotify's tracking on then and a template that may be tracked (not System, not sensitive), or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
+	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved, as submitted. Null for a request submitted while SkyNotify's purposes were off: approved while they are on, it goes as duyuru, club:duyuru.
 	SendPurposeFields
@@ -231,6 +230,8 @@ type MailApprovalRecipient struct {
 // were on it.
 type MailApprovalPreview struct {
 	Subject string `json:"subject"`
+	// The subject came out empty: a variable it prints is empty or was not given. The mail would go out without one.
+	SubjectEmpty bool `json:"subject_empty"`
 	// The whole mail as HTML: operators' template markup with the submitted values. Show it only in a sandboxed iframe (sandbox with no allow-scripts or allow-same-origin), never in the page itself.
 	HTML        string                `json:"html"`
 	PlainText   string                `json:"plain_text"`
@@ -255,8 +256,9 @@ type MailApprovalNotification struct {
 // the OpenAPI document, so preview_recipient is described on Get instead.
 type MailApproval struct {
 	MailApprovalItem
-	// How many it would reach now: its people, a list's members, a Keycloak group's members with an address. Null when Keycloak did not say in time.
+	// How many it would reach now: its people, a list's members, a Keycloak group's members a send goes to (group_skipped are the others). Null when Keycloak did not say in time.
 	RecipientCount   *int64                `json:"recipient_count"`
+	GroupSkipped     *GroupSkipped         `json:"group_skipped,omitempty"`
 	PreviewRecipient MailApprovalRecipient `json:"preview_recipient"`
 	// Null when it does not render; preview_error says why.
 	Preview      *MailApprovalPreview `json:"preview"`
@@ -297,17 +299,20 @@ type MailApprovalOptions struct {
 	// Inbox writes the notifications to the people's inboxes too
 	// (SKYNOTIFY_APPROVAL_INBOX, approval_inbox.go); the mail goes either way.
 	Inbox bool
+	// InboxMetrics counts the inbox items they write; nil counts none.
+	InboxMetrics *InboxMetrics
 }
 
 type mailApprovalHandlerImpl struct {
-	db       *database.Store
-	mailer   mailer.Transactional
-	kc       keycloak.Client
-	clientID string
-	uiURL    string
-	now      func() time.Time
-	teams    teams.Reader
-	inbox    bool
+	db           *database.Store
+	mailer       mailer.Transactional
+	kc           keycloak.Client
+	clientID     string
+	uiURL        string
+	now          func() time.Time
+	teams        teams.Reader
+	inbox        bool
+	inboxMetrics *InboxMetrics
 }
 
 // NewMailApprovalHandler serves Mail onayı. An approved send is queued with
@@ -315,14 +320,15 @@ type mailApprovalHandlerImpl struct {
 // through mail's pool methods once the action has committed.
 func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc keycloak.Client, opts MailApprovalOptions) MailApprovalHandler {
 	h := &mailApprovalHandlerImpl{
-		db:       db,
-		mailer:   mail,
-		kc:       kc,
-		clientID: opts.ClientID,
-		uiURL:    strings.TrimRight(strings.TrimSpace(opts.UIURL), "/"),
-		now:      opts.Now,
-		teams:    opts.Teams,
-		inbox:    opts.Inbox,
+		db:           db,
+		mailer:       mail,
+		kc:           kc,
+		clientID:     opts.ClientID,
+		uiURL:        strings.TrimRight(strings.TrimSpace(opts.UIURL), "/"),
+		now:          opts.Now,
+		teams:        opts.Teams,
+		inbox:        opts.Inbox,
+		inboxMetrics: opts.InboxMetrics,
 	}
 	if h.uiURL == "" {
 		h.uiURL = DefaultSkyNotifyUIURL
@@ -380,6 +386,12 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -398,7 +410,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 		}
 	}
 	if send.formSourceID != nil {
-		if err := bindFormSourceBody(c, &params); err != nil {
+		if err := bindKnownFields(c, &params); err != nil {
 			return err
 		}
 		return h.submitFormSource(c, caller, params, send)
@@ -422,7 +434,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			BodyVariables:            send.variables,
 			At:                       now,
 			DeadlineAt:               now.Add(mailApprovalDeadline),
-			TrackingRequested:        operatorTracking(c.Context(), h.mailer, send.tracking, checked.template.ID, send.mailListID),
+			TrackingRequested:        operatorTracking(h.mailer, send.tracking),
 			Purpose:                  send.purpose.Purpose,
 			Category:                 send.purpose.Category,
 			TransactionalStatement:   send.purpose.TransactionalStatement,
@@ -609,6 +621,9 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 		if err := bindBody(c, &params); err != nil {
 			return err
 		}
+	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
 	}
 	return h.act(c, approvalAction{
 		by:    byApprover,
@@ -828,6 +843,12 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
+	if params.ScheduledAt != nil {
+		return errScheduleNotSupported
+	}
+	if params.AsksInbox() {
+		return errInboxNotSupported
+	}
 	send, err := approvalSendOf(params)
 	if err != nil {
 		return err
@@ -850,7 +871,7 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 				if view.MailApproval.FormSourceID == nil || send.formSourceID == nil || *view.MailApproval.FormSourceID != *send.formSourceID {
 					return checkedSend{}, errFormSourceChanged
 				}
-				if err := bindFormSourceBody(c, &params); err != nil {
+				if err := bindKnownFields(c, &params); err != nil {
 					return checkedSend{}, err
 				}
 				hydrated := sendOfView(view)

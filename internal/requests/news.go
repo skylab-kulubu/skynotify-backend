@@ -1,6 +1,8 @@
 package requests
 
-// NewsSendAudience is who a News send goes to (SPEC §5.8): every Member, or
+import "github.com/google/uuid"
+
+// NewsSendAudience is who a News send goes to: every Member, or
 // the members of some teams and their followers. core resolves it.
 type NewsSendAudience struct {
 	// members: every Member (category club:<kind>). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).
@@ -24,7 +26,9 @@ type SendNews struct {
 	CommercialContentAbsent *bool `json:"commercial_content_absent"`
 	// Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).
 	Tracking bool `json:"tracking"`
+	SendChannels
 	NoAttachments
+	ScheduleUnsupported
 }
 
 // CountNewsSend asks how many a News send would reach (POST
@@ -32,4 +36,22 @@ type SendNews struct {
 type CountNewsSend struct {
 	Slug     string           `json:"slug" validate:"required,max=200"`
 	Audience NewsSendAudience `json:"audience" validate:"required"`
+	// The channels the send would go to, as POST /news_sends takes them; with inbox among them the answer carries inbox.
+	Channels []string `json:"channels" enums:"email,inbox"`
+}
+
+// SendApprovedNews mails a published News record that was approved in core
+// (POST /v1/news_sends/approved).
+type SendApprovedNews struct {
+	SendNews
+	// The record's version in inscribed that core published: a record read older than it is not mailed (503, retry); a newer one is, and source.version says which.
+	ExpectedVersion int `json:"expected_version" validate:"required,min=1" example:"3"`
+	// Where the send was approved.
+	ApprovedIn string `json:"approved_in" validate:"required,oneof=core" enums:"core"`
+	// Who approved it: their Keycloak subject.
+	ApprovedBy uuid.UUID `json:"approved_by" validate:"required" swaggertype:"string" format:"uuid"`
+	// Who submitted it: their Keycloak subject; null when their account is gone.
+	RequestedBy *uuid.UUID `json:"requested_by" swaggertype:"string" format:"uuid" extensions:"x-nullable"`
+	// The approver approved their own submission.
+	SelfApproved bool `json:"self_approved"`
 }
