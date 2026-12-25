@@ -87,8 +87,16 @@ type RejectMailApproval struct {
 	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
+// AcceptMailApproval is a submitter taking an approver's returned edit.
+type AcceptMailApproval struct {
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
+}
+
 // DeclineMailApproval is a submitter refusing an approver's returned edit.
 type DeclineMailApproval struct {
 	// A word for the record: why the edit was not taken.
 	Note string `json:"note" validate:"max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }

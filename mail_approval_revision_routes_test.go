@@ -107,6 +107,51 @@ func TestAnApprovalOfAVersionTheApproverDidNotRead(t *testing.T) {
 	}
 }
 
+// The submitter decides on the edit they read: one returned after they
+// declined it and submitted again, still open in another tab as the old one, is neither accepted nor declined.
+func TestAnEditTheSubmitterDidNotReadIsNotAccepted(t *testing.T) {
+	w := newApprovalTimeWorld(t)
+	returned := func(id uuid.UUID, subject string) approvalAnswer {
+		t.Helper()
+		status, answer, failure := w.act("yusuf", id, "return", map[string]any{
+			"body_variables": map[string]any{"Subject": subject, "Heading": "x", "BodyHtml": "<p>x</p>"}})
+		if status != fiber.StatusOK {
+			t.Fatalf("return = %d %+v", status, failure)
+		}
+		return answer
+	}
+	twice := func() (first, second approvalAnswer) {
+		t.Helper()
+		first = returned(w.submit("elif", w.mailRequest()).ID, "İlk düzenleme")
+		if status, answer, failure := w.act("elif", first.ID, "decline", nil); status != fiber.StatusOK || answer.LastEvent.Seen != nil {
+			t.Fatalf("decline without a revision = %d %+v %+v", status, answer.LastEvent, failure)
+		}
+		w.resubmitted(first.ID, w.mailRequest())
+		return first, returned(first.ID, "İkinci düzenleme")
+	}
+
+	first, second := twice()
+	w.changed("elif", first.ID, "accept", onRevision(first.Revision), second.Revision)
+	w.changed("elif", first.ID, "decline", onRevision(first.Revision), second.Revision)
+	if _, now := w.get("elif", first.ID); now.State != "returned" || now.Revision != second.Revision {
+		t.Fatalf("after a refused decision it is %s at %d", now.State, now.Revision)
+	}
+	w.nothingSent("refused")
+	status, accepted, failure := w.act("elif", first.ID, "accept", onRevision(second.Revision))
+	if status != fiber.StatusOK || accepted.State != "approved" || accepted.LastEvent.Seen == nil || *accepted.LastEvent.Seen != second.Revision {
+		t.Fatalf("accept = %d %s %+v %+v", status, accepted.State, accepted.LastEvent, failure)
+	}
+	if sent := w.mail.of(w.freeBasic.ID); len(sent) != 1 || sent[0].variables["Subject"] != "İkinci düzenleme" {
+		t.Errorf("sent %+v, want the edit that was accepted once", sent)
+	}
+
+	_, other := twice()
+	status, declined, failure := w.act("elif", other.ID, "decline", onRevision(other.Revision))
+	if status != fiber.StatusOK || declined.State != "declined" || declined.LastEvent.Seen == nil || *declined.LastEvent.Seen != other.Revision {
+		t.Errorf("decline = %d %s %+v %+v", status, declined.State, declined.LastEvent, failure)
+	}
+}
+
 // A resubmission at the very moment of an approval: whichever is first, the
 // version the approver did not read is not approved.
 func TestAnApprovalAtTheMomentOfAResubmission(t *testing.T) {

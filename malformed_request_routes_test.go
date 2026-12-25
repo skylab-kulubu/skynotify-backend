@@ -65,7 +65,6 @@ var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName", 
 
 // bodiless are the writes that read no body.
 var bodiless = map[string]bool{
-	"POST /v1/mail_approvals/:id/accept":                 true,
 	"POST /v1/mail_approvals/:id/cancel":                 true,
 	"POST /v1/mail_approvals/:id/withdraw":               true,
 	"POST /v1/mail_tasks/:id/cancel":                     true,

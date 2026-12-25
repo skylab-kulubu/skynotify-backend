@@ -178,7 +178,8 @@ Onaylayanın gördüğü sürüm ve isteği geri çekme zamana bağlı değildir
 
 - **Sürüm.** Yanıtta `revision` isteğin başına gelen her şeyle artar (düzenleme,
   yeniden sunma, karar). Onaylayan okuduğu değeri `approve`, `return` ve
-  `reject` gövdesinde `revision` ile geri gönderir. İstek o arada değiştiyse
+  `reject` gövdesinde `revision` ile geri gönderir; geri gönderilen düzenlemeye
+  karar veren sunan da `accept` ve `decline` gövdesinde. İstek o arada değiştiyse
   hiçbir karar verilmez: `409 mail_approval.changed`, `params.revision` şimdiki
   sürümdür; istek yeniden okunur. Aynı sürüm başkasınca onaylanmışsa ikinci onay
   `200` alır, bir şey değiştirmez.

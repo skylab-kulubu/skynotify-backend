@@ -182,7 +182,7 @@ type MailApprovalEvent struct {
 	Changes []MailApprovalChange `json:"changes"`
 	// The send an approval or an acceptance queued; the first, when it queued one per person — the request's task_ids has them all.
 	TaskID *uuid.UUID `json:"task_id"`
-	// On approved, returned and rejected: the revision the approver said they decided on. Null when the decision did not say (its revision was left out), and on every other event.
+	// On approved, returned, rejected, accepted and declined: the revision its decider said they decided on. Null when the decision did not say (its revision was left out), and on every other event.
 	SeenRevision *int      `json:"seen_revision"`
 	At           time.Time `json:"at"`
 }
@@ -191,7 +191,7 @@ type MailApprovalEvent struct {
 // send's does.
 type MailApprovalItem struct {
 	ID uuid.UUID `json:"id"`
-	// Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.
+	// Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return, reject, accept or decline the request, so that nothing you have not read is decided. It is last_event.seq.
 	Revision int `json:"revision"`
 	// pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent; withdrawn: the submitter took it back before a decision and may resubmit.
 	State     string                `json:"state" enums:"pending,returned,approved,rejected,declined,expired,withdrawn"`
@@ -794,27 +794,37 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 // Accept godoc
 //
 //	@Summary		Accept an approver's edit and send it
-//	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.
+//	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people. revision, the one the submitter read, holds the acceptance to the edit they saw, as an approval.
 //	@Description
 //	@Description	One with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.
 //	@Tags			Mail onayı
+//	@Accept			json
 //	@Produce		json
-//	@Param			id	path		string					true	"Request ID"
-//	@Success		200	{object}	handlers.MailApproval	"The request, approved, with its task_ids"
-//	@Failure		403	{object}	apperrors.Problem		"mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
-//	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
-//	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
-//	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@Param			id		path		string						true	"Request ID"
+//	@Param			accept	body		requests.AcceptMailApproval	false	"The revision read"
+//	@Success		200		{object}	handlers.MailApproval		"The request, approved, with its task_ids"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error"
+//	@Failure		403		{object}	apperrors.Problem			"mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
+//	@Failure		404		{object}	apperrors.Problem			"No such request, or not the caller's to see"
+//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is accepted: read it again), mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
+//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				acceptMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/accept [post]
 func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
+	var params requests.AcceptMailApproval
+	if len(c.Body()) > 0 {
+		if err := bindBody(c, &params); err != nil {
+			return err
+		}
+	}
 	return h.act(c, approvalAction{
 		by:    bySubmitter,
+		seen:  params.Revision,
 		from:  []database.MailApprovalState{database.MailApprovalStateReturned},
 		sends: true,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			return approvalNotice{}, h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindAccepted})
+			return approvalNotice{}, h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindAccepted, seen: params.Revision})
 		},
 	})
 }
@@ -822,17 +832,17 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 // Decline godoc
 //
 //	@Summary		Decline an approver's edit
-//	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.
+//	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request. revision, the one the submitter read, holds the refusal to the edit they saw.
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string							true	"Request ID"
-//	@Param			decline	body		requests.DeclineMailApproval	false	"A note"
+//	@Param			decline	body		requests.DeclineMailApproval	false	"A note, and the revision read"
 //	@Success		200		{object}	handlers.MailApproval			"The request, declined"
 //	@Failure		400		{object}	apperrors.Problem				"validation.error"
 //	@Failure		403		{object}	apperrors.Problem				"mail_approval.not_submitter"
 //	@Failure		404		{object}	apperrors.Problem				"No such request, or not the caller's to see"
-//	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is declined"
 //	@Failure		500		{object}	apperrors.Problem				"Internal Server Error"
 //	@ID				declineMailApproval
 //	@Security		keycloak
@@ -847,9 +857,10 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
 		by:   bySubmitter,
 		from: []database.MailApprovalState{database.MailApprovalStateReturned},
+		seen: params.Revision,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
 			return approvalNotice{}, h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateDeclined, kind: database.MailApprovalEventKindDeclined, note: params.Note,
+				state: database.MailApprovalStateDeclined, kind: database.MailApprovalEventKindDeclined, note: params.Note, seen: params.Revision,
 			})
 		},
 	})

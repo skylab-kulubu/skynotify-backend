@@ -594,7 +594,7 @@ type approvalAction struct {
 	allows func(a database.MailApproval) bool
 	// It sends the request: a Keycloak group's members are asked for first.
 	sends bool
-	// The revision an approver read the request at; nil when they did not say.
+	// The revision the decider read the request at; nil when they did not say.
 	seen *int
 	// An approver's edit of the channels, taken with the action.
 	channels requests.ChannelsEdit

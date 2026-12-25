@@ -1404,7 +1404,7 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalResult"
                     },
                     "revision": {
-                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.",
+                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return, reject, accept or decline the request, so that nothing you have not read is decided. It is last_event.seq.",
                         "type": "integer"
                     },
                     "schedule": {
@@ -1536,7 +1536,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "seen_revision": {
-                        "description": "On approved, returned and rejected: the revision the approver said they decided on. Null when the decision did not say (its revision was left out), and on every other event.",
+                        "description": "On approved, returned, rejected, accepted and declined: the revision its decider said they decided on. Null when the decision did not say (its revision was left out), and on every other event.",
                         "type": "integer"
                     },
                     "seq": {
@@ -1619,7 +1619,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "revision": {
-                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return or reject the request, so that nothing you have not read is decided. It is last_event.seq.",
+                        "description": "Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return, reject, accept or decline the request, so that nothing you have not read is decided. It is last_event.seq.",
                         "type": "integer"
                     },
                     "schedule": {
@@ -5373,6 +5373,16 @@ const docTemplate = `{
                     "EntryNone"
                 ]
             },
+            "requests.AcceptMailApproval": {
+                "properties": {
+                    "revision": {
+                        "description": "The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.",
+                        "minimum": 1,
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "requests.AddRecipient": {
                 "properties": {
                     "email": {
@@ -5650,6 +5660,11 @@ const docTemplate = `{
                         "description": "A word for the record: why the edit was not taken.",
                         "maxLength": 2000,
                         "type": "string"
+                    },
+                    "revision": {
+                        "description": "The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.",
+                        "minimum": 1,
+                        "type": "integer"
                     }
                 },
                 "type": "object"
@@ -8009,7 +8024,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}/accept": {
             "post": {
-                "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.\n\nOne with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.",
+                "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people. revision, the one the submitter read, holds the acceptance to the edit they saw, as an approval.\n\nOne with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.",
                 "operationId": "acceptMailApproval",
                 "parameters": [
                     {
@@ -8022,6 +8037,18 @@ const docTemplate = `{
                         }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.AcceptMailApproval",
+                                "summary": "accept",
+                                "description": "The revision read"
+                            }
+                        }
+                    },
+                    "description": "The revision read"
+                },
                 "responses": {
                     "200": {
                         "content": {
@@ -8032,6 +8059,16 @@ const docTemplate = `{
                             }
                         },
                         "description": "The request, approved, with its task_ids"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error"
                     },
                     "403": {
                         "content": {
@@ -8061,7 +8098,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
+                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is accepted: read it again), mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
                     },
                     "500": {
                         "content": {
@@ -8285,7 +8322,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}/decline": {
             "post": {
-                "description": "The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.",
+                "description": "The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request. revision, the one the submitter read, holds the refusal to the edit they saw.",
                 "operationId": "declineMailApproval",
                 "parameters": [
                     {
@@ -8304,11 +8341,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/requests.DeclineMailApproval",
                                 "summary": "decline",
-                                "description": "A note"
+                                "description": "A note, and the revision read"
                             }
                         }
                     },
-                    "description": "A note"
+                    "description": "A note, and the revision read"
                 },
                 "responses": {
                     "200": {
@@ -8359,7 +8396,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is declined"
                     },
                     "500": {
                         "content": {

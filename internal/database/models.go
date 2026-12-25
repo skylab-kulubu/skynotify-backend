@@ -365,7 +365,7 @@ type MailApprovalEvent struct {
 	Changes    []byte                `json:"changes"`
 	TaskID     *uuid.UUID            `json:"task_id"`
 	CreatedAt  time.Time             `json:"created_at"`
-	// approved, returned, rejected: the revision the approver said they decided on; NULL when they did not say.
+	// approved, returned, rejected, accepted, declined: the revision the decider said they decided on; NULL when they did not say.
 	SeenRevision *int `json:"seen_revision"`
 }
 
