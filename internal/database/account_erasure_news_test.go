@@ -91,7 +91,7 @@ func TestEraseAccountOfEveryoneANewsRecordWentTo(t *testing.T) {
 			if err != nil || !slices.Contains(addresses, "zeynep@example.com") || slices.Contains(addresses, erasedSchool) {
 				t.Errorf("addresses the record went to = %v, %v", addresses, err)
 			}
-			people, err := store.ListNewsSourcePeople(ctx, record)
+			people, err := store.ListNewsSourcePeople(ctx, ListNewsSourcePeopleParams{SourceRef: record})
 			if err != nil || len(people) != 1 || !slices.Contains(people, uuid.MustParse(zeynepSub)) {
 				t.Errorf("people the record went to = %v, %v", people, err)
 			}
