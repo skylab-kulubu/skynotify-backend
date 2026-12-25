@@ -92,7 +92,7 @@ var (
 	)
 	errApprovalChanged = apperrors.New(
 		"mail_approval.changed",
-		"The request changed while this action was being prepared. Reload it and try again.",
+		"The request is not the one this decision was made on: it changed since it was read, or while the action was being prepared. params.revision, when there is one, is its revision now. Nothing was decided. Read it again.",
 		fiber.StatusConflict,
 	)
 	errApprovalExpired = apperrors.New(
@@ -117,7 +117,7 @@ var (
 	)
 	errApprovalNoEdit = apperrors.New(
 		"mail_approval.no_edit",
-		"The variables are the request's own. An approver returns a request to its submitter only with an edit.",
+		"The variables, the channels and the inbox text are the request's own. An approver returns a request to its submitter only with an edit.",
 		fiber.StatusUnprocessableEntity,
 	)
 )
@@ -158,9 +158,9 @@ type MailApprovalTemplate struct {
 
 // MailApprovalChange is one thing an edit or a resubmission changed.
 type MailApprovalChange struct {
-	// variable: a variable's value; template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).
-	Field string `json:"field" enums:"variable,template,audience"`
-	// The variable's name; null for the template and the audience.
+	// variable: a variable's value; channels: where it goes (["email","inbox"]); inbox: what its inbox items say ({title, summary, link}); schedule: when it goes out (a time; null for at its approval); template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).
+	Field string `json:"field" enums:"variable,template,audience,channels,inbox,schedule"`
+	// The variable's name; null for every other field.
 	Name *string `json:"name"`
 	// The value before; null when there was none.
 	Before json.RawMessage `json:"before" swaggertype:"object"`
@@ -172,9 +172,9 @@ type MailApprovalChange struct {
 type MailApprovalEvent struct {
 	// 1, 2, 3… in the order they happened.
 	Seq int `json:"seq"`
-	// submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; expired SkyNotify's.
-	Kind string `json:"kind" enums:"submitted,resubmitted,edited,returned,accepted,declined,approved,rejected,expired"`
-	// Who did it; null when SkyNotify expired the request.
+	// submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; withdrawn the submitter's (a pending request taken back); cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.
+	Kind string `json:"kind" enums:"submitted,resubmitted,edited,returned,accepted,declined,approved,rejected,expired,withdrawn,dropped,schedule_failed,cancelled,sent"`
+	// Who did it; null when SkyNotify did.
 	Actor *MailApprovalPerson `json:"actor"`
 	// A rejection's reason, or the note an approver or the submitter left.
 	Note *string `json:"note"`
@@ -182,15 +182,19 @@ type MailApprovalEvent struct {
 	Changes []MailApprovalChange `json:"changes"`
 	// The send an approval or an acceptance queued; the first, when it queued one per person — the request's task_ids has them all.
 	TaskID *uuid.UUID `json:"task_id"`
-	At     time.Time  `json:"at"`
+	// On approved, returned, rejected, accepted and declined: the revision its decider said they decided on. Null when the decision did not say (its revision was left out), and on every other event.
+	SeenRevision *int      `json:"seen_revision"`
+	At           time.Time `json:"at"`
 }
 
 // MailApprovalItem is a request as the list shows it. Its audience reads as a
 // send's does.
 type MailApprovalItem struct {
 	ID uuid.UUID `json:"id"`
-	// pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent; rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.
-	State     string                `json:"state" enums:"pending,returned,approved,rejected,declined,expired"`
+	// Goes up with everything that happens to the request: an edit, a resubmission, a decision. Send it back as revision when you approve, return, reject, accept or decline the request, so that nothing you have not read is decided. It is last_event.seq.
+	Revision int `json:"revision"`
+	// pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent; withdrawn: the submitter took it back before a decision and may resubmit.
+	State     string                `json:"state" enums:"pending,returned,approved,rejected,declined,expired,withdrawn"`
 	Submitter MailApprovalSubmitter `json:"submitter"`
 	Template  MailApprovalTemplate  `json:"template"`
 	Audience  SendAudience          `json:"audience"`
@@ -198,7 +202,11 @@ type MailApprovalItem struct {
 	Recipients []MailApprovalRecipient `json:"recipients"`
 	// The variables it is sent with: as submitted, or as an approver edited them.
 	BodyVariables json.RawMessage `json:"body_variables" swaggertype:"object"`
-	CreatedAt     time.Time       `json:"created_at"`
+	// Where it goes once approved: email, inbox (the in-app inbox of the audience's people), or both; as submitted, or as an approver edited it.
+	Channels []string `json:"channels" enums:"email,inbox"`
+	// What the inbox items say; null when it does not go there. Null with inbox among the channels: the text named someone whose account was erased, and the request is not sent until it is written again.
+	Inbox     *mailer.InboxMessage `json:"inbox" extensions:"x-nullable"`
+	CreatedAt time.Time            `json:"created_at"`
 	// When it was last submitted; its deadline is seven days on.
 	SubmittedAt time.Time `json:"submitted_at"`
 	// Pending or returned past this, it expires.
@@ -210,7 +218,9 @@ type MailApprovalItem struct {
 	TeamIDs []uuid.UUID `json:"team_ids"`
 	// What happened to it last.
 	LastEvent *MailApprovalEvent `json:"last_event"`
-	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
+	// When it goes out; null for at its approval.
+	Schedule *MailApprovalSchedule `json:"schedule" extensions:"x-nullable"`
+	// The submitter asked for open and click tracking, with SkyNotify's tracking on then, or it was submitted while SkyNotify tracked every person's send (SKYNOTIFY_TRACKING_OPERATOR); the approved send gets it if that still holds and mail is among its channels. Approved while SkyNotify tracks every person's send, it is tracked whatever this says, islem too.
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved, as submitted. Null for a request submitted while SkyNotify's purposes were off: approved while they are on, it goes as duyuru, club:duyuru.
 	SendPurposeFields
@@ -249,6 +259,16 @@ type MailApprovalNotification struct {
 	Problem *string `json:"problem" enums:"no_approvers,approver_lookup_failed,no_address,unverified_address,template_unavailable,enqueue_failed"`
 }
 
+// ChannelCounts is how many people a request would reach now by each of its
+// channels, before their preferences and the suppressions, which are read as
+// it is sent.
+type ChannelCounts struct {
+	// At most how many get the mail: those with an address, before the preferences and suppressions read as it is sent. Null when the request sends no mail, or Keycloak did not say in time.
+	Email *int64 `json:"email"`
+	// At most how many get an inbox item: those with an account, before the preferences read as it is sent. Null when the request does not go to the inbox, or Keycloak did not say in time.
+	Inbox *int64 `json:"inbox"`
+}
+
 // MailApproval is a request whole: as the list shows it, with how many it
 // would reach, its preview and whose mail that is (preview_recipient: the
 // first person, or for a list the submitter), and everything that happened to
@@ -256,11 +276,12 @@ type MailApprovalNotification struct {
 // the OpenAPI document, so preview_recipient is described on Get instead.
 type MailApproval struct {
 	MailApprovalItem
-	// How many it would reach now: its people, a list's members, a Keycloak group's members a send goes to (group_skipped are the others). Null when Keycloak did not say in time.
+	// How many it would reach now: its people, a list's members, a Keycloak group's members a send goes to (group_skipped are the others). With inbox among the channels a member without an address counts too. Null when Keycloak did not say in time.
 	RecipientCount   *int64                `json:"recipient_count"`
 	GroupSkipped     *GroupSkipped         `json:"group_skipped,omitempty"`
+	ChannelCounts    ChannelCounts         `json:"channel_counts"`
 	PreviewRecipient MailApprovalRecipient `json:"preview_recipient"`
-	// Null when it does not render; preview_error says why.
+	// Null when it does not render, preview_error says why; and when the request goes to the inbox alone, which sends no mail.
 	Preview      *MailApprovalPreview `json:"preview"`
 	PreviewError *string              `json:"preview_error"`
 	History      []MailApprovalEvent  `json:"history"`
@@ -279,7 +300,14 @@ type MailApprovalHandler interface {
 	Reject(c fiber.Ctx) error
 	Accept(c fiber.Ctx) error
 	Decline(c fiber.Ctx) error
+	Withdraw(c fiber.Ctx) error
 	Resubmit(c fiber.Ctx) error
+	EditSchedule(c fiber.Ctx) error
+	Cancel(c fiber.Ctx) error
+	// FireScheduled sends every approved request whose time has come, tells
+	// the submitters of those that came to it unapproved, and returns how many
+	// it sent.
+	FireScheduled(ctx context.Context) (int, error)
 	// ExpireDue expires every undecided request past its deadline that no one
 	// is acting on, telling each submitter, and returns how many it expired.
 	ExpireDue(ctx context.Context) (int, error)
@@ -299,7 +327,14 @@ type MailApprovalOptions struct {
 	// Inbox writes the notifications to the people's inboxes too
 	// (SKYNOTIFY_APPROVAL_INBOX, approval_inbox.go); the mail goes either way.
 	Inbox bool
-	// InboxMetrics counts the inbox items they write; nil counts none.
+	// ManualInbox lets a request name the inbox among its channels, as a
+	// direct send does (MANUAL_INBOX_CHANNEL).
+	ManualInbox bool
+	// Schedule lets a request go out at a time, not at its approval
+	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
+	Schedule bool
+	// InboxMetrics counts the inbox items the notifications and the approved
+	// sends write; nil counts none.
 	InboxMetrics *InboxMetrics
 }
 
@@ -312,6 +347,8 @@ type mailApprovalHandlerImpl struct {
 	now          func() time.Time
 	teams        teams.Reader
 	inbox        bool
+	manualInbox  bool
+	schedule     bool
 	inboxMetrics *InboxMetrics
 }
 
@@ -328,6 +365,8 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 		now:          opts.Now,
 		teams:        opts.Teams,
 		inbox:        opts.Inbox,
+		manualInbox:  opts.ManualInbox,
+		schedule:     opts.Schedule,
 		inboxMetrics: opts.InboxMetrics,
 	}
 	if h.uiURL == "" {
@@ -342,21 +381,23 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 // Submit godoc
 //
 //	@Summary		Submit a send for approval
-//	@Description	Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru.
+//	@Description	Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru. A request to a Keycloak group or to Teams (Team mail, the free announcement too) may name the inbox among its channels, as POST /mail_tasks does and while that is on (MANUAL_INBOX_CHANNEL; tracking-mode inbox_available): once approved, one item goes to the in-app inbox of each person of the audience, by the mail's own rules about the person, written with the sends in one transaction. One to the inbox alone sends no mail: its variables are not checked and it has no preview.
 //	@Description
 //	@Description	Alternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.
 //	@Description
 //	@Description	Every approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.
+//	@Description
+//	@Description	scheduled_at asks for a time to go out at: once approved it waits until then (schedule) and its sends are made at that time, to its audience as it is then. It never goes out unapproved. Not for a Forms source (409 schedule.not_supported).
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SubmitMailApproval	true	"The send"
 //	@Success		201		{object}	handlers.MailApproval		"The request, pending, with notification"
 //	@Success		200		{object}	handlers.MailApproval		"Same request for an exact Forms source retry"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru)"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
 //	@Failure		403		{object}	apperrors.Problem			"server.forbidden: params.missing_roles names what the caller lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read"
 //	@Failure		404		{object}	apperrors.Problem			"No such Forms source owned by the caller"
-//	@Failure		409		{object}	apperrors.Problem			"Forms source invalidated, consumed differently or busy"
+//	@Failure		409		{object}	apperrors.Problem			"Forms source invalidated, consumed differently or busy; schedule.not_supported: a Forms source with a time"
 //	@Failure		410		{object}	apperrors.Problem			"Prepare the Forms audience again"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.required_variables_missing (params.missing: [{name, source, reason}]) or mail_approval.unrenderable (params.error)"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
@@ -386,13 +427,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
-	if params.ScheduledAt != nil {
-		return errScheduleNotSupported
-	}
-	if params.AsksInbox() {
-		return errInboxNotSupported
-	}
-	send, err := approvalSendOf(params)
+	send, err := h.submitted(params)
 	if err != nil {
 		return err
 	}
@@ -409,6 +444,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			return err
 		}
 	}
+	if send.inbox, err = h.submittedInbox(send, params.SendChannels); err != nil {
+		return err
+	}
 	if send.formSourceID != nil {
 		if err := bindKnownFields(c, &params); err != nil {
 			return err
@@ -420,6 +458,10 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 		return err
 	}
 
+	channels, inboxText, err := storedChannels(send.inbox)
+	if err != nil {
+		return err
+	}
 	now := h.now()
 	var id uuid.UUID
 	err = h.db.InTx(c.Context(), func(q *database.Queries) error {
@@ -441,6 +483,9 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 			CommercialContentAbsent:  send.purpose.CommercialContentAbsent,
 			OwnEventStatement:        send.purpose.OwnEventStatement,
 			TeamIds:                  send.teamIDs,
+			Channels:                 channels,
+			Inbox:                    inboxText,
+			ScheduledAt:              send.scheduledAt,
 		})
 		if err != nil {
 			return err
@@ -481,7 +526,7 @@ func (h *mailApprovalHandlerImpl) Submit(c fiber.Ctx) error {
 //	@Description	An approver (skynotify:mails:approve) and whoever reads every send (skynotify:mails:read, read only: they decide nothing) list everyone's requests, or only their own with mine=true; anyone else lists only their own. Newest submission first; X-Total-Count counts the filtered requests. A request undecided past its deadline is listed, and filtered, as expired; listing writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
-//	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired)
+//	@Param			state	query		string	false	"Only requests in this state"	Enums(pending,returned,approved,rejected,declined,expired,withdrawn)
 //	@Param			mine	query		bool	false	"Only the caller's own requests"
 //	@Param			q		query		string	false	"Part of the template's name, key or subject, the list's name, the Forms form's title or the requester's name (at most 200 characters)"
 //	@Param			_start	query		int		false	"Start index"
@@ -556,7 +601,7 @@ func (h *mailApprovalHandlerImpl) List(c fiber.Ctx) error {
 // Get godoc
 //
 //	@Summary		Read a request for approval
-//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
+//	@Description	A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. channels and inbox say where it goes and what its inbox items say, channel_counts at most how many people each channel reaches, counted now, before their preferences, which are read as it is sent. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; inbox, the items written and who got none, by why; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.
 //	@Tags			Mail onayı
 //	@Produce		json
 //	@Param			id	path		string	true	"Request ID"
@@ -596,20 +641,22 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 // Approve godoc
 //
 //	@Summary		Approve a request and send it
-//	@Description	An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable changed, before and after) and told to the submitter. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
+//	@Description	An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables, channels or inbox exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after) and told to the submitter. A request to the inbox (channels) writes its items in the same transaction, one a person: whoever turned the category off, unsubscribed or has no active account gets none, and approving again writes none. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.
 //	@Description
 //	@Description	The submitter is mailed the mail.approval-resolved System template with Decision "approved". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.
+//	@Description
+//	@Description	A request with a time (schedule) is not sent now: it waits, approved, with no task_ids, and goes out then if it is still what was approved. scheduled_at gives it another time, send_now sends it at once; either is recorded as an edit (field schedule) and told to the submitter. Once the time has passed, one of the two is required (409 mail_approval.schedule_passed).
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id			path		string							true	"Request ID"
 //	@Param			approval	body		requests.ApproveMailApproval	false	"An edit and a note, both optional"
 //	@Success		200			{object}	handlers.MailApproval			"The request, approved, with its task_ids and notification"
-//	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE)"
+//	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit's channels and inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional, which also says that the request's inbox text is gone (part title, reason empty)"
 //	@Failure		403			{object}	apperrors.Problem				"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem				"No such request"
-//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
-//	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable)"
+//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is approved: read it again), mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
+//	@Failure		422			{object}	apperrors.Problem				"The edit leaves a Required variable empty (mail_approval.required_variables_missing) or does not render (mail_approval.unrenderable); send.inbox_no_recipients (params.counts): of a request to the inbox alone nobody would get an item, and nothing was sent"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
 //	@Failure		503			{object}	apperrors.Problem				"mail_task.preference_unavailable (Retry-After): while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), core did not say whom the send may go to at the approval; nothing is queued and the request stays as it was. team_mail.leadership_unavailable (Retry-After): for Team mail, core did not say which Teams the submitter leads; the request stays as it was"
 //	@ID				approveMailApproval
@@ -622,28 +669,25 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 			return err
 		}
 	}
-	if params.ScheduledAt != nil {
-		return errScheduleNotSupported
+	edit := approvalEdit{variables: params.BodyVariables, channels: params.ChannelsEdit, at: params.ScheduledAt, now: params.SendNow}
+	if err := h.checkTime(edit); err != nil {
+		return err
 	}
 	return h.act(c, approvalAction{
-		by:    byApprover,
-		from:  []database.MailApprovalState{database.MailApprovalStatePending},
-		sends: true,
+		by:       byApprover,
+		from:     []database.MailApprovalState{database.MailApprovalStatePending},
+		sends:    true,
+		seen:     params.Revision,
+		channels: params.ChannelsEdit,
 		repeat: func(a database.MailApproval) bool {
-			return a.State == database.MailApprovalStateApproved && params.BodyVariables == nil
+			return a.State == database.MailApprovalStateApproved && !edit.asked() && approvedFor(a, edit)
 		},
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			a, changes, err := h.edit(ctx, q, a, params.BodyVariables, caller)
+			a, changes, err := h.edit(ctx, q, a, edit, prepared.toGroup, caller)
 			if err != nil {
 				return approvalNotice{}, err
 			}
-			taskIDs, err := h.send(ctx, q, a, prepared)
-			if err != nil {
-				return approvalNotice{}, err
-			}
-			if err := h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateApproved, kind: database.MailApprovalEventKindApproved, note: params.Note, taskID: &taskIDs[0],
-			}); err != nil {
+			if err := h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindApproved, note: params.Note, seen: params.Revision}); err != nil {
 				return approvalNotice{}, err
 			}
 			return resolvedNotice(decisionApproved, caller, changes, params.Note), nil
@@ -654,17 +698,17 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 // Return godoc
 //
 //	@Summary		Return an edited request to its submitter
-//	@Description	An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision "returned" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. body_variables is the whole edit and must differ from the request's.
+//	@Description	An approver edits a pending request and hands it back: the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after), the request is returned with a new seven-day deadline — the decision is the submitter's now — and the submitter is mailed the mail.approval-resolved System template with Decision "returned" and the deadline. Nothing is sent. The submitter accepts it — and it goes out as edited — or declines it. One of body_variables, channels and inbox is required, each whole, and something must differ from the request's.
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Request ID"
 //	@Param			edit	body		requests.ReturnMailApproval	true	"The edit and a note"
 //	@Success		200		{object}	handlers.MailApproval		"The request, returned, with notification"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error; the edit's channels and inbox, as Approve"
 //	@Failure		403		{object}	apperrors.Problem			"Not an approver"
 //	@Failure		404		{object}	apperrors.Problem			"No such request"
-//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is returned"
 //	@Failure		422		{object}	apperrors.Problem			"mail_approval.no_edit, mail_approval.required_variables_missing or mail_approval.unrenderable"
 //	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				returnMailApproval
@@ -675,11 +719,17 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 	if err := bindBody(c, &params); err != nil {
 		return err
 	}
+	edit := approvalEdit{variables: params.BodyVariables, channels: params.ChannelsEdit}
+	if !edit.asked() {
+		return blankField("body_variables")
+	}
 	return h.act(c, approvalAction{
-		by:   byApprover,
-		from: []database.MailApprovalState{database.MailApprovalStatePending},
-		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
-			a, changes, err := h.edit(ctx, q, a, params.BodyVariables, caller)
+		by:       byApprover,
+		from:     []database.MailApprovalState{database.MailApprovalStatePending},
+		seen:     params.Revision,
+		channels: params.ChannelsEdit,
+		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
+			a, changes, err := h.edit(ctx, q, a, edit, prepared.toGroup, caller)
 			if err != nil {
 				return approvalNotice{}, err
 			}
@@ -690,7 +740,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 			// days of their own to make it.
 			deadline := h.now().Add(mailApprovalDeadline)
 			if err := h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateReturned, kind: database.MailApprovalEventKindReturned, note: params.Note, deadline: &deadline,
+				state: database.MailApprovalStateReturned, kind: database.MailApprovalEventKindReturned, note: params.Note, deadline: &deadline, seen: params.Revision,
 			}); err != nil {
 				return approvalNotice{}, err
 			}
@@ -712,7 +762,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 //	@Failure		400			{object}	apperrors.Problem			"validation.error: no reason, or a blank one"
 //	@Failure		403			{object}	apperrors.Problem			"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem			"No such request"
-//	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409			{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is rejected"
 //	@Failure		500			{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				rejectMailApproval
 //	@Security		keycloak
@@ -729,9 +779,10 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
 		by:   byApprover,
 		from: []database.MailApprovalState{database.MailApprovalStatePending},
+		seen: params.Revision,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
 			if err := h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason,
+				state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason, seen: params.Revision,
 			}); err != nil {
 				return approvalNotice{}, err
 			}
@@ -743,31 +794,37 @@ func (h *mailApprovalHandlerImpl) Reject(c fiber.Ctx) error {
 // Accept godoc
 //
 //	@Summary		Accept an approver's edit and send it
-//	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.
+//	@Description	The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people. revision, the one the submitter read, holds the acceptance to the edit they saw, as an approval.
+//	@Description
+//	@Description	One with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.
 //	@Tags			Mail onayı
+//	@Accept			json
 //	@Produce		json
-//	@Param			id	path		string					true	"Request ID"
-//	@Success		200	{object}	handlers.MailApproval	"The request, approved, with its task_ids"
-//	@Failure		403	{object}	apperrors.Problem		"mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
-//	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
-//	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; for Team mail as Approve"
-//	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@Param			id		path		string						true	"Request ID"
+//	@Param			accept	body		requests.AcceptMailApproval	false	"The revision read"
+//	@Success		200		{object}	handlers.MailApproval		"The request, approved, with its task_ids"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error"
+//	@Failure		403		{object}	apperrors.Problem			"mail_approval.not_submitter; server.forbidden (params.missing_roles skynotify:access) for a Leader without skynotify:access accepting a request that is not Team mail"
+//	@Failure		404		{object}	apperrors.Problem			"No such request, or not the caller's to see"
+//	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is accepted: read it again), mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
+//	@Failure		500		{object}	apperrors.Problem			"Internal Server Error"
 //	@ID				acceptMailApproval
 //	@Security		keycloak
 //	@Router			/mail_approvals/{id}/accept [post]
 func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
+	var params requests.AcceptMailApproval
+	if len(c.Body()) > 0 {
+		if err := bindBody(c, &params); err != nil {
+			return err
+		}
+	}
 	return h.act(c, approvalAction{
 		by:    bySubmitter,
+		seen:  params.Revision,
 		from:  []database.MailApprovalState{database.MailApprovalStateReturned},
 		sends: true,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			taskIDs, err := h.send(ctx, q, a, prepared)
-			if err != nil {
-				return approvalNotice{}, err
-			}
-			return approvalNotice{}, h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateApproved, kind: database.MailApprovalEventKindAccepted, taskID: &taskIDs[0],
-			})
+			return approvalNotice{}, h.approve(ctx, q, a, caller, prepared, approvalStep{kind: database.MailApprovalEventKindAccepted, seen: params.Revision})
 		},
 	})
 }
@@ -775,17 +832,17 @@ func (h *mailApprovalHandlerImpl) Accept(c fiber.Ctx) error {
 // Decline godoc
 //
 //	@Summary		Decline an approver's edit
-//	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request.
+//	@Description	The submitter refuses the edit an approver returned. Nothing is sent; the submitter may edit and resubmit the request. revision, the one the submitter read, holds the refusal to the edit they saw.
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string							true	"Request ID"
-//	@Param			decline	body		requests.DeclineMailApproval	false	"A note"
+//	@Param			decline	body		requests.DeclineMailApproval	false	"A note, and the revision read"
 //	@Success		200		{object}	handlers.MailApproval			"The request, declined"
 //	@Failure		400		{object}	apperrors.Problem				"validation.error"
 //	@Failure		403		{object}	apperrors.Problem				"mail_approval.not_submitter"
 //	@Failure		404		{object}	apperrors.Problem				"No such request, or not the caller's to see"
-//	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired or mail_approval.busy"
+//	@Failure		409		{object}	apperrors.Problem				"mail_approval.state_conflict, mail_approval.expired, mail_approval.busy or mail_approval.changed: the request is not at revision any more (params.revision is what it is at now); nothing is declined"
 //	@Failure		500		{object}	apperrors.Problem				"Internal Server Error"
 //	@ID				declineMailApproval
 //	@Security		keycloak
@@ -800,9 +857,38 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 	return h.act(c, approvalAction{
 		by:   bySubmitter,
 		from: []database.MailApprovalState{database.MailApprovalStateReturned},
+		seen: params.Revision,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
 			return approvalNotice{}, h.decide(ctx, q, a, caller, approvalStep{
-				state: database.MailApprovalStateDeclined, kind: database.MailApprovalEventKindDeclined, note: params.Note,
+				state: database.MailApprovalStateDeclined, kind: database.MailApprovalEventKindDeclined, note: params.Note, seen: params.Revision,
+			})
+		},
+	})
+}
+
+// Withdraw godoc
+//
+//	@Summary		Withdraw a pending request
+//	@Description	The submitter takes their own request back while it still waits for an approver: it can no longer be decided, and nothing is sent. Nobody is mailed, and the approvers' inbox items about it go. Withdrawing again changes nothing. The submitter may edit and resubmit the request, which tells the approvers again; everything that happened to it stays in its history. A returned request is declined instead (/decline), an approved one that waits for its time cancelled (/cancel).
+//	@Tags			Mail onayı
+//	@Produce		json
+//	@Param			id	path		string					true	"Request ID"
+//	@Success		200	{object}	handlers.MailApproval	"The request, withdrawn"
+//	@Failure		403	{object}	apperrors.Problem		"mail_approval.not_submitter"
+//	@Failure		404	{object}	apperrors.Problem		"No such request, or not the caller's to see"
+//	@Failure		409	{object}	apperrors.Problem		"mail_approval.state_conflict: it is not pending; mail_approval.expired; or mail_approval.busy: it may be being decided right now"
+//	@Failure		500	{object}	apperrors.Problem		"Internal Server Error"
+//	@ID				withdrawMailApproval
+//	@Security		keycloak
+//	@Router			/mail_approvals/{id}/withdraw [post]
+func (h *mailApprovalHandlerImpl) Withdraw(c fiber.Ctx) error {
+	return h.act(c, approvalAction{
+		by:     bySubmitter,
+		from:   []database.MailApprovalState{database.MailApprovalStatePending},
+		repeat: func(a database.MailApproval) bool { return a.State == database.MailApprovalStateWithdrawn },
+		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, _ approvalPrepared) (approvalNotice, error) {
+			return approvalNotice{kind: noticeWithdrawn}, h.decide(ctx, q, a, caller, approvalStep{
+				state: database.MailApprovalStateWithdrawn, kind: database.MailApprovalEventKindWithdrawn,
 			})
 		},
 	})
@@ -810,16 +896,18 @@ func (h *mailApprovalHandlerImpl) Decline(c fiber.Ctx) error {
 
 // Resubmit godoc
 //
-//	@Summary		Resubmit a rejected or declined request
-//	@Description	The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
+//	@Summary		Resubmit a rejected, declined or withdrawn request
+//	@Description	The submitter fills a rejected request, one whose returned edit they declined or one they withdrew, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.
 //	@Description	A Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.
+//	@Description
+//	@Description	An approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.
 //	@Tags			Mail onayı
 //	@Accept			json
 //	@Produce		json
 //	@Param			id		path		string						true	"Request ID"
 //	@Param			send	body		requests.SubmitMailApproval	true	"The send"
 //	@Success		200		{object}	handlers.MailApproval		"The request, pending, with notification"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error; attachment.not_allowed; or the purpose as POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error; attachment.not_allowed; or the purpose as POST /mail_approvals checks it: mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, mail_task.purpose_not_allowed, mail_task.category_not_allowed, mail_task.transactional_statement_required, mail_task.category_required, mail_task.category_invalid; or the inbox channel's, as there"
 //	@Failure		403		{object}	apperrors.Problem			"mail_approval.not_submitter, or server.forbidden with params.missing_roles as a submission"
 //	@Failure		404		{object}	apperrors.Problem			"No such request, or not the caller's to see"
 //	@Failure		409		{object}	apperrors.Problem			"mail_approval.state_conflict or mail_approval.busy"
@@ -843,13 +931,7 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	if params.HasAttachments() {
 		return errAttachmentsNotAllowed
 	}
-	if params.ScheduledAt != nil {
-		return errScheduleNotSupported
-	}
-	if params.AsksInbox() {
-		return errInboxNotSupported
-	}
-	send, err := approvalSendOf(params)
+	send, err := h.submitted(params)
 	if err != nil {
 		return err
 	}
@@ -863,9 +945,15 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 	} else if send.purpose, err = h.approvalPurpose(c.Context(), send); err != nil {
 		return err
 	}
+	if send.inbox, err = h.submittedInbox(send, params.SendChannels); err != nil {
+		return err
+	}
 	return h.act(c, approvalAction{
 		by:   bySubmitter,
-		from: []database.MailApprovalState{database.MailApprovalStateRejected, database.MailApprovalStateDeclined},
+		from: []database.MailApprovalState{database.MailApprovalStateRejected, database.MailApprovalStateDeclined, database.MailApprovalStateWithdrawn, database.MailApprovalStateApproved},
+		allows: func(a database.MailApproval) bool {
+			return a.State != database.MailApprovalStateApproved || !sent(a)
+		},
 		check: func(ctx context.Context, view database.GetMailApprovalRow, caller approvalCaller) (checkedSend, error) {
 			if view.MailApproval.FormSourceID != nil || send.formSourceID != nil {
 				if view.MailApproval.FormSourceID == nil || send.formSourceID == nil || *view.MailApproval.FormSourceID != *send.formSourceID {

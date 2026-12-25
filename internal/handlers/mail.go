@@ -75,8 +75,13 @@ type mailHandlerImpl struct {
 	bounceMailboxes []string
 	// Where a News send's record is read for source.current_version; nil reads none.
 	newsSources NewsSources
+	// Edits the scheduled News sends; nil edits none.
+	newsSchedules NewsSchedules
 	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
 	manualInbox bool
+	// Whether a Mail onayı request may ask for a time
+	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
+	approvalSchedule bool
 }
 
 func NewMailHandler(db *database.Store, mailer mailer.Mailer, kc keycloak.Client, opts ...MailHandlerOption) MailHandler {

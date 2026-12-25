@@ -19,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -31,14 +32,16 @@ const NotificationsSendRole = "skynotify:notifications:send"
 const IdempotencyKeyHeader = "Idempotency-Key"
 
 // The channels a notification type may go by: e-mail and the in-app inbox
-// (ChannelInbox, inbox.go). Push and SMS come with their tickets (12, 13).
+// (ChannelInbox, inbox.go) and push, which needs the inbox (docs/push.md).
 const (
 	ChannelEmail = "email"
+	ChannelPush  = "push"
 )
 
 // Why a recipient got nothing on a channel.
 const (
-	// An optional type, and the person's allowed_channels do not hold the channel.
+	// The person's allowed_channels do not hold the channel: for an optional
+	// type, and for push whatever the type.
 	SkipNotAllowed = "not_allowed"
 	// Keycloak has no user of that sub.
 	SkipUnknownPerson = "unknown_person"
@@ -48,6 +51,14 @@ const (
 	SkipNoAddress = "no_address"
 	// The address Keycloak holds is not verified.
 	SkipUnverified = "unverified"
+	// Push: SKYNOTIFY_PUSH is off.
+	SkipPushOff = "push_off"
+	// Push: the person has no phone registered.
+	SkipNoDevice = "no_device"
+	// Push: none of the person's phones may show a notification.
+	SkipPermissionDenied = "permission_denied"
+	// Push: Keycloak did not answer a lookup only push needed.
+	SkipDirectoryUnavailable = "directory_unavailable"
 )
 
 var (
@@ -106,6 +117,11 @@ var (
 		"An unsubscribe_url is an absolute https URL with a host and no user, at most 960 characters of visible ASCII without < > , or \".",
 		fiber.StatusBadRequest,
 	)
+	errPushRequiresInbox = apperrors.New(
+		"notification_type.push_requires_inbox",
+		"If default_channels includes push, it must also include inbox.",
+		fiber.StatusBadRequest,
+	)
 	errNotificationCategory = apperrors.New(
 		"notification_type.invalid_category",
 		"A category is lower-case letters, digits, dots, dashes and underscores, 2 to 64 characters, starting and ending with a letter or a digit.",
@@ -137,6 +153,7 @@ type notificationHandlerImpl struct {
 	mailer mailer.Transactional
 	people PersonDirectory
 	inbox  *InboxMetrics
+	push   push.Mode
 }
 
 // NotificationOption changes how NewNotificationHandler makes the handler.
@@ -145,6 +162,11 @@ type NotificationOption func(*notificationHandlerImpl)
 // WithInboxMetrics counts the inbox items the notifications write.
 func WithInboxMetrics(metrics *InboxMetrics) NotificationOption {
 	return func(h *notificationHandlerImpl) { h.inbox = metrics }
+}
+
+// WithPush is SKYNOTIFY_PUSH; off without it.
+func WithPush(mode push.Mode) NotificationOption {
+	return func(h *notificationHandlerImpl) { h.push = mode }
 }
 
 func NewNotificationHandler(db *database.Store, m mailer.Transactional, people PersonDirectory, opts ...NotificationOption) NotificationHandler {
@@ -192,11 +214,11 @@ func notificationTypeOf(state database.NotificationTypeState) NotificationType {
 type ChannelResult struct {
 	// The send its deliveries on this channel belong to (GET /mail_tasks/{id} for e-mail); null when nobody was queued.
 	TaskID *uuid.UUID `json:"task_id"`
-	// Recipients queued on the channel; for inbox, the items written.
+	// Recipients queued on the channel; for inbox, the items written; for push, the people with a delivery to at least one phone.
 	Queued int `json:"queued"`
-	// Recipients whose message did not render: for e-mail written failed on the send, for inbox no item.
+	// Recipients whose message did not render: for e-mail written failed on the send, for inbox and push nothing.
 	Failed int `json:"failed"`
-	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified.
+	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, directory_unavailable.
 	Skipped map[string]int `json:"skipped"`
 	// E-mail only: how many of the request's Mail attachments go with the mail (ADR 0082); left out when none.
 	Attachments int `json:"attachments,omitempty"`
@@ -224,6 +246,18 @@ type person struct {
 	user      *gocloak.User
 }
 
+// userOf is the person in Keycloak, asked once; nil when there is none.
+func (h *notificationHandlerImpl) userOf(ctx context.Context, p *person) (*gocloak.User, error) {
+	if !p.looked {
+		user, err := h.people.GetUser(ctx, p.recipient.Sub.String())
+		if err != nil {
+			return nil, err
+		}
+		p.looked, p.user = true, user
+	}
+	return p.user, nil
+}
+
 // emailOf is the person's address and name for e-mail, or why there is none:
 // the request's address when it has one; else Keycloak's primary e-mail,
 // for an enabled account whose address is verified.
@@ -231,15 +265,11 @@ func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (maile
 	sub := p.recipient.Sub
 	info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.recipient.Name), Email: strings.TrimSpace(p.recipient.Email), Sub: &sub,
 		UnsubscribeURL: p.recipient.UnsubscribeURL}
-	if info.Email == "" && !p.looked {
-		user, err := h.people.GetUser(ctx, sub.String())
+	if info.Email == "" {
+		user, err := h.userOf(ctx, p)
 		if err != nil {
 			return info, "", err
 		}
-		p.looked, p.user = true, user
-	}
-	if info.Email == "" {
-		user := p.user
 		switch {
 		case user == nil:
 			return info, SkipUnknownPerson, nil
@@ -264,12 +294,99 @@ func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (maile
 // channelAllowed is the rule: a required
 // type goes on its channels whatever the person allows; an optional one only
 // on those core says the person allows. The inbox does not look at
-// preferences: it is written for an optional type too.
+// preferences: it is written for an optional type too. Push
+// always does: it goes only where core says the person allows it, for a
+// required type too, and nowhere when core does not say.
 func channelAllowed(required bool, allowed *[]string, channel string) bool {
-	if required || channel == ChannelInbox {
+	if channel == ChannelInbox || (required && channel != ChannelPush) {
 		return true
 	}
 	return allowed != nil && slices.Contains(*allowed, channel)
+}
+
+// pushLookupFailures is how many lookups Keycloak may leave unanswered before
+// a notification stops asking it for push: it is down, and the e-mail and the
+// inbox wait for the answer.
+const pushLookupFailures = 3
+
+// pushLookupBudget is how long one lookup only push needs may take.
+const pushLookupBudget = 2 * time.Second
+
+// pushPeople are those of people push goes to, and why the others are left
+// out. Keycloak is asked only about a person who has a phone to send to and
+// was not looked up for e-mail; when it does not answer in time, that person's
+// push is left out and the other channels go.
+func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool, people []*person, erased map[uuid.UUID]bool) ([]uuid.UUID, ChannelResult, error) {
+	outcome := ChannelResult{Skipped: map[string]int{}}
+	if !h.push.Writes() {
+		outcome.Skipped[SkipPushOff] = len(people)
+		return nil, outcome, nil
+	}
+	var allowed []*person
+	var subs []uuid.UUID
+	for _, p := range people {
+		if erased[p.recipient.Sub] {
+			outcome.Skipped[SkipDisabled]++
+			continue
+		}
+		if !channelAllowed(required, p.recipient.AllowedChannels, ChannelPush) {
+			outcome.Skipped[SkipNotAllowed]++
+			continue
+		}
+		allowed = append(allowed, p)
+		subs = append(subs, p.recipient.Sub)
+	}
+	if len(allowed) == 0 {
+		return nil, outcome, nil
+	}
+	rows, err := h.db.ListPushPeople(ctx, subs)
+	if err != nil {
+		return nil, outcome, err
+	}
+	permitted := make(map[uuid.UUID]bool, len(rows))
+	for _, row := range rows {
+		permitted[row.UserID] = row.Permitted
+	}
+	var to []uuid.UUID
+	failures := 0
+	for _, p := range allowed {
+		shows, hasPhone := permitted[p.recipient.Sub]
+		if !hasPhone {
+			outcome.Skipped[SkipNoDevice]++
+			continue
+		}
+		if !shows {
+			outcome.Skipped[SkipPermissionDenied]++
+			continue
+		}
+		if !p.looked && failures >= pushLookupFailures {
+			outcome.Skipped[SkipDirectoryUnavailable]++
+			continue
+		}
+		lookup, cancel := context.WithTimeout(ctx, pushLookupBudget)
+		user, err := h.userOf(lookup, p)
+		cancel()
+		switch {
+		case err != nil:
+			failures++
+			outcome.Skipped[SkipDirectoryUnavailable]++
+		case user == nil:
+			outcome.Skipped[SkipUnknownPerson]++
+		case !gocloak.PBool(user.Enabled):
+			outcome.Skipped[SkipDisabled]++
+		default:
+			to = append(to, p.recipient.Sub)
+		}
+	}
+	return to, outcome, nil
+}
+
+// checkPushChannel refuses push without the inbox.
+func checkPushChannel(channels []string) error {
+	if slices.Contains(channels, ChannelPush) && !slices.Contains(channels, ChannelInbox) {
+		return errPushRequiresInbox
+	}
+	return nil
 }
 
 // splitChannels parts a type's channels into those this image sends on and
@@ -278,7 +395,7 @@ func channelAllowed(required bool, allowed *[]string, channel string) bool {
 func splitChannels(channels []string) (known, unknown []string) {
 	for _, channel := range channels {
 		switch channel {
-		case ChannelEmail, ChannelInbox:
+		case ChannelEmail, ChannelInbox, ChannelPush:
 			known = append(known, channel)
 		default:
 			unknown = append(unknown, channel)
@@ -336,7 +453,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 // Send godoc
 //
 //	@Summary		Send a notification to people
-//	@Description	core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.
+//	@Description	core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
@@ -348,7 +465,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //	@Failure		403				{object}	apperrors.Problem	"server.forbidden: no skynotify:notifications:send; auth.service_account_required: a person's token"
 //	@Failure		409				{object}	apperrors.Problem	"notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing; notification.channels_unknown: this version knows none of the type's channels, nothing was queued"
 //	@Failure		422				{object}	apperrors.Problem	"notification.type_unknown; notification.idempotency_key_reused"
-//	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer; nothing was queued"
+//	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; nothing was queued"
 //	@ID				sendNotification
 //	@Security		keycloak
 //	@Router			/notifications [post]
@@ -492,6 +609,9 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	var inboxText renderedInbox
 	for _, channel := range channels {
 		outcome := ChannelResult{Skipped: map[string]int{}}
+		if channel == ChannelPush {
+			continue // after the others, below
+		}
 		if channel == ChannelInbox {
 			// The inbox needs no address: the sub is the person's inbox. The
 			// text is the same for everyone, so it renders once; when it does
@@ -524,7 +644,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 				outcome.Skipped[SkipNotAllowed]++
 				continue
 			}
-			// E-mail: splitChannels lets only email and inbox in.
+			// E-mail: the other channels splitChannels lets in are above.
 			info, skip, err := h.emailOf(ctx, p)
 			if err != nil {
 				log.Error().Ctx(c.Context()).Err(err).Str("type", kind.Key).Msg("notification: Keycloak did not answer a recipient's lookup")
@@ -537,6 +657,23 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			emails = append(emails, info)
 		}
 		result.Channels[channel] = outcome
+	}
+
+	// Push last: what it asks Keycloak about a person never changes their
+	// e-mail. Each push needs the recipient's inbox item so the recipient
+	// can open the full message from the notification.
+	var pushPeople []uuid.UUID
+	if slices.Contains(channels, ChannelPush) {
+		to, outcome, err := h.pushPeople(ctx, kind.Required, people, erased)
+		if err != nil {
+			return err
+		}
+		if len(inboxPeople) > 0 {
+			pushPeople = to
+		} else {
+			outcome.Failed = len(to)
+		}
+		result.Channels[ChannelPush] = outcome
 	}
 
 	priority := mailer.PriorityBulk
@@ -628,6 +765,19 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			outcome := result.Channels[ChannelInbox]
 			outcome.Queued = int(written)
 			result.Channels[ChannelInbox] = outcome
+		}
+		if len(pushPeople) > 0 {
+			reached, err := q.InsertPushDeliveries(ctx, database.InsertPushDeliveriesParams{NotificationID: id, UserIds: pushPeople})
+			if err != nil {
+				return err
+			}
+			outcome := result.Channels[ChannelPush]
+			outcome.Queued = reached
+			// A phone deleted since it was looked up.
+			if gone := len(pushPeople) - reached; gone > 0 {
+				outcome.Skipped[SkipNoDevice] += gone
+			}
+			result.Channels[ChannelPush] = outcome
 		}
 		answer, err := json.Marshal(result)
 		if err != nil {
@@ -763,7 +913,7 @@ func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 // PutType godoc
 //
 //	@Summary		State a notification type (Template seed)
-//	@Description	Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).
+//	@Description	Writes the type of the key as the Template seed states it: its preference category (null: none), whether it is required (preferences not looked at), its default channels (email, inbox, push; push needs inbox), its queue lane and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template over the notification's variables; the link an in-app path starting with one /, or an https address on yildizskylab.com or one of its subdomains with the scheme and host written out). A type that exists is written over, its inbox text with it (left out, its inbox text goes); its archive stays as it is. Every write is a new revision; a seed that asks for what the type already is writes nothing. What an operator changed since the last seed, the text a closed inbox keeps too, is not written over unless force=true: 409, and only sample_variables is written, with no new revision; forced, the operator's revision stays in the history and can be restored. sample_variables, one notification's variables as an example, are what an operator's text is checked and previewed with. The type's e-mail variant is the template of the same key (PUT /templates/by-key/{key}).
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
@@ -771,7 +921,7 @@ func (h *notificationHandlerImpl) GetType(c fiber.Ctx) error {
 //	@Param			force	query		bool							false	"Write even over an operator's change"	default(false)
 //	@Param			body	body		requests.PutNotificationType	true	"The type"
 //	@Success		200		{object}	handlers.NotificationType
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; notification_type.invalid_category; notification_type.push_requires_inbox; notification_type.inbox_variant_required; notification_type.inbox_variant_unused; notification_type.inbox_variant_invalid (params.part; params.name: the action or function an inbox text may not use)"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		409		{object}	apperrors.Problem	"notification_type.seed_conflict (params: changed_by_name, changed_at, fields: default_channels, inbox.title, inbox.summary, inbox.link)"
 //	@ID				putNotificationType
@@ -792,6 +942,9 @@ func (h *notificationHandlerImpl) PutType(c fiber.Ctx) error {
 	}
 	if params.Category != nil && !notificationCategory.MatchString(*params.Category) {
 		return errNotificationCategory
+	}
+	if err := checkPushChannel(params.DefaultChannels); err != nil {
+		return err
 	}
 	if err := checkInboxVariant(params.DefaultChannels, params.Inbox); err != nil {
 		return err

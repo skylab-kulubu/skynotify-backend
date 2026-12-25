@@ -14,6 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
+	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 )
 
 // scheduleFailedKey is the System template that tells a sender their scheduled
@@ -30,6 +31,7 @@ type ScheduleRunner struct {
 	db       *database.Store
 	mailer   mailer.Transactional
 	kc       keycloak.Client
+	news     NewsSchedules
 	clientID string
 	uiURL    string
 }
@@ -37,12 +39,13 @@ type ScheduleRunner struct {
 // NewScheduleRunner fires with mail. clientID is the Keycloak client whose
 // roles say who may send, as the routes' tokens carry them; uiURL is the
 // SkyNotify UI the failure notice links to, DefaultSkyNotifyUIURL when empty.
-func NewScheduleRunner(db *database.Store, mail mailer.Transactional, kc keycloak.Client, clientID, uiURL string) *ScheduleRunner {
+// newsSends fires the News sends; nil gives them up as not_enabled.
+func NewScheduleRunner(db *database.Store, mail mailer.Transactional, kc keycloak.Client, newsSends NewsSchedules, clientID, uiURL string) *ScheduleRunner {
 	uiURL = strings.TrimRight(strings.TrimSpace(uiURL), "/")
 	if uiURL == "" {
 		uiURL = DefaultSkyNotifyUIURL
 	}
-	return &ScheduleRunner{db: db, mailer: mail, kc: kc, clientID: clientID, uiURL: uiURL}
+	return &ScheduleRunner{db: db, mailer: mail, kc: kc, news: newsSends, clientID: clientID, uiURL: uiURL}
 }
 
 // FireDue fires every scheduled send that is due, one after the other, and
@@ -125,6 +128,12 @@ func (r *ScheduleRunner) attempt(ctx context.Context, claim *mailer.ScheduleClai
 	if sender, err = r.checkSender(ctx, claim); err != nil {
 		return sender, err
 	}
+	if claim.SourceRef != "" {
+		if r.news == nil {
+			return sender, &mailer.ScheduleFailure{Code: mailer.FireNotEnabled, Final: true}
+		}
+		return sender, r.news.Fire(ctx, claim)
+	}
 	internalList, members, err := r.audience(ctx, claim)
 	if err != nil {
 		return sender, err
@@ -156,7 +165,7 @@ func (r *ScheduleRunner) checkSender(ctx context.Context, claim *mailer.Schedule
 	if claim.Recipient != nil {
 		rule = SendToPeople
 	}
-	if !rule.Allows(roles) {
+	if !rule.Allows(roles) || (claim.SourceRef != "" && !slices.Contains(roles, MailsSendRole)) {
 		return user, notAllowed
 	}
 	return user, nil
@@ -205,6 +214,14 @@ var scheduleFailureTexts = map[string]string{
 	mailer.FireKeycloakUnavailable:   "Kimlik sunucusu iki saat boyunca yanıt vermedi.",
 	mailer.FirePreferenceUnavailable: "Alıcıların tercihleri iki saat boyunca okunamadı.",
 	mailer.FireInternalError:         "Gönderim iki saat boyunca başlatılamadı.",
+	mailer.FireRecordArchived:        "Haber artık yayında değil.",
+	mailer.FireMembershipYearOver:    "Seçilen üyelik yılı artık geçerli değil.",
+	mailer.FireRecordUnavailable:     "Haberin kaydı iki saat boyunca okunamadı.",
+	mailer.FireNotEnabled:            "Bu gönderim türü şu an kapalı.",
+	mailer.FireApprovalMissing:       "Zamanı gelmeden onaylanmadı.",
+	mailer.FireTemplateRepublished:   "Şablon onaydan sonra değişti; talebin yeniden sunulması gerekiyor.",
+	mailer.FireLeadershipLost:        "Seçilen ekiplerin artık lideri değilsin.",
+	mailer.FireLeadershipUnavailable: "Ekip liderliği iki saat boyunca doğrulanamadı.",
 	mailer.FireTooLate:               "Gönderim zamanında başlatılamadı ve üzerinden iki saatten fazla geçti.",
 }
 
@@ -215,7 +232,7 @@ func (r *ScheduleRunner) tell(ctx context.Context, claim *mailer.ScheduleClaim, 
 	if sender == nil && reason == mailer.FireTooLate && claim.SentBy != database.DeletedUserSubject {
 		sender, _ = r.kc.GetUser(ctx, claim.SentBy)
 	}
-	if sender == nil || !gocloak.PBool(sender.Enabled) || !gocloak.PBool(sender.EmailVerified) || gocloak.PString(sender.Email) == "" {
+	if !mailable(sender) {
 		logger.Warn().Msg("a scheduled send's sender is not told that it was given up: no account or address to mail")
 		return
 	}
@@ -224,20 +241,64 @@ func (r *ScheduleRunner) tell(ctx context.Context, claim *mailer.ScheduleClaim, 
 		logger.Err(err).Msg("a scheduled send's sender is not told that it was given up: the send could not be read")
 		return
 	}
-	to := []mailer.RecipientInfo{{FullName: userFullName(sender), Email: gocloak.PString(sender.Email)}}
-	queueNotice(ctx, r.db, r.mailer, scheduleFailedKey, skynotifySender, to, map[string]interface{}{
-		"TemplateName": deref(sends[0].TemplateName),
-		"AudienceName": r.audienceName(ctx, claim, sends[0]),
-		"ScheduledAt":  mailTime(claim.ScheduledAt),
-		"Reason":       reason,
-		"ReasonText":   scheduleFailureTexts[reason],
-		"SendUrl":      r.uiURL + "/mail-tasks/show/" + claim.ID.String(),
+	tellScheduleFailed(ctx, r.db, r.mailer, sender, scheduleFailedNotice{
+		template: deref(sends[0].TemplateName), audience: r.audienceName(ctx, claim, sends[0]), at: claim.ScheduledAt,
+		reason: reason, url: r.uiURL + "/mail-tasks/show/" + claim.ID.String(),
 	})
+}
+
+// scheduleFailedNotice is what the mail about a send that did not go out says.
+type scheduleFailedNotice struct {
+	template, audience string
+	at                 time.Time
+	reason             string
+	// The page of the send, or of the request it was to come from.
+	url string
+}
+
+func tellScheduleFailed(ctx context.Context, db *database.Store, mail mailer.Transactional, sender *gocloak.User, notice scheduleFailedNotice) {
+	to := []mailer.RecipientInfo{{FullName: userFullName(sender), Email: gocloak.PString(sender.Email)}}
+	queueNotice(ctx, db, mail, scheduleFailedKey, skynotifySender, to, map[string]interface{}{
+		"TemplateName": notice.template,
+		"AudienceName": notice.audience,
+		"ScheduledAt":  mailTime(notice.at),
+		"Reason":       notice.reason,
+		"ReasonText":   scheduleFailureTexts[notice.reason],
+		"SendUrl":      notice.url,
+	})
+}
+
+// mailable is an account a notice can go to.
+func mailable(user *gocloak.User) bool {
+	return user != nil && gocloak.PBool(user.Enabled) && gocloak.PBool(user.EmailVerified) && gocloak.PString(user.Email) != ""
+}
+
+// newsAudienceName is a News send's audience as the notice names it: key its
+// source_audience, and sourceCounts, which name the year of a year's members.
+func newsAudienceName(key string, sourceCounts []byte) string {
+	audience, _ := news.ParseAudienceKey(key)
+	switch audience.Type {
+	case news.AudienceTypeYearMembers:
+		if year := yearOf(sourceCounts); year != nil && year.Label != "" {
+			return year.Label + " yılı üyeleri"
+		}
+		return "Yılın üyeleri"
+	case news.AudienceTypeTeams:
+	default:
+		return "Bütün üyeler"
+	}
+	names := make([]string, len(audience.Teams))
+	for i, team := range audience.Teams {
+		names[i] = team[strings.LastIndex(team, "/")+1:]
+	}
+	return strings.Join(names, ", ")
 }
 
 // audienceName is who the send was for, as the notice names it.
 func (r *ScheduleRunner) audienceName(ctx context.Context, claim *mailer.ScheduleClaim, send database.ListMailTaskSendsRow) string {
 	switch {
+	case claim.SourceRef != "":
+		return newsAudienceName(claim.SourceAudience, send.SourceCounts)
 	case claim.Recipient != nil && claim.Recipient.FullName != "":
 		return claim.Recipient.FullName
 	case claim.Recipient != nil:

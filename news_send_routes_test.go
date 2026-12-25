@@ -118,6 +118,8 @@ type newsWorld struct {
 	app       *fiber.App
 	cms       *fakeCMS
 	audiences *fakeAudiences
+	mail      mailer.Transactional
+	sends     handlers.NewsSendHandler
 }
 
 func member(sub, email, reason string, categories ...string) news.Person {
@@ -176,11 +178,11 @@ func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOpt
 		change(&options)
 	}
 	sends := handlers.NewNewsSendHandler(store, m, cms, audiences, options)
-	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox))
+	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithNewsSchedules(sends), handlers.WithManualInbox(options.Inbox))
 	registerNewsSendRoutes(api, auth, sends)
 	registerApprovedNewsRoutes(api, auth, sends, mails)
 	registerMailTaskRoutes(api, auth, mails)
-	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
+	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences, mail: m, sends: sends}
 }
 
 // newsUserinfo is the realm /v1 verifies this package's tokens against
@@ -405,7 +407,7 @@ func TestNewsSendRefusals(t *testing.T) {
 		"members with teams": {token, membersWithTeams, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"teams without":      {token, teamsWithout, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"format":             {token, badFormat, fiber.StatusBadRequest, "validation.error"},
-		"a time":             {token, later, fiber.StatusConflict, "schedule.not_supported"},
+		"a time":             {token, later, fiber.StatusUnprocessableEntity, "schedule.wrong_endpoint"},
 		"unknown record":     {token, newsSend("yok", "members"), fiber.StatusNotFound, "news_send.not_found"},
 		"private record":     {token, newsSend("ozel", "teams", "/UYELER/ARGE/WEBLAB"), fiber.StatusConflict, "news_send.private_record"},
 	} {

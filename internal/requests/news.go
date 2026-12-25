@@ -31,7 +31,14 @@ type SendNews struct {
 	Tracking bool `json:"tracking"`
 	SendChannels
 	NoAttachments
-	ScheduleUnsupported
+	NoSendTime
+}
+
+// ScheduleNews mails a published News record later (POST
+// /v1/news_sends/scheduled): SendNews with its time.
+type ScheduleNews struct {
+	SendNews
+	SendTime
 }
 
 // CountNewsSend asks how many a News send would reach (POST

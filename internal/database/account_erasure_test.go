@@ -171,6 +171,11 @@ INSERT INTO mail_approvals (id, submitter_sub, submitter_name, submitter_email, 
     ('60000000-0000-4000-8000-000000000007', '` + erasedSub + `', NULL, NULL, true, 'expired',
      '10000000-0000-4000-8000-000000000001', '11000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
      '{"Heading": "w"}', '2026-09-10T10:00:00Z', '2026-09-10T10:00:00Z', '2026-09-17T10:00:00Z', '2026-09-17T10:00:00Z');
+-- Its inbox text names Deniz too; Ayşe's other request's does not.
+UPDATE mail_approvals SET channels = '{email,inbox}', inbox = '{"title": "Deniz Yılmaz anlatıyor", "summary": "", "link": null}'
+WHERE id = '60000000-0000-4000-8000-000000000006';
+UPDATE mail_approvals SET channels = '{email,inbox}', inbox = '{"title": "Buluşma", "summary": "", "link": null}'
+WHERE id = '60000000-0000-4000-8000-000000000003';
 INSERT INTO mail_approval_recipients (approval_id, position, email, full_name) VALUES
     ('60000000-0000-4000-8000-000000000002', 1, '` + erasedPersonal + `', 'Deniz Yılmaz'),
     ('60000000-0000-4000-8000-000000000003', 1, 'Deniz.Yilmaz@std.yildiz.edu.tr', 'Deniz Yılmaz'),
@@ -219,20 +224,29 @@ INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title,
     ('81000000-0000-4000-8000-000000000001', '` + erasedSub + `', '80000000-0000-4000-8000-000000000001', 'team.joined', 'Ekibe katıldın', '', '/teams/1', now() + interval '1 day'),
     ('81000000-0000-4000-8000-000000000002', '` + otherSub + `', '80000000-0000-4000-8000-000000000001', 'team.joined', 'Ekibe biri katıldı', 'Deniz Yılmaz ekibe katıldı', NULL, now() + interval '1 day');
 INSERT INTO notifications (id, type, sent_by, idempotency_key, request_sha256) VALUES
-    ('80000000-0000-4000-8000-000000000002', 'team.joined', 'service-account-core', 'k2', 'x');
+    ('80000000-0000-4000-8000-000000000002', 'team.joined', 'service-account-core', 'k2', 'x'),
+    ('80000000-0000-4000-8000-000000000003', 'team.joined', 'service-account-core', 'k3', 'x');
 INSERT INTO inbox_items (id, user_id, notification_id, notification_type, title, summary, link, expires_at) VALUES
-    ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day');
+    ('81000000-0000-4000-8000-000000000003', '` + otherSub + `', '80000000-0000-4000-8000-000000000002', 'team.joined', 'Ekibe katıldın', '', NULL, now() + interval '1 day'),
+    ('81000000-0000-4000-8000-000000000004', '` + otherSub + `', '80000000-0000-4000-8000-000000000003', 'team.joined', 'Ekibe biri katıldı', 'Ekibe katılan: Deniz Yılmaz', NULL, now() + interval '1 day');
 
--- Deniz's two phones go; Ayşe's stays.
 -- Two News sends approved in core: Deniz approved one and submitted the other.
 INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by, requested_by,
                                  self_approved, expected_version, result) VALUES
     ('40000000-0000-4000-8000-00000000000a', 'service-account-core', 'news:1', 'x', 'core', '` + erasedSub + `', '` + otherSub + `', false, 1, '{}'),
     ('40000000-0000-4000-8000-00000000000c', 'service-account-core', 'news:2', 'x', 'core', '` + otherSub + `', '` + erasedSub + `', false, 1, '{}');
+-- Deniz's two phones go; Ayşe's stays.
 INSERT INTO device_registrations (id, user_id, app, platform, token_kind, token, os_permission) VALUES
     ('82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'skyapp', 'ios', 'fid', 'deniz-1', 'granted'),
     ('82000000-0000-4000-8000-000000000002', '` + erasedSub + `', 'skyapp', 'android', 'fcm_token', 'deniz-2', 'denied'),
     ('82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'skyapp', 'ios', 'fid', 'ayse-1', 'granted');
+-- The push to Deniz goes, and those to Ayşe that name Deniz, the one whose text
+-- was cut in the middle of the name too; her other one stays.
+INSERT INTO push_deliveries (id, notification_id, device_id, user_id, title, body, data, expires_at) VALUES
+    ('83000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000001', '` + erasedSub + `', 'Ekibe katıldın', '', '{"link": "/teams/1"}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000002', '80000000-0000-4000-8000-000000000001', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe biri katıldı', 'Deniz Yılmaz ekibe katıldı', '{}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000003', '80000000-0000-4000-8000-000000000002', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe katıldın', '', '{}', now() + interval '1 day'),
+    ('83000000-0000-4000-8000-000000000004', '80000000-0000-4000-8000-000000000003', '82000000-0000-4000-8000-000000000003', '` + otherSub + `', 'Ekibe biri katıldı', 'Ekibe katılan: Deniz Yıl…', '{}', now() + interval '1 day');
 `
 
 // erasureTables names every table erasure may touch and the key each row is
@@ -257,6 +271,7 @@ var erasureTables = map[string]string{
 	"mail_tracking_events":              "id::text",
 	"inbox_items":                       "id::text",
 	"device_registrations":              "id::text",
+	"push_deliveries":                   "id::text",
 	"mail_suppressions":                 "address",
 	"mail_bounces":                      "id::text",
 	"mail_suppression_removals":         "id::text",
@@ -375,7 +390,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureQueueRowsDeleted:           1,
 		AccountErasureQueueRowsCleared:           2 + 1,
 		AccountErasureBodiesCleared:              3,
-		AccountErasureVariablesCleared:           4 + 1,
+		AccountErasureVariablesCleared:           4 + 1 + 1,
 		AccountErasureActorColumnsReplaced:       11 + 1 + 1 + 2 + 2,
 		AccountErasureNotesCleared:               3 + 1,
 		AccountErasureChangesCleared:             2,
@@ -385,7 +400,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureTrackingEventsDeleted:      0,
 		AccountErasureTrackingLinksCleared:       0,
 		AccountErasureInboxItemsDeleted:          1,
-		AccountErasureInboxItemsNamingDeleted:    1,
+		AccountErasureInboxItemsNamingDeleted:    2,
 		AccountErasureSuppressionsDeleted:        2,
 		AccountErasureUnsubscribesDeleted:        1,
 		AccountErasureAttachmentsDeleted:         2,
@@ -395,11 +410,15 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureScheduleRecipientsCleared:  0,
 		AccountErasureSendDraftsDeleted:          0,
 		AccountErasureSendDraftRecipientsRemoved: 0,
+		AccountErasurePushDeliveriesDeleted:      3,
 	}
 	if counts := receiptCounts(t, receipt); !reflect.DeepEqual(counts, wantCounts) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
 	}
 
+	// The request that loses its content says so: a revision more.
+	emptied := queryString(t, store, `SELECT id::text FROM mail_approval_events
+		WHERE approval_id = '60000000-0000-4000-8000-000000000006' AND seq = 3 AND kind = 'edited' AND actor_sub IS NULL`)
 	assertOnlyChanged(t, before, after, map[string][]string{
 		"recipients": {"30000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000002"},
 		"mailing_list_recipients": {
@@ -444,10 +463,12 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 			"70000000-0000-4000-8000-000000000011", "70000000-0000-4000-8000-000000000022",
 			"70000000-0000-4000-8000-000000000032", "70000000-0000-4000-8000-000000000033",
 			"70000000-0000-4000-8000-000000000061", "70000000-0000-4000-8000-000000000071",
+			*emptied,
 		},
-		// Deniz's own item, and Ayşe's that names Deniz; her other item stays.
-		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002"},
+		// Deniz's own item, and Ayşe's that name Deniz; her other item stays.
+		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002", "81000000-0000-4000-8000-000000000004"},
 		"device_registrations": {"82000000-0000-4000-8000-000000000001", "82000000-0000-4000-8000-000000000002"},
+		"push_deliveries":      {"83000000-0000-4000-8000-000000000001", "83000000-0000-4000-8000-000000000002", "83000000-0000-4000-8000-000000000004"},
 		// The file still to go out to Deniz and his sent mail's record;
 		// Ayşe's stays.
 		"mail_attachments": {"50000000-0000-4000-8000-0000000000f1/1", "50000000-0000-4000-8000-0000000000a1/1"},
@@ -564,6 +585,9 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		}
 		if got := queryString(t, store, `SELECT body_variables::text FROM mail_approvals WHERE id = '60000000-0000-4000-8000-000000000006'`); *got != "{}" {
 			t.Errorf("approval variables = %s", *got)
+		}
+		if n := queryCount(t, store, `SELECT count(*) FROM mail_approvals WHERE id = '60000000-0000-4000-8000-000000000006' AND inbox IS NULL AND 'inbox' = ANY (channels)`); n != 1 {
+			t.Error("a request's inbox text naming the person is left")
 		}
 	})
 

@@ -59,15 +59,20 @@ func (ns NullAuthoringMode) Value() (driver.Value, error) {
 type MailApprovalEventKind string
 
 const (
-	MailApprovalEventKindSubmitted   MailApprovalEventKind = "submitted"
-	MailApprovalEventKindResubmitted MailApprovalEventKind = "resubmitted"
-	MailApprovalEventKindEdited      MailApprovalEventKind = "edited"
-	MailApprovalEventKindReturned    MailApprovalEventKind = "returned"
-	MailApprovalEventKindAccepted    MailApprovalEventKind = "accepted"
-	MailApprovalEventKindDeclined    MailApprovalEventKind = "declined"
-	MailApprovalEventKindApproved    MailApprovalEventKind = "approved"
-	MailApprovalEventKindRejected    MailApprovalEventKind = "rejected"
-	MailApprovalEventKindExpired     MailApprovalEventKind = "expired"
+	MailApprovalEventKindSubmitted      MailApprovalEventKind = "submitted"
+	MailApprovalEventKindResubmitted    MailApprovalEventKind = "resubmitted"
+	MailApprovalEventKindEdited         MailApprovalEventKind = "edited"
+	MailApprovalEventKindReturned       MailApprovalEventKind = "returned"
+	MailApprovalEventKindAccepted       MailApprovalEventKind = "accepted"
+	MailApprovalEventKindDeclined       MailApprovalEventKind = "declined"
+	MailApprovalEventKindApproved       MailApprovalEventKind = "approved"
+	MailApprovalEventKindRejected       MailApprovalEventKind = "rejected"
+	MailApprovalEventKindExpired        MailApprovalEventKind = "expired"
+	MailApprovalEventKindWithdrawn      MailApprovalEventKind = "withdrawn"
+	MailApprovalEventKindDropped        MailApprovalEventKind = "dropped"
+	MailApprovalEventKindScheduleFailed MailApprovalEventKind = "schedule_failed"
+	MailApprovalEventKindCancelled      MailApprovalEventKind = "cancelled"
+	MailApprovalEventKindSent           MailApprovalEventKind = "sent"
 )
 
 func (e *MailApprovalEventKind) Scan(src interface{}) error {
@@ -108,12 +113,13 @@ func (ns NullMailApprovalEventKind) Value() (driver.Value, error) {
 type MailApprovalState string
 
 const (
-	MailApprovalStatePending  MailApprovalState = "pending"
-	MailApprovalStateReturned MailApprovalState = "returned"
-	MailApprovalStateApproved MailApprovalState = "approved"
-	MailApprovalStateRejected MailApprovalState = "rejected"
-	MailApprovalStateDeclined MailApprovalState = "declined"
-	MailApprovalStateExpired  MailApprovalState = "expired"
+	MailApprovalStatePending   MailApprovalState = "pending"
+	MailApprovalStateReturned  MailApprovalState = "returned"
+	MailApprovalStateApproved  MailApprovalState = "approved"
+	MailApprovalStateRejected  MailApprovalState = "rejected"
+	MailApprovalStateDeclined  MailApprovalState = "declined"
+	MailApprovalStateExpired   MailApprovalState = "expired"
+	MailApprovalStateWithdrawn MailApprovalState = "withdrawn"
 )
 
 func (e *MailApprovalState) Scan(src interface{}) error {
@@ -332,6 +338,20 @@ type MailApproval struct {
 	TeamIds []uuid.UUID `json:"team_ids"`
 	// When the recipient retention run decided every person of the request: address and name emptied, or an account found. Looked at again once updated_at is later.
 	RecipientRetentionAt *time.Time `json:"-"`
+	// Where the send goes once approved: email, inbox (the people's in-app inbox), or both.
+	Channels []string `json:"channels"`
+	// What the send's inbox items are to say: {title, summary, link}; NULL without the inbox channel, or once the text was erased.
+	Inbox []byte `json:"inbox"`
+	// When the request goes out once approved; NULL for at its approval.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// scheduled, fired, fire_failed or cancelled; NULL while undecided and for one sent at its approval.
+	ScheduleState *string    `json:"schedule_state"`
+	ScheduleDueAt *time.Time `json:"schedule_due_at"`
+	FireAttempts  int        `json:"fire_attempts"`
+	FireError     *string    `json:"fire_error"`
+	FiredAt       *time.Time `json:"fired_at"`
+	// SHA-256 of what was approved: one that differs when it is due is not sent.
+	ApprovedHash []byte `json:"approved_hash"`
 }
 
 type MailApprovalEvent struct {
@@ -345,6 +365,8 @@ type MailApprovalEvent struct {
 	Changes    []byte                `json:"changes"`
 	TaskID     *uuid.UUID            `json:"task_id"`
 	CreatedAt  time.Time             `json:"created_at"`
+	// approved, returned, rejected, accepted, declined: the revision the decider said they decided on; NULL when they did not say.
+	SeenRevision *int `json:"seen_revision"`
 }
 
 type MailApprovalRecipient struct {
@@ -588,7 +610,8 @@ type MailTask struct {
 	// The News record the send was made of, as inscribed answered it then; no recipient.
 	SourceSnapshot []byte  `json:"source_snapshot"`
 	SourceAudience *string `json:"source_audience"`
-	SourceCounts   []byte  `json:"source_counts"`
+	// A News send's numbers, written with its rows; NULL for a scheduled one that has not gone out.
+	SourceCounts []byte `json:"source_counts"`
 	// A send to its own sender's verified address alone (a test mail): the bulk preference check leaves it be.
 	SelfTest bool `json:"self_test"`
 	// While set, the bulk lane takes none of the send's rows (paused by an operator or by its failure rate).
@@ -854,6 +877,26 @@ type NotificationVariant struct {
 	Summary   string    `json:"summary"`
 	Link      string    `json:"link"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// One notification for one phone: the inbox item's text, and how the sending went. Gone with the phone's registration, 7 days after it ended, or with account erasure.
+type PushDelivery struct {
+	ID             uuid.UUID `json:"id"`
+	NotificationID uuid.UUID `json:"notification_id"`
+	DeviceID       uuid.UUID `json:"device_id"`
+	// The Keycloak subject of the person the notification is for: never sent to a phone that is someone else's by then.
+	UserID        uuid.UUID  `json:"user_id"`
+	Title         string     `json:"title"`
+	Body          string     `json:"body"`
+	Data          []byte     `json:"data"`
+	Status        string     `json:"status"`
+	Attempts      int        `json:"attempts"`
+	NextAttemptAt time.Time  `json:"next_attempt_at"`
+	LeaseUntil    *time.Time `json:"lease_until"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	ErrorCode     *string    `json:"error_code"`
+	CreatedAt     time.Time  `json:"created_at"`
+	DoneAt        *time.Time `json:"done_at"`
 }
 
 type Recipient struct {

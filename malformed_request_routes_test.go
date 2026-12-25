@@ -21,15 +21,18 @@ import (
 // handlers.pathID, each with its own code. Every other route, one added later
 // included, answers request.id_invalid.
 var ownIDAnswers = map[string]string{
-	"GET /v1/form_mail_sources/:id":       "server.not_found",
-	"GET /v1/mail_approvals/:id":          "server.not_found",
-	"POST /v1/mail_approvals/:id/accept":  "server.not_found",
-	"POST /v1/mail_approvals/:id/approve": "server.not_found",
-	"POST /v1/mail_approvals/:id/decline": "server.not_found",
-	// These three read the body first; it is missing here.
+	"GET /v1/form_mail_sources/:id":        "server.not_found",
+	"GET /v1/mail_approvals/:id":           "server.not_found",
+	"POST /v1/mail_approvals/:id/accept":   "server.not_found",
+	"POST /v1/mail_approvals/:id/approve":  "server.not_found",
+	"POST /v1/mail_approvals/:id/decline":  "server.not_found",
+	"POST /v1/mail_approvals/:id/cancel":   "server.not_found",
+	"POST /v1/mail_approvals/:id/withdraw": "server.not_found",
+	// These four read the body first; it is missing here.
 	"POST /v1/mail_approvals/:id/reject":                 "validation.error",
 	"POST /v1/mail_approvals/:id/resubmit":               "validation.error",
 	"POST /v1/mail_approvals/:id/return":                 "validation.error",
+	"PATCH /v1/mail_approvals/:id/schedule":              "validation.error",
 	"POST /v1/me/inbox/:id/archive":                      "server.not_found",
 	"POST /v1/me/inbox/:id/read":                         "server.not_found",
 	"POST /v1/me/inbox/:id/seen":                         "server.not_found",
@@ -62,7 +65,8 @@ var notUUIDs = map[string]string{"key": "etkinlik.duyuru", "name": "EventName", 
 
 // bodiless are the writes that read no body.
 var bodiless = map[string]bool{
-	"POST /v1/mail_approvals/:id/accept":                 true,
+	"POST /v1/mail_approvals/:id/cancel":                 true,
+	"POST /v1/mail_approvals/:id/withdraw":               true,
 	"POST /v1/mail_tasks/:id/cancel":                     true,
 	"POST /v1/mail_tasks/:id/pause":                      true,
 	"POST /v1/mail_tasks/:id/resume":                     true,
@@ -123,6 +127,7 @@ func handledRoutes(t *testing.T) (*fiber.App, []handledRoute) {
 		"POST /v1/mail_tasks/skip-count": handlers.NewMailHandler(nil, countingMailer{}, nil).CountSkips,
 		"POST /v1/news_sends/approved":   handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).SendApproved,
 		"POST /v1/news_sends":            handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Send,
+		"POST /v1/news_sends/scheduled":  handlers.NewNewsSendHandler(nil, nil, nil, nil, handlers.NewsSendOptions{Enabled: true}).Schedule,
 	}
 	var routes []handledRoute
 	seen := map[string]bool{}

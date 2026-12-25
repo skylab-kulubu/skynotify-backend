@@ -229,9 +229,11 @@ ona dokunmayın (düşerse sürüm geri çekildiği için bir daha kurulmaz).
 | `20261222220100` | `idx_mail_tasks_paused` | `20261222220000` |
 | `20261223120100` | `idx_mail_tasks_schedule_due` | `20261223120000` |
 | `20261223180200` | `idx_inbox_items_once_per_send` | `20261223180100` |
+| `20261224110000` | `idx_mail_tasks_news_audience_live` | `20261224100100` |
+| `20261224110100` | `idx_mail_tasks_news_audience_open` | `20261224110000` |
 
-`20261031120200` indeksi kurmaz, düşürür: aşağıdaki sonuç ne olursa olsun
-yalnız sürümü çekin, dosya yeniden koşunca düşürür.
+`20261031120200` ve `20261224110100` indeksi kurmaz, düşürür: aşağıdaki sonuç
+ne olursa olsun yalnız sürümü çekin, dosya yeniden koşunca düşürür.
 
 Önce indeksin durumuna bakın (salt okunur):
 
@@ -247,6 +249,7 @@ SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass
   'idx_mail_tasks_content_kept',
   'idx_mail_tasks_content_mask_due',
   'idx_mail_tasks_news_audience',
+  'idx_mail_tasks_news_audience_live',
   'idx_mail_tasks_news_audience_open',
   'idx_mail_tasks_notification',
   'idx_mail_tasks_paused',

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
@@ -23,8 +26,13 @@ const (
 func yearWorld(t *testing.T) (*newsWorld, string) {
 	t.Helper()
 	w, token := resendWorld(t)
+	w.audiences.answers["year_members:"+thisSeason] = yearMembers()
+	return w, token
+}
+
+func yearMembers() news.Audience {
 	reason := "2026–2027 yılı üyesi olduğun için"
-	w.audiences.answers["year_members:"+thisSeason] = news.Audience{
+	return news.Audience{
 		People: []news.Person{
 			member("1a000000-0000-4000-8000-000000000003", "zeynep@example.org", reason, "club:duyuru"),
 			member("1a000000-0000-4000-8000-000000000009", "odeyen@example.org", reason, "club:duyuru"),
@@ -32,7 +40,6 @@ func yearWorld(t *testing.T) (*newsWorld, string) {
 		Counts: news.Counts{Members: 2, Total: 2}, Skipped: news.Skipped{OptedOut: 1, NoAccount: 3},
 		Year: &news.Year{SeasonID: thisSeason, Label: "2026–2027"},
 	}
-	return w, token
 }
 
 // yearSend is newsSend to a year's members; without a year with an empty one.
@@ -226,5 +233,84 @@ func TestAnApprovedSendAndItsExtraKeepTheirYear(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != sends {
 		t.Fatal("a send was written after the year")
+	}
+}
+
+// A send scheduled to a year's members keeps that year: its page names it from
+// the start, and core is asked for the same one's when it goes out. Once the
+// year is another one, or there is none, it is given up at once and goes to
+// nobody; a core that has the audience closed, or does not answer, is asked again.
+func TestAScheduledSendToAYearsMembersKeepsItsYear(t *testing.T) {
+	for name, tc := range map[string]struct {
+		core  error
+		code  string
+		state string
+	}{
+		"the year goes on":       {nil, "", "fired"},
+		"another year began":     {news.ErrYearChanged, "membership_year_over", "fire_failed"},
+		"the year ended":         {news.ErrYearNotSet, "membership_year_over", "fire_failed"},
+		"the audience is closed": {errors.New("core refused the audience: 400 audience_invalid"), "preference_unavailable", "scheduled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newNewsScheduleWorld(t)
+			w.audiences.answers["year_members:"+thisSeason] = yearMembers()
+			if _, err := w.store.PublishTemplateWrite(context.Background(), database.VersionAuthor{Kind: database.TemplateAuthorKindTemplateSeed},
+				func(q *database.Queries) (database.Template, error) {
+					return q.UpsertTemplateByKey(context.Background(), database.UpsertTemplateByKeyParams{
+						Key: "mail.schedule-failed", Name: "Zamanlanmış gönderim yapılamadı", Subject: "Yapılamadı",
+						HtmlContent:      "<p>{{.AudienceName}} | {{.Reason}} | {{.ReasonText}}</p>",
+						PlainTextContent: "{{.Reason}}", ReactEmailContent: "{}", ContractRequiredVariables: []byte("[]"),
+					})
+				}); err != nil {
+				t.Fatal(err)
+			}
+			task := w.schedule(yearSend("kayitlar", thisSeason))
+			if page := w.page(task); page.Source.AudienceType != "year_members" || page.Source.Year == nil || *page.Source.Year != (handlers.NewsSendYear{SeasonID: thisSeason, Label: "2026–2027"}) {
+				t.Fatalf("before its time its page says %+v", page.Source)
+			}
+			if s := w.postTo(scheduleNewsPath, w.token, with(yearSend("kayitlar", thisSeason), map[string]any{"scheduled_at": at(time.Hour)})); s.status != fiber.StatusConflict || s.error.Code != "news_send.already_scheduled" {
+				t.Errorf("a second one: %d %s", s.status, s.raw)
+			}
+
+			w.elapse(task, 12*time.Minute)
+			w.audiences.err = tc.core
+			fired, went := w.fire(), 0
+			if tc.core == nil {
+				went = 1
+			}
+			if page := w.page(task); fired != went || page.Schedule.State != tc.state || page.error() != tc.code || page.Source.Year == nil {
+				t.Fatalf("%d fired, %s %q, want %s %q", fired, page.Schedule.State, page.error(), tc.state, tc.code)
+			}
+			if asked := w.audiences.asked[len(w.audiences.asked)-1]; asked.Type != news.AudienceTypeYearMembers || asked.SeasonID != thisSeason || asked.Teams != nil {
+				t.Errorf("core was asked for %+v", asked)
+			}
+			if n := w.count(`SELECT count(*) FROM mail_queue WHERE source_ref IS NOT NULL`); n != 2*went {
+				t.Errorf("%d rows, want %d", n, 2*went)
+			}
+			told := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = $1 AND body_html LIKE '%2026–2027 yılı üyeleri | membership_year_over | Seçilen üyelik yılı%'`, yusuf.email)
+			if want := map[bool]int{true: 1}[tc.state == "fire_failed"]; told != want {
+				t.Errorf("the sender was told %d times, want %d", told, want)
+			}
+		})
+	}
+	w := newNewsScheduleWorld(t)
+	if s := w.postTo(scheduleNewsPath, w.token, with(yearSend("kayitlar", ""), map[string]any{"scheduled_at": at(time.Hour)})); s.status != fiber.StatusBadRequest || s.error.Code != "news_send.year_invalid" {
+		t.Errorf("without its year: %d %s", s.status, s.raw)
+	}
+}
+
+// core's approval of a newer version takes a scheduled send to the same year's
+// members, and leaves one to another audience alone.
+func TestAnApprovalForAYearsMembersTakesTheirScheduledSend(t *testing.T) {
+	w := newNewsScheduleWorld(t)
+	w.audiences.answers["year_members:"+thisSeason] = yearMembers()
+	ofYear, everyone := w.schedule(yearSend("kayitlar", thisSeason)), w.schedule(newsSend("kayitlar", "members"))
+	w.edit("kayitlar", func(r *news.Record) { r.Version = 4 })
+	body := with(yearSend("kayitlar", thisSeason), map[string]any{"expected_version": 4, "approved_in": "core", "approved_by": approver, "requested_by": submitter})
+	if s := w.approve(bearer(t, newsService, true, newsServiceRoles...), "yil-v4", body); s.status != fiber.StatusCreated || s.result.ID != ofYear || s.result.Status != "scheduled" {
+		t.Fatalf("approve: %d %s", s.status, s.raw)
+	}
+	if year, all := w.page(ofYear), w.page(everyone); year.Source.Version != 4 || year.Source.Year == nil || all.Source.Version != 3 || all.Source.Year != nil {
+		t.Errorf("the year's send %+v, everyone's %+v", year.Source, all.Source)
 	}
 }

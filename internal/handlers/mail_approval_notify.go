@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,9 @@ const (
 	noticeRequested
 	// The submitter, with mail.approval-resolved.
 	noticeResolved
+	// No one: the submitter took their own request back. The approvers' inbox
+	// items about it go.
+	noticeWithdrawn
 )
 
 // approvalDecision is how mail.approval-resolved's Decision names what
@@ -37,6 +41,8 @@ const (
 	// approver has nothing to do until the submitter resubmits, which tells
 	// every approver again.
 	decisionDeclined approvalDecision = "declined"
+	// An approver cancelled an approved request before its time.
+	decisionCancelled approvalDecision = "cancelled"
 )
 
 // approvalNotice is the mail an action owes once its transaction commits.
@@ -81,12 +87,18 @@ func mailTime(t time.Time) string {
 func (notice approvalNotice) decisionNote(view database.GetMailApprovalRow) string {
 	switch notice.decision {
 	case decisionApproved:
-		if len(notice.changes) == 0 {
-			return strings.TrimSpace(notice.note)
+		var parts []string
+		if len(notice.changes) > 0 {
+			parts = append(parts, "Onaycı göndermeden önce şunları değiştirdi: "+changedParts(notice.changes)+".")
 		}
-		return withNote("Onaycı göndermeden önce şunları değiştirdi: "+changedVariables(notice.changes)+".", notice.note)
+		if waits(view.MailApproval) {
+			parts = append(parts, "Gönderim "+mailTime(*view.MailApproval.ScheduledAt)+" tarihinde yapılacak.")
+		}
+		return strings.TrimSpace(withNote(strings.Join(parts, " "), notice.note))
+	case decisionCancelled:
+		return "Zamanlanmış gönderim iptal edildi; gönderim yapılmadı. Talebi düzenleyip yeniden sunabilirsin."
 	case decisionReturned:
-		return withNote("Onaycı şunları değiştirip gönderimi onayına geri gönderdi: "+changedVariables(notice.changes)+
+		return withNote("Onaycı şunları değiştirip gönderimi onayına geri gönderdi: "+changedParts(notice.changes)+
 			". Kabul edersen bu hâliyle gider; etmezsen düzenleyip yeniden sunabilirsin. "+
 			mailTime(view.MailApproval.DeadlineAt)+" tarihine kadar karar vermezsen talebin süresi dolar.", notice.note)
 	case decisionExpired:
@@ -95,11 +107,20 @@ func (notice approvalNotice) decisionNote(view database.GetMailApprovalRow) stri
 	return strings.TrimSpace(notice.note)
 }
 
-func changedVariables(changes []MailApprovalChange) string {
+// changedParts names what an edit changed: the channels, the inbox text, and
+// each variable by its name.
+func changedParts(changes []MailApprovalChange) string {
 	names := make([]string, 0, len(changes))
 	for _, change := range changes {
-		if change.Name != nil {
+		switch {
+		case change.Name != nil:
 			names = append(names, *change.Name)
+		case change.Field == "channels":
+			names = append(names, "gönderim kanalları")
+		case change.Field == "inbox":
+			names = append(names, "uygulama içi kutu metni")
+		case change.Field == "schedule":
+			names = append(names, "gönderim zamanı")
 		}
 	}
 	return strings.Join(names, ", ")
@@ -127,6 +148,8 @@ func (h *mailApprovalHandlerImpl) deliver(ctx context.Context, view database.Get
 		h.endWaitingItems(ctx, view)
 		h.resolvedToInbox(ctx, view, notice)
 		return h.notifySubmitter(ctx, view, notice)
+	case noticeWithdrawn:
+		h.endWaitingItems(ctx, view)
 	}
 	return nil
 }
@@ -142,13 +165,15 @@ func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view data
 		requester = deref(view.MailApproval.SubmitterEmail)
 	}
 	link := h.requestURL(view)
-	count, _ := h.recipientCount(ctx, view)
+	count, _, _ := h.recipientCount(ctx, view)
 	return h.notify(ctx, approvalRequestedKey, notice.by, approvers, map[string]interface{}{
 		"RequesterName":  requester,
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
 		"RecipientCount": countText(count),
+		"ScheduledAt":    scheduledText(view.MailApproval),
 		"PreviewUrl":     link + "#preview",
 		"ApproveUrl":     link,
 	})
@@ -170,13 +195,24 @@ func (h *mailApprovalHandlerImpl) notifySubmitter(ctx context.Context, view data
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
 		"RecipientCount": h.resolvedRecipientCount(ctx, view),
 		"Decision":       string(notice.decision),
 		"DecidedBy":      notice.decidedBy,
 		"DecisionNote":   notice.decisionNote(view),
 		"DeadlineAt":     mailTime(view.MailApproval.DeadlineAt),
+		"ScheduledAt":    scheduledText(view.MailApproval),
 		"RequestUrl":     h.requestURL(view),
 	})
+}
+
+// scheduledText is the two mails' ScheduledAt: when a request goes out, empty
+// for at its approval and for one that has gone: a time says it is still to go.
+func scheduledText(a database.MailApproval) string {
+	if a.ScheduledAt == nil || (a.State == database.MailApprovalStateApproved && sent(a)) {
+		return ""
+	}
+	return mailTime(*a.ScheduledAt)
 }
 
 // audienceKind is the two mails' AudienceKind: who a request goes to, as its
@@ -210,11 +246,15 @@ func countText(n *int64) string {
 
 // resolvedRecipientCount is mail.approval-resolved's RecipientCount. Once a
 // request is approved it is how many it was sent to: its people, one send
-// each, or the mails its one send to a list queued. Before that it is how many
-// it would reach now, as mail.approval-requested says it.
+// each, or the mails its one send to a list queued; the inbox items when it
+// went to the inbox alone. Before that it is how many it would reach now, as
+// mail.approval-requested says it.
 func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, view database.GetMailApprovalRow) string {
+	if view.MailApproval.State == database.MailApprovalStateApproved && len(view.TaskIds) > 0 && !slices.Contains(approvalChannels(view.MailApproval, approvalToGroup(view)), ChannelEmail) {
+		return countText(h.wroteInbox(ctx, view))
+	}
 	if view.MailApproval.State != database.MailApprovalStateApproved || view.MailApproval.MailListID == nil || len(view.TaskIds) != 1 {
-		count, _ := h.recipientCount(ctx, view)
+		count, _, _ := h.recipientCount(ctx, view)
 		return countText(count)
 	}
 	queued, err := h.db.CountMailQueueItemsByTaskId(ctx, database.CountMailQueueItemsByTaskIdParams{TaskID: view.TaskIds[0]})

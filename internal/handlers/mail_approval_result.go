@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
 // MailApprovalResult is how an approved request's sends went, in totals only:
@@ -27,7 +28,9 @@ type MailApprovalResult struct {
 	// Recipients the mail was tried for and failed.
 	Failed int64 `json:"failed"`
 	// Recipients still queued or being sent.
-	Pending  int64                 `json:"pending"`
+	Pending int64 `json:"pending"`
+	// The inbox items its sends wrote, and who got none, by why; null when it does not go to the inbox, or the numbers could not be read in time.
+	Inbox    *mailer.InboxCounts   `json:"inbox" extensions:"x-nullable"`
 	Tracking *MailApprovalTracking `json:"tracking"`
 	// Always false: kept for older clients, which read true as opens and clicks withheld.
 	TrackingWithheld bool `json:"tracking_withheld"`
@@ -65,6 +68,12 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 		return nil
 	}
 	result := &MailApprovalResult{Sent: counts.Sent, Skipped: counts.Skipped, Failed: counts.Failed, Pending: counts.Pending}
+	ctx, cancel = context.WithTimeout(c.Context(), trackingReadBudget)
+	result.Inbox, err = approvalInboxCounts(ctx, h.db.Queries, taskIDs)
+	cancel()
+	if err != nil {
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's inbox items; result without them")
+	}
 	sends, err := h.trackedSends(c.Context(), taskIDs)
 	if err != nil {
 		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read an approved request's opens and clicks; result without tracking")

@@ -134,8 +134,8 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
 
 | Tür | Kime | Ne zaman gider | Metnin değişkenleri |
 |---|---|---|---|
-| `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin), en geç süresi dolunca | `RequestId`, `TemplateName` |
-| `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`) |
+| `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin) ya da sunan geri çekince, en geç süresi dolunca | `RequestId`, `TemplateName` |
+| `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`, `cancelled`) |
 
 - **Rolünü sonradan kaybeden** onaycı öğeyi karara ya da süre dolana kadar
   görmeye devam eder.
@@ -204,11 +204,42 @@ Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
 Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
 
 **Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
-taşır: `400 send.inbox_needs_accounts`. Mail onayına sunulan gönderim ve
-core'da onaylanan haber (`POST /v1/news_sends/approved`)
+taşır: `400 send.inbox_needs_accounts` (Mail onayına sunulurken de). core'da
+onaylanan haber (`POST /v1/news_sends/approved`)
 `400 send.inbox_not_supported`. Ticari içerikli gönderim
 `400 send.inbox_promotional`: onayı her posta çıkarken denetlenir, öğe ise
 hemen yazılır.
+
+**Mail onayından geçen gönderim.** `POST /v1/mail_approvals` bir Keycloak
+grubuna ya da ekiplere (`team_ids`, serbest duyuru dahil) sunulurken aynı
+`channels` ve `inbox`'ı alır.
+
+- Onaylayan `GET /v1/mail_approvals/{id}` yanıtında `channels`'ı, `inbox`
+  metnini ve `channel_counts`'u görür: **en çok** kaç kişiye posta, en çok kaç
+  kişiye öğe. Tercihler ve bastırılmış adresler gönderim anında okunur, bu
+  sayıdan düşülmemiştir; gerçek sayılar onaydan sonra `result`'tadır. İki bildirim
+  postası `Channels` değişkenini taşır ("E-posta", "Uygulama içi kutu",
+  "E-posta ve uygulama içi kutu").
+- `approve` ve `return` gövdesi `channels` (bütünü: kutuyu ekler ya da
+  çıkarır) ve `inbox` (metnin bütünü) alır. Değişiklik geçmişe
+  `changes[].field` `channels` ve `inbox` olarak yazılır ve sunana söylenir.
+  `return` için `body_variables`, `channels`, `inbox`'tan biri yeter.
+- Sunulan `tracking` yalnız kutuya giden istekte de saklanır: takip yalnız
+  postada vardır, onaylayan postayı eklerse posta takipli gider.
+- Onay sürerken istek reddedilip başka amaç, kategori ya da kanalla yeniden
+  sunulursa onay `409 mail_approval.changed` alır, bir şey gönderilmez:
+  tercihler eski kategori için sorulmuştur. Onaylayan okuduğu `revision`'ı
+  gönderdiyse arada değişen her istek bu yanıtı alır
+  ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#onaylanan-sürüm-ve-geri-çekme)).
+- Öğeler onayda, postanın kuyruk satırlarıyla aynı işlemde yazılır: ret, geri
+  gönderme ve süre dolması öğe yazmaz, onayı yinelemek ikinci öğe yazmaz.
+  Ekip postasında iki ekipteki kişi tek öğe alır.
+- Onaylanmış isteğin `result.inbox`'ı yazılan ve atlanan sayılarıdır.
+- Kanal sunulduktan sonra kapatılmışsa onay `409 send.inbox_not_enabled`
+  alır: istek sessizce yalnız postayla gitmez. Onaylayan `channels:
+  ["email"]` ile onaylar ya da reddeder.
+- Metin hesap silmede boşaldıysa onay `400 send.inbox_invalid` (`title`,
+  `empty`) alır; onaylayan metni yeniden yazar.
 
 **Taslak.** [Gönderim taslağı](gonderim-taslagi.md) `channels` ve `inbox`'ı
 saklar; gönderilirken buradaki kurallar geçerlidir.
@@ -235,7 +266,7 @@ kanalı `GET /v1/mail_tasks/tracking-mode` ve
 `GET /v1/news_sends/availability` yanıtındaki `inbox_available` ile gösterir.
 
 **Öğenin türü.** `type` haberde `news.sent`, öteki gönderimde
-`operator.send`. Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
+`operator.send` (Mail onayından geçen de). Bunlar Bildirim türü olarak da tohumlanır (skynotify-frontend,
 Template seed), ama öğe türün metnini değil gönderiminkini taşır ve yazılması
 tohuma bağlı değildir: tohumsuz ortamda öğe aynen yazılır ve okunur, yalnız
 panelin tür listesinde görünmez. İstemci tanımadığı türü genel simgeyle
@@ -243,7 +274,8 @@ göstermelidir.
 
 **Kapatınca.** Yeni gönderim kutuyu isteyemez, "eksik kalanlara gönder" öğe
 yazmaz (yalnız kutuya gitmiş gönderimde `400 send.inbox_not_enabled`). Önceden
-zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir.
+zamanlanmış gönderim öğelerini yine yazar; istenmiyorsa iptal edilir. Onay
+bekleyen istek kutusuz kalana kadar onaylanamaz.
 
 ## Kişinin kendi uçları
 
@@ -337,6 +369,38 @@ imajda yalnız postasıyla görünür. Bekleyen zamanlanmış gönderimi eski im
 **postayla** gönderir, öğe yazmaz: imajı geri almadan önce kutuya gidenleri
 iptal edin. Down göçü bu öğeleri siler. Yalnız kutuya gidecek taslak da eski
 imajdan postayla gider ([`gonderim-taslagi.md`](gonderim-taslagi.md#göç-ve-geri-dönüş)).
+
+Mail onayının göçü (`20261224100000`, `20261224100100`) `mail_approvals`'a
+`channels` ve `inbox` ekler. Eski imaj ikisini de okumaz: kutuya da giden
+isteği yalnız postayla, **yalnız kutuya gideni de postayla** gönderir. Yalnız
+kutuya giden isteğin şablon değişkenleri sunulurken denetlenmez: eski imajda
+onaylanırsa gruba boş alanlı posta gider. İmajı geri almadan önce, sırayla:
+
+1. `MANUAL_INBOX_CHANNEL`'ı kapatın. Yeni istek kutuyu isteyemez; kutulu istek
+   kutusu çıkarılmadan gönderilemez.
+2. Kutuyu isteyen açık istekleri bulun (salt okur):
+
+   ```sql
+   SELECT id, state, channels, submitter_name, submitted_at, deadline_at
+   FROM mail_approvals
+   WHERE state IN ('pending', 'returned') AND 'inbox' = ANY (channels)
+   ORDER BY deadline_at;
+   ```
+
+3. `pending` olanı onaylayan kapatır: reddeder ya da `channels: ["email"]` ile
+   onaylar (posta değişkenleri eksikse ikincisi `422` alır, reddedilir). Sunan
+   da geri çekebilir (`withdraw`).
+4. `returned` olanı onaylayan kapatamaz, karar sunanındır: sunan geri
+   gönderilen düzenlemeyi reddeder (`decline`) ya da `deadline_at`'e (geri
+   gönderilişinden yedi gün sonra) kadar beklenir, istek kendiliğinden "süresi
+   doldu" olur. Kabul edemez: kutu kapalıyken `409 send.inbox_not_enabled`
+   alır.
+5. 2. adımdaki sorgu satır döndürmeyince imajı geri alın.
+
+Yeni imaja dönünce, kutuyu açmadan önce aynı sorguyu yeniden çalıştırın: eski
+imajda yeniden sunulan istek önceki kanallarını ve kutu metnini taşır;
+onaylayan `channels`'ı düzeltir. Down göçü yalnız kutuya giden bekleyen ve geri
+gönderilmiş istekleri "süresi doldu" yapar, kimseye posta atmaz.
 
 `20261021120000` expand'dir: eski imaj yeni tabloları okumaz. Ama eski imaj
 `default_channels`'ındaki her kanalı e-posta sanar: `inbox`'lı bir tür varken
