@@ -54,6 +54,9 @@ const (
 	// text names them.
 	AccountErasureInboxItemsDeleted       = "inbox_items_deleted"
 	AccountErasureInboxItemsNamingDeleted = "inbox_items_naming_deleted"
+	// The push deliveries (docs/push.md) for the person, or whose text names
+	// them, deleted.
+	AccountErasurePushDeliveriesDeleted = "push_deliveries_deleted"
 	// The person's phones (docs/devices.md) deleted.
 	AccountErasureDevicesDeleted = "device_registrations_deleted"
 	// Mail attachments (ADR 0082): every file record of mail to the person,
@@ -326,6 +329,7 @@ func newEraser(ctx context.Context, tx pgx.Tx, erasure AccountErasure) (*eraser,
 		AccountErasureAttachmentsDeleted, AccountErasureHistoryViewsDeleted, AccountErasureDevicesDeleted,
 		AccountErasureSchedulesStopped, AccountErasureScheduleRecipientsCleared,
 		AccountErasureSendDraftsDeleted, AccountErasureSendDraftRecipientsRemoved,
+		AccountErasurePushDeliveriesDeleted,
 	} {
 		counts[key] = 0
 	}
@@ -605,6 +609,21 @@ var keepNamesSteps = []erasureStep{
 		name:  "the person's inbox items",
 		count: AccountErasureInboxItemsDeleted,
 		sql:   `DELETE FROM inbox_items WHERE user_id = @subject::uuid`,
+	},
+	{
+		// Before the person's phones go, which would take theirs along
+		// uncounted, and before the inbox items naming the person: a body
+		// cut in the middle of the name is found by its item's whole text.
+		name:  "push deliveries to or naming the person",
+		count: AccountErasurePushDeliveriesDeleted,
+		sql: `DELETE FROM push_deliveries p
+		      WHERE p.user_id = @subject::uuid
+		         OR ` + nameIn("p.title") + ` OR ` + nameIn("p.body") + ` OR ` + nameIn("COALESCE(p.data ->> 'link', '')") + `
+		         OR EXISTS (SELECT 1
+		                    FROM inbox_items i
+		                    WHERE i.notification_id = p.notification_id
+		                      AND i.user_id = p.user_id
+		                      AND ` + nameIn("i.summary") + `)`,
 	},
 	{
 		name:  "the person's devices",

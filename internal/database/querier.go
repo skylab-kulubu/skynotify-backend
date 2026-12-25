@@ -265,6 +265,8 @@ type Querier interface {
 	// The person's devices past the limit, the longest unseen first; never the
 	// one just written.
 	DeleteDevicesOverLimit(ctx context.Context, arg DeleteDevicesOverLimitParams) error
+	// The sweep: a finished delivery is kept 7 days.
+	DeleteDonePushDeliveries(ctx context.Context, at time.Time) (int64, error)
 	// The inbox sweep: at most batch_size items past their expiry.
 	DeleteExpiredInboxItems(ctx context.Context, arg DeleteExpiredInboxItemsParams) (int64, error)
 	DeleteExpiredMailFormSources(ctx context.Context, arg DeleteExpiredMailFormSourcesParams) (int64, error)
@@ -301,9 +303,10 @@ type Querier interface {
 	// Deletes up to batch_size of the oldest records of a reversed unsubscribe
 	// three years after they were written: the content sweep's step.
 	DeleteOldUnsubscribeReactivations(ctx context.Context, batchSize int) (int64, error)
-	// A token is one installation's: the row another id holds with it goes,
-	// whoever it was.
-	DeleteOtherDevicesOfToken(ctx context.Context, arg DeleteOtherDevicesOfTokenParams) error
+	// What a registration takes the place of: the row another id holds with the
+	// token, whoever it was, and the id's own row when it was another person's.
+	// The push deliveries still waiting for that person go with it.
+	DeleteReplacedDevices(ctx context.Context, arg DeleteReplacedDevicesParams) error
 	// Removes a suppression: the address is mailed again. What it said is
 	// returned for the removal's record, never the address.
 	DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSuppressionRow, error)
@@ -326,6 +329,8 @@ type Querier interface {
 	EndInboxItems(ctx context.Context, arg EndInboxItemsParams) (int64, error)
 	// Ends a request's schedule without a send: fire_failed, with why, or cancelled.
 	EndMailApprovalSchedule(ctx context.Context, arg EndMailApprovalScheduleParams) (MailApproval, error)
+	// The sweep: what nobody sent in time is over.
+	ExpirePushDeliveries(ctx context.Context, at time.Time) (int64, error)
 	// The send a queue row belongs to (GET /mail_queue/{itemId}): what a
 	// Message-ID <row id@SMTP_FQDN> is looked up by.
 	FindMailQueueItem(ctx context.Context, id uuid.UUID) (FindMailQueueItemRow, error)
@@ -601,6 +606,11 @@ type Querier interface {
 	InsertNotificationType(ctx context.Context, arg InsertNotificationTypeParams) (int64, error)
 	// A revision already recorded stays as it is.
 	InsertNotificationTypeRevision(ctx context.Context, arg InsertNotificationTypeRevisionParams) error
+	// One delivery for each phone of the people that may show it, with the title
+	// of the person's inbox item and the start of its summary; an event.message
+	// one carries no link. Answers how many people got at least one. A phone
+	// being deleted right now is left out: its registration is not waited for.
+	InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error)
 	// Records a relay's permanent refusal of a queue row's address.
 	InsertSMTPRefusalBounce(ctx context.Context, arg InsertSMTPRefusalBounceParams) error
 	// The items of a send made by hand, one a person, under the send's own type
@@ -748,6 +758,10 @@ type Querier interface {
 	// The Authoring mode of each template's Main source as it is sent: its
 	// published version's.
 	ListPublishedMainModes(ctx context.Context, templateIds []uuid.UUID) ([]ListPublishedMainModesRow, error)
+	// The push channel (docs/push.md).
+	// Which of the people have a phone, and whether any of it may show a
+	// notification.
+	ListPushPeople(ctx context.Context, userIds []uuid.UUID) ([]ListPushPeopleRow, error)
 	// Who opened one recipient's mail of a sensitive send, oldest first, down
 	// idx_sent_content_views_task.
 	ListQueueItemContentViews(ctx context.Context, arg ListQueueItemContentViewsParams) ([]ListQueueItemContentViewsRow, error)
@@ -1289,8 +1303,7 @@ type Querier interface {
 	UpdateNotificationType(ctx context.Context, arg UpdateNotificationTypeParams) (NotificationType, error)
 	UpdateRecipient(ctx context.Context, arg UpdateRecipientParams) (Recipient, error)
 	UpdateTemplate(ctx context.Context, arg UpdateTemplateParams) (Template, error)
-	// Writes or refreshes a device. One that was another person's is the
-	// caller's from now on, as a new one.
+	// Writes or refreshes the person's device.
 	UpsertDeviceRegistration(ctx context.Context, arg UpsertDeviceRegistrationParams) (DeviceRegistration, error)
 	// A notification type's text on a channel other than e-mail (the inbox), as the Template seed states it with the type.
 	UpsertNotificationVariant(ctx context.Context, arg UpsertNotificationVariantParams) (NotificationVariant, error)

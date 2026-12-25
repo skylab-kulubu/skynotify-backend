@@ -875,6 +875,26 @@ type NotificationVariant struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// One notification for one phone: the inbox item's text, and how the sending went. Gone with the phone's registration, 7 days after it ended, or with account erasure.
+type PushDelivery struct {
+	ID             uuid.UUID `json:"id"`
+	NotificationID uuid.UUID `json:"notification_id"`
+	DeviceID       uuid.UUID `json:"device_id"`
+	// The Keycloak subject of the person the notification is for: never sent to a phone that is someone else's by then.
+	UserID        uuid.UUID  `json:"user_id"`
+	Title         string     `json:"title"`
+	Body          string     `json:"body"`
+	Data          []byte     `json:"data"`
+	Status        string     `json:"status"`
+	Attempts      int        `json:"attempts"`
+	NextAttemptAt time.Time  `json:"next_attempt_at"`
+	LeaseUntil    *time.Time `json:"lease_until"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	ErrorCode     *string    `json:"error_code"`
+	CreatedAt     time.Time  `json:"created_at"`
+	DoneAt        *time.Time `json:"done_at"`
+}
+
 type Recipient struct {
 	ID        uuid.UUID `json:"id"`
 	FullName  string    `json:"full_name"`
