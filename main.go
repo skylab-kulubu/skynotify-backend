@@ -483,7 +483,7 @@ func main() {
 	}
 	newsHandler := handlers.NewNewsSendHandler(db, mailerService,
 		news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithSendInboxMetrics(inboxMetrics), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),

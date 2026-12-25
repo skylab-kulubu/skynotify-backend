@@ -315,6 +315,12 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
+	// ResolveInboxAccounts asks core whose addresses a Forms source's
+	// respondents' are, for the inbox channel of a send of purpose to them
+	// (inbox_accounts.go). Call it before the transaction and pass the answer
+	// as InboxSend.Accounts; its error refuses the send (503
+	// send.inbox_accounts_unavailable).
+	ResolveInboxAccounts(ctx context.Context, purpose SendPurpose, respondents []RecipientInfo) (*InboxAccounts, error)
 	// ClaimSchedule, FireSchedule, FireNewsSchedule, FailSchedule and ReleaseSchedule fire the
 	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
 	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)

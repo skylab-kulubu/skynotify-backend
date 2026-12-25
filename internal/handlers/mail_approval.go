@@ -267,7 +267,7 @@ type MailApprovalNotification struct {
 type ChannelCounts struct {
 	// At most how many get the mail: those with an address, before the preferences and suppressions read as it is sent. Null when the request sends no mail, or Keycloak did not say in time.
 	Email *int64 `json:"email"`
-	// At most how many get an inbox item: those with an account, before the preferences read as it is sent. Null when the request does not go to the inbox, or Keycloak did not say in time.
+	// At most how many get an inbox item: those with an account, before the preferences read as it is sent. Null when the request does not go to the inbox, or Keycloak (for a Forms source core) did not say in time.
 	Inbox *int64 `json:"inbox"`
 }
 
@@ -402,7 +402,7 @@ func NewMailApprovalHandler(db *database.Store, mail mailer.Transactional, kc ke
 //	@Param			send	body		requests.SubmitMailApproval	true	"The send"
 //	@Success		201		{object}	handlers.MailApproval		"The request, pending, with notification"
 //	@Success		200		{object}	handlers.MailApproval		"Same request for an exact Forms source retry"
-//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional"
+//	@Failure		400		{object}	apperrors.Problem			"validation.error (params.errors: [{field, code, params}]): no template_id; not exactly one of mail_list_id and recipients (mail_list_id, exactly_one_of); more than 100 people (recipients, max_length); a missing or malformed address (recipients[i].email, required or invalid_email); an address twice (recipients[i].email, duplicate, params.first naming the first; or, for an address only Postgres finds twice, recipients, duplicate). attachment.not_allowed: a request takes no attachments. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.purpose_not_allowed (islem to a list or a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid (duyuru). The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group, Teams or a Forms source), send.inbox_promotional"
 //	@Failure		403		{object}	apperrors.Problem			"server.forbidden: params.missing_roles names what the caller lacks of skynotify:templates:read and, for a mailing list, skynotify:lists:read"
 //	@Failure		404		{object}	apperrors.Problem			"No such Forms source owned by the caller"
 //	@Failure		409		{object}	apperrors.Problem			"Forms source invalidated, consumed differently or busy; schedule.not_supported: a Forms source with a time"
@@ -661,7 +661,7 @@ func (h *mailApprovalHandlerImpl) Get(c fiber.Ctx) error {
 //	@Param			id			path		string							true	"Request ID"
 //	@Param			approval	body		requests.ApproveMailApproval	false	"An edit and a note, both optional"
 //	@Success		200			{object}	handlers.MailApproval			"The request, approved, with its task_ids and notification"
-//	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit's channels and inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group or Teams), send.inbox_promotional, which also says that the request's inbox text is gone (part title, reason empty)"
+//	@Failure		400			{object}	apperrors.Problem				"validation.error; mail_task.category_unknown: the duyuru send's team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit's channels and inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts (not a Keycloak group, Teams or a Forms source), send.inbox_promotional, which also says that the request's inbox text is gone (part title, reason empty)"
 //	@Failure		403			{object}	apperrors.Problem				"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem				"No such request"
 //	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed (the request is not at revision any more: params.revision is what it is at now; or it changed while its send was being prepared; either way nothing is approved: read it again), mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
@@ -692,7 +692,7 @@ func (h *mailApprovalHandlerImpl) Approve(c fiber.Ctx) error {
 			return a.State == database.MailApprovalStateApproved && !edit.asked() && approvedFor(a, edit)
 		},
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			a, changes, err := h.edit(ctx, q, a, edit, prepared.toGroup, caller)
+			a, changes, err := h.edit(ctx, q, a, edit, prepared.toAccounts, caller)
 			if err != nil {
 				return approvalNotice{}, err
 			}
@@ -738,7 +738,7 @@ func (h *mailApprovalHandlerImpl) Return(c fiber.Ctx) error {
 		seen:     params.Revision,
 		channels: params.ChannelsEdit,
 		do: func(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared) (approvalNotice, error) {
-			a, changes, err := h.edit(ctx, q, a, edit, prepared.toGroup, caller)
+			a, changes, err := h.edit(ctx, q, a, edit, prepared.toAccounts, caller)
 			if err != nil {
 				return approvalNotice{}, err
 			}
@@ -972,7 +972,7 @@ func (h *mailApprovalHandlerImpl) Resubmit(c fiber.Ctx) error {
 					return checkedSend{}, err
 				}
 				hydrated := sendOfView(view)
-				hydrated.templateID, hydrated.variables, hydrated.tracking = send.templateID, send.variables, false
+				hydrated.templateID, hydrated.variables, hydrated.tracking, hydrated.inbox = send.templateID, send.variables, false, send.inbox
 				hydrated.askedPurpose, hydrated.purpose = send.askedPurpose, send.purpose
 				send = hydrated
 			}

@@ -118,7 +118,7 @@ func TestAFormSendWritesItemsToRespondentsWithAnAccount(t *testing.T) {
 		counts  mailer.InboxCounts
 	}{
 		"duyuru": {duyuruFields, []string{uyeSub, izinliSub},
-			mailer.InboxCounts{Written: 2, Skipped: mailer.InboxSkipped{NoAccount: 2, Preference: 1, Disabled: 1}}},
+			mailer.InboxCounts{Written: 2, Skipped: mailer.InboxSkipped{NoAccount: 2, NoConsent: 1, Disabled: 1}}},
 		"islem": {islemFields, []string{uyeSub, izinsizSub, izinliSub},
 			mailer.InboxCounts{Written: 3, Skipped: mailer.InboxSkipped{NoAccount: 2, Disabled: 1}}},
 	} {
@@ -247,5 +247,28 @@ func TestAnApprovedFormRequestWritesItsInboxItems(t *testing.T) {
 		t.Fatalf("approve with the inbox put in = %d %+v", status, failure)
 	} else if got := inboxPeople(t, w.store, approved.send()); len(got) != 2 {
 		t.Errorf("items to %v", got)
+	}
+}
+
+// Whoever left the announcements by mail gets no item either: at the address
+// their consent mails, or at each address they answered with. One address left
+// of two leaves the mail, and the item, to the other.
+func TestAFormSendWritesNoItemToWhoLeftTheAnnouncements(t *testing.T) {
+	w := formInboxWorld(t, &respondentsOfCore{}, true)
+	for _, left := range []string{"izinli@example.invalid", "source-0@example.invalid"} {
+		if _, err := w.store.Conn.Exec(context.Background(), `INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, left); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := prepareSource(t, w, "source-sender", 7)
+	var created handlers.CreatedMailTask
+	if status, raw := w.call("source-sender", http.MethodPost, formSourcePath, w.sourceInboxSend(source.ID, duyuruFields, "email", "inbox"), &created); status != fiber.StatusCreated {
+		t.Fatalf("send = %d %s", status, raw)
+	}
+	if got := inboxPeople(t, w.store, created.ID); !slices.Equal(got, []string{uyeSub}) {
+		t.Errorf("items to %v, want the member alone, at the address still in", got)
+	}
+	if got := w.inboxCounts(created.ID).Skipped; got.Preference != 1 || got.NoConsent != 1 {
+		t.Errorf("skipped %+v, want one who left and one without a consent", got)
 	}
 }

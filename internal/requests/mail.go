@@ -75,6 +75,6 @@ type SendFormSource struct {
 	BodyVariables map[string]interface{} `json:"body_variables"`
 	Tracking      bool                   `json:"tracking"`
 	SendPurpose
-	InboxUnsupported
+	SendChannels
 	ScheduleUnsupported
 }

@@ -60,6 +60,8 @@ type MailApprovalInboxSkipped struct {
 	NoAccount *int `json:"no_account" extensions:"x-nullable"`
 	// The person turned the category off or left the duyuru stream.
 	Preference *int `json:"preference" extensions:"x-nullable"`
+	// A duyuru to a Forms source: the respondent's announcement consent is missing.
+	NoConsent *int `json:"no_consent" extensions:"x-nullable"`
 	// The account is disabled or being erased.
 	Disabled *int `json:"disabled" extensions:"x-nullable"`
 	// Another send of the same News record wrote them its item.
@@ -212,12 +214,12 @@ func approvalInbox(counts *mailer.InboxCounts, withholdFew bool) *MailApprovalIn
 		return nil
 	}
 	skipped := counts.Skipped
-	without := skipped.NoAccount + skipped.Preference + skipped.Disabled + skipped.AlreadyReceived
+	without := skipped.NoAccount + skipped.Preference + skipped.NoConsent + skipped.Disabled + skipped.AlreadyReceived
 	if withholdFew && counts.Written+without < tracking.TotalsMinRecipients {
 		return &MailApprovalInbox{Written: counts.Written, Skipped: MailApprovalInboxSkipped{ReasonWithheld: without}}
 	}
 	return &MailApprovalInbox{Written: counts.Written, Skipped: MailApprovalInboxSkipped{
-		NoAccount: &skipped.NoAccount, Preference: &skipped.Preference, Disabled: &skipped.Disabled, AlreadyReceived: &skipped.AlreadyReceived,
+		NoAccount: &skipped.NoAccount, Preference: &skipped.Preference, NoConsent: &skipped.NoConsent, Disabled: &skipped.Disabled, AlreadyReceived: &skipped.AlreadyReceived,
 	}}
 }
 

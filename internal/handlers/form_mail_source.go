@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,8 +138,8 @@ func formSnapshotHash(owner string, formID uuid.UUID, title string, to []mailer.
 // request repeats. purpose is the purpose its body named (choosePurpose), not
 // the default a body naming none gets: none hashes as before purposes, so a
 // retry across the release, or across turning them on, is still the same
-// request.
-func formSourceRequestHash(kind string, template uuid.UUID, variables []byte, tracking bool, purpose mailer.SendPurpose) ([]byte, error) {
+// request. inbox is its inbox channel; none hashes as before the channel.
+func formSourceRequestHash(kind string, template uuid.UUID, variables []byte, tracking bool, purpose mailer.SendPurpose, inbox *mailer.InboxSend) ([]byte, error) {
 	var values map[string]interface{}
 	if len(variables) > 0 {
 		if err := json.Unmarshal(variables, &values); err != nil {
@@ -148,16 +149,27 @@ func formSourceRequestHash(kind string, template uuid.UUID, variables []byte, tr
 	if values == nil {
 		values = map[string]interface{}{}
 	}
+	var channels []string
+	var message *mailer.InboxMessage
+	if inbox != nil {
+		channels = []string{ChannelEmail, ChannelInbox}
+		if inbox.Only {
+			channels = []string{ChannelInbox}
+		}
+		message = &inbox.Message
+	}
 	data, err := json.Marshal(struct {
 		Kind                    string
 		Template                uuid.UUID
 		Variables               map[string]interface{}
 		Tracking                bool
-		Purpose                 *string `json:",omitempty"`
-		Category                *string `json:",omitempty"`
-		TransactionalStatement  *bool   `json:",omitempty"`
-		CommercialContentAbsent *bool   `json:",omitempty"`
-	}{kind, template, values, tracking, purpose.Purpose, purpose.Category, purpose.TransactionalStatement, purpose.CommercialContentAbsent})
+		Purpose                 *string              `json:",omitempty"`
+		Category                *string              `json:",omitempty"`
+		TransactionalStatement  *bool                `json:",omitempty"`
+		CommercialContentAbsent *bool                `json:",omitempty"`
+		Channels                []string             `json:",omitempty"`
+		Inbox                   *mailer.InboxMessage `json:",omitempty"`
+	}{kind, template, values, tracking, purpose.Purpose, purpose.Category, purpose.TransactionalStatement, purpose.CommercialContentAbsent, channels, message})
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +260,44 @@ func formSourcePreferences(ctx context.Context, db *database.Store, m mailer.Tra
 	return m.ResolvePreferences(ctx, purpose, formSourceRecipientInfos(rows))
 }
 
+// formSourceAccounts is what core says, for the inbox channel of a send of
+// purpose to a Forms source, of whose addresses its respondents' are (mailer,
+// inbox_accounts.go), asked before the transaction that locks the source. No
+// one has an account when no one is to be asked about: the source is gone, which
+// the transaction refuses, or consumed already (formSourcePreferences).
+func formSourceAccounts(ctx context.Context, db *database.Store, m mailer.Transactional, sourceID uuid.UUID, owner string, purpose mailer.SendPurpose, direct bool) (*mailer.InboxAccounts, error) {
+	source, err := db.GetOwnedMailFormSource(ctx, database.GetOwnedMailFormSourceParams{ID: sourceID, OwnerSub: owner})
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	if err != nil || source.InvalidatedAt != nil || (direct && source.ConsumedAt != nil) {
+		return &mailer.InboxAccounts{}, nil
+	}
+	rows, err := db.ListMailFormSourceRecipients(ctx, source.ID)
+	if err != nil {
+		return nil, err
+	}
+	return m.ResolveInboxAccounts(ctx, purpose, formSourceRecipientInfos(rows))
+}
+
+// formSourceReach is how many respondents each channel of a request reaches at
+// most; the inbox is null when core does not say in time.
+func (h *mailApprovalHandlerImpl) formSourceReach(ctx context.Context, view database.GetMailApprovalRow, channels []string, respondents int64) ChannelCounts {
+	var counts ChannelCounts
+	if slices.Contains(channels, ChannelEmail) {
+		counts.Email = &respondents
+	}
+	ctx, cancel := context.WithTimeout(ctx, approvalKeycloakBudget)
+	defer cancel()
+	accounts, err := h.mailer.ResolveInboxAccounts(ctx, h.queuedPurpose(view.MailApproval), recipientsOfView(view))
+	if err != nil {
+		return counts
+	}
+	people := accounts.People()
+	counts.Inbox = &people
+	return counts
+}
+
 // An exact retry returns the committed target before the preparation TTL is
 // considered. It never creates another target, even after an approval edit.
 func formSourceRetry(s database.MailFormSource, kind string, hash []byte, now time.Time) (*uuid.UUID, error) {
@@ -270,7 +320,9 @@ func formSourceRetry(s database.MailFormSource, kind string, hash []byte, now ti
 	return nil, nil
 }
 
-func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.UUID, variables []byte, to mailer.RecipientInfo) (checkedSend, error) {
+// checkFormSourceTemplate holds a send to the template it names; one to the
+// inbox alone renders no mail, and its variables are not looked at.
+func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.UUID, variables []byte, to mailer.RecipientInfo, onlyInbox bool) (checkedSend, error) {
 	template, err := q.ShareLockTemplate(ctx, id)
 	if isNotFound(err) || err == nil && (template.ArchivedAt != nil || template.PublishedVersionID == nil) {
 		return checkedSend{}, errApprovalTemplateUnavailable
@@ -282,8 +334,10 @@ func checkFormSourceTemplate(ctx context.Context, q *database.Queries, id uuid.U
 	if err != nil {
 		return checkedSend{}, err
 	}
-	if err := checkApprovalValues(template, version, variables, to); err != nil {
-		return checkedSend{}, err
+	if !onlyInbox {
+		if err := checkApprovalValues(template, version, variables, to); err != nil {
+			return checkedSend{}, err
+		}
 	}
 	return checkedSend{template: template, versionID: *template.PublishedVersionID}, nil
 }
@@ -394,20 +448,20 @@ func (h *mailHandlerImpl) GetFormSource(c fiber.Ctx) error {
 // SendFormSource godoc
 //
 //	@Summary		Send to an immutable Forms audience
-//	@Description	The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry. A duyuru send goes to a respondent who is neither a Member nor a member of the current membership year (as core says), with an account or without, only with their announcement consent; the others are written failed, suppressed: no_announcement_consent, and counted skipped. An islem send goes to every respondent.
+//	@Description	The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, "Gönderim amacı ve kategori"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry. A duyuru send goes to a respondent who is neither a Member nor a member of the current membership year (as core says), with an account or without, only with their announcement consent; the others are written failed, suppressed: no_announcement_consent, and counted skipped. An islem send goes to every respondent. channels and inbox (MANUAL_INBOX_CHANNEL) also write one inbox item to each respondent the mail may go to whose answer's address is a verified address of an account, as core says before the transaction; nobody gets one without an account, nor a duyuru's without that consent. They are part of an exact retry.
 //	@Tags			Mail gönderimleri
 //	@Param			send	body	requests.SendFormSource	true	"Prepared source and mail content"
 //	@Accept			json
 //	@Produce		json
 //	@Success		201	{object}	handlers.CreatedMailTask	"New task"
 //	@Success		200	{object}	handlers.CreatedMailTask	"Same task for an exact retry"
-//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed; send.inbox_not_enabled, send.inbox_needs_accounts: a Forms source holds addresses only"
+//	@Failure		400	{object}	apperrors.Problem			"Invalid request or caller-supplied recipient/metadata fields. Purpose, checked in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required, mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then the purpose's own: mail_task.category_not_allowed, mail_task.transactional_statement_required (islem); mail_task.category_required, mail_task.category_invalid, mail_task.commercial_statement_required (duyuru, SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the team category no team. A retry whose purpose differs is not the same request: 409 form_source.consumed; the inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_promotional"
 //	@Failure		403	{object}	apperrors.Problem			"Current skynotify:mails:write permission required: skynotify:mails:send opens single mails only, its holder submits the source for approval"
 //	@Failure		404	{object}	apperrors.Problem			"No such source owned by the caller"
 //	@Failure		409	{object}	apperrors.Problem			"Source invalidated, consumed differently or busy"
 //	@Failure		410	{object}	apperrors.Problem			"Prepare the Forms audience again"
-//	@Failure		422	{object}	apperrors.Problem			"Template or variables unavailable or invalid"
-//	@Failure		503	{object}	apperrors.Problem			"Transactional sending unavailable; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
+//	@Failure		422	{object}	apperrors.Problem			"Template or variables unavailable or invalid; send.inbox_no_recipients (params.counts): the inbox alone, and no respondent would get an item"
+//	@Failure		503	{object}	apperrors.Problem			"Transactional sending unavailable; send.inbox_accounts_unavailable (Retry-After): the send names the inbox, and core did not say whose accounts the addresses are; mail_task.preference_unavailable (Retry-After): a duyuru send while every duyuru send obeys the recipients' preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing is queued, the source is not consumed"
 //	@ID				sendFormMailSource
 //	@Security		keycloak
 //	@Router			/mail_tasks/form-source [post]
@@ -418,9 +472,6 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 	}
 	if p.ScheduledAt != nil {
 		return errScheduleNotSupported
-	}
-	if err := refuseInbox(h.manualInbox, p.InboxUnsupported, errInboxNeedsAccounts); err != nil {
-		return err
 	}
 	m, ok := h.mailer.(mailer.Transactional)
 	if !ok {
@@ -448,18 +499,31 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 		return err
 	}
 	purpose := purposeOrDefault(purposesOn, named, duyuruByDefault)
-	hash, err := formSourceRequestHash("direct", p.TemplateID, variables, p.Tracking, named)
+	inbox, err := operatorInbox(h.manualInbox, p.SendChannels, purpose)
 	if err != nil {
 		return err
 	}
-	tracked := m.OperatorTrackingAlways()
-	preferences := formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, true)
+	onlyInbox := inbox != nil && inbox.Only
+	hash, err := formSourceRequestHash("direct", p.TemplateID, variables, p.Tracking, named, inbox)
+	if err != nil {
+		return err
+	}
+	tracked := m.OperatorTrackingAlways() && !onlyInbox
+	var preferences *mailer.TrackingPreferences
+	if !onlyInbox {
+		preferences = formSourceTracking(c.Context(), h.db, m, p.FormSourceID, owner, true)
+	}
+	if inbox != nil {
+		if inbox.Accounts, err = formSourceAccounts(c.Context(), h.db, m, p.FormSourceID, owner, purpose, true); err != nil {
+			return err
+		}
+	}
 	verdicts, err := formSourcePreferences(c.Context(), h.db, m, p.FormSourceID, owner, purpose, true)
 	if err != nil {
 		return err
 	}
 	var id uuid.UUID
-	repeated := false
+	repeated, written := false, 0
 	err = h.db.InTx(c.Context(), func(q *database.Queries) error {
 		source, err := q.LockOwnedMailFormSource(c.Context(), database.LockOwnedMailFormSourceParams{ID: p.FormSourceID, OwnerSub: owner})
 		if err != nil {
@@ -478,15 +542,24 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if _, err = checkFormSourceTemplate(c.Context(), q, p.TemplateID, variables, to[0]); err != nil {
+		if _, err = checkFormSourceTemplate(c.Context(), q, p.TemplateID, variables, to[0], onlyInbox); err != nil {
 			return err
 		}
 		id, err = m.Queue(q, mailer.PriorityBulk).WithPreferences(verdicts).EnqueueWithRecipients(c.Context(), mailer.EnqueueWithRecipientsParams{
 			SentBy: owner, TemplateID: p.TemplateID, FormSourceID: &source.ID, BodyVariables: variables, Recipients: to,
-			Tracking: tracked, Preferences: preferences, Purpose: purpose,
+			Tracking: tracked, Preferences: preferences, Purpose: purpose, Inbox: inbox,
 		})
 		if err != nil {
 			return err
+		}
+		if inbox != nil {
+			counts, err := approvalInboxCounts(c.Context(), q, []uuid.UUID{id})
+			if err != nil {
+				return err
+			}
+			if written = inboxWritten(counts); onlyInbox && written == 0 {
+				return mailer.ErrInboxNobody.WithParams(map[string]interface{}{"counts": counts})
+			}
 		}
 		consumedAt := h.now()
 		_, err = q.ConsumeMailFormSource(c.Context(), database.ConsumeMailFormSourceParams{ID: source.ID, At: &consumedAt, TaskID: &id, RequestHash: hash})
@@ -508,6 +581,7 @@ func (h *mailHandlerImpl) SendFormSource(c fiber.Ctx) error {
 		purpose = mailer.SendPurpose{Purpose: task.Purpose, Category: task.Category}
 	} else {
 		m.Wake()
+		h.inboxMetrics.WroteSend(written)
 	}
 	return c.Status(status).JSON(createdMailTask(id, tracked, purpose))
 }
@@ -518,7 +592,11 @@ func (h *mailApprovalHandlerImpl) submitFormSource(c fiber.Ctx, caller approvalC
 	if err != nil {
 		return err
 	}
-	hash, err := formSourceRequestHash("approval", p.TemplateID, send.variables, p.Tracking, named)
+	hash, err := formSourceRequestHash("approval", p.TemplateID, send.variables, p.Tracking, named, send.inbox)
+	if err != nil {
+		return err
+	}
+	channels, inboxText, err := storedChannels(send.inbox)
 	if err != nil {
 		return err
 	}
@@ -542,7 +620,7 @@ func (h *mailApprovalHandlerImpl) submitFormSource(c fiber.Ctx, caller approvalC
 		if err != nil {
 			return err
 		}
-		checked, err := checkFormSourceTemplate(c.Context(), q, p.TemplateID, send.variables, to[0])
+		checked, err := checkFormSourceTemplate(c.Context(), q, p.TemplateID, send.variables, to[0], send.inboxOnly())
 		if err != nil {
 			return err
 		}
@@ -555,7 +633,7 @@ func (h *mailApprovalHandlerImpl) submitFormSource(c fiber.Ctx, caller approvalC
 			At: now, DeadlineAt: now.Add(mailApprovalDeadline), TrackingRequested: h.mailer.OperatorTrackingAlways(),
 			Purpose: send.purpose.Purpose, Category: send.purpose.Category,
 			TransactionalStatement: send.purpose.TransactionalStatement, CommercialContentAbsent: send.purpose.CommercialContentAbsent,
-			Channels: []string{ChannelEmail},
+			Channels: channels, Inbox: inboxText,
 		})
 		if err != nil {
 			return err
@@ -593,8 +671,8 @@ func (h *mailApprovalHandlerImpl) submitFormSource(c fiber.Ctx, caller approvalC
 // queueToFormSource queues an approved request to a Forms source, locked:
 // tracked as the request is (a.TrackingRequested, while SkyNotify tracks every
 // person's send), with what Keycloak and core said about its respondents
-// before the lock (preferences).
-func queueToFormSource(ctx context.Context, q *database.Queries, sends mailer.Queue, a database.MailApproval, preferences *mailer.TrackingPreferences) (uuid.UUID, error) {
+// before the lock (preferences), and with its inbox channel, nil for none.
+func queueToFormSource(ctx context.Context, q *database.Queries, sends mailer.Queue, a database.MailApproval, preferences *mailer.TrackingPreferences, inbox *mailer.InboxSend) (uuid.UUID, error) {
 	source, err := q.LockMailFormSource(ctx, *a.FormSourceID)
 	if err != nil {
 		return uuid.Nil, formSourceLockError(err)
@@ -608,6 +686,6 @@ func queueToFormSource(ctx context.Context, q *database.Queries, sends mailer.Qu
 	}
 	return sends.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
 		SentBy: a.SubmitterSub, TemplateID: a.TemplateID, FormSourceID: a.FormSourceID, BodyVariables: a.BodyVariables, Recipients: to,
-		Tracking: a.TrackingRequested, Preferences: preferences, Purpose: storedPurpose(a),
+		Tracking: a.TrackingRequested, Preferences: preferences, Purpose: storedPurpose(a), Inbox: inbox,
 	})
 }

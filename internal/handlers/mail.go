@@ -78,7 +78,8 @@ type mailHandlerImpl struct {
 	// Edits the scheduled News sends; nil edits none.
 	newsSchedules NewsSchedules
 	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
-	manualInbox bool
+	manualInbox  bool
+	inboxMetrics *InboxMetrics
 	// Whether a Mail onayı request may ask for a time
 	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
 	approvalSchedule bool
