@@ -37,6 +37,8 @@ type NewsSendAvailability struct {
 	ReadMore string `json:"read_more" enums:"home,pages"`
 	// True while MANUAL_INBOX_CHANNEL=on: a News send may name inbox among its channels.
 	InboxAvailable bool `json:"inbox_available"`
+	// Whether a send may be scheduled (POST /news_sends/scheduled).
+	ScheduleAvailable bool `json:"schedule_available"`
 }
 
 // Availability godoc
@@ -51,7 +53,7 @@ type NewsSendAvailability struct {
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
-	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox})
+	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox, ScheduleAvailable: h.options.Enabled})
 }
 
 // newsMail is a News send's mail before any recipient: the record, its
@@ -221,7 +223,7 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 type NewsSendCount struct {
 	// core's numbers for the audience (countOnly: no address is read). already_received is how many mailboxes this record's mail already went to, by any send of it: a send to this audience leaves out those among its people, so at most this many. no_unsubscribe_url is known only when sending (0 here).
 	Counts NewsSendCounts `json:"counts"`
-	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.
+	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent, or news_send.already_scheduled while it waits for its time. A cancelled send is none.
 	AlreadySentTaskID *uuid.UUID     `json:"already_sent_task_id"`
 	Source            NewsSendSource `json:"source"`
 	// Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.

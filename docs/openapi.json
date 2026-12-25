@@ -1446,8 +1446,19 @@
                     "result": {
                         "$ref": "#/components/schemas/handlers.MailApprovalResult"
                     },
+                    "schedule": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.MailApprovalSchedule"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "When it goes out; null for at its approval."
+                    },
                     "state": {
-                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent; rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
+                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
                         "enum": [
                             "pending",
                             "returned",
@@ -1509,13 +1520,14 @@
                         "type": "object"
                     },
                     "field": {
-                        "description": "variable: a variable's value; channels: where it goes ([\"email\",\"inbox\"]); inbox: what its inbox items say ({title, summary, link}); template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).",
+                        "description": "variable: a variable's value; channels: where it goes ([\"email\",\"inbox\"]); inbox: what its inbox items say ({title, summary, link}); schedule: when it goes out (a time; null for at its approval); template: the template or its version ({id, version_id}); audience: who it goes to ({mail_list_id} or {recipients: [{email, full_name}]}; changes recorded before a request could go to several people hold {recipient_email, recipient_full_name}).",
                         "enum": [
                             "variable",
                             "template",
                             "audience",
                             "channels",
-                            "inbox"
+                            "inbox",
+                            "schedule"
                         ],
                         "type": "string"
                     },
@@ -1530,7 +1542,7 @@
                 "properties": {
                     "actor": {
                         "$ref": "#/components/schemas/handlers.MailApprovalPerson",
-                        "description": "Who did it; null when SkyNotify expired the request."
+                        "description": "Who did it; null when SkyNotify did."
                     },
                     "at": {
                         "type": "string"
@@ -1544,7 +1556,7 @@
                         "uniqueItems": false
                     },
                     "kind": {
-                        "description": "submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; expired SkyNotify's.",
+                        "description": "submitted, resubmitted and accepted, declined are the submitter's; edited, returned, approved, rejected an approver's; cancelled either's; expired, schedule_failed (its time came and it did not go out; note says why) and sent (its time came) SkyNotify's. dropped: its approval no longer holds and it waits for one again, since the submitter changed it or SkyNotify found it changed.",
                         "enum": [
                             "submitted",
                             "resubmitted",
@@ -1554,7 +1566,11 @@
                             "declined",
                             "approved",
                             "rejected",
-                            "expired"
+                            "expired",
+                            "dropped",
+                            "schedule_failed",
+                            "cancelled",
+                            "sent"
                         ],
                         "type": "string"
                     },
@@ -1647,8 +1663,19 @@
                         "type": "array",
                         "uniqueItems": false
                     },
+                    "schedule": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.MailApprovalSchedule"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "When it goes out; null for at its approval."
+                    },
                     "state": {
-                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent; rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
+                        "description": "pending: awaiting an approver; returned: an approver's edit awaits the submitter; approved: sent, or waiting to go out at its time (schedule.state); rejected: refused with a reason, the submitter may resubmit; declined: the submitter refused an approver's edit and may resubmit; expired: undecided seven days after it was submitted, never sent.",
                         "enum": [
                             "pending",
                             "returned",
@@ -1808,6 +1835,70 @@
                     "tracking_withheld": {
                         "description": "Always false: kept for older clients, which read true as opens and clicks withheld.",
                         "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.MailApprovalSchedule": {
+                "properties": {
+                    "attempts": {
+                        "description": "How many attempts at sending it failed.",
+                        "type": "integer"
+                    },
+                    "error": {
+                        "description": "Why the last attempt failed, or why it did not go out: approval_missing, sender_not_allowed (the submitter's account is gone or disabled), leadership_lost, audience_unavailable, audience_empty, template_unavailable, template_republished, content_gone, category_unknown, not_enabled, too_late, account_erased, restored; leadership_unavailable, keycloak_unavailable, preference_unavailable and internal_error are tried again for two hours.",
+                        "enum": [
+                            "approval_missing",
+                            "sender_not_allowed",
+                            "leadership_lost",
+                            "audience_unavailable",
+                            "audience_empty",
+                            "template_unavailable",
+                            "template_republished",
+                            "content_gone",
+                            "category_unknown",
+                            "not_enabled",
+                            "too_late",
+                            "account_erased",
+                            "restored",
+                            "leadership_unavailable",
+                            "keycloak_unavailable",
+                            "preference_unavailable",
+                            "internal_error"
+                        ],
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "fired_at": {
+                        "description": "When it went out.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "next_attempt_at": {
+                        "description": "When it is tried next, while it waits.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "scheduled_at": {
+                        "description": "When it is to go out: as the submitter asked, or as an approver set it.",
+                        "type": "string"
+                    },
+                    "state": {
+                        "description": "proposed: asked for, not approved; scheduled: approved, waiting for its time; fired: it went out; cancelled; fire_failed: it did not go out (error). An undecided request reads fire_failed, error approval_missing, once its time has passed: it can still be approved, with another time or to go out at once.",
+                        "enum": [
+                            "proposed",
+                            "scheduled",
+                            "fired",
+                            "fire_failed",
+                            "cancelled"
+                        ],
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -2303,6 +2394,10 @@
                             "approval_approved",
                             "approval_rejected",
                             "approval_expired",
+                            "approval_dropped",
+                            "approval_schedule_failed",
+                            "approval_cancelled",
+                            "approval_sent",
                             "created",
                             "scheduled",
                             "rescheduled",
@@ -2612,6 +2707,66 @@
                 },
                 "type": "object"
             },
+            "handlers.NewsScheduleResult": {
+                "properties": {
+                    "attachments": {
+                        "description": "How many of the request's Mail attachments go with the mail (ADR 0082): left out when none, and when its recipient's row was written failed at queueing (a reserved or suppressed address), which goes nowhere.",
+                        "type": "integer"
+                    },
+                    "category": {
+                        "description": "core's category of a duyuru send; null for any other.",
+                        "type": "string"
+                    },
+                    "counts": {
+                        "$ref": "#/components/schemas/handlers.NewsSendCounts",
+                        "description": "Who it would go to if it went out now. Its recipients are read when it goes out, and whoever got the record by then is left out."
+                    },
+                    "erase_after_send": {
+                        "description": "true on a send that keeps no record of its recipient (POST /mail_tasks/single erase_after_send): its row is erased when its outcome is written. Left out on every other send, and by an image from before it.",
+                        "type": "boolean"
+                    },
+                    "group_skipped": {
+                        "$ref": "#/components/schemas/handlers.GroupSkipped"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "purpose": {
+                        "description": "The send's purpose (ADR 0072 decision 2): islem or duyuru, as written on the send; null while SkyNotify's purposes are off (GET /mail_tasks/tracking-mode purpose_available false).",
+                        "enum": [
+                            "islem",
+                            "duyuru"
+                        ],
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When a scheduled send goes out; left out on one queued now.",
+                        "type": "string"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/handlers.NewsSendSource"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/handlers.SendStatus",
+                        "description": "scheduled on a send scheduled for later (POST /mail_tasks/scheduled/list, /mail_tasks/scheduled/single); left out on one queued now.",
+                        "enum": [
+                            "scheduled"
+                        ]
+                    },
+                    "tracking": {
+                        "description": "Whether the send is tracked. A person's send: it asked for open and click tracking and got it — false when it did not ask, or when SkyNotify's tracking is off (GET /mail_tasks/summary tracking_available) — or SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then true whatever it asked. Its template does not matter: a System or sensitive one gets the pixel, its links not counted. A service's single mail does not ask: true only when SkyNotify tracks system mail (SKYNOTIFY_TRACKING_SYSTEM) and its recipient is tracked (has an account core lets be tracked).",
+                        "type": "boolean"
+                    },
+                    "tracking_skip_reason": {
+                        "description": "Why a send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, its recipient's row is erased once sent, so there is nothing to record an opening on. Left out on every other send.",
+                        "enum": [
+                            "erase_after_send"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.NewsSendApproval": {
                 "properties": {
                     "approved_by": {
@@ -2661,6 +2816,10 @@
                             "pages"
                         ],
                         "type": "string"
+                    },
+                    "schedule_available": {
+                        "description": "Whether a send may be scheduled (POST /news_sends/scheduled).",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -2668,7 +2827,7 @@
             "handlers.NewsSendCount": {
                 "properties": {
                     "already_sent_task_id": {
-                        "description": "The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.",
+                        "description": "The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent, or news_send.already_scheduled while it waits for its time. A cancelled send is none.",
                         "type": "string"
                     },
                     "counts": {
@@ -4102,7 +4261,7 @@
                         "type": "integer"
                     },
                     "error": {
-                        "description": "Why the last attempt failed, or why it was given up: sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
+                        "description": "Why the last attempt failed, or why it was given up: record_archived (a News record no longer published), not_enabled (News sends are off), sender_not_allowed (the sender's account is disabled or gone, or lost the role), audience_unavailable, audience_empty, template_unavailable (archived), content_invalid (does not render), content_gone, category_unknown, account_erased (it was for an erased person, or named one), restored (held by a restored backup), too_late; keycloak_unavailable, preference_unavailable, record_unavailable (the CMS did not answer) and internal_error are tried again for 2 hours. Null when no attempt failed, and once it fired.",
                         "enum": [
                             "sender_not_allowed",
                             "audience_unavailable",
@@ -4114,8 +4273,11 @@
                             "account_erased",
                             "restored",
                             "too_late",
+                            "record_archived",
+                            "not_enabled",
                             "keycloak_unavailable",
                             "preference_unavailable",
+                            "record_unavailable",
                             "internal_error"
                         ],
                         "type": "string"
@@ -4163,6 +4325,10 @@
                             "teams"
                         ],
                         "type": "string"
+                    },
+                    "changed": {
+                        "description": "The record's version now is not the one the mail was made of, on GET /mail_tasks/{id} only: a scheduled send still goes out as it was scheduled. False while the CMS does not say.",
+                        "type": "boolean"
                     },
                     "current_state": {
                         "description": "What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.",
@@ -5432,8 +5598,12 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "When it goes out, in place of the time it asks for; RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. Left out, a request that asks for a time goes out then.",
                         "type": "string"
+                    },
+                    "send_now": {
+                        "description": "Send it now, whatever time it asks for. Never with scheduled_at.",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -5659,6 +5829,23 @@
                         "description": "The variables as they are to be, whole: every one the template's subject and HTML use, one left empty as \"\" (400 schedule.variables_missing).",
                         "type": "object"
                     },
+                    "format": {
+                        "description": "full or summary.",
+                        "enum": [
+                            "full",
+                            "summary"
+                        ],
+                        "type": "string"
+                    },
+                    "preheader": {
+                        "description": "Its preview text: \"\" for the record's summary.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "refresh_source": {
+                        "description": "Take the record's version now in place of the one it was scheduled with. A subject, a preview text or an inbox text its sender wrote stays.",
+                        "type": "boolean"
+                    },
                     "revision": {
                         "description": "The schedule.revision you read the send at. The edit is refused when the send was edited since (409 schedule.changed); left out, it is not compared.",
                         "minimum": 1,
@@ -5666,6 +5853,11 @@
                     },
                     "scheduled_at": {
                         "description": "The new time, by the rules of a new schedule.",
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "A News send's subject, as POST /news_sends takes it: \"\" for the record's title.",
+                        "maxLength": 200,
                         "type": "string"
                     },
                     "tracking": {
@@ -6220,6 +6412,19 @@
                 ],
                 "type": "object"
             },
+            "requests.ScheduleMailApproval": {
+                "properties": {
+                    "scheduled_at": {
+                        "description": "Its new time: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead.",
+                        "type": "string"
+                    },
+                    "send_now": {
+                        "description": "Send it now: it goes out within half a minute.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "requests.ScheduleMailTask": {
                 "properties": {
                     "body_variables": {
@@ -6293,6 +6498,79 @@
                     "mail_list_id",
                     "scheduled_at",
                     "template_id"
+                ],
+                "type": "object"
+            },
+            "requests.ScheduleNews": {
+                "properties": {
+                    "audience": {
+                        "$ref": "#/components/schemas/requests.NewsSendAudience"
+                    },
+                    "channels": {
+                        "description": "email, inbox, or both; left out, email. inbox writes one item to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience whose account is known, by the mail's own rules about the person (a category turned off, an unsubscribe, an inactive account), and to who has no usable address too. [\"inbox\"] alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available); off, asking for it is 400 send.inbox_not_enabled.",
+                        "items": {
+                            "enum": [
+                                "email",
+                                "inbox"
+                            ],
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "commercial_content_absent": {
+                        "description": "Required and true: the sender's statement that the mail's main purpose is not promotion: a short thanks to a sponsor or its logo is allowed.",
+                        "type": "boolean"
+                    },
+                    "format": {
+                        "description": "full: the whole body in the mail. summary: the summary and a link to read on.",
+                        "enum": [
+                            "full",
+                            "summary"
+                        ],
+                        "type": "string"
+                    },
+                    "inbox": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/requests.InboxText"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "What the items say; only with inbox among the channels."
+                    },
+                    "preheader": {
+                        "description": "The preview text mail clients show beside the subject; empty: the record's summary.",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "scheduled_at": {
+                        "description": "When it goes out: RFC 3339 with its offset (2026-12-24T10:00:00+03:00), at least 10 minutes and at most 30 days ahead. The recipients are read then: who joined the list gets the mail, who left it, unsubscribed or turned the category off does not. The template version published now and body_variables go out as they are now.",
+                        "type": "string"
+                    },
+                    "slug": {
+                        "description": "The record's slug in inscribed's news collection.",
+                        "example": "bahar-donemi-kayitlari",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "subject": {
+                        "description": "The mail's subject; empty: the record's title, a duyuru's after \"Duyuru: \".",
+                        "maxLength": 200,
+                        "type": "string"
+                    },
+                    "tracking": {
+                        "description": "Open and click tracking, by the rules of every person's send (SKYNOTIFY_TRACKING, SKYNOTIFY_TRACKING_OPERATOR).",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "audience",
+                    "format",
+                    "scheduled_at",
+                    "slug"
                 ],
                 "type": "object"
             },
@@ -6457,7 +6735,7 @@
                         ]
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "self_approved": {
@@ -6619,7 +6897,7 @@
                         "type": "string"
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "Not taken here: this endpoint sends at once, and any value but null is refused with nothing sent (422 schedule.wrong_endpoint, params.endpoint the one that schedules).",
                         "type": "string"
                     },
                     "slug": {
@@ -7014,7 +7292,7 @@
                         "uniqueItems": false
                     },
                     "scheduled_at": {
-                        "description": "Not supported here: any value but null is refused (409 schedule.not_supported).",
+                        "description": "When it is to go out, if not at its approval: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. The approver may change it. It never goes out unapproved: one whose time comes first waits for an approval with another time, or to go out at once. Not for a Forms source.",
                         "type": "string"
                     },
                     "team_ids": {
@@ -7819,7 +8097,7 @@
                 ]
             },
             "post": {
-                "description": "Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru. A request to a Keycloak group or to Teams (Team mail, the free announcement too) may name the inbox among its channels, as POST /mail_tasks does and while that is on (MANUAL_INBOX_CHANNEL; tracking-mode inbox_available): once approved, one item goes to the in-app inbox of each person of the audience, by the mail's own rules about the person, written with the sends in one transaction. One to the inbox alone sends no mail: its variables are not checked and it has no preview.\n\nAlternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.\n\nEvery approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.",
+                "description": "Mail onayı (ADR-0031): anyone who can use SkyNotify submits a filled-in send — a template and either a mailing list (an internal list or a Keycloak group, as POST /mail_tasks takes it) or 1..100 people in recipients, each address once whatever its case (each is sent to on their own, as POST /mail_tasks/single sends to one), never both — and nothing is sent until someone holding skynotify:mails:approve approves it. Submitting takes skynotify:templates:read, and skynotify:lists:read too for a mailing list: without them it is refused with 403 server.forbidden, params.missing_roles naming the roles missing — before the body is checked, when templates:read is missing. It is checked as a send would be: the template exists, is not archived and has a published version, which the request is pinned to; the list exists and is not archived, or the Keycloak group exists; every Required variable of the template has a value (FullName and Email are the mailer's); and the template renders with the values, for the first person. It waits seven days; undecided by then, it expires and is never sent. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\") on the request and on its sends once approved: islem only to people or a Forms source (400 mail_task.purpose_not_allowed for a list or a group); a request without one is duyuru, club:duyuru. A request to a Keycloak group or to Teams (Team mail, the free announcement too) may name the inbox among its channels, as POST /mail_tasks does and while that is on (MANUAL_INBOX_CHANNEL; tracking-mode inbox_available): once approved, one item goes to the in-app inbox of each person of the audience, by the mail's own rules about the person, written with the sends in one transaction. One to the inbox alone sends no mail: its variables are not checked and it has no preview.\n\nAlternatively, form_source_id selects the caller's immutable Forms snapshot instead of mail_list_id or manual recipients. Choose exactly one audience. This source does not need lists:read; its configured recipient limit is separate from the manual 100-person limit. Submission atomically binds the source to one pending request without expanding its recipients. An exact retry returns 200 with the same request, including after preparation TTL. Source ownership is checked before returning metadata; another owner's source is 404. An unconsumed expired source is 410; invalidated, differently consumed or busy source is 409. Source recipients and form metadata cannot be supplied by the browser. This source version requests no recipient tracking.\n\nEvery approver — the submitter too, if they hold the role — is mailed the mail.approval-requested System template with a link to the request. That mail is best effort: a submission succeeds whether or not anyone could be told, and notification says how it went.\n\nscheduled_at asks for a time to go out at: once approved it waits until then (schedule) and its sends are made at that time, to its audience as it is then. It never goes out unapproved. Not for a Forms source (409 schedule.not_supported).",
                 "operationId": "submitMailApproval",
                 "requestBody": {
                     "content": {
@@ -7893,7 +8171,7 @@
                                 }
                             }
                         },
-                        "description": "Forms source invalidated, consumed differently or busy"
+                        "description": "Forms source invalidated, consumed differently or busy; schedule.not_supported: a Forms source with a time"
                     },
                     "410": {
                         "content": {
@@ -8007,7 +8285,7 @@
         },
         "/mail_approvals/{id}/accept": {
             "post": {
-                "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.",
+                "description": "The submitter accepts the edit an approver returned, and the request is sent as edited, exactly as an approval sends it — locked, once, of the pinned template version, one send per person when it goes to people.\n\nOne with a time (schedule) waits for it, as an approval makes it. Once the time has passed it cannot be accepted (409 mail_approval.schedule_passed): decline it and resubmit it with another.",
                 "operationId": "acceptMailApproval",
                 "parameters": [
                     {
@@ -8059,7 +8337,7 @@
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled, as Approve; for Team mail as Approve"
+                        "description": "mail_approval.state_conflict, mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished, mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled, as Approve; for Team mail as Approve"
                     },
                     "500": {
                         "content": {
@@ -8085,7 +8363,7 @@
         },
         "/mail_approvals/{id}/approve": {
             "post": {
-                "description": "An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables, channels or inbox exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after) and told to the submitter. A request to the inbox (channels) writes its items in the same transaction, one a person: whoever turned the category off, unsubscribed or has no active account gets none, and approving again writes none. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.\n\nThe submitter is mailed the mail.approval-resolved System template with Decision \"approved\". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.",
+                "description": "An approver approves a pending request — their own too, which its history then shows — and it is queued through the send path at once, sent by its submitter: without body_variables, channels or inbox exactly as it stands, with them as the approver edited them — the edit is recorded (an edited event naming each variable, the channels and the inbox text changed, before and after) and told to the submitter. A request to the inbox (channels) writes its items in the same transaction, one a person: whoever turned the category off, unsubscribed or has no active account gets none, and approving again writes none. The send is of the template version the request is pinned to, to its audience as it is now: one send to a mailing list, or one per person (as POST /mail_tasks/single sends to one), all queued in one transaction — all of them or none. Approving is idempotent and race-safe: the request is locked while it is sent, someone else acting on it at that moment is refused (409 mail_approval.busy), and approving an approved request again without an edit sends nothing and answers it as it is.\n\nThe submitter is mailed the mail.approval-resolved System template with Decision \"approved\". A request past its deadline is expired instead (409 mail_approval.expired) and its submitter told.\n\nA request with a time (schedule) is not sent now: it waits, approved, with no task_ids, and goes out then if it is still what was approved. scheduled_at gives it another time, send_now sends it at once; either is recorded as an edit (field schedule) and told to the submitter. Once the time has passed, one of the two is required (409 mail_approval.schedule_passed).",
                 "operationId": "approveMailApproval",
                 "parameters": [
                     {
@@ -8159,7 +8437,7 @@
                                 }
                             }
                         },
-                        "description": "mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable or mail_approval.audience_empty; send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
+                        "description": "mail_approval.state_conflict (params.state, params.allowed), mail_approval.expired, mail_approval.busy, mail_approval.changed, mail_approval.template_republished (params.submitted_version_id, params.published_version_id), mail_approval.template_unavailable, mail_approval.audience_unavailable, mail_approval.audience_empty or mail_approval.schedule_passed (params.scheduled_at); send.inbox_not_enabled: the request goes to the inbox and that is off now (take inbox out of channels, or reject it); for Team mail mail_approval.team_leadership_lost (the submitter leads none of its Teams now: the request is rejected with that reason) or mail_approval.team_mail_off. A Team led no more, or gone from Keycloak, is dropped and recorded (an edited event) and the rest go"
                     },
                     "422": {
                         "content": {
@@ -8198,6 +8476,84 @@
                     }
                 ],
                 "summary": "Approve a request and send it",
+                "tags": [
+                    "Mail onayı"
+                ]
+            }
+        },
+        "/mail_approvals/{id}/cancel": {
+            "post": {
+                "description": "The submitter, or an approver, cancels an approved request that waits for its time: it never goes out. Cancelling again changes nothing. The submitter is told when an approver did it, and may edit and resubmit the request.",
+                "operationId": "cancelMailApproval",
+                "parameters": [
+                    {
+                        "description": "Request ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailApproval"
+                                }
+                            }
+                        },
+                        "description": "The request, its schedule cancelled"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Neither its submitter nor an approver"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "No such request, or not the caller's to see"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_approval.state_conflict: it does not wait for its time; mail_approval.busy: it may be going out right now"
+                    },
+                    "500": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Cancel an approved request before its time",
                 "tags": [
                     "Mail onayı"
                 ]
@@ -8406,7 +8762,7 @@
         },
         "/mail_approvals/{id}/resubmit": {
             "post": {
-                "description": "The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.",
+                "description": "The submitter fills a rejected request, or one whose returned edit they declined, in again — whole, as a submission is, its list or its people too — and it is pending again with a new seven-day deadline, pinned to the version its template publishes now. It is checked, and takes the roles, as a submission does. It stays the same request: a resubmitted event records what changed, and everything before it stays in the history. Every approver is mailed mail.approval-requested again.\nA Forms-source request must keep the same form_source_id and immutable recipients; only content or template may change. Preparation TTL does not expire this existing request's source. A refreshed audience requires a new source and a new approval. Changing its source, or switching it to a list or manual recipients, is refused with 409.\n\nAn approved request that waits for its time, was cancelled or could not go out (schedule.state scheduled, cancelled, fire_failed) is resubmitted the same way: its approval no longer holds (a dropped event) and it needs another.",
                 "operationId": "resubmitMailApproval",
                 "parameters": [
                     {
@@ -8621,6 +8977,107 @@
                     }
                 ],
                 "summary": "Return an edited request to its submitter",
+                "tags": [
+                    "Mail onayı"
+                ]
+            }
+        },
+        "/mail_approvals/{id}/schedule": {
+            "patch": {
+                "description": "An approver gives an approved request that waits for its time another one, or sends it now (send_now: it goes out within half a minute). One of the two. Recorded as an edited event (field schedule) and told to the submitter. The submitter changes the time, like anything else of it, by resubmitting it, which needs an approval again.",
+                "operationId": "editMailApprovalSchedule",
+                "parameters": [
+                    {
+                        "description": "Request ID",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.ScheduleMailApproval",
+                                "description": "The new time, or send_now",
+                                "summary": "schedule"
+                            }
+                        }
+                    },
+                    "description": "The new time, or send_now",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.MailApproval"
+                                }
+                            }
+                        },
+                        "description": "The request, with notification"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "validation.error; schedule.too_soon (params.earliest), schedule.too_far (params.latest)"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Not an approver"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "No such request"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail_approval.state_conflict: it does not wait for its time; mail_approval.busy"
+                    },
+                    "500": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Change when an approved request goes out",
                 "tags": [
                     "Mail onayı"
                 ]
@@ -11485,7 +11942,7 @@
         },
         "/mail_tasks/{id}/schedule": {
             "patch": {
-                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
+                "description": "Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. A News send takes subject, preheader, format and refresh_source instead (its variables are the record's); refresh_source takes the record's version now, and nothing else does. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).",
                 "operationId": "editMailTaskSchedule",
                 "parameters": [
                     {
@@ -11530,7 +11987,7 @@
                                 }
                             }
                         },
-                        "description": "request.id_invalid: the id is not a UUID; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
+                        "description": "request.id_invalid: the id is not a UUID; schedule.field_not_allowed (params.field): body_variables of a News send, or a News field of another; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
                     },
                     "403": {
                         "content": {
@@ -11550,7 +12007,7 @@
                                 }
                             }
                         },
-                        "description": "Not Found"
+                        "description": "Not Found; with refresh_source news_send.not_found: the record is no longer published"
                     },
                     "409": {
                         "content": {
@@ -11560,7 +12017,7 @@
                                 }
                             }
                         },
-                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one)"
+                        "description": "schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one); with refresh_source news_send.kind_changed, news_send.private_record"
                     },
                     "422": {
                         "content": {
@@ -13456,7 +13913,7 @@
                                 }
                             }
                         },
-                        "description": "news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                        "description": "news_send.already_sent (params.task_id); news_send.already_scheduled (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
                     },
                     "422": {
                         "content": {
@@ -13466,7 +13923,7 @@
                                 }
                             }
                         },
-                        "description": "news_send.no_recipients (params: the counts)"
+                        "description": "news_send.no_recipients (params: the counts); schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /news_sends/scheduled)"
                     },
                     "503": {
                         "content": {
@@ -13818,6 +14275,106 @@
                     }
                 ],
                 "summary": "Render a News send's mail",
+                "tags": [
+                    "Haber gönderimleri"
+                ]
+            }
+        },
+        "/news_sends/scheduled": {
+            "post": {
+                "description": "POST /news_sends with a time, by the same rules; nothing is queued now. The record goes out as it is now: a later edit of it does not change the mail, and the send's page says so (source.changed; PATCH /mail_tasks/{id}/schedule with refresh_source takes the new version). The send holds the record to the audience from now on: a second one, scheduled or not, is 409. At its time the record must still be published, the sender still a direct sender, and News sends on; core then says who gets it, and whoever already got the record is left out. Edited and cancelled as any scheduled send: docs/zamanlanmis-gonderim.md.",
+                "operationId": "scheduleNews",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/requests.ScheduleNews",
+                                "description": "The record, the audience, the mail and its time",
+                                "summary": "send"
+                            }
+                        }
+                    },
+                    "description": "The record, the audience, the mail and its time",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.NewsScheduleResult"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "schedule.too_soon (params.earliest), schedule.too_far (params.latest); otherwise as POST /news_sends"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_found: unknown or archived"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.already_scheduled, news_send.already_sent, news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.no_recipients (params: the counts): core names nobody of this audience now; schedule.content_invalid (params.error)"
+                    },
+                    "503": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was scheduled"
+                    }
+                },
+                "security": [
+                    {
+                        "keycloak": []
+                    }
+                ],
+                "summary": "Schedule a published News record to an audience",
                 "tags": [
                     "Haber gönderimleri"
                 ]

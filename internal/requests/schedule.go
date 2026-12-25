@@ -41,6 +41,24 @@ type ScheduleUnsupported struct {
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
+// EditScheduledNews is what an edit changes of a scheduled News send, instead
+// of its variables.
+type EditScheduledNews struct {
+	// A News send's subject, as POST /news_sends takes it: "" for the record's title.
+	Subject *string `json:"subject" validate:"omitempty,max=200"`
+	// Its preview text: "" for the record's summary.
+	Preheader *string `json:"preheader" validate:"omitempty,max=300"`
+	// full or summary.
+	Format *string `json:"format" validate:"omitempty,oneof=full summary" enums:"full,summary"`
+	// Take the record's version now in place of the one it was scheduled with. A subject, a preview text or an inbox text its sender wrote stays.
+	RefreshSource bool `json:"refresh_source"`
+}
+
+// Asked says the edit names any of them.
+func (e EditScheduledNews) Asked() bool {
+	return e.Subject != nil || e.Preheader != nil || e.Format != nil || e.RefreshSource
+}
+
 // EditSchedule changes a scheduled send before it goes out. A field left out
 // stays as it is. The audience and the template do not change: cancel the send
 // and make another.
@@ -51,6 +69,7 @@ type EditSchedule struct {
 	BodyVariables map[string]interface{} `json:"body_variables"`
 	// Open and click tracking, as POST /mail_tasks takes it.
 	Tracking *bool `json:"tracking"`
+	EditScheduledNews
 	// The schedule.revision you read the send at. The edit is refused when the send was edited since (409 schedule.changed); left out, it is not compared.
 	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
@@ -25,9 +26,15 @@ import (
 type approvalEdit struct {
 	variables map[string]interface{}
 	channels  requests.ChannelsEdit
+	// When it goes out: at, or at once with now; neither leaves its time.
+	at  *time.Time
+	now bool
 }
 
 func (e approvalEdit) asked() bool { return e.variables != nil || e.channels.Asked() }
+
+// time is the time the edit asks for, nil for at once; asks says it names one.
+func (e approvalEdit) time() (at *time.Time, asks bool) { return e.at, e.at != nil || e.now }
 
 // submittedInbox is the inbox channel of a send as a submission names it; nil
 // for none. Only a group's members and Teams' have accounts to write to

@@ -154,6 +154,7 @@ func teamApp(t *testing.T, handler handlers.MailApprovalHandler, leaders teams.R
 	app.Get("/v1/mail_approvals/:id", seat, handler.Get)
 	app.Post("/v1/mail_approvals/:id/resubmit", seat, handler.Resubmit)
 	app.Post("/v1/mail_approvals/:id/accept", seat, handler.Accept)
+	app.Post("/v1/mail_approvals/:id/cancel", seat, handler.Cancel)
 	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
 	api := app.Group("/v1")
 	api.Use(auth.RequireAnyPermission("skynotify:access"))

@@ -135,7 +135,7 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
 | Tür | Kime | Ne zaman gider | Metnin değişkenleri |
 |---|---|---|---|
 | `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin), en geç süresi dolunca | `RequestId`, `TemplateName` |
-| `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`) |
+| `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`, `cancelled`) |
 
 - **Rolünü sonradan kaybeden** onaycı öğeyi karara ya da süre dolana kadar
   görmeye devam eder.

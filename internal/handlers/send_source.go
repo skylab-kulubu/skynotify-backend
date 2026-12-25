@@ -25,6 +25,11 @@ func WithNewsSources(sources NewsSources) MailHandlerOption {
 	return func(h *mailHandlerImpl) { h.newsSources = sources }
 }
 
+// WithNewsSchedules sets what edits a scheduled News send.
+func WithNewsSchedules(schedules NewsSchedules) MailHandlerOption {
+	return func(h *mailHandlerImpl) { h.newsSchedules = schedules }
+}
+
 // SendSource is the News record a send was made of, and the audience it was
 // sent to.
 type SendSource struct {
@@ -38,6 +43,8 @@ type SendSource struct {
 	CurrentVersion *int `json:"current_version" extensions:"x-nullable"`
 	// What the CMS says of the record now, on GET /mail_tasks/{id} only: published; not_published, it has no published record of this slug (deleted, archived or never there); unavailable, it did not answer within 2 seconds. Always null in a list, which never reads the CMS.
 	CurrentState *string `json:"current_state" enums:"published,not_published,unavailable" extensions:"x-nullable"`
+	// The record's version now is not the one the mail was made of, on GET /mail_tasks/{id} only: a scheduled send still goes out as it was scheduled. False while the CMS does not say.
+	Changed bool `json:"changed"`
 	// Who it was sent to: every Member, or the teams named.
 	AudienceType string `json:"audience_type" enums:"members,teams"`
 	// The teams' Group paths; empty for members.
@@ -90,6 +97,7 @@ func (h *mailHandlerImpl) readCurrent(ctx context.Context, source *SendSource) {
 	default:
 		state = RecordPublished
 		source.CurrentVersion = &record.Version
+		source.Changed = record.Version != source.Version
 	}
 }
 

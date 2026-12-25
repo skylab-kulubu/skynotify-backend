@@ -384,8 +384,11 @@ func (h *mailHandlerImpl) GetNewsSend(c fiber.Ctx) error {
 		Source: NewsSendSource{Ref: source.SourceRef, Slug: strings.TrimPrefix(source.SourceRef, newsSourcePrefix),
 			Version: source.SourceVersion, Kind: source.SourceRecordKind},
 		RecipientCounts: items[0].RecipientCounts, Failures: failureCountsOf(classes)}
-	if err := json.Unmarshal(source.SourceCounts, &report.Counts); err != nil {
-		return err
+	// A scheduled send has no numbers until it goes out.
+	if len(source.SourceCounts) > 0 {
+		if err := json.Unmarshal(source.SourceCounts, &report.Counts); err != nil {
+			return err
+		}
 	}
 	if source.ApprovedIn != nil {
 		report.Approval = &NewsSendApproval{ApprovedIn: *source.ApprovedIn, ApprovedBy: *source.ApprovedBy, RequestedBy: source.RequestedBy,
