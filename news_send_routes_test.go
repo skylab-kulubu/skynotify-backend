@@ -88,18 +88,28 @@ func (f *fakeAudiences) Resolve(_ context.Context, asked news.AudienceRequest) (
 	if f.err != nil {
 		return news.Audience{}, f.err
 	}
-	return f.answers[news.AudienceKey(asked.Type, asked.Teams)], nil
+	return f.answer(asked), nil
 }
 
-func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Counts, news.Skipped, error) {
+// answer is the audience of asked; of year_members without a year, the
+// current one's, as core answers a count.
+func (f *fakeAudiences) answer(asked news.AudienceRequest) news.Audience {
+	if asked.Type == news.AudienceTypeYearMembers && asked.SeasonID == "" {
+		asked.SeasonID = thisSeason
+	}
+	return f.answers[news.AudienceKey(asked)]
+}
+
+func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.counted++
 	if f.err != nil {
-		return news.Counts{}, news.Skipped{}, f.err
+		return news.Audience{}, f.err
 	}
-	answer := f.answers[news.AudienceKey(asked.Type, asked.Teams)]
-	return answer.Counts, answer.Skipped, nil
+	answer := f.answer(asked)
+	answer.People = nil
+	return answer, nil
 }
 
 type newsWorld struct {
@@ -108,6 +118,8 @@ type newsWorld struct {
 	app       *fiber.App
 	cms       *fakeCMS
 	audiences *fakeAudiences
+	mail      mailer.Transactional
+	sends     handlers.NewsSendHandler
 }
 
 func member(sub, email, reason string, categories ...string) news.Person {
@@ -166,11 +178,11 @@ func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOpt
 		change(&options)
 	}
 	sends := handlers.NewNewsSendHandler(store, m, cms, audiences, options)
-	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithManualInbox(options.Inbox))
+	mails := handlers.NewMailHandler(store, m, silentKeycloak{}, handlers.WithNewsSources(cms), handlers.WithNewsSchedules(sends), handlers.WithManualInbox(options.Inbox))
 	registerNewsSendRoutes(api, auth, sends)
 	registerApprovedNewsRoutes(api, auth, sends, mails)
 	registerMailTaskRoutes(api, auth, mails)
-	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences}
+	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences, mail: m, sends: sends}
 }
 
 // newsUserinfo is the realm /v1 verifies this package's tokens against
@@ -312,7 +324,7 @@ func TestNewsSendGoesToEachMailboxOnce(t *testing.T) {
 		t.Fatalf("row link %q, html %q", link, html)
 	}
 	if !strings.Contains(html, "WEBLAB ekibini takip ettiğin için") || !strings.Contains(html, "<s>gelme</s>") ||
-		strings.Contains(html, "<script") || strings.Contains(html, "javascript:") || !strings.Contains(html, `href="https://yildizskylab.com/"`) {
+		strings.Contains(html, "<script") || strings.Contains(html, "javascript:") || !strings.Contains(html, `href="https://yildizskylab.com/?utm_source=email&amp;utm_medium=email&amp;utm_campaign=kayitlar"`) {
 		t.Fatalf("row html = %q", html)
 	}
 	var version int
@@ -395,7 +407,7 @@ func TestNewsSendRefusals(t *testing.T) {
 		"members with teams": {token, membersWithTeams, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"teams without":      {token, teamsWithout, fiber.StatusBadRequest, "news_send.teams_invalid"},
 		"format":             {token, badFormat, fiber.StatusBadRequest, "validation.error"},
-		"a time":             {token, later, fiber.StatusConflict, "schedule.not_supported"},
+		"a time":             {token, later, fiber.StatusUnprocessableEntity, "schedule.wrong_endpoint"},
 		"unknown record":     {token, newsSend("yok", "members"), fiber.StatusNotFound, "news_send.not_found"},
 		"private record":     {token, newsSend("ozel", "teams", "/UYELER/ARGE/WEBLAB"), fiber.StatusConflict, "news_send.private_record"},
 	} {

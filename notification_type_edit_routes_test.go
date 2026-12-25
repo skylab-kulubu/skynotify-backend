@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -271,7 +272,7 @@ func TestAnOperatorsChangeIsChecked(t *testing.T) {
 			t.Errorf("%s: %s", name, a.raw)
 		}
 	}
-	for _, channels := range [][]string{{}, {"push"}, {"email", "email"}} {
+	for _, channels := range [][]string{{}, {"sms"}, {"email", "email"}} {
 		e.refused(fiber.StatusBadRequest, "validation.error", "Ada", http.MethodPatch, cancelled, patch(map[string]any{"default_channels": channels}))
 	}
 	e.refused(fiber.StatusBadRequest, "validation.error", "Ada", http.MethodPatch, cancelled, map[string]any{"default_channels": []string{"email"}})
@@ -296,6 +297,30 @@ func TestAnOperatorsChangeIsChecked(t *testing.T) {
 }
 
 // A required type keeps e-mail; its inbox goes off and on with its text kept.
+// push goes in and out of a type's channels like the others, next to inbox
+// only.
+func TestAnOperatorAddsPushNextToTheInbox(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	seeded := e.must("Seed", http.MethodPut, cancelled, cancelledSeed())
+	patch := func(revision int, channels ...string) map[string]any {
+		return map[string]any{"revision": revision, "default_channels": channels}
+	}
+	for _, channels := range [][]string{{"push"}, {"email", "push"}} {
+		e.refused(fiber.StatusBadRequest, "notification_type.push_requires_inbox", "Ada", http.MethodPatch, cancelled, patch(seeded.Revision, channels...))
+	}
+	on := e.must("Ada", http.MethodPatch, cancelled, patch(seeded.Revision, "email", "inbox", "push"))
+	if !slices.Contains(on.DefaultChannels, "push") {
+		t.Fatalf("push on: %s", on.raw)
+	}
+	e.refused(fiber.StatusBadRequest, "notification_type.push_requires_inbox", "Ada", http.MethodPatch, cancelled, patch(on.Revision, "email", "push"))
+	off := e.must("Ada", http.MethodPatch, cancelled, patch(on.Revision, "email", "inbox"))
+	back := e.must("Ada", http.MethodPost, cancelled+"/revisions/"+strconv.Itoa(on.Revision)+"/restore", map[string]any{"revision": off.Revision})
+	if slices.Contains(off.DefaultChannels, "push") || !slices.Contains(back.DefaultChannels, "push") {
+		t.Errorf("push off %s\nrestored %s", off.raw, back.raw)
+	}
+}
+
 func TestARequiredTypeKeepsEmailAndMayDropItsInbox(t *testing.T) {
 	w := newNotificationWorld(t)
 	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")

@@ -161,7 +161,7 @@ neither row nor version behind. The rules live in one place,
 
 A Mail onayı request ([ADR 0031](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0031-mail-approval-lives-in-skymail.md)) is kept in `mail_approvals`, and everything
 that happened to it in `mail_approval_events`. Neither is ever deleted or
-rewritten: a request stays when it is sent, rejected, declined or expired, and
+rewritten: a request stays when it is sent, rejected, declined, withdrawn or expired, and
 a resubmission is the same request with the events before it kept. The one
 exception is Account erasure ([ADR 0042](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0042-durable-domain-records-are-archived-not-deleted.md), [ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md)): it rewrites the erased
 person's part of both, as [Account erasure](#account-erasure) says. The
@@ -173,7 +173,8 @@ order, and the `approved` or `accepted` event names the first by `task_id`.
 
 A request keeps what would be sent — the template, pinned to the version it
 was submitted on, the audience (a mailing list, or 1..100 people in
-`mail_approval_recipients`) and the variables — its state and its deadline:
+`mail_approval_recipients`), its channels with the inbox text, and the
+variables — its state and its deadline:
 seven days after it was last submitted, or after an approver returned it. A
 request still pending or returned at its deadline is reported as expired at
 once; the one-minute sweep records the expiry as an `expired` event with no
@@ -306,6 +307,8 @@ run does (see [Recipients without an account](#recipients-without-an-account)):
   address people. The addresses in it of people without an account are
   masked once the request is over and unchanged for
   `MAIL_CONTENT_RETENTION_DAYS`.
+- `mail_approvals.inbox` — what the send's inbox items are to say (title,
+  summary, link). It takes no address or mobile number; it may name someone.
 - `mail_approval_events.actor_sub` and `actor_name` — who did each thing to a
   request — `note`, and `changes`, each variable's value, and who a request
   went to, before and after an edit or a resubmission. The addresses in
@@ -436,6 +439,10 @@ erasure:
   phone may show, and when the app first and last wrote it. Deleted when the
   person signs out or removes the phone, when another account registers it, and
   270 days after `last_seen_at` (the inbox sweep's run).
+- `push_deliveries` — one notification for one phone ([`push.md`](push.md)):
+  `user_id`, the inbox item's title, summary and link, and how the sending
+  went. Gone with the phone's registration, or 7 days after it ended; a pending
+  one ends at most 3 days after it was written.
 
 ## Open and click tracking
 
@@ -641,7 +648,7 @@ purpose needs. Another period is set with the variable alone.
 (below).
 
 The sweep covers what a send keeps, not a Mail onayı request:
-`mail_approvals.body_variables` stays as the request was (see Mail approvals)
+`mail_approvals.body_variables` and `inbox` stay as the request was (see Mail approvals)
 until Account erasure.
 
 **Account erasure** empties the person's rows and the rows that name them
@@ -674,8 +681,8 @@ period. Besides them:
   point-in-time recovery archive holds it.
   Turning archiving on would keep mail in the archive as long as the
   archive; this page must then say how long.
-- **`mail_approvals.body_variables`.** A Mail onayı request keeps the values it
-  was submitted with until Account erasure (see Mail approvals).
+- **`mail_approvals.body_variables` and `inbox`.** A Mail onayı request keeps
+  the values and the inbox text it was submitted with until Account erasure (see Mail approvals).
 - **The sender mailbox's Sent Items.** Exchange Online copies a mail sent
   over SMTP into the sending mailbox's Sent Items: the off path (SMTP AUTH
   from `SMTP_FROM`) and a lane sent with `xoauth2` (README, "Gönderen
@@ -759,17 +766,19 @@ person is cleared whole, never masked.
 | `mail_attachments` | of a `mail_queue` row to the person, not `processing` | deleted (`attachments_deleted`): a pending mail's file, a sent one's name, type and size; a row being sent is waited for |
 | `mail_queue`, `pending` | `recipient_email` in E or `recipient_sub` = S | deleted: never sent |
 | `mail_queue`, `processing` | `recipient_email` in E or `recipient_sub` = S | waited for (`202`) |
-| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `last_failure`, `recipient_sub`, `list_unsubscribe_url` NULL; the row stays for the counts |
+| `mail_queue`, `sent`/`failed` | `recipient_email` in E or `recipient_sub` = S | `recipient_full_name` Silinmiş kullanıcı, `recipient_email`, `subject`, `body` `''`, `body_html`, `error`, `last_failure`, `recipient_sub`, `list_unsubscribe_url` NULL; a News send's `source_ref` NULL too, so that everyone a record went to can be erased (a record has an address, the empty one too, once); the row stays for the counts |
 | `mail_queue`, anyone else's, `sent`/`failed` | `subject`, `body` or `body_html` names E or N | those three cleared (`''`, `''`, NULL) |
 | `mail_queue`, anyone else's, `pending`/`processing` | the same | waited for (`202`): it goes out as it was rendered, then it is cleared |
 | `mail_tasks` | `sent_by`, `paused_by` or `cancelled_by` = S | that column Silinmiş kullanıcı |
 | `news_send_approvals` | `approved_by` or `requested_by` = S | that column Silinmiş kullanıcı; the key and the answer (ids and counts) stay |
 | `mail_task_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_tasks`, scheduled and not gone out | `schedule_recipient_email` in E, or `body_variables` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event, one of the engine's `schedule_fire_failed`); its sender gets no mail; its variables as below. One a process is writing the rows of right now is waited for, then its pending rows to them are deleted. A send S scheduled themselves for others waits, and is given up at its time: its sender has no account |
+| `mail_approvals`, approved and waiting for its time | `submitter_sub` = S, a recipient in E, or `body_variables` or `inbox` names E or N | given up: it never goes out (`schedule_state` `fire_failed`, `fire_error` `account_erased`, a `schedule_failed` event); counted in `schedules_stopped`, and nobody is mailed |
 | `mail_tasks.schedule_recipient_email`, `schedule_recipient_name` | the address in E | `''` and Silinmiş kullanıcı |
 | `mail_tasks.body_variables` | names E or N, or every row of the send is to E, or its scheduled recipient is E | `{}` — a send to the person alone, Keycloak's reset and verification mails among them |
 | `mail_approvals` | `submitter_sub` = S | sub and name Silinmiş kullanıcı, `submitter_email` NULL, `submitter_email_unverified` false |
-| `mail_approvals.body_variables` | names E or N | `{}` |
+| `mail_approvals.body_variables` | names E or N | `{}`; an undecided request gets an `edited` event without an actor, so its `revision` goes up and a decision made on what it said before is refused. Its submitter is not mailed |
+| `mail_approvals.inbox` | the inbox text names E or N | NULL (counted in `variables_cleared`); an undecided request is not sent until the text is written again, and gets the same `edited` event |
 | `mail_approval_recipients` | `email` in E | deleted; see below |
 | `mail_approval_events` | `actor_sub` = S | `actor_sub` and `actor_name` Silinmiş kullanıcı |
 | `mail_approval_events.note` | actor S, or names E or N | NULL; `[silindi]` on a `rejected` event, whose reason cannot be empty |
@@ -800,6 +809,7 @@ person is cleared whole, never masked.
 | `inbox_items` | `user_id` = S | deleted, whatever their age |
 | `inbox_items`, anyone else's | `title`, `summary` or `link` names E or N | deleted: an item is a short notice, it goes whole |
 | `mail_tasks.inbox` | the send's inbox text names E or N | NULL (counted in `variables_cleared`); a send still waiting for its time is stopped |
+| `push_deliveries` | `user_id` = S, or `title`, `body` or the link names E or N | deleted |
 | `device_registrations` | `user_id` = S | deleted |
 | `account_blocks` | SHA-256 of S | written (reason `erasure`, source `erasure_command`; already there when `core.account.erasure_started` came first) before anything else, and kept without end: the gate refuses S's old tokens from then on. It holds the digest, never S |
 
@@ -817,7 +827,8 @@ the person's addresses had a send there, that row goes with its
 
 Template and version content, list names and the club's mail history as a
 count stay ([ADR 0051](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0051-core-orchestrates-cross-service-erasure.md): editorial record). Pending Mail onayı requests are not
-cancelled; they expire in seven days. The person's addresses leave the
+cancelled; they expire in seven days. An approved one that waits for its time is
+given up (above). The person's addresses leave the
 suppression list: mail to them is sent again if they are added to a list
 again. Their addresses' unsubscribes go too ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)): an
 address put on a list again by hand is mailed from the duyuru stream until it
@@ -854,7 +865,7 @@ bastırma listesi").
   `attachments_deleted`, `history_views_deleted`,
   `device_registrations_deleted`, `schedules_stopped`,
   `schedule_recipients_cleared`, `send_drafts_deleted`,
-  `send_draft_recipients_removed`. The counts
+  `send_draft_recipients_removed`, `push_deliveries_deleted`. The counts
   are what the completing call did; work committed by an earlier `202` call
   is not in them. A repeat, or a concurrent duplicate, returns the stored
   body without doing the work again. Other answers: `202` (above),

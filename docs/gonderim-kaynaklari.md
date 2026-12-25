@@ -31,9 +31,34 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 - **Kitle core'dan.** `POST /v1/audiences/resolve` (core `docs/news-audience.md`),
   SkyNotify'ın servis hesabıyla, 500'lük sayfalarla. core tercihi kapalı,
   devre dışı, doğrulanmamış ve adressiz hesabı dışarıda bırakır, kişiye
-  kendi çıkış bağlantısını ve "neden aldın" metnini verir. Bağlantısız kişi
+  kendi çıkış bağlantısını ve "neden aldın" metnini verir. Kitle üçtür:
+
+  | `audience.type` | Kim | Kategori |
+  |---|---|---|
+  | `members` | kayıtlı herkes, aidat ödesin ödemesin | `club:<tür>` |
+  | `year_members` | `season_id`'nin söylediği yılın aidatını ödemiş, hesabı olan kişi | `club:<tür>` |
+  | `teams` | adı verilen ekipler, alt ekipleri ve takipçileri | `team:<id>:<tür>` |
+
+  Bağlantısız kişi
   kuyruğa alınmaz (`skipped.no_unsubscribe_url`). core cevap vermezse hiçbir
   şey yazılmaz: `503 news_send.audience_unavailable`.
+- **Yılın üyeleri (`year_members`).** Yılı core belirler. Canlı sayı
+  `season_id` olmadan da sorulur ve o günün yılını döner
+  (`counts.year.season_id`, `counts.year.label`); gönderim ve core'un onaylı
+  gönderimi bu `season_id`'yi taşır (`400 news_send.year_invalid`). Gönderim
+  anında o yıl geçerli değilse hiçbir şey yazılmaz: yıl tanımlı değilse
+  `409 news_send.year_not_set`, başka yıl başlamışsa
+  `409 news_send.year_changed`. core bu kitleyi tanımıyorsa ya da yıl üyeliği
+  core'da kapalıysa `503 news_send.audience_unavailable`. Hiçbir durumda
+  `members`'a ya da başka bir yıla dönülmez. Kitlenin adı yılı içerir
+  (`source_audience = year_members:<season_id>`): gelecek yılın üyeleri başka
+  kitledir, eksik kalanlara gönderim de ilk gönderimin yılını sorar. Hesabı
+  olmayan üyeye haber postası gitmez; sayısı `counts.skipped.no_account`'tadır.
+- **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
+  kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
+  "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
+  `mail_list_id` ve `source` boştur. Liste aynı adla da aranır (`q`); yıl kısa
+  çizgiyle de yazılabilir (`2026-2027`).
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
@@ -46,6 +71,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   "Kısma ve görev düzeyinde işlemler"). Kuyruğa alırken
   başarısız yazılan satır (bastırılmış ya da çıkmış adres, render hatası)
   `source_ref` taşımaz.
+- **Zamanlama.** `POST /v1/news_sends/scheduled` haberi ileri bir saate kurar:
+  [zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#haber).
 - **Eksik kalanlara gönder.** `POST /v1/news_sends/{id}/resend-missing`
   (gövdesiz; doğrudan gönderen): bitmiş ya da iptal edilmiş gönderimin
   kitlesi core'dan yeniden sorulur, kaydın postasını hiç almamış olanlara
@@ -75,9 +102,10 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
     istenen ek de ilk gönderimi tamamlar.
 - **Gönderimin kaynağı.** `GET /v1/mail_tasks` ve `GET /v1/mail_tasks/{id}`
   haber gönderiminde `source` taşır (`ref`, `slug`, `version`,
-  `audience_type`, `teams`, `resend_of`). `source.current_version` kaydın
+  `audience_type`, `teams`, `year`, `resend_of`). `source.current_version` kaydın
   şimdiki sürümüdür; yalnız tek gönderimde, CMS'ten en çok 2 saniyede okunur,
-  okunamazsa `null` (görev yine 200). `source.current_state` nedenini söyler:
+  okunamazsa `null` (görev yine 200); `source.changed` gönderimin sürümünden
+  farklı olduğunu söyler. `source.current_state` nedenini söyler:
   `published` (yayında), `not_published` (CMS'te bu slug'la yayımlanmış kayıt
   yok: arşivlenmiş ya da silinmiş), `unavailable` (CMS yanıt vermedi). Üçünde
   de "Eksik kalanlara gönder" açıktır; panel `not_published` iken uyarır. `GET /v1/mail_tasks?source=news:<slug>`
@@ -95,6 +123,19 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   `Summary`, `BodyHtml` (`safeHTML` ile; yalnız `format=full`), `FullBody`,
   `HeroUrl`, `HeroAlt`, `CtaHref`, `CtaLabel`, `ReadMoreUrl`, `KindLabel`.
   Alıcının (core'dan): `AudienceReason`, `CategoryLabel`, `UnsubscribeUrl`.
+- **Bağlantı etiketleri.** "Sitede oku", düğme ve gövdedeki bağlantılardan
+  kendi adreslerimize (`yildizskylab.com`, alt alanları, `skyl.app`)
+  `utm_source=email`, `utm_medium=email` ve `utm_campaign=<slug>` eklenir.
+  Adreste `utm_source` ya da `utm_medium` varsa bağlantıya dokunulmaz; yalnız
+  `utm_campaign` varsa o kalır, öteki ikisi eklenir. Kanal ekli kısa bağlantı
+  (`skyl.app/<ad>/ig`) kaynağını kendisi söyler, ona da dokunulmaz.
+  Başka sitelere, `mailto:`'ya, tercihler sayfasına, çıkış bağlantısına,
+  API (`api.`, `…-api.`, `/api/`), dosya (`cdn.`, `media.`, uzantılı yol) ve
+  giriş (`e.`, `kc-admin.`)
+  adreslerine, imza ya da `token` taşıyan sorguya eklenmez. Etiket
+  değişkenler hazırlanırken eklenir: önizleme, deneme ve gönderim aynı adresi
+  taşır. Saklanan kayıt (`source_snapshot`) ve kutudaki bağlantı etiketsizdir.
+  Daha önce hazırlanmış gönderim ve onun eki hazırlandığı adresle gider.
 - **Rıza ve çıkış.** Alıcıların hepsi hesaptır (`recipient_sub`), bu yüzden
   `SKYNOTIFY_LIST_CONSENT`'in hesapsız adres kuralı bu gönderime uygulanmaz.
   SkyNotify'ın çıkış kaydı (`mail_unsubscribes`) kuyruğa alırken uygulanır.
@@ -152,6 +193,11 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
   `canonicalUrl`'una gider (yalnız `https`; yoksa sitedeki sayfasına). `home`
   iken sitede haber sayfası yoktur: `summary` isteği tam metin gider,
   bağlantı ana sayfadır. Cevaptaki `format` giden biçimdir.
+- **Zamanlanmış gönderim.** Kayıt aynı kitleye SkyNotify'da zamanlanmış ve henüz
+  gitmemişse yeni gönderim açılmaz; bekleyen, onaylanan sürüme geçer ve saati
+  korunur ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#haber)). Cevap `201`,
+  `status: "scheduled"`, `queued: 0`. Tam o an gidiyorsa
+  `503 news_send.schedule_firing` (`params.task_id`, `Retry-After: 30`).
 - **Yeniden deneme.** `503` ve `409 news_send.cancel_finishing` aynı anahtarla
   yeniden denenir; öteki 4xx cevaplar kesindir. `409 news_send.already_sent`
   bu kitleye daha önce giden gönderimin kimliğini verir (`params.task_id`).
@@ -161,8 +207,34 @@ aynı kitleyi, şablonu ve "bir kez" kuralını kullanır.
 **Sonuç: `GET /v1/news_sends/{id}`.** Haber gönderiminin durumu, sayıları,
 kaydı ve (core'dan geldiyse) onayı; alıcı, adres ve içerik yoktur.
 `skynotify:mails:read` her haber gönderimini okur. core'un servis hesabı
-`skynotify:news:send` ile yalnız kendi gönderimlerini okur, ötekiler 404'tür:
+`skynotify:news:send` ile yalnız kendi gönderimlerini ve onayladığı sürümle giden
+zamanlanmış gönderimi okur, ötekiler 404'tür:
 `mails:read` ona herkesin adresini ve postasını da açardı.
+
+Zamanlanmış gönderimde iki alan daha vardır, ötekilerde boştur:
+
+| Alan | Ne zaman dolu | Değer |
+|---|---|---|
+| `scheduled_at` | `status` `scheduled` | gidiş saati |
+| `fire_error` | `status` `fire_failed` | neden gidemediği: [`schedule.error` kodları](zamanlanmis-gonderim.md) |
+
+Yeniden denenen gönderimde `fire_error` boştur; yalnız vazgeçilince dolar.
+
+Duraklatılan ya da iptal edilen gönderimi `stopped` söyler; okuyan önce
+`stopped`'a, sonra `status`'a bakar. Duraklatılan gönderimin `status`'u
+`sending`'dir, gitmeyen adres varsa `failed`: hata oranından kendiliğinden
+duraklayan gönderim `failed` ve `stopped: paused` döner.
+
+| `stopped` | Ne oldu | `remaining` |
+|---|---|---|
+| `paused` | duraklatıldı, sürdürülünce devam eder | bekleyen kişi (gönderilmekte olan dahil) |
+| `cancelled_partway` | başladıktan sonra iptal edildi | iptal yüzünden gitmeyen kişi; iptalde bekleyen kalmamışsa `0` |
+| `cancelled_before_time` | saatinden önce iptal edildi | boş: kitle hiç okunmadı |
+
+Öteki gönderimlerde ve bekleyeni kalmamış duraklatılmış gönderimde ikisi de
+boştur. `cancelled_partway` sayısı, gönderilmekte olan alıcı
+(`recipient_counts.processing`) bitene kadar artabilir. Eksik kalanlara sonradan
+gönderilmesi onu düşürmez.
 
 **Haberin toplamı: `GET /v1/news_sends?slug=<slug>`.** Haberin bütün
 gönderimleri tek toplamda: core'dan onaylananlar, elle yapılanlar ve eksik
@@ -207,7 +279,7 @@ YA DA core'da en az bir `leader` satırı):
 
 - `GET /v1/me/team_audiences`
 - `POST /v1/mail_approvals`, `GET /v1/mail_approvals`, `GET /v1/mail_approvals/{id}`
-- `POST /v1/mail_approvals/{id}/resubmit`, `/accept`, `/decline`
+- `POST /v1/mail_approvals/{id}/resubmit`, `/accept`, `/decline`, `/withdraw`, `/cancel`
 - `GET /v1/templates/by-key/free.basic` (serbest duyuru çerçevesi; formun önizlemesi). `skynotify:templates:read` olmadan da okunur: rolsüz Leader ya da core'un lider dediği `skynotify:access` sahibi; başka anahtar bu rolü ister
 
 `skynotify:access` taşıyan için bu rotalar `/v1`'dekiyle aynıdır ve core'a hiç

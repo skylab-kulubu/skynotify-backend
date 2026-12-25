@@ -23,6 +23,15 @@ migration'lar uygulanır. Migration başarısız veya kirli kalırsa servis baş
 Veritabanı imajdan yeniyse (eski imaja geri dönüş) hiçbir şey uygulanmaz:
 aşağıdaki "Eski imaja geri dönüş" bölümü.
 
+## Göç numarası
+
+Veritabanı yalnız son sürümün numarasını tutar. Son göçü çalıştırmış bir
+veritabanında daha küçük numaralı göç sessizce atlanır. Bu yüzden PR'daki her
+yeni göçün numarası hedef daldaki son göçten büyük olmalıdır
+([`scripts/migration-order`](../scripts/migration-order)); küçükse dosyalar
+yeniden adlandırılır. Üst üste PR'da hedef dal, PR'ın kendi taban dalıdır.
+Denetim zorunlu `gate` denetiminin içindedir: kırmızıysa PR birleştirilemez.
+
 ## Aynı anda açılan görevler
 
 Bir görev, sürümü okumadan önceden işi bitene dek oturum düzeyinde bir advisory
@@ -88,6 +97,20 @@ Yeniden adlandırma bir expand (yeni sütunu ekle, ikisine de yaz) ve sonraki
 bir contract'tır (eskisini düşür). Bu kurala uyamayan bir sürüm bir kez
 stop-first, kesinti duyurularak yayınlanır. sqlc sorgulardaki `*`'ı üretirken
 sütun listesine açar, bu yüzden eski imaj yeni sütunları yok sayar.
+
+### Teslim modu
+
+`20261225110000` göçü [anlık bildirimlerin](push.md) `push_deliveries`
+tablosuna varsayılanı olmayan `delivery_mode` sütununu ekler. Göçten önceki
+satırlarda ve eski imaj çalışırken onun yazdıklarında bu alan `NULL` kalır.
+Eski imaj denetim ve gerçek gönderim isteklerini aynı şekilde kaydettiği
+için bu satırlara mod atanmaz. Süreleri dolunca süpürücü onları kapatır.
+Yeni imaj `validate` veya `on` yazar. Veritabanı modun sonradan değişmesini
+ve modla uyuşmayan `sent` veya `validated` sonucunu reddeder.
+
+Önceki imaja dönerken şema yerinde kalır. Testte `down` sütunu, kısıtı ve
+tetikleyiciyi kaldırır. Yine `up` çalıştırıldığında kuyruk korunur, tüm eski
+satırların modu `NULL` olur ve hiçbiri gönderilmez.
 
 ## Mevcut sürümlendirilmemiş veritabanını devralma
 
@@ -229,9 +252,11 @@ ona dokunmayın (düşerse sürüm geri çekildiği için bir daha kurulmaz).
 | `20261222220100` | `idx_mail_tasks_paused` | `20261222220000` |
 | `20261223120100` | `idx_mail_tasks_schedule_due` | `20261223120000` |
 | `20261223180200` | `idx_inbox_items_once_per_send` | `20261223180100` |
+| `20261224110000` | `idx_mail_tasks_news_audience_live` | `20261224100100` |
+| `20261224110100` | `idx_mail_tasks_news_audience_open` | `20261224110000` |
 
-`20261031120200` indeksi kurmaz, düşürür: aşağıdaki sonuç ne olursa olsun
-yalnız sürümü çekin, dosya yeniden koşunca düşürür.
+`20261031120200` ve `20261224110100` indeksi kurmaz, düşürür: aşağıdaki sonuç
+ne olursa olsun yalnız sürümü çekin, dosya yeniden koşunca düşürür.
 
 Önce indeksin durumuna bakın (salt okunur):
 
@@ -247,6 +272,7 @@ SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass
   'idx_mail_tasks_content_kept',
   'idx_mail_tasks_content_mask_due',
   'idx_mail_tasks_news_audience',
+  'idx_mail_tasks_news_audience_live',
   'idx_mail_tasks_news_audience_open',
   'idx_mail_tasks_notification',
   'idx_mail_tasks_paused',

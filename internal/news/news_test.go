@@ -169,29 +169,29 @@ func TestVariablesOfARecord(t *testing.T) {
 	if vars["Subject"] != "Duyuru: Kayıtlar açıldı" || vars["Preheader"] != "Özet" || vars["BodyHtml"] != "" || vars["FullBody"] != false {
 		t.Fatalf("vars = %v", vars)
 	}
-	if vars["ReadMoreUrl"] != "https://yildizskylab.com/" || vars["HeroUrl"] != "" || vars["CtaHref"] != "https://forms.example/f" || vars["CtaLabel"] != "Bağlantıyı aç" {
+	if vars["ReadMoreUrl"] != "https://yildizskylab.com/?utm_source=email&utm_medium=email&utm_campaign=kayitlar" || vars["HeroUrl"] != "" || vars["CtaHref"] != "https://forms.example/f" || vars["CtaLabel"] != "Bağlantıyı aç" {
 		t.Fatalf("vars = %v", vars)
 	}
 	vars = Variables(record, FormatFull, " Kendi konum ", "Önizleme", MailOptions{ReadMore: ReadMorePages})
 	if vars["Subject"] != "Kendi konum" || vars["Preheader"] != "Önizleme" || vars["BodyHtml"] != "<p>Gövde</p>" || vars["KindLabel"] != "Duyuru" {
 		t.Fatalf("vars = %v", vars)
 	}
-	if vars["ReadMoreUrl"] != "https://yildizskylab.com/duyurular/kayitlar" {
+	if vars["ReadMoreUrl"] != "https://yildizskylab.com/duyurular/kayitlar?utm_source=email&utm_medium=email&utm_campaign=kayitlar" {
 		t.Fatalf("read more = %v", vars["ReadMoreUrl"])
 	}
 	news := Variables(Record{Slug: "a", Title: "Haber", Body: "b", Kind: KindNews}, FormatFull, "", "", MailOptions{ReadMore: ReadMorePages})
-	if news["Subject"] != "Haber" || !strings.HasSuffix(news["ReadMoreUrl"].(string), "/haberler/a") {
+	if news["Subject"] != "Haber" || !strings.HasPrefix(news["ReadMoreUrl"].(string), SiteURL+"/haberler/a?") {
 		t.Fatalf("news vars = %v", news)
 	}
 }
 
 // The same audience in another order, or a team named twice, is one key.
 func TestAudienceKey(t *testing.T) {
-	if got := AudienceKey(AudienceTypeMembers, []string{"x"}); got != "members" {
+	if got := AudienceKey(AudienceRequest{Type: AudienceTypeMembers, Teams: []string{"x"}}); got != "members" {
 		t.Errorf("members = %q", got)
 	}
-	a := AudienceKey(AudienceTypeTeams, []string{"/UYELER/B", " /UYELER/A", "/UYELER/B"})
-	b := AudienceKey(AudienceTypeTeams, []string{"/UYELER/A", "/UYELER/B"})
+	a := AudienceKey(AudienceRequest{Type: AudienceTypeTeams, Teams: []string{"/UYELER/B", " /UYELER/A", "/UYELER/B"}})
+	b := AudienceKey(AudienceRequest{Type: AudienceTypeTeams, Teams: []string{"/UYELER/A", "/UYELER/B"}})
 	if a != b || a != "teams:/UYELER/A,/UYELER/B" {
 		t.Errorf("keys %q %q", a, b)
 	}
@@ -199,10 +199,13 @@ func TestAudienceKey(t *testing.T) {
 
 // A preview's words for why the reader got it are in core's shape.
 func TestSampleAudience(t *testing.T) {
-	if reason, label := SampleAudience(AudienceTypeMembers, nil, KindAnnouncement); reason != "SKY LAB üyesi olduğun için" || label != "Kulüp geneli · Duyurular" {
+	if reason, label := SampleAudience(AudienceTypeMembers, nil, "", KindAnnouncement); reason != "SKY LAB hesabın olduğu için" || label != "Kulüp geneli · Duyurular" {
 		t.Errorf("members: %q %q", reason, label)
 	}
-	if reason, label := SampleAudience(AudienceTypeTeams, []string{"/UYELER/ARGE/WEBLAB", "/UYELER/X"}, KindNews); reason != "WEBLAB ekibinde olduğun için" || label != "WEBLAB · Haberler" {
+	if reason, label := SampleAudience(AudienceTypeYearMembers, nil, "2026–2027", KindNews); reason != "2026–2027 yılı üyesi olduğun için" || label != "Kulüp geneli · Haberler" {
+		t.Errorf("year members: %q %q", reason, label)
+	}
+	if reason, label := SampleAudience(AudienceTypeTeams, []string{"/UYELER/ARGE/WEBLAB", "/UYELER/X"}, "", KindNews); reason != "WEBLAB ekibinde olduğun için" || label != "WEBLAB · Haberler" {
 		t.Errorf("teams: %q %q", reason, label)
 	}
 }
@@ -264,8 +267,8 @@ func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
 	} {
 		vars := Variables(Record{Slug: "a", Title: "A", Kind: KindNews, CanonicalURL: test.canonical}, FormatSummary, "", "",
 			MailOptions{ReadMore: test.mode, OwnPage: test.ownPage})
-		if vars["ReadMoreUrl"] != test.want {
-			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], test.want)
+		if want := test.want + "?utm_source=email&utm_medium=email&utm_campaign=a"; vars["ReadMoreUrl"] != want {
+			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], want)
 		}
 	}
 }
@@ -273,28 +276,26 @@ func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
 // An audience key reads back to the audience it was made of, an extra
 // send's (#ek-<n>) to the first send's.
 func TestAudienceKeyReadsBack(t *testing.T) {
-	for _, test := range []struct {
-		kind  string
-		teams []string
-	}{
-		{AudienceTypeMembers, nil},
-		{AudienceTypeTeams, []string{"/UYELER/ARGE/WEBLAB"}},
-		{AudienceTypeTeams, []string{"/UYELER/ARGE/MOBILAB", "/UYELER/ARGE/WEBLAB"}},
+	for _, test := range []AudienceRequest{
+		{Type: AudienceTypeMembers},
+		{Type: AudienceTypeYearMembers, SeasonID: "2a000000-0000-4000-8000-000000002627"},
+		{Type: AudienceTypeTeams, Teams: []string{"/UYELER/ARGE/WEBLAB"}},
+		{Type: AudienceTypeTeams, Teams: []string{"/UYELER/ARGE/MOBILAB", "/UYELER/ARGE/WEBLAB"}},
 	} {
-		key := AudienceKey(test.kind, test.teams)
+		key := AudienceKey(test)
 		second := ResendAudienceKey(ResendAudienceKey(key, 1), 2)
 		if second != key+"#ek-2" || BaseAudienceKey(second) != key {
 			t.Errorf("the second extra send of %q is %q, its base %q", key, second, BaseAudienceKey(second))
 		}
 		for _, stored := range []string{key, second} {
-			kind, teams, ok := ParseAudienceKey(stored)
-			if !ok || kind != test.kind || !slices.Equal(teams, test.teams) {
-				t.Errorf("ParseAudienceKey(%q) = %q %q %v", stored, kind, teams, ok)
+			got, ok := ParseAudienceKey(stored)
+			if !ok || got.Type != test.Type || got.SeasonID != test.SeasonID || !slices.Equal(got.Teams, test.Teams) {
+				t.Errorf("ParseAudienceKey(%q) = %+v %v", stored, got, ok)
 			}
 		}
 	}
-	for _, key := range []string{"", "teams:", "herkes", "#ek-1"} {
-		if _, _, ok := ParseAudienceKey(key); ok {
+	for _, key := range []string{"", "teams:", "herkes", "#ek-1", "year_members", "year_members:", "year_members:#ek-1"} {
+		if _, ok := ParseAudienceKey(key); ok {
 			t.Errorf("ParseAudienceKey(%q) read an audience", key)
 		}
 	}

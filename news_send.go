@@ -115,6 +115,7 @@ func registerNewsSendRoutes(api fiber.Router, auth middlewares.AuthMiddleware, s
 	group.Post("/test", prepares, sends.Test)
 	group.Post("/count", prepares, sends.Count)
 	group.Post("/", auth.RequireAnyPermission(handlers.PrepareNews...), sends.Send)
+	group.Post("/scheduled", prepares, sends.Schedule)
 	group.Post("/:id/resend-missing", prepares, sends.ResendMissing)
 }
 

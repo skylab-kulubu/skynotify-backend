@@ -277,6 +277,8 @@ type Queue interface {
 	// preference check is on, a duyuru send's rows get no link and the
 	// dispatcher never sends them (unsubscribe_missing).
 	WithPreferences(verdicts *PreferenceVerdicts) Queue
+	// Schedule opens a send that goes out later (schedule.go).
+	Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error)
 }
 
 // Transactional is a Mailer that can also queue a send in a caller's
@@ -309,10 +311,14 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
-	// ClaimSchedule, FireSchedule, FailSchedule and ReleaseSchedule fire the
+	// ClaimSchedule, FireSchedule, FireNewsSchedule, FailSchedule and ReleaseSchedule fire the
 	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
 	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
 	FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error
+	FireNewsSchedule(ctx context.Context, claim *ScheduleClaim, news FiringNews) error
+	// CountScheduleFailure counts a schedule given up elsewhere (an approved
+	// Mail onayı request) in this process's metrics.
+	CountScheduleFailure()
 	FailSchedule(ctx context.Context, claim *ScheduleClaim, failure *ScheduleFailure) (ScheduleOutcome, error)
 	ReleaseSchedule(ctx context.Context, claim *ScheduleClaim) error
 	// Wake asks the dispatcher to look at the queue now. Call it after the

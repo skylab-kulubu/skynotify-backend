@@ -84,7 +84,7 @@ func (h *mailApprovalHandlerImpl) resolvedToInbox(ctx context.Context, view data
 }
 
 // endWaitingItems takes the approvers' items of the request's round back: one
-// of them decided it, or it expired. With the switch off too: items written
+// of them decided it, its submitter withdrew it, or it expired. With the switch off too: items written
 // while it was on go the same way.
 func (h *mailApprovalHandlerImpl) endWaitingItems(ctx context.Context, view database.GetMailApprovalRow) {
 	a := view.MailApproval

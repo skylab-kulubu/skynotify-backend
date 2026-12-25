@@ -262,6 +262,11 @@ func (r recordingQueue) WithPreferences(verdicts *mailer.PreferenceVerdicts) mai
 	return r
 }
 
+// Schedule opens a send for later, which is no mail yet.
+func (r recordingQueue) Schedule(ctx context.Context, params mailer.ScheduleParams) (mailer.Scheduled, error) {
+	return r.queue.(mailer.Queue).Schedule(ctx, params)
+}
+
 // hold keeps an approval's send at the gate, when there is one.
 func (r recordingQueue) hold() {
 	if !r.inTx || r.m.gate == nil {
@@ -539,11 +544,13 @@ type approvalEvent struct {
 	Note    *string          `json:"note"`
 	Changes []approvalChange `json:"changes"`
 	TaskID  *uuid.UUID       `json:"task_id"`
+	Seen    *int             `json:"seen_revision"`
 	At      time.Time        `json:"at"`
 }
 
 type approvalAnswer struct {
 	ID        uuid.UUID `json:"id"`
+	Revision  int       `json:"revision"`
 	State     string    `json:"state"`
 	Submitter struct {
 		Sub   string  `json:"sub"`
@@ -635,7 +642,7 @@ func (w *approvalWorld) submit(who string, send map[string]any) approvalAnswer {
 	return answer
 }
 
-// act makes a request's action — approve, return, reject, accept, decline or
+// act makes a request's action — approve, return, reject, accept, withdraw or
 // resubmit — as who, and reads the answer as a request or as an error.
 func (w *approvalWorld) act(who string, id uuid.UUID, action string, body any) (int, approvalAnswer, apiError) {
 	w.t.Helper()
@@ -1709,7 +1716,10 @@ func TestOpenAPIDocumentDescribesMailApproval(t *testing.T) {
 		"/mail_approvals/{id}/reject":   {"post"},
 		"/mail_approvals/{id}/accept":   {"post"},
 		"/mail_approvals/{id}/decline":  {"post"},
+		"/mail_approvals/{id}/withdraw": {"post"},
 		"/mail_approvals/{id}/resubmit": {"post"},
+		"/mail_approvals/{id}/schedule": {"patch"},
+		"/mail_approvals/{id}/cancel":   {"post"},
 	} {
 		for _, method := range methods {
 			var operation struct {

@@ -61,7 +61,7 @@ var (
 	errNewsCommercialStatement = apperrors.New("news_send.commercial_statement_required",
 		"A News send needs commercial_content_absent true: the mail's main purpose is not promotion (a short thanks to a sponsor or its logo is allowed).", fiber.StatusBadRequest)
 	errNewsTeams = apperrors.New("news_send.teams_invalid",
-		"audience teams names 1 to 32 teams; audience members names none.", fiber.StatusBadRequest)
+		"audience teams names 1 to 32 teams; the other audiences name none.", fiber.StatusBadRequest)
 	errNewsNotFound = apperrors.New("news_send.not_found",
 		"There is no published News record of this slug: it is unknown or archived.", fiber.StatusNotFound)
 	errNewsCMSUnavailable = apperrors.New("news_send.cms_unavailable",
@@ -72,6 +72,8 @@ var (
 		"The club.news template is not in use: the Template seed has not written it.", fiber.StatusConflict)
 	errNewsAlreadySent = apperrors.New("news_send.already_sent",
 		"This record was already sent to this audience: params.task_id is that send.", fiber.StatusConflict)
+	errNewsAlreadyScheduled = apperrors.New("news_send.already_scheduled",
+		"This record is already scheduled to this audience: params.task_id is that send. Edit or cancel it.", fiber.StatusConflict)
 	errNewsCancelFinishing = apperrors.New("news_send.cancel_finishing",
 		"The cancelled send of this record to this audience (params.task_id) is still finishing the mails it had begun. Retry in a few minutes: then it goes only to who did not get it.", fiber.StatusConflict)
 	errNewsTeamUnknown = apperrors.New("news_send.team_unknown",
@@ -93,7 +95,7 @@ type NewsSources interface {
 type NewsAudiences interface {
 	Resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error)
 	// Count is core's numbers only (countOnly): no address is read.
-	Count(ctx context.Context, asked news.AudienceRequest) (news.Counts, news.Skipped, error)
+	Count(ctx context.Context, asked news.AudienceRequest) (news.Audience, error)
 }
 
 // NewsSendOptions configure NewsSendHandler.
@@ -107,6 +109,8 @@ type NewsSendOptions struct {
 	ImageHosts []string
 	// Inbox is MANUAL_INBOX_CHANNEL=on: a send may name the inbox channel.
 	Inbox bool
+	// Schedule is SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send may be scheduled.
+	Schedule bool
 	// InboxMetrics counts the inbox items the sends write; nil counts none.
 	InboxMetrics *InboxMetrics
 	// RecordWaits are the waits before a record older than an approved send
@@ -120,12 +124,14 @@ func (o NewsSendOptions) mail() news.MailOptions {
 
 type NewsSendHandler interface {
 	Send(c fiber.Ctx) error
+	Schedule(c fiber.Ctx) error
 	Availability(c fiber.Ctx) error
 	Preview(c fiber.Ctx) error
 	Test(c fiber.Ctx) error
 	Count(c fiber.Ctx) error
 	SendApproved(c fiber.Ctx) error
 	ResendMissing(c fiber.Ctx) error
+	NewsSchedules
 }
 
 type newsSendHandlerImpl struct {
@@ -152,6 +158,8 @@ type NewsSendSkipped struct {
 	OptedOut         int `json:"opted_out"`
 	DuplicateEmail   int `json:"duplicate_email"`
 	NoUnsubscribeURL int `json:"no_unsubscribe_url"`
+	// Members of the year without an account yet, on year_members alone.
+	NoAccount int `json:"no_account"`
 }
 
 // NewsSendCounts are a News send's numbers, as mail_tasks.source_counts keeps
@@ -164,6 +172,8 @@ type NewsSendCounts struct {
 	// Recipients left out because a row of this record already went to their mailbox, or to them at an address they have since changed (from an earlier send of it).
 	AlreadyReceived int             `json:"already_received"`
 	Skipped         NewsSendSkipped `json:"skipped"`
+	// On year_members, the year whose members they are; absent on any other.
+	Year *NewsSendYear `json:"year,omitempty"`
 	// On an extra send (POST /news_sends/{id}/resend-missing), the send it completes; absent on any other.
 	ResendOf *uuid.UUID `json:"resend_of,omitempty"`
 }
@@ -194,17 +204,17 @@ type NewsSendResult struct {
 // Send godoc
 //
 //	@Summary		Mail a published News record to an audience
-//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (every Member, or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.
+//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered; year_members: who paid the fee of the membership year season_id names and has an account; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			send	body		requests.SendNews	true	"The record, the audience and the mail"
 //	@Success		201		{object}	handlers.NewsSendResult
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason)"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; attachment.not_allowed: a News send takes no attachments; news_send.commercial_statement_required; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid; news_send.slug_too_long; while MANUAL_INBOX_CHANNEL is off send.inbox_not_enabled, while it is on send.channels_invalid, send.inbox_unused, send.inbox_invalid (params.part, params.reason)"
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: not a person with skynotify:mails:write and skynotify:mails:send"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found: unknown or archived"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing"
-//	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts)"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.already_sent (params.task_id); news_send.already_scheduled (params.task_id); news_send.cancel_finishing (params.task_id); news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
+//	@Failure		422		{object}	apperrors.Problem	"news_send.no_recipients (params: the counts); schedule.wrong_endpoint: the body names scheduled_at, and nothing was sent (params.endpoint: POST /news_sends/scheduled)"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable: nothing was queued"
 //	@ID				sendNews
 //	@Security		keycloak
@@ -221,88 +231,27 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
-	if params.HasAttachments() {
-		return errAttachmentsNotAllowed
+	if err := sendsAtOnce(params.ScheduledAt, scheduleNewsEndpoint); err != nil {
+		return err
 	}
-	if params.ScheduledAt != nil {
-		return errScheduleNotSupported
-	}
-	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
-		return errNewsCommercialStatement
-	}
-	teams := params.Audience.Teams
-	if (params.Audience.Type == news.AudienceTypeMembers) != (len(teams) == 0) {
-		return errNewsTeams
-	}
-	sentBy, ok := c.Locals("user_id").(string)
-	if !ok || sentBy == "" {
-		return apperrors.ErrForbidden
-	}
-	ctx := c.Context()
-
-	record, template, err := h.load(ctx, params.Slug)
+	send, err := h.prepare(c, params)
 	if err != nil {
 		return err
 	}
-	inbox, err := newsInbox(h.options.Inbox, params.SendChannels, record, h.options.ReadMore)
-	if err != nil {
-		return err
-	}
-	sourceRef := "news:" + record.Slug
-	audienceKey := news.AudienceKey(params.Audience.Type, teams)
-	if existing, err := h.db.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: sourceRef, SourceAudience: audienceKey}); err == nil {
-		return heldBack(existing)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	ctx, counts := c.Context(), send.counts
+	if send.tracking && len(send.recipients) > 0 {
+		send.preferences = h.mailer.ResolveTracking(ctx, mailer.Addressed(send.recipients))
 	}
 
-	// core is asked before the transaction: SkyNotify never waits for it
-	// holding one.
-	audience, err := h.resolve(ctx, news.AudienceRequest{
-		Type: params.Audience.Type, Teams: teams, NewsKind: record.Kind, Visibility: record.Audience,
-	})
-	if err != nil {
-		return err
-	}
-	counts := countsOf(audience)
-	recipients, category := newsRecipients(audience.People, record.Kind, inbox != nil, &counts)
-
-	variables, err := json.Marshal(news.Variables(record, params.Format, params.Subject, params.Preheader, h.options.mail()))
-	if err != nil {
-		return err
-	}
-	snapshot, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	var purpose mailer.SendPurpose
-	if h.mailer.PurposeAvailable() {
-		duyuru, statement := mailer.PurposeDuyuru, true
-		purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
-	}
-	tracking := (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, params.Tracking)
-	var preferences *mailer.TrackingPreferences
-	if tracking && len(recipients) > 0 {
-		preferences = h.mailer.ResolveTracking(ctx, mailer.Addressed(recipients))
-	}
-
-	result := NewsSendResult{Source: NewsSendSource{Ref: sourceRef, Slug: record.Slug, Version: record.Version, Kind: record.Kind}}
+	result := NewsSendResult{Source: send.source()}
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
-		if err := q.LockNewsSource(ctx, sourceRef); err != nil {
+		if err := q.LockNewsSource(ctx, send.sourceRef); err != nil {
 			return err
 		}
-		existing, err := q.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: sourceRef, SourceAudience: audienceKey})
-		if err == nil {
-			return heldBack(existing)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if err := freeAudience(ctx, q, send.newsQueueing); err != nil {
 			return err
 		}
-		return h.queueMissing(ctx, q, newsQueueing{
-			sentBy: sentBy, templateID: template.ID, variables: variables, snapshot: snapshot,
-			sourceRef: sourceRef, version: record.Version, audienceKey: audienceKey,
-			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
-		}, &counts, &result)
+		return h.queueMissing(ctx, q, send.newsQueueing, &counts, &result)
 	})
 	if err != nil {
 		return err
@@ -316,6 +265,83 @@ func (h *newsSendHandlerImpl) Send(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
+// preparedNews is a News send checked and ready to queue or to schedule.
+type preparedNews struct {
+	newsQueueing
+	record news.Record
+	counts NewsSendCounts
+}
+
+func (p preparedNews) source() NewsSendSource {
+	return NewsSendSource{Ref: p.sourceRef, Slug: p.record.Slug, Version: p.record.Version, Kind: p.record.Kind}
+}
+
+// prepare checks a News send, reads its record and asks core who it goes to,
+// before any transaction: SkyNotify never waits for core holding one.
+func (h *newsSendHandlerImpl) prepare(c fiber.Ctx, params requests.SendNews) (preparedNews, error) {
+	if params.HasAttachments() {
+		return preparedNews{}, errAttachmentsNotAllowed
+	}
+	if params.CommercialContentAbsent == nil || !*params.CommercialContentAbsent {
+		return preparedNews{}, errNewsCommercialStatement
+	}
+	asked, err := newsAudience(params.Audience, true)
+	if err != nil {
+		return preparedNews{}, err
+	}
+	sentBy, ok := c.Locals("user_id").(string)
+	if !ok || sentBy == "" {
+		return preparedNews{}, apperrors.ErrForbidden
+	}
+	ctx := c.Context()
+
+	record, template, err := h.load(ctx, params.Slug)
+	if err != nil {
+		return preparedNews{}, err
+	}
+	inbox, err := newsInbox(h.options.Inbox, params.SendChannels, record, h.options.ReadMore)
+	if err != nil {
+		return preparedNews{}, err
+	}
+	send := preparedNews{record: record, newsQueueing: newsQueueing{
+		sentBy: sentBy, templateID: template.ID, inbox: inbox,
+		sourceRef: newsSourcePrefix + record.Slug, version: record.Version, audienceKey: news.AudienceKey(asked),
+		tracking: (inbox == nil || !inbox.Only) && operatorTracking(h.mailer, params.Tracking),
+	}}
+	if err := freeAudience(ctx, h.db.Queries, send.newsQueueing); err != nil {
+		return preparedNews{}, err
+	}
+	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
+	audience, err := h.resolve(ctx, asked)
+	if err != nil {
+		return preparedNews{}, err
+	}
+	send.counts = countsOf(audience)
+	var category string
+	send.recipients, category = newsRecipients(audience.People, record.Kind, inbox != nil, &send.counts)
+	if h.mailer.PurposeAvailable() {
+		duyuru, statement := mailer.PurposeDuyuru, true
+		send.purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
+	}
+	if send.variables, err = json.Marshal(news.Variables(record, params.Format, params.Subject, params.Preheader, h.options.mail())); err != nil {
+		return preparedNews{}, err
+	}
+	send.snapshot, err = json.Marshal(record)
+	return send, err
+}
+
+// freeAudience refuses a send of a record to an audience another holds.
+func freeAudience(ctx context.Context, q *database.Queries, send newsQueueing) error {
+	existing, err := q.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: send.sourceRef, SourceAudience: send.audienceKey})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return heldBack(existing)
+}
+
 // wroteInbox counts the send's inbox items, once its transaction committed.
 func (h *newsSendHandlerImpl) wroteInbox(result NewsSendResult) {
 	if result.InboxCounts != nil {
@@ -326,14 +352,8 @@ func (h *newsSendHandlerImpl) wroteInbox(result NewsSendResult) {
 // resolve asks core who a record goes to.
 func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error) {
 	audience, err := h.audiences.Resolve(ctx, asked)
-	switch {
-	case errors.Is(err, news.ErrTeamUnknown):
-		return news.Audience{}, errNewsTeamUnknown
-	case errors.Is(err, news.ErrVisibilityNotEnabled):
-		return news.Audience{}, errNewsPrivate
-	case err != nil:
-		log.Error().Ctx(ctx).Err(err).Msg("news send: core did not answer the audience")
-		return news.Audience{}, errNewsAudienceUnavailable
+	if err != nil {
+		return news.Audience{}, newsAudienceError(ctx, err)
 	}
 	return audience, nil
 }
@@ -359,39 +379,11 @@ type newsQueueing struct {
 // no other send of the record reads or writes its rows meanwhile
 // (idx_mail_queue_news_once is the net).
 func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Queries, send newsQueueing, counts *NewsSendCounts, result *NewsSendResult) error {
-	if _, err := q.ReleaseNewsFailedRows(ctx, database.ReleaseNewsFailedRowsParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix}); err != nil {
+	if err := missingNews(ctx, q, &send, counts); err != nil {
 		return err
-	}
-	received, err := q.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
-	if err != nil {
-		return err
-	}
-	people, err := q.ListNewsSourcePeople(ctx, send.sourceRef)
-	if err != nil {
-		return err
-	}
-	if send.inbox != nil {
-		items, err := q.ListNewsInboxPeople(ctx, send.sourceRef)
-		if err != nil {
-			return err
-		}
-		if send.inbox.Only {
-			// Nothing but an item goes to them: who has the record's is done.
-			people = append(people, items...)
-		}
-		inbox := *send.inbox
-		inbox.Received = make(map[uuid.UUID]bool, len(items))
-		for _, sub := range items {
-			inbox.Received[sub] = true
-		}
-		send.inbox = &inbox
-	}
-	pending := withoutReceived(send.recipients, received, people, counts)
-	if len(pending) == 0 {
-		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts})
 	}
 	taskID, err := h.mailer.Queue(q, mailer.PriorityBulk).EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
-		SentBy: send.sentBy, TemplateID: send.templateID, BodyVariables: send.variables, Recipients: pending,
+		SentBy: send.sentBy, TemplateID: send.templateID, BodyVariables: send.variables, Recipients: send.recipients,
 		Tracking: send.tracking, Preferences: send.preferences, Purpose: send.purpose, SourceRef: &send.sourceRef,
 		Inbox: send.inbox,
 	})
@@ -431,11 +423,52 @@ func (h *newsSendHandlerImpl) queueMissing(ctx context.Context, q *database.Quer
 	return nil
 }
 
+// missingNews leaves in send only the recipients whom no row of the record went
+// to, counting the others; errNewsNoRecipients when nobody is left. The caller
+// holds LockNewsSource.
+func missingNews(ctx context.Context, q *database.Queries, send *newsQueueing, counts *NewsSendCounts) error {
+	if _, err := q.ReleaseNewsFailedRows(ctx, database.ReleaseNewsFailedRowsParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix}); err != nil {
+		return err
+	}
+	received, err := q.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: send.sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
+	if err != nil {
+		return err
+	}
+	people, err := q.ListNewsSourcePeople(ctx, send.sourceRef)
+	if err != nil {
+		return err
+	}
+	if send.inbox != nil {
+		items, err := q.ListNewsInboxPeople(ctx, send.sourceRef)
+		if err != nil {
+			return err
+		}
+		if send.inbox.Only {
+			// Nothing but an item goes to them: who has the record's is done.
+			people = append(people, items...)
+		}
+		inbox := *send.inbox
+		inbox.Received = make(map[uuid.UUID]bool, len(items))
+		for _, sub := range items {
+			inbox.Received[sub] = true
+		}
+		send.inbox = &inbox
+	}
+	send.recipients = withoutReceived(send.recipients, received, people, counts)
+	if len(send.recipients) == 0 {
+		return errNewsNoRecipients.WithParams(map[string]interface{}{"counts": *counts})
+	}
+	return nil
+}
+
 // heldBack is the 409 of the send that holds the record to the audience
 // back: done or open, or cancelled with rows still being sent.
 func heldBack(existing database.GetNewsSendByAudienceRow) error {
 	if existing.Cancelled {
 		return errNewsCancelFinishing.WithParams(map[string]interface{}{"task_id": existing.ID})
+	}
+	if existing.Waiting {
+		return errNewsAlreadyScheduled.WithParams(map[string]interface{}{"task_id": existing.ID})
 	}
 	return errNewsAlreadySent.WithParams(map[string]interface{}{"task_id": existing.ID})
 }
@@ -470,18 +503,23 @@ func (h *newsSendHandlerImpl) load(ctx context.Context, slug string) (news.Recor
 
 // countsOf are core's numbers for an audience, as a send keeps them.
 func countsOf(audience news.Audience) NewsSendCounts {
-	return NewsSendCounts{Members: audience.Counts.Members, Followers: audience.Counts.Followers, Total: audience.Counts.Total,
+	counts := NewsSendCounts{Members: audience.Counts.Members, Followers: audience.Counts.Followers, Total: audience.Counts.Total,
 		Skipped: NewsSendSkipped{NotMember: audience.Skipped.NotMember, NotVisible: audience.Skipped.NotVisible,
 			Disabled: audience.Skipped.Disabled, NoEmail: audience.Skipped.NoEmail, Unverified: audience.Skipped.Unverified,
-			OptedOut: audience.Skipped.OptedOut, DuplicateEmail: audience.Skipped.DuplicateEmail}}
+			OptedOut: audience.Skipped.OptedOut, DuplicateEmail: audience.Skipped.DuplicateEmail, NoAccount: audience.Skipped.NoAccount}}
+	if audience.Year != nil {
+		counts.Year = &NewsSendYear{SeasonID: audience.Year.SeasonID, Label: audience.Year.Label}
+	}
+	return counts
 }
 
 // newsRecipients are core's people as the queue takes them, each mailbox
 // once, each with their own unsubscribe link and core's words for why they
-// get the mail; and the send's category: core's for every Member
-// (club:<kind>), or the first team category core answered. A person without
-// a valid link is never queued (counts.skipped.no_unsubscribe_url). With
-// inbox, the people no mail can go to stay, for their inbox item alone.
+// get the mail; and the send's category: core's for everyone and for a
+// year's members (club:<kind>), or the first team category core answered. A
+// person without a valid link is never queued
+// (counts.skipped.no_unsubscribe_url). With inbox, the people no mail can go
+// to stay, for their inbox item alone.
 func newsRecipients(people []news.Person, kind string, inbox bool, counts *NewsSendCounts) ([]mailer.RecipientInfo, string) {
 	category := "club:" + kind
 	teamCategory := ""
