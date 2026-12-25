@@ -97,12 +97,15 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   Alıcının (core'dan): `AudienceReason`, `CategoryLabel`, `UnsubscribeUrl`.
 - **Bağlantı etiketleri.** "Sitede oku", düğme ve gövdedeki bağlantılardan
   kendi adreslerimize (`yildizskylab.com`, alt alanları, `skyl.app`)
-  `utm_source=email`, `utm_medium=email` ve `utm_campaign=<slug>` eklenir;
-  adreste zaten olan `utm_*` değişmez. Başka sitelere, `mailto:`'ya, tercihler
-  sayfasına ve çıkış bağlantısına eklenmez. Etiket değişkenler hazırlanırken
-  eklenir: önizleme, deneme ve gönderim aynı adresi taşır. Saklanan kayıt
-  (`source_snapshot`) ve kutudaki bağlantı etiketsizdir. Daha önce hazırlanmış
-  gönderim ve onun eki hazırlandığı adresle gider.
+  `utm_source=email`, `utm_medium=email` ve `utm_campaign=<slug>` eklenir.
+  Adreste `utm_source` ya da `utm_medium` varsa bağlantıya dokunulmaz; yalnız
+  `utm_campaign` varsa o kalır, öteki ikisi eklenir. Başka sitelere, `mailto:`'ya,
+  tercihler sayfasına, çıkış bağlantısına, API (`api.`, `place-api.`, `/api/`),
+  dosya (`cdn.`, `media.`, uzantılı yol) ve giriş (`e.`, `kc-admin.`)
+  adreslerine, imza ya da `token` taşıyan sorguya eklenmez. Etiket
+  değişkenler hazırlanırken eklenir: önizleme, deneme ve gönderim aynı adresi
+  taşır. Saklanan kayıt (`source_snapshot`) ve kutudaki bağlantı etiketsizdir.
+  Daha önce hazırlanmış gönderim ve onun eki hazırlandığı adresle gider.
 - **Rıza ve çıkış.** Alıcıların hepsi hesaptır (`recipient_sub`), bu yüzden
   `SKYNOTIFY_LIST_CONSENT`'in hesapsız adres kuralı bu gönderime uygulanmaz.
   SkyNotify'ın çıkış kaydı (`mail_unsubscribes`) kuyruğa alırken uygulanır.

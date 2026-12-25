@@ -27,9 +27,14 @@ func TestTagLinkTagsOurOwnPages(t *testing.T) {
 		"https://yildizskylab.com/a?":               "https://yildizskylab.com/a?" + testTags,
 		"https://yildizskylab.com/a?b=1&":           "https://yildizskylab.com/a?b=1&" + testTags,
 		"https://yildizskylab.com/ş/%2F?b":          "https://yildizskylab.com/ş/%2F?b&" + testTags,
-		// The tags it already carries stay, whatever their case.
-		"https://skyl.app/a?utm_source=afis":            "https://skyl.app/a?utm_source=afis&utm_medium=email&utm_campaign=kayitlar",
-		"https://skyl.app/a?UTM_Campaign=x&utm_medium=": "https://skyl.app/a?UTM_Campaign=x&utm_medium=&utm_source=email",
+		// A campaign of its own stays, and so do the other tags.
+		"https://skyl.app/a?utm_campaign=x":                 "https://skyl.app/a?utm_campaign=x&utm_source=email&utm_medium=email",
+		"https://skyl.app/a?UTM_Campaign=x&utm_term=y#z":    "https://skyl.app/a?UTM_Campaign=x&utm_term=y&utm_source=email&utm_medium=email#z",
+		"https://skyl.app/a?utm_content=afis":               "https://skyl.app/a?utm_content=afis&" + testTags,
+		"https://sandbox.yildizskylab.com/sertifika/1":      "https://sandbox.yildizskylab.com/sertifika/1?" + testTags,
+		"https://sandbox-forms.yildizskylab.com/f/a":        "https://sandbox-forms.yildizskylab.com/f/a?" + testTags,
+		"https://events.yildizskylab.com/apiler/tokenlar":   "https://events.yildizskylab.com/apiler/tokenlar?" + testTags,
+		"https://forms.yildizskylab.com/f/a?signature_no=1": "https://forms.yildizskylab.com/f/a?signature_no=1&" + testTags,
 	} {
 		if got := tagLink(link, "kayitlar"); got != want {
 			t.Errorf("tagLink(%q) = %q, want %q", link, got, want)
@@ -70,6 +75,28 @@ func TestTagLinkLeavesOtherAddresses(t *testing.T) {
 		"mailto:info@yildizskylab.com", "tel:+902120000000", "javascript:alert(1)", "ftp://yildizskylab.com/a",
 		// Not read the same way by everyone.
 		"https://yildizskylab.com/a b", "https://yildizskylab.com/?a=1;b=2", "https://yildizskylab.com/?a=%zz", "https://yildizskylab.com/%zz",
+		// They name their own source or medium.
+		"https://skyl.app/a?utm_source=afis",
+		"https://skyl.app/a?UTM_Source=afis&b=1#c",
+		"https://skyl.app/a?utm_medium=social&utm_campaign=x",
+		"https://skyl.app/a?utm_source=",
+		// APIs, files and the sign-in.
+		"https://api.yildizskylab.com/v1/media/7c1e/content?token=a.b",
+		"https://API.yildizskylab.com/u/kayit",
+		"https://sandbox-api.yildizskylab.com/v1/openapi.json",
+		"https://place-api.yildizskylab.com/a",
+		"https://cdn.yildizskylab.com/images/7c1e",
+		"https://sandbox-cdn.yildizskylab.com/images/7c1e",
+		"https://media.yildizskylab.com/a",
+		"https://e.yildizskylab.com/realms/e-skylab/account",
+		"https://sandbox-e.yildizskylab.com/realms/e-skylab",
+		"https://kc-admin.yildizskylab.com/",
+		"https://artlab.yildizskylab.com/api/signin",
+		"https://yildizskylab.com/kvkk-metni.pdf",
+		// A signature may cover the query.
+		"https://dosya.yildizskylab.com/a?partNumber=1&X-Amz-Signature=ab",
+		"https://yildizskylab.com/a?sig=ab",
+		"https://yildizskylab.com/a?token=ab",
 		// The reader's own ways out.
 		SampleUnsubscribeURL,
 		SampleUnsubscribeURL + "?a=1",

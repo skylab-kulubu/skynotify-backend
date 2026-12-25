@@ -2,6 +2,7 @@ package news
 
 import (
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
@@ -16,37 +17,35 @@ const (
 	utmMedium = "email"
 )
 
-// tagLink is link with the utm_source, utm_medium and utm_campaign it does
-// not already carry, campaign being the record's slug, when it opens a page of
-// ours; any other link as it is, and so is one no click is counted on
-// (tracking.Trackable): mailto, the preferences page, an unsubscribe link. The
-// tags go at the end of the query and before the fragment, and every other
-// byte stays as it was written, so an address that depends on its own escaping
-// or order keeps working.
+// tagLink is link with utm_source, utm_medium and, unless it carries one,
+// utm_campaign, the record's slug, when it opens a page of ours; any other
+// link as it is. So is one that names its own source or medium, which half of
+// ours would contradict, and one no click is counted on (tracking.Trackable):
+// mailto, the preferences page, an unsubscribe link. The tags go at the end of
+// the query and before the fragment, and every other byte stays as it was
+// written, so an address that depends on its own escaping or order keeps
+// working.
 func tagLink(link, slug string) string {
 	if !tracking.Trackable(link, "") {
 		return link
 	}
 	parsed, err := url.Parse(link)
-	if err != nil || !ownHost(parsed.Host) {
+	if err != nil || !pageHost(parsed.Host) || !pagePath(parsed.Path) {
 		return link
 	}
 	query, err := url.ParseQuery(parsed.RawQuery)
 	if err != nil {
 		return link
 	}
-	present := make(map[string]bool, len(query))
+	tags := "utm_source=" + utmSource + "&utm_medium=" + utmMedium
+	campaign := "&utm_campaign=" + url.QueryEscape(slug)
 	for key := range query {
-		present[strings.ToLower(key)] = true
-	}
-	var tags []string
-	for _, tag := range [][2]string{{"utm_source", utmSource}, {"utm_medium", utmMedium}, {"utm_campaign", slug}} {
-		if !present[tag[0]] && tag[1] != "" {
-			tags = append(tags, tag[0]+"="+url.QueryEscape(tag[1]))
+		switch key = strings.ToLower(key); {
+		case key == "utm_source", key == "utm_medium", signsAddress(key):
+			return link
+		case key == "utm_campaign":
+			campaign = ""
 		}
-	}
-	if len(tags) == 0 {
-		return link
 	}
 	address, fragment, hasFragment := strings.Cut(link, "#")
 	switch {
@@ -55,7 +54,7 @@ func tagLink(link, slug string) string {
 	case !strings.HasSuffix(address, "?") && !strings.HasSuffix(address, "&"):
 		address += "&"
 	}
-	tagged := address + strings.Join(tags, "&")
+	tagged := address + tags + campaign
 	if hasFragment {
 		tagged += "#" + fragment
 	}
@@ -66,18 +65,49 @@ func tagLink(link, slug string) string {
 	return tagged
 }
 
-// ownHost reports whether host, as a link writes it, is the club's:
-// yildizskylab.com, a subdomain of it, or skyl.app. One with a port, or with a
-// letter outside ASCII, is not taken for ours: strings.ToLower turns İ into i,
-// which a browser does not.
-func ownHost(host string) bool {
+// notPages are the names under yildizskylab.com that serve no page a visit is
+// counted on: the APIs, the files (cdn is core's CDN_BASE) and Keycloak's
+// sign-in and console.
+var notPages = map[string]bool{"api": true, "place-api": true, "cdn": true, "media": true, "e": true, "kc-admin": true}
+
+// pageHost reports whether host, as a link writes it, serves the club's
+// pages: yildizskylab.com, a subdomain of it but notPages and their sandbox-
+// ones, or skyl.app. One with a port, or with a letter outside ASCII, is not
+// taken for ours: strings.ToLower turns İ into i, which a browser does not.
+func pageHost(host string) bool {
 	for i := 0; i < len(host); i++ {
 		if host[i] >= 0x80 || host[i] == ':' {
 			return false
 		}
 	}
 	host = strings.ToLower(host)
-	return host == "yildizskylab.com" || strings.HasSuffix(host, ".yildizskylab.com") || host == "skyl.app"
+	if host == "yildizskylab.com" || host == "skyl.app" {
+		return true
+	}
+	names, ours := strings.CutSuffix(host, ".yildizskylab.com")
+	if !ours {
+		return false
+	}
+	for name := range strings.SplitSeq(names, ".") {
+		if notPages[strings.TrimPrefix(name, "sandbox-")] {
+			return false
+		}
+	}
+	return true
+}
+
+// pagePath reports whether p is a page's path on such a host: not its /api,
+// and not a file (kvkk-metni.pdf).
+func pagePath(p string) bool {
+	p = strings.ToLower(p)
+	return p != "/api" && !strings.HasPrefix(p, "/api/") && path.Ext(p) == ""
+}
+
+// signsAddress reports whether key, lower-cased, is a query's signature or
+// the token that carries one: a storage address (X-Amz-Signature) is refused
+// once anything is added to its query.
+func signsAddress(key string) bool {
+	return strings.HasSuffix(key, "signature") || key == "sig" || key == "token"
 }
 
 // tagBody is body with the address of each <a> as tagLink writes it; every
