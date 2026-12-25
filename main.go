@@ -490,6 +490,7 @@ func main() {
 		ManualInbox:  manualInbox,
 		Schedule:     newsApprovalSchedule,
 		InboxMetrics: inboxMetrics,
+		NDRMailboxes: bounceReaderConfig.Mailboxes,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)

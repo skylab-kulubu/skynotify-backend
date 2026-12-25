@@ -487,12 +487,17 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   onaycı ya da isteğin sahibi). Yalnız toplamlar: `sent`, `skipped`
   (kuralla gönderilmeyen: bastırılmış ya da çıkmış adres, kapatılmış
   kategori, etkin olmayan hesap, ortak adres, ayrılmış alan adı, iptal),
-  `failed`, `pending` (işlenen dahil); kişi kişi gönderimde bütün
+  `failed`, `pending` (işlenen dahil), `undelivered` (kalıcı geri dönen;
+  bilinmiyorsa `null`, `GET /mail_tasks/report` ile aynı kural); kişi kişi gönderimde bütün
   gönderimlerin tek toplamı, gönderim başına satır yok; ad ve adres yok.
   Takipli gönderimlerin `tracking` toplamı (`tracked_recipients`,
   `opened` = `unique_likely_human_opens`, `clicked` = `unique_clickers`)
-  hiç gizlenmez; takipli alıcı sayısı ne olursa olsun görünür
-  (`tracking_withheld` eski istemciler için kalır, hep `false`). Bekleyen, geri gönderilmiş, reddedilmiş ve süresi
+  takipli alıcı sayısı ne olursa olsun görünür ve `tracking_withheld`
+  `false`'tur. `skynotify:access` taşımayan Leader'da iki kural daha vardır:
+  sonucu yalnız ekip postasında ve isteğin gittiği her ekibin hâlâ
+  lideriyken görür (her okumada core'a sorulur; değilse ya da core cevap
+  vermezse `result` yoktur), takipli alıcı 10'dan azsa `tracking: null` ve
+  `tracking_withheld: true` döner. Kaç kişiye gittiği gizlenmez. Bekleyen, geri gönderilmiş, reddedilmiş ve süresi
   dolmuş istekte `result` yoktur. Sonuç okunamazsa (2 sn bütçe, DB
   hatası) istek yine `200` döner ve günlüğe yazılır: teslim toplamları
   okunamadıysa `result` hiç yoktur, yalnız takip okunamadıysa `tracking:

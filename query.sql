@@ -3036,9 +3036,17 @@ FROM unnest(sqlc.arg(task_ids)::uuid[]) WITH ORDINALITY AS t(task_id, position);
 -- /mail_approvals/{id} result): one row per recipient. A skipped row is
 -- mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 -- preference: opted_out, inactive or ambiguous, cancelled); failed is every
--- other failed row; pending counts processing too.
+-- other failed row; pending counts processing too. undelivered: a hard bounce
+-- came, whatever the row says; first_sent_at and last_sent_at are for
+-- bounce.Reader.Known, now while none went out.
 -- name: CountMailTasksOutcomes :one
 WITH outcomes AS (SELECT q.status,
+                     q.sent_at,
+                     EXISTS (SELECT 1
+                             FROM mail_bounces b
+                             WHERE b.queue_id = q.id
+                               AND b.kind = 'hard'
+                               AND b.recipient_matched) AS undelivered,
                      q.status = 'failed'
                          AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
                          OR COALESCE(q.error, '') LIKE 'suppressed:%'
@@ -3048,7 +3056,10 @@ WITH outcomes AS (SELECT q.status,
 SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE skipped)                             AS skipped,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
-       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending
+       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
+       count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
+       COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes;
 
 -- Takes a request's row lock without waiting for it: a request someone else is

@@ -1781,8 +1781,13 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.MailApprovalTracking"
                     },
                     "tracking_withheld": {
-                        "description": "Always false: kept for older clients, which read true as opens and clicks withheld.",
+                        "description": "True when tracking is null because fewer than 10 recipients are tracked. Only for a Leader without skynotify:access; false for everyone else.",
                         "type": "boolean"
+                    },
+                    "undelivered": {
+                        "description": "Recipients whose mail was refused for good (a hard bounce), at the relay or later: in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).",
+                        "type": "integer",
+                        "x-nullable": true
                     }
                 },
                 "type": "object"
@@ -8096,7 +8101,7 @@ const docTemplate = `{
         },
         "/mail_approvals/{id}": {
             "get": {
-                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. channels and inbox say where it goes and what its inbox items say, channel_counts at most how many people each channel reaches, counted now, before their preferences, which are read as it is sent. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; inbox, the items written and who got none, by why; tracking, the opens and clicks of its tracked sends summed, shown whatever the number of tracked recipients; tracking_withheld is always false), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
+                "description": "A request whole — with how many it would reach, the mail it would queue rendered by the mailer from the template version it is pinned to (preview.html is operator HTML: show it only in a sandboxed iframe), and its history — for an approver, whoever reads every send (skynotify:mails:read; read only: the decisions stay the approver's, accept, decline and resubmit the submitter's) or its submitter; to anyone else it is not found. channels and inbox say where it goes and what its inbox items say, channel_counts at most how many people each channel reaches, counted now, before their preferences, which are read as it is sent. An approved request has result: how its sends went, in totals only (sent, skipped, failed, pending; undelivered, refused for good, null when not known; inbox, the items written and who got none, by why; tracking, the opens and clicks of its tracked sends summed), with no person in it and one total for a request to people, never a row per send; it needs no skynotify:mails:read. A Leader without skynotify:access has result only for Team mail, and only while core says, asked at each read, that they lead every Team it went to; of fewer than 10 tracked recipients they get tracking null and tracking_withheld true. Everyone else gets tracking whatever the number, and tracking_withheld false. Any other request has none. Reading the result never fails the read: totals not read in time leave the answer without result, opens and clicks not read in time leave tracking null. preview_recipient is whose mail the preview is: the first of its people, or for a list the submitter, as if they were on it; it is given also when the preview does not render. A request undecided past its deadline reads as expired; reading writes nothing and mails no one — the sweep, within a minute, records the expiry and tells the submitter.",
                 "operationId": "getMailApproval",
                 "parameters": [
                     {

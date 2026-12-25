@@ -7,8 +7,8 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/ptr"
 )
 
-// An approved request's opens and clicks are summed over its tracked sends
-// and never withheld: a send
+// An approved request's opens and clicks are summed over its tracked sends,
+// whoever reads them: a send
 // in the system lane is summed as any other, whatever the number of tracked
 // recipients.
 func TestApprovalTrackingSumsTheSends(t *testing.T) {
@@ -60,5 +60,23 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 			got.Opened != tt.want.Opened || !ptr.Equal(got.Clicked, tt.want.Clicked))) {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// A Leader's seat is told the opens and clicks of ten tracked people or more;
+// of fewer it is told only that they are few, and of nobody nothing.
+func TestWithholdFewTrackedPeople(t *testing.T) {
+	for tracked, want := range map[int]struct{ given, withheld bool }{
+		0: {false, false}, 1: {false, true}, 9: {false, true}, 10: {true, false},
+	} {
+		result := MailApprovalResult{Sent: 12, Tracking: &MailApprovalTracking{TrackedRecipients: tracked}}
+		result.withholdFew()
+		if (result.Tracking != nil) != want.given || result.TrackingWithheld != want.withheld || result.Sent != 12 {
+			t.Errorf("%d tracked: %+v", tracked, result)
+		}
+	}
+	untracked := MailApprovalResult{Sent: 3}
+	if untracked.withholdFew(); untracked.TrackingWithheld {
+		t.Error("untracked reads as few")
 	}
 }

@@ -2,24 +2,29 @@ package handlers
 
 import (
 	"context"
+	"slices"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
+	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
 // MailApprovalResult is how an approved request's sends went, in totals only:
 // its submitter reads it without skynotify:mails:read, which the send's own
 // screens take. No person is in it, and a request
 // to people, one send each, has one total, never a row per send. Opens and
-// clicks are summed over its tracked sends, never withheld:
+// clicks are summed over its tracked sends:
 // tracking, those opens and clicks, is null when none was
 // tracked, when no totals are kept (a year after a send to fewer than 10), or
-// when they could not be read in time; tracking_withheld is kept for older
-// clients and is always false. It has no comment of its own, which would
-// become its type's description in the OpenAPI document.
+// when they could not be read in time. A Leader without skynotify:access is
+// not told them of fewer than 10 tracked people (withholdFew). tracking has
+// no comment of its own, which would become its type's description in the
+// OpenAPI document.
 type MailApprovalResult struct {
 	// Recipients it went out to (one a delivery report later said does not exist included).
 	Sent int64 `json:"sent"`
@@ -29,10 +34,12 @@ type MailApprovalResult struct {
 	Failed int64 `json:"failed"`
 	// Recipients still queued or being sent.
 	Pending int64 `json:"pending"`
+	// Recipients whose mail was refused for good (a hard bounce), at the relay or later: in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).
+	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// The inbox items its sends wrote, and who got none, by why; null when it does not go to the inbox, or the numbers could not be read in time.
 	Inbox    *mailer.InboxCounts   `json:"inbox" extensions:"x-nullable"`
 	Tracking *MailApprovalTracking `json:"tracking"`
-	// Always false: kept for older clients, which read true as opens and clicks withheld.
+	// True when tracking is null because fewer than 10 recipients are tracked. Only for a Leader without skynotify:access; false for everyone else.
 	TrackingWithheld bool `json:"tracking_withheld"`
 }
 
@@ -69,6 +76,13 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 	}
 	result := &MailApprovalResult{Sent: counts.Sent, Skipped: counts.Skipped, Failed: counts.Failed, Pending: counts.Pending}
 	ctx, cancel = context.WithTimeout(c.Context(), trackingReadBudget)
+	reader, err := bounce.ReadReader(ctx, h.db, h.ndrMailboxes)
+	cancel()
+	if err != nil {
+		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read whether an approved request's bounces are known; result without them")
+	}
+	result.Undelivered = knownCount(reader.Known(counts.FirstSentAt, counts.LastSentAt, h.now()), counts.Undelivered)
+	ctx, cancel = context.WithTimeout(c.Context(), trackingReadBudget)
 	result.Inbox, err = approvalInboxCounts(ctx, h.db.Queries, taskIDs)
 	cancel()
 	if err != nil {
@@ -81,6 +95,44 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 	}
 	result.Tracking = approvalTracking(sends)
 	return result
+}
+
+// readsResult says the caller, who may read the request a, reads its result
+// too. With skynotify:access they do. A Leader without it reads only what
+// came of Team mail to Teams they lead, each of them, as core says now: one
+// whose leadership is over does not, nor does anyone while core does not say.
+func (h *mailApprovalHandlerImpl) readsResult(ctx context.Context, caller approvalCaller, a database.MailApproval) bool {
+	if !caller.teamSeat {
+		return true
+	}
+	if h.teams == nil || len(a.TeamIds) == 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, trackingReadBudget)
+	defer cancel()
+	led, err := h.teams.LedNow(ctx, caller.sub)
+	if err != nil {
+		log.Warn().Ctx(ctx).Err(err).Str("event", "team_mail_leadership_unavailable").Str("approval_id", a.ID.String()).Msg("Team mail: core did not say which Teams the caller leads; request read without result")
+		return false
+	}
+	for _, id := range a.TeamIds {
+		if !slices.ContainsFunc(led, func(team teams.Team) bool { return team.ID == id }) {
+			return false
+		}
+	}
+	return true
+}
+
+// withholdFew leaves out the opens and clicks of fewer than
+// tracking.TotalsMinRecipients tracked people, and says so: a Leader knows
+// everyone in a small Team. How many the mail went to is always told. Of
+// nobody tracked nothing is known, which is not few.
+func (r *MailApprovalResult) withholdFew() {
+	if r.Tracking == nil || r.Tracking.TrackedRecipients >= tracking.TotalsMinRecipients {
+		return
+	}
+	r.TrackingWithheld = r.Tracking.TrackedRecipients > 0
+	r.Tracking = nil
 }
 
 // trackedSends is the request's tracked sends and each one's counts as GET

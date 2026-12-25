@@ -138,7 +138,9 @@ type Querier interface {
 	// /mail_approvals/{id} result): one row per recipient. A skipped row is
 	// mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 	// preference: opted_out, inactive or ambiguous, cancelled); failed is every
-	// other failed row; pending counts processing too.
+	// other failed row; pending counts processing too. undelivered: a hard bounce
+	// came, whatever the row says; first_sent_at and last_sent_at are for
+	// bounce.Reader.Known, now while none went out.
 	CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error)
 	CountMailingLists(ctx context.Context, search *string) (int64, error)
 	CountNotificationTypeRevisions(ctx context.Context, type_ string) (int64, error)
