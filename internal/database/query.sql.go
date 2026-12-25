@@ -4019,6 +4019,27 @@ func (q *Queries) GetMailApproval(ctx context.Context, id uuid.UUID) (GetMailApp
 	return i, err
 }
 
+const getMailApprovalRevision = `-- name: GetMailApprovalRevision :one
+SELECT COALESCE(max(e.seq), 0)::int                                                       AS revision,
+       COALESCE(max(e.seq) FILTER (WHERE e.kind IN ('submitted', 'resubmitted')), 0)::int AS submitted_revision
+FROM mail_approval_events e
+WHERE e.approval_id = $1
+`
+
+type GetMailApprovalRevisionRow struct {
+	Revision          int `json:"revision"`
+	SubmittedRevision int `json:"submitted_revision"`
+}
+
+// What a request is at now, and what its last submission made it. The caller
+// holds its row lock.
+func (q *Queries) GetMailApprovalRevision(ctx context.Context, approvalID uuid.UUID) (GetMailApprovalRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getMailApprovalRevision, approvalID)
+	var i GetMailApprovalRevisionRow
+	err := row.Scan(&i.Revision, &i.SubmittedRevision)
+	return i, err
+}
+
 const getMailEngineState = `-- name: GetMailEngineState :one
 WITH failed AS (SELECT q.id,
                        q.task_id,
@@ -4751,7 +4772,9 @@ const getMailTaskEventFacts = `-- name: GetMailTaskEventFacts :one
 SELECT mt.id,
        mt.sent_by,
        mt.sent_by_service,
-       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id)::boolean AS approved_in_core,
+       -- core made it itself: one a person scheduled and core approved a newer
+       -- version of is the person's.
+       EXISTS (SELECT 1 FROM news_send_approvals a WHERE a.task_id = mt.id AND a.sent_by = mt.sent_by)::boolean AS approved_in_core,
        mt.created_at,
        mt.erase_after_send,
        mt.paused_at,
@@ -5194,6 +5217,26 @@ func (q *Queries) GetNewsSendApprovalByKey(ctx context.Context, arg GetNewsSendA
 	return i, err
 }
 
+const getNewsSendApprovalByTask = `-- name: GetNewsSendApprovalByTask :one
+SELECT expected_version, request_sha256
+FROM news_send_approvals
+WHERE task_id = $1
+`
+
+type GetNewsSendApprovalByTaskRow struct {
+	ExpectedVersion int    `json:"expected_version"`
+	RequestSha256   string `json:"request_sha256"`
+}
+
+// The approval a scheduled News send already goes out by, when core approved a
+// version for its audience before.
+func (q *Queries) GetNewsSendApprovalByTask(ctx context.Context, taskID uuid.UUID) (GetNewsSendApprovalByTaskRow, error) {
+	row := q.db.QueryRow(ctx, getNewsSendApprovalByTask, taskID)
+	var i GetNewsSendApprovalByTaskRow
+	err := row.Scan(&i.ExpectedVersion, &i.RequestSha256)
+	return i, err
+}
+
 const getNewsSendByAudience = `-- name: GetNewsSendByAudience :one
 SELECT mt.id,
        (mt.cancelled_at IS NOT NULL)::boolean AS cancelled,
@@ -5247,7 +5290,8 @@ SELECT mt.sent_by,
        a.approved_by,
        a.requested_by,
        a.self_approved,
-       a.expected_version
+       a.expected_version,
+       a.sent_by                 AS approval_sent_by
 FROM mail_tasks mt
          LEFT JOIN news_send_approvals a ON a.task_id = mt.id
 WHERE mt.id = $1
@@ -5265,6 +5309,7 @@ type GetNewsSendSourceRow struct {
 	RequestedBy      *string `json:"requested_by"`
 	SelfApproved     *bool   `json:"self_approved"`
 	ExpectedVersion  *int    `json:"expected_version"`
+	ApprovalSentBy   *string `json:"approval_sent_by"`
 }
 
 // A News send's record, its numbers at queueing and, when it was approved in
@@ -5284,6 +5329,7 @@ func (q *Queries) GetNewsSendSource(ctx context.Context, id uuid.UUID) (GetNewsS
 		&i.RequestedBy,
 		&i.SelfApproved,
 		&i.ExpectedVersion,
+		&i.ApprovalSentBy,
 	)
 	return i, err
 }
@@ -7152,7 +7198,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 }
 
 const listLastMailApprovalEvents = `-- name: ListLastMailApprovalEvents :many
-SELECT DISTINCT ON (approval_id) id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at
+SELECT DISTINCT ON (approval_id) id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at, seen_revision
 FROM mail_approval_events
 WHERE approval_id = ANY ($1::uuid[])
 ORDER BY approval_id, seq DESC
@@ -7179,6 +7225,7 @@ func (q *Queries) ListLastMailApprovalEvents(ctx context.Context, approvalIds []
 			&i.Changes,
 			&i.TaskID,
 			&i.CreatedAt,
+			&i.SeenRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -7191,7 +7238,7 @@ func (q *Queries) ListLastMailApprovalEvents(ctx context.Context, approvalIds []
 }
 
 const listMailApprovalEvents = `-- name: ListMailApprovalEvents :many
-SELECT id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at
+SELECT id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at, seen_revision
 FROM mail_approval_events
 WHERE approval_id = $1
 ORDER BY seq
@@ -7217,6 +7264,7 @@ func (q *Queries) ListMailApprovalEvents(ctx context.Context, approvalID uuid.UU
 			&i.Changes,
 			&i.TaskID,
 			&i.CreatedAt,
+			&i.SeenRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -11507,7 +11555,7 @@ func (q *Queries) RecordCSVDownload(ctx context.Context, arg RecordCSVDownloadPa
 }
 
 const recordMailApprovalEvent = `-- name: RecordMailApprovalEvent :one
-INSERT INTO mail_approval_events (approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at)
+INSERT INTO mail_approval_events (approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, seen_revision, created_at)
 SELECT $1,
        COALESCE(max(e.seq), 0) + 1,
        $2,
@@ -11516,21 +11564,23 @@ SELECT $1,
        $5,
        $6,
        $7,
-       $8
+       $8,
+       $9
 FROM mail_approval_events e
 WHERE e.approval_id = $1
-RETURNING id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at
+RETURNING id, approval_id, seq, kind, actor_sub, actor_name, note, changes, task_id, created_at, seen_revision
 `
 
 type RecordMailApprovalEventParams struct {
-	ApprovalID uuid.UUID             `json:"approval_id"`
-	Kind       MailApprovalEventKind `json:"kind"`
-	ActorSub   *string               `json:"actor_sub"`
-	ActorName  *string               `json:"actor_name"`
-	Note       *string               `json:"note"`
-	Changes    []byte                `json:"changes"`
-	TaskID     *uuid.UUID            `json:"task_id"`
-	At         time.Time             `json:"at"`
+	ApprovalID   uuid.UUID             `json:"approval_id"`
+	Kind         MailApprovalEventKind `json:"kind"`
+	ActorSub     *string               `json:"actor_sub"`
+	ActorName    *string               `json:"actor_name"`
+	Note         *string               `json:"note"`
+	Changes      []byte                `json:"changes"`
+	TaskID       *uuid.UUID            `json:"task_id"`
+	SeenRevision *int                  `json:"seen_revision"`
+	At           time.Time             `json:"at"`
 }
 
 // Numbered after the request's last event; the caller holds its row lock.
@@ -11543,6 +11593,7 @@ func (q *Queries) RecordMailApprovalEvent(ctx context.Context, arg RecordMailApp
 		arg.Note,
 		arg.Changes,
 		arg.TaskID,
+		arg.SeenRevision,
 		arg.At,
 	)
 	var i MailApprovalEvent
@@ -11557,6 +11608,7 @@ func (q *Queries) RecordMailApprovalEvent(ctx context.Context, arg RecordMailApp
 		&i.Changes,
 		&i.TaskID,
 		&i.CreatedAt,
+		&i.SeenRevision,
 	)
 	return i, err
 }
@@ -12257,6 +12309,91 @@ func (q *Queries) ReplaceMailTaskDraft(ctx context.Context, arg ReplaceMailTaskD
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replaceNewsSendApproval = `-- name: ReplaceNewsSendApproval :exec
+INSERT INTO news_send_approvals (task_id, sent_by, idempotency_key, request_sha256, approved_in, approved_by,
+                                 requested_by, self_approved, expected_version, result)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8,
+        $9, $10)
+ON CONFLICT (task_id) DO UPDATE
+    SET sent_by          = EXCLUDED.sent_by,
+        idempotency_key  = EXCLUDED.idempotency_key,
+        request_sha256   = EXCLUDED.request_sha256,
+        approved_in      = EXCLUDED.approved_in,
+        approved_by      = EXCLUDED.approved_by,
+        requested_by     = EXCLUDED.requested_by,
+        self_approved    = EXCLUDED.self_approved,
+        expected_version = EXCLUDED.expected_version,
+        result           = EXCLUDED.result,
+        created_at       = now()
+`
+
+type ReplaceNewsSendApprovalParams struct {
+	TaskID          uuid.UUID `json:"task_id"`
+	SentBy          string    `json:"sent_by"`
+	IdempotencyKey  string    `json:"idempotency_key"`
+	RequestSha256   string    `json:"request_sha256"`
+	ApprovedIn      string    `json:"approved_in"`
+	ApprovedBy      string    `json:"approved_by"`
+	RequestedBy     *string   `json:"requested_by"`
+	SelfApproved    bool      `json:"self_approved"`
+	ExpectedVersion int       `json:"expected_version"`
+	Result          []byte    `json:"result"`
+}
+
+// The approval of the version a scheduled News send goes out with now, in place
+// of the one of the version before. The caller holds the send's row and has
+// found the key unused, under LockNewsSource.
+func (q *Queries) ReplaceNewsSendApproval(ctx context.Context, arg ReplaceNewsSendApprovalParams) error {
+	_, err := q.db.Exec(ctx, replaceNewsSendApproval,
+		arg.TaskID,
+		arg.SentBy,
+		arg.IdempotencyKey,
+		arg.RequestSha256,
+		arg.ApprovedIn,
+		arg.ApprovedBy,
+		arg.RequestedBy,
+		arg.SelfApproved,
+		arg.ExpectedVersion,
+		arg.Result,
+	)
+	return err
+}
+
+const replaceScheduledNews = `-- name: ReplaceScheduledNews :exec
+UPDATE mail_tasks
+SET source_version  = $1::int,
+    source_snapshot = $2::jsonb,
+    category        = CASE WHEN category IS NULL THEN NULL ELSE $3::text END,
+    inbox           = $4::jsonb,
+    channels        = CASE WHEN 'email' = ANY (channels) THEN channels ELSE 'email'::text || channels END
+WHERE id = $5
+  AND schedule_state = 'scheduled'
+  AND source_kind = 'news'
+`
+
+type ReplaceScheduledNewsParams struct {
+	SourceVersion  int       `json:"source_version"`
+	SourceSnapshot []byte    `json:"source_snapshot"`
+	Category       string    `json:"category"`
+	Inbox          []byte    `json:"inbox"`
+	ID             uuid.UUID `json:"id"`
+}
+
+// The version of its record core approved for the audience of a scheduled News
+// send, in place of the one it was scheduled with, beside SetMailTaskSchedule
+// in its transaction. It is a mail, whatever the send was to be.
+func (q *Queries) ReplaceScheduledNews(ctx context.Context, arg ReplaceScheduledNewsParams) error {
+	_, err := q.db.Exec(ctx, replaceScheduledNews,
+		arg.SourceVersion,
+		arg.SourceSnapshot,
+		arg.Category,
+		arg.Inbox,
+		arg.ID,
+	)
+	return err
 }
 
 const requeueFailedRows = `-- name: RequeueFailedRows :execrows

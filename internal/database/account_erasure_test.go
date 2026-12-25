@@ -416,6 +416,9 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		t.Errorf("counts = %v\nwant     %v", counts, wantCounts)
 	}
 
+	// The request that loses its content says so: a revision more.
+	emptied := queryString(t, store, `SELECT id::text FROM mail_approval_events
+		WHERE approval_id = '60000000-0000-4000-8000-000000000006' AND seq = 3 AND kind = 'edited' AND actor_sub IS NULL`)
 	assertOnlyChanged(t, before, after, map[string][]string{
 		"recipients": {"30000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000002"},
 		"mailing_list_recipients": {
@@ -460,6 +463,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 			"70000000-0000-4000-8000-000000000011", "70000000-0000-4000-8000-000000000022",
 			"70000000-0000-4000-8000-000000000032", "70000000-0000-4000-8000-000000000033",
 			"70000000-0000-4000-8000-000000000061", "70000000-0000-4000-8000-000000000071",
+			*emptied,
 		},
 		// Deniz's own item, and Ayşe's that name Deniz; her other item stays.
 		"inbox_items":          {"81000000-0000-4000-8000-000000000001", "81000000-0000-4000-8000-000000000002", "81000000-0000-4000-8000-000000000004"},

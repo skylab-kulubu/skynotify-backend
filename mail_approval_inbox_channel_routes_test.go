@@ -37,7 +37,7 @@ type channelAnswer struct {
 // adressiz too and is a Keycloak group elif may submit to.
 func approvalInboxWorld(t *testing.T, on bool, metrics *handlers.InboxMetrics) *teamWorld {
 	t.Helper()
-	w := newTeamWorldWith(t, handlers.MailApprovalOptions{ManualInbox: on, InboxMetrics: metrics})
+	w := newTeamWorldWith(t, handlers.MailApprovalOptions{ManualInbox: on, Schedule: true, InboxMetrics: metrics})
 	w.directory.groups[teamWeblab.String()] = append(w.directory.groups[teamWeblab.String()], adressiz.user())
 	return w
 }

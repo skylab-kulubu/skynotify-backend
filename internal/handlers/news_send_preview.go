@@ -53,7 +53,7 @@ type NewsSendAvailability struct {
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
-	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox, ScheduleAvailable: h.options.Enabled})
+	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox, ScheduleAvailable: h.options.Enabled && h.options.Schedule})
 }
 
 // newsMail is a News send's mail before any recipient: the record, its
