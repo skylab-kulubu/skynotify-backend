@@ -345,6 +345,7 @@ type Querier interface {
 	FindMailTaskDraftSend(ctx context.Context, arg FindMailTaskDraftSendParams) (FindMailTaskDraftSendRow, error)
 	// Accept only this still-live lease. A retry that cannot fit within the
 	// original deadline becomes terminal without another claim.
+	// An expired row keeps why it last waited, for whoever is asked about it.
 	FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error)
 	// Account mail went to these suppressed addresses anyway.
 	FlagSuppressionsExempt(ctx context.Context, addresses []string) error
