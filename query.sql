@@ -2883,13 +2883,13 @@ WHERE NOT mt.test_send
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox)
 VALUES (sqlc.arg(submitter_sub), sqlc.narg(submitter_name), sqlc.narg(submitter_email),
         sqlc.arg(submitter_email_unverified), sqlc.arg(template_id),
         sqlc.arg(template_version_id), sqlc.narg(mail_list_id), sqlc.narg(form_source_id), sqlc.arg(body_variables), sqlc.arg(at), sqlc.arg(at),
         sqlc.arg(deadline_at), sqlc.arg(at), sqlc.arg(tracking_requested)::boolean, sqlc.narg(purpose)::text,
         sqlc.narg(category)::text, sqlc.narg(transactional_statement)::boolean, sqlc.narg(commercial_content_absent)::boolean,
-        sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[])
+        sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[], sqlc.arg(channels)::text[], sqlc.narg(inbox)::jsonb)
 RETURNING *;
 
 -- The people a request goes to, in the order submitted, replacing whoever it
@@ -2973,6 +2973,23 @@ SET body_variables = sqlc.arg(body_variables),
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- An approver's edit of where a request goes and what its inbox items say.
+-- name: SetMailApprovalChannels :one
+UPDATE mail_approvals
+SET channels   = sqlc.arg(channels)::text[],
+    inbox      = sqlc.narg(inbox)::jsonb,
+    updated_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- What an approved request's sends wrote to inboxes, one row a send that goes
+-- there (mail_tasks.inbox_counts).
+-- name: ListMailTasksInboxCounts :many
+SELECT inbox_counts
+FROM mail_tasks
+WHERE id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND inbox_counts IS NOT NULL;
+
 -- A resubmission: what would be sent, as the submitter now fills it in,
 -- pinned to the version published now, pending again with a new deadline. Its
 -- people are written beside it (ClearMailApprovalRecipients, then
@@ -2992,6 +3009,8 @@ SET state               = 'pending',
     commercial_content_absent = sqlc.narg(commercial_content_absent)::boolean,
     own_event_statement       = sqlc.narg(own_event_statement)::boolean,
     team_ids                  = sqlc.narg(team_ids)::uuid[],
+    channels            = sqlc.arg(channels)::text[],
+    inbox               = sqlc.narg(inbox)::jsonb,
     submitted_at        = sqlc.arg(at),
     deadline_at         = sqlc.arg(deadline_at),
     updated_at          = sqlc.arg(at)

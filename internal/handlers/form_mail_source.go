@@ -555,6 +555,7 @@ func (h *mailApprovalHandlerImpl) submitFormSource(c fiber.Ctx, caller approvalC
 			At: now, DeadlineAt: now.Add(mailApprovalDeadline), TrackingRequested: h.mailer.OperatorTrackingAlways(),
 			Purpose: send.purpose.Purpose, Category: send.purpose.Category,
 			TransactionalStatement: send.purpose.TransactionalStatement, CommercialContentAbsent: send.purpose.CommercialContentAbsent,
+			Channels: []string{ChannelEmail},
 		})
 		if err != nil {
 			return err

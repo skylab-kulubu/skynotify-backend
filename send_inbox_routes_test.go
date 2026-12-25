@@ -210,7 +210,6 @@ func TestTheInboxChannelIsRefused(t *testing.T) {
 		} {
 			w.refused("yusuf", http.MethodPost, path, send, fiber.StatusBadRequest, "send.inbox_needs_accounts")
 		}
-		w.refused("elif", http.MethodPost, "/v1/mail_approvals", list, fiber.StatusBadRequest, "send.inbox_not_supported")
 		w.refused("yusuf", http.MethodPost, "/v1/mail_tasks", with(w.groupSend("inbox"), map[string]any{"inbox": nil}), fiber.StatusBadRequest, "send.inbox_invalid")
 		w.nothingWritten()
 		var mode handlers.TrackingMode

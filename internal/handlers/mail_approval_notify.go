@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,9 +85,9 @@ func (notice approvalNotice) decisionNote(view database.GetMailApprovalRow) stri
 		if len(notice.changes) == 0 {
 			return strings.TrimSpace(notice.note)
 		}
-		return withNote("Onaycı göndermeden önce şunları değiştirdi: "+changedVariables(notice.changes)+".", notice.note)
+		return withNote("Onaycı göndermeden önce şunları değiştirdi: "+changedParts(notice.changes)+".", notice.note)
 	case decisionReturned:
-		return withNote("Onaycı şunları değiştirip gönderimi onayına geri gönderdi: "+changedVariables(notice.changes)+
+		return withNote("Onaycı şunları değiştirip gönderimi onayına geri gönderdi: "+changedParts(notice.changes)+
 			". Kabul edersen bu hâliyle gider; etmezsen düzenleyip yeniden sunabilirsin. "+
 			mailTime(view.MailApproval.DeadlineAt)+" tarihine kadar karar vermezsen talebin süresi dolar.", notice.note)
 	case decisionExpired:
@@ -95,11 +96,18 @@ func (notice approvalNotice) decisionNote(view database.GetMailApprovalRow) stri
 	return strings.TrimSpace(notice.note)
 }
 
-func changedVariables(changes []MailApprovalChange) string {
+// changedParts names what an edit changed: the channels, the inbox text, and
+// each variable by its name.
+func changedParts(changes []MailApprovalChange) string {
 	names := make([]string, 0, len(changes))
 	for _, change := range changes {
-		if change.Name != nil {
+		switch {
+		case change.Name != nil:
 			names = append(names, *change.Name)
+		case change.Field == "channels":
+			names = append(names, "gönderim kanalları")
+		case change.Field == "inbox":
+			names = append(names, "uygulama içi kutu metni")
 		}
 	}
 	return strings.Join(names, ", ")
@@ -142,12 +150,13 @@ func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view data
 		requester = deref(view.MailApproval.SubmitterEmail)
 	}
 	link := h.requestURL(view)
-	count, _ := h.recipientCount(ctx, view)
+	count, _, _ := h.recipientCount(ctx, view)
 	return h.notify(ctx, approvalRequestedKey, notice.by, approvers, map[string]interface{}{
 		"RequesterName":  requester,
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
 		"RecipientCount": countText(count),
 		"PreviewUrl":     link + "#preview",
 		"ApproveUrl":     link,
@@ -170,6 +179,7 @@ func (h *mailApprovalHandlerImpl) notifySubmitter(ctx context.Context, view data
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
 		"RecipientCount": h.resolvedRecipientCount(ctx, view),
 		"Decision":       string(notice.decision),
 		"DecidedBy":      notice.decidedBy,
@@ -210,11 +220,15 @@ func countText(n *int64) string {
 
 // resolvedRecipientCount is mail.approval-resolved's RecipientCount. Once a
 // request is approved it is how many it was sent to: its people, one send
-// each, or the mails its one send to a list queued. Before that it is how many
-// it would reach now, as mail.approval-requested says it.
+// each, or the mails its one send to a list queued; the inbox items when it
+// went to the inbox alone. Before that it is how many it would reach now, as
+// mail.approval-requested says it.
 func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, view database.GetMailApprovalRow) string {
+	if view.MailApproval.State == database.MailApprovalStateApproved && !slices.Contains(approvalChannels(view.MailApproval, approvalToGroup(view)), ChannelEmail) {
+		return countText(h.wroteInbox(ctx, view))
+	}
 	if view.MailApproval.State != database.MailApprovalStateApproved || view.MailApproval.MailListID == nil || len(view.TaskIds) != 1 {
-		count, _ := h.recipientCount(ctx, view)
+		count, _, _ := h.recipientCount(ctx, view)
 		return countText(count)
 	}
 	queued, err := h.db.CountMailQueueItemsByTaskId(ctx, database.CountMailQueueItemsByTaskIdParams{TaskID: view.TaskIds[0]})

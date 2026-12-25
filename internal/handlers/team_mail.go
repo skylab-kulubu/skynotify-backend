@@ -228,8 +228,9 @@ func (p *teamPlan) kept() []uuid.UUID {
 
 // planTeams asks, before the lock, everything an approval of Team mail
 // needs: core's leadership now, each kept Team's members (Keycloak), core's
-// preferences in each Team's category, and whom core lets be tracked.
-func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.GetMailApprovalRow, tracked bool) (*teamPlan, error) {
+// preferences in each Team's category, and whom core lets be tracked. With
+// inbox the members without an address count too.
+func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.GetMailApprovalRow, tracked, inbox bool) (*teamPlan, error) {
 	a := view.MailApproval
 	if h.teams == nil || !h.mailer.PurposeAvailable() {
 		return nil, errTeamMailOffAtApproval
@@ -251,11 +252,11 @@ func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.G
 			plan.lostNames = append(plan.lostNames, h.groupName(ctx, id))
 			continue
 		}
-		group, err := h.groupRecipients(ctx, id)
+		members, err := h.groupRecipients(ctx, id, inbox)
 		if err != nil {
 			return nil, err
 		}
-		if group.groupMembers == nil {
+		if members == nil {
 			// Gone from Keycloak since it was picked: dropped, and said so.
 			plan.gone = append(plan.gone, id)
 			continue
@@ -263,17 +264,17 @@ func (h *mailApprovalHandlerImpl) planTeams(ctx context.Context, view database.G
 		purpose := h.queuedPurpose(a)
 		category := teamCategory(id)
 		purpose.Category, purpose.OwnEventStatement = &category, nil
-		verdicts, err := h.mailer.ResolvePreferences(ctx, purpose, group.groupMembers)
+		verdicts, err := h.mailer.ResolvePreferences(ctx, purpose, members)
 		if err != nil {
 			return nil, err
 		}
-		plan.sends = append(plan.sends, teamSendPlan{id: id, purpose: purpose, recipients: group.groupMembers, verdicts: verdicts})
+		plan.sends = append(plan.sends, teamSendPlan{id: id, purpose: purpose, recipients: members, verdicts: verdicts})
 	}
 	onePerPerson(plan.sends)
 	if tracked {
 		for i := range plan.sends {
-			if len(plan.sends[i].recipients) > 0 {
-				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, plan.sends[i].recipients)
+			if addressed := mailer.Addressed(plan.sends[i].recipients); len(addressed) > 0 {
+				plan.sends[i].tracking = h.mailer.ResolveTracking(ctx, addressed)
 			}
 		}
 	}
@@ -299,7 +300,8 @@ func personKey(r mailer.RecipientInfo) string {
 	return "email:" + strings.ToLower(strings.TrimSpace(r.Email))
 }
 
-// onePerPerson leaves each person in one Team's send: the first, in path
+// onePerPerson leaves each person in one Team's send, so one mail and one
+// inbox item: the first, in path
 // order, whose category core did not say they turned off. Someone who turned
 // off every one of their picked Teams stays in the first, where the send
 // records them skipped and mails them nothing.
@@ -427,8 +429,9 @@ func goneTeamsNote(plan *teamPlan) string {
 // queueToTeams queues a Team mail request, locked, as one send per Team in
 // path order, each with its own category and its own people (one mail per
 // person, planTeams). A Team left with nobody is not sent; with nobody at
-// all the request is refused as empty.
-func queueToTeams(ctx context.Context, h *mailApprovalHandlerImpl, q *database.Queries, a database.MailApproval, plan *teamPlan) ([]uuid.UUID, error) {
+// all the request is refused as empty. inbox is the request's inbox channel,
+// nil for none.
+func queueToTeams(ctx context.Context, h *mailApprovalHandlerImpl, q *database.Queries, a database.MailApproval, plan *teamPlan, inbox *mailer.InboxSend) ([]uuid.UUID, error) {
 	if plan == nil || !sameTeams(a.TeamIds, plan.kept()) {
 		return nil, errApprovalChanged
 	}
@@ -447,6 +450,7 @@ func queueToTeams(ctx context.Context, h *mailApprovalHandlerImpl, q *database.Q
 			Tracking:      a.TrackingRequested,
 			Preferences:   send.tracking,
 			Purpose:       send.purpose,
+			Inbox:         inbox,
 		})
 		if err != nil {
 			return nil, err
@@ -463,8 +467,9 @@ func queueToTeams(ctx context.Context, h *mailApprovalHandlerImpl, q *database.Q
 
 // teamRecipientCount is how many people a Team mail request would reach now:
 // the picked Teams' members a send goes to, each person once, and how many it
-// leaves out, each once too. Nil when Keycloak does not say within its budget.
-func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []uuid.UUID) (*int64, *GroupSkipped) {
+// leaves out, each once too, and how many each of channels reaches. Nil when
+// Keycloak does not say within its budget.
+func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []uuid.UUID, channels []string) (*int64, *GroupSkipped, ChannelCounts) {
 	ctx, cancel := context.WithTimeout(ctx, approvalKeycloakBudget)
 	defer cancel()
 	seen := map[string]bool{}
@@ -476,7 +481,7 @@ func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []
 		}
 		if err != nil {
 			log.Warn().Ctx(ctx).Err(err).Str("group_id", id.String()).Msg("could not count a Team mail request's Team")
-			return nil, nil
+			return nil, nil, ChannelCounts{}
 		}
 		for _, m := range members {
 			if key := gocloak.PString(m.ID); !seen[key] {
@@ -485,8 +490,7 @@ func (h *mailApprovalHandlerImpl) teamRecipientCount(ctx context.Context, ids []
 			}
 		}
 	}
-	count := int64(len(groupRecipients(all)))
-	return &count, groupSkipped(all)
+	return reachOf(all, channels)
 }
 
 // TeamAudience is one Team the caller may send Team mail to.

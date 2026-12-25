@@ -332,6 +332,10 @@ type MailApproval struct {
 	TeamIds []uuid.UUID `json:"team_ids"`
 	// When the recipient retention run decided every person of the request: address and name emptied, or an account found. Looked at again once updated_at is later.
 	RecipientRetentionAt *time.Time `json:"-"`
+	// Where the send goes once approved: email, inbox (the people's in-app inbox), or both.
+	Channels []string `json:"channels"`
+	// What the send's inbox items are to say: {title, summary, link}; NULL without the inbox channel, or once the text was erased.
+	Inbox []byte `json:"inbox"`
 }
 
 type MailApprovalEvent struct {
