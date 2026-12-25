@@ -57,7 +57,8 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
 - **Listede adı.** Gönderim listesi, ayrıntı, Özet, rapor ve CSV gönderimi
   kitlesinin adıyla verir, alıcı adıyla değil: `audience.name` "Kayıtlı herkes",
   "2026–2027 yılı üyeleri" ya da ekiplerin kodlarıdır; `kind` `mailing_list`,
-  `mail_list_id` ve `source` boştur.
+  `mail_list_id` ve `source` boştur. Liste aynı adla da aranır (`q`); yıl kısa
+  çizgiyle de yazılabilir (`2026-2027`).
 - **Bir kez.** Bir kaydın postası bir posta kutusuna bir kez gider:
   `mail_queue.source_ref = news:<slug>` ve `(source_ref, lower(recipient_email))`
   kısmi tekil indeksi. Önce ekibe sonra bütün üyelere gönderilirse ekiptekiler
@@ -205,6 +206,22 @@ Zamanlanmış gönderimde iki alan daha vardır, ötekilerde boştur:
 | `fire_error` | `status` `fire_failed` | neden gidemediği: [`schedule.error` kodları](zamanlanmis-gonderim.md) |
 
 Yeniden denenen gönderimde `fire_error` boştur; yalnız vazgeçilince dolar.
+
+Duraklatılan ya da iptal edilen gönderimi `stopped` söyler; okuyan önce
+`stopped`'a, sonra `status`'a bakar. Duraklatılan gönderimin `status`'u
+`sending`'dir, gitmeyen adres varsa `failed`: hata oranından kendiliğinden
+duraklayan gönderim `failed` ve `stopped: paused` döner.
+
+| `stopped` | Ne oldu | `remaining` |
+|---|---|---|
+| `paused` | duraklatıldı, sürdürülünce devam eder | bekleyen kişi (gönderilmekte olan dahil) |
+| `cancelled_partway` | başladıktan sonra iptal edildi | iptal yüzünden gitmeyen kişi; iptalde bekleyen kalmamışsa `0` |
+| `cancelled_before_time` | saatinden önce iptal edildi | boş: kitle hiç okunmadı |
+
+Öteki gönderimlerde ve bekleyeni kalmamış duraklatılmış gönderimde ikisi de
+boştur. `cancelled_partway` sayısı, gönderilmekte olan alıcı
+(`recipient_counts.processing`) bitene kadar artabilir. Eksik kalanlara sonradan
+gönderilmesi onu düşürmez.
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 

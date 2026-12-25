@@ -1213,7 +1213,17 @@ WHERE NOT mt.test_send
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold($2::text)) > 0
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($2::text)) > 0)))
        OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold($2::text)) > 0
-       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($2::text)) > 0)
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($2::text)) > 0
+       -- A News send's audience, as newsAudienceName names it; a year is found
+       -- with a hyphen too.
+       OR strpos(translate(skynotify_search_fold(CASE
+              WHEN mt.source_kind IS NULL THEN ''
+              WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+              WHEN mt.source_audience LIKE 'year\_members:%'
+                  THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+              WHEN mt.source_audience LIKE 'teams:%'
+                  THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+              ELSE '' END), '–', '-'), translate(skynotify_search_fold($2::text), '–', '-')) > 0)
   AND ($3::timestamptz IS NULL OR mt.created_at >= $3::timestamptz)
   AND ($4::timestamptz IS NULL OR mt.created_at < $4::timestamptz)
   AND ($5::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($5::text[]))
@@ -7933,7 +7943,17 @@ WITH page AS (SELECT mt.id
                                       AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold($5::text)) > 0
                                           OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($5::text)) > 0)))
                     OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold($5::text)) > 0
-                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($5::text)) > 0)
+                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($5::text)) > 0
+                    -- A News send's audience, as newsAudienceName names it; a year is found
+                    -- with a hyphen too.
+                    OR strpos(translate(skynotify_search_fold(CASE
+                           WHEN mt.source_kind IS NULL THEN ''
+                           WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+                           WHEN mt.source_audience LIKE 'year\_members:%'
+                               THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+                           WHEN mt.source_audience LIKE 'teams:%'
+                               THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+                           ELSE '' END), '–', '-'), translate(skynotify_search_fold($5::text), '–', '-')) > 0)
                 AND ($6::timestamptz IS NULL OR mt.created_at >= $6::timestamptz)
                 AND ($7::timestamptz IS NULL OR mt.created_at < $7::timestamptz)
                 AND ($8::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($8::text[]))
@@ -8133,8 +8153,9 @@ type ListMailTaskSendsRow struct {
 // as mail_task_status derives it, and its recipients by status. A NULL task_id
 // lists every send and a NULL filter keeps every send (GET /mail_tasks):
 // search matches the template's name, key or subject, the list's name, the
-// Forms form's title, an approved send's requester, or, on a send to people
-// (no list, no Forms source, not a News send), a recipient's address or name
+// Forms form's title, a News send's audience by its name, an approved send's
+// requester, or, on a send to people (no list, no Forms source, not a News
+// send), a recipient's address or name
 // (a scheduled one's before it fires too), as skynotify_search_fold() compares
 // them; created_from and created_before
 // bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
@@ -8278,7 +8299,17 @@ WITH matching AS (SELECT mt.id,
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold($6::text)) > 0
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold($6::text)) > 0)))
        OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold($6::text)) > 0
-       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($6::text)) > 0)
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold($6::text)) > 0
+       -- A News send's audience, as newsAudienceName names it; a year is found
+       -- with a hyphen too.
+       OR strpos(translate(skynotify_search_fold(CASE
+              WHEN mt.source_kind IS NULL THEN ''
+              WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+              WHEN mt.source_audience LIKE 'year\_members:%'
+                  THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+              WHEN mt.source_audience LIKE 'teams:%'
+                  THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+              ELSE '' END), '–', '-'), translate(skynotify_search_fold($6::text), '–', '-')) > 0)
   AND ($7::timestamptz IS NULL OR mt.created_at >= $7::timestamptz)
   AND ($8::timestamptz IS NULL OR mt.created_at < $8::timestamptz)
   AND ($9::text[] IS NULL OR mail_task_kind(mt.id) = ANY ($9::text[]))

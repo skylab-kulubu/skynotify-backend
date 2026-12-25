@@ -70,6 +70,7 @@ func newsAudienceError(ctx context.Context, err error) error {
 // newsAudienceName is a News send's audience as every list, page, report and
 // notice names it: key is its source_audience, and sourceCounts name the year of
 // a year's members. A team is named by its code, the last part of its Group path.
+// The send list's search says the same names in SQL (ListMailTaskSends).
 func newsAudienceName(key string, sourceCounts []byte) string {
 	audience, _ := news.ParseAudienceKey(key)
 	switch audience.Type {
