@@ -30,7 +30,7 @@ func tagLink(link, slug string) string {
 		return link
 	}
 	parsed, err := url.Parse(link)
-	if err != nil || !pageHost(parsed.Host) || !pagePath(parsed.Path) {
+	if err != nil || !pageHost(parsed.Host) || !pagePath(parsed.Path) || namesChannel(parsed) {
 		return link
 	}
 	query, err := url.ParseQuery(parsed.RawQuery)
@@ -66,13 +66,13 @@ func tagLink(link, slug string) string {
 }
 
 // notPages are the names under yildizskylab.com that serve no page a visit is
-// counted on: the APIs, the files (cdn is core's CDN_BASE) and Keycloak's
-// sign-in and console.
-var notPages = map[string]bool{"api": true, "place-api": true, "cdn": true, "media": true, "e": true, "kc-admin": true}
+// counted on, beside the APIs (api, and each name that ends in -api): the
+// files (cdn is core's CDN_BASE) and Keycloak's sign-in and console.
+var notPages = map[string]bool{"cdn": true, "media": true, "e": true, "kc-admin": true}
 
 // pageHost reports whether host, as a link writes it, serves the club's
-// pages: yildizskylab.com, a subdomain of it but notPages and their sandbox-
-// ones, or skyl.app. One with a port, or with a letter outside ASCII, is not
+// pages: yildizskylab.com, a subdomain of it but the APIs, notPages and
+// their sandbox- ones, or skyl.app. One with a port, or with a letter outside ASCII, is not
 // taken for ours: strings.ToLower turns İ into i, which a browser does not.
 func pageHost(host string) bool {
 	for i := 0; i < len(host); i++ {
@@ -89,7 +89,7 @@ func pageHost(host string) bool {
 		return false
 	}
 	for name := range strings.SplitSeq(names, ".") {
-		if notPages[strings.TrimPrefix(name, "sandbox-")] {
+		if name == "api" || strings.HasSuffix(name, "-api") || notPages[strings.TrimPrefix(name, "sandbox-")] {
 			return false
 		}
 	}
@@ -101,6 +101,15 @@ func pageHost(host string) bool {
 func pagePath(p string) bool {
 	p = strings.ToLower(p)
 	return p != "/api" && !strings.HasPrefix(p, "/api/") && path.Ext(p) == ""
+}
+
+// namesChannel reports whether link is a short link with something after its
+// alias (skyl.app/kayit/ig): the channel it was shared on, which core counts
+// over a utm_source in the query, so our medium would sit beside another
+// source. A certificate's address (skyl.app/c/<serial>) has the same shape and
+// is left alone too.
+func namesChannel(link *url.URL) bool {
+	return strings.EqualFold(link.Host, "skyl.app") && strings.Contains(strings.Trim(link.Path, "/"), "/")
 }
 
 // signsAddress reports whether key, lower-cased, is a query's signature or

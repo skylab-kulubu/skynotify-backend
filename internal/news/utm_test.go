@@ -27,6 +27,9 @@ func TestTagLinkTagsOurOwnPages(t *testing.T) {
 		"https://yildizskylab.com/a?":               "https://yildizskylab.com/a?" + testTags,
 		"https://yildizskylab.com/a?b=1&":           "https://yildizskylab.com/a?b=1&" + testTags,
 		"https://yildizskylab.com/ş/%2F?b":          "https://yildizskylab.com/ş/%2F?b&" + testTags,
+		"https://skyl.app/kayit/":                   "https://skyl.app/kayit/?" + testTags,
+		"https://forms.yildizskylab.com/kayit/ig":   "https://forms.yildizskylab.com/kayit/ig?" + testTags,
+		"https://apiler.yildizskylab.com/a":         "https://apiler.yildizskylab.com/a?" + testTags,
 		// A campaign of its own stays, and so do the other tags.
 		"https://skyl.app/a?utm_campaign=x":                 "https://skyl.app/a?utm_campaign=x&utm_source=email&utm_medium=email",
 		"https://skyl.app/a?UTM_Campaign=x&utm_term=y#z":    "https://skyl.app/a?UTM_Campaign=x&utm_term=y&utm_source=email&utm_medium=email#z",
@@ -80,7 +83,13 @@ func TestTagLinkLeavesOtherAddresses(t *testing.T) {
 		"https://skyl.app/a?UTM_Source=afis&b=1#c",
 		"https://skyl.app/a?utm_medium=social&utm_campaign=x",
 		"https://skyl.app/a?utm_source=",
+		"https://skyl.app/kayit/ig",
+		"https://SKYL.app/kayit/ma/?b=1#c",
+		"https://skyl.app/kayit/bilinmeyen?utm_campaign=x",
+		"https://skyl.app/c/75E614C7A33C08CB5C04804D6C24F9E7",
 		// APIs, files and the sign-in.
+		"https://guessr-api.yildizskylab.com/a",
+		"https://sandbox-place-api.yildizskylab.com/a",
 		"https://api.yildizskylab.com/v1/media/7c1e/content?token=a.b",
 		"https://API.yildizskylab.com/u/kayit",
 		"https://sandbox-api.yildizskylab.com/v1/openapi.json",

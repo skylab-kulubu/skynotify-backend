@@ -99,9 +99,11 @@ Yayımlanmış bir News kaydını (inscribed `news`) bir kitleye postalar
   kendi adreslerimize (`yildizskylab.com`, alt alanları, `skyl.app`)
   `utm_source=email`, `utm_medium=email` ve `utm_campaign=<slug>` eklenir.
   Adreste `utm_source` ya da `utm_medium` varsa bağlantıya dokunulmaz; yalnız
-  `utm_campaign` varsa o kalır, öteki ikisi eklenir. Başka sitelere, `mailto:`'ya,
-  tercihler sayfasına, çıkış bağlantısına, API (`api.`, `place-api.`, `/api/`),
-  dosya (`cdn.`, `media.`, uzantılı yol) ve giriş (`e.`, `kc-admin.`)
+  `utm_campaign` varsa o kalır, öteki ikisi eklenir. Kanal ekli kısa bağlantı
+  (`skyl.app/<ad>/ig`) kaynağını kendisi söyler, ona da dokunulmaz.
+  Başka sitelere, `mailto:`'ya, tercihler sayfasına, çıkış bağlantısına,
+  API (`api.`, `…-api.`, `/api/`), dosya (`cdn.`, `media.`, uzantılı yol) ve
+  giriş (`e.`, `kc-admin.`)
   adreslerine, imza ya da `token` taşıyan sorguya eklenmez. Etiket
   değişkenler hazırlanırken eklenir: önizleme, deneme ve gönderim aynı adresi
   taşır. Saklanan kayıt (`source_snapshot`) ve kutudaki bağlantı etiketsizdir.
