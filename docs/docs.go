@@ -1139,6 +1139,10 @@ const docTemplate = `{
                         "description": "An address in a domain reserved for examples and tests; never sent.",
                         "type": "integer"
                     },
+                    "same_person": {
+                        "description": "The send mails the same person at another of their addresses (a Forms source's respondent); never sent.",
+                        "type": "integer"
+                    },
                     "suppressed": {
                         "description": "The address is suppressed (a hard bounce, a complaint, an operator's entry); never sent.",
                         "type": "integer"
@@ -3904,6 +3908,10 @@ const docTemplate = `{
                     },
                     "reserved": {
                         "description": "An address in a domain reserved for examples and tests.",
+                        "type": "integer"
+                    },
+                    "same_person": {
+                        "description": "The send mails the same person at another of their addresses.",
                         "type": "integer"
                     },
                     "suppressed": {

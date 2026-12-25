@@ -209,6 +209,7 @@ var failureNotes = map[string]string{
 	mailer.FailurePermanent:  "Kalıcı ret",
 	mailer.FailureSuppressed: "Engellenen adres",
 	mailer.FailurePreference: "Almak istemiyor",
+	mailer.FailureSamePerson: "Aynı kişiye öteki adresinden gitti",
 	mailer.FailureReserved:   "Örnek adres",
 	mailer.FailureRender:     "Oluşturulamadı",
 	mailer.FailureCancelled:  "İptal",
@@ -232,7 +233,7 @@ func recipientOutcome(row database.ListSendRecipientsCSVRow) (delivery, note str
 		return "Gönderildi", note
 	}
 	switch row.FailureClass {
-	case mailer.FailureSuppressed, mailer.FailurePreference, mailer.FailureReserved, mailer.FailureCancelled:
+	case mailer.FailureSuppressed, mailer.FailurePreference, mailer.FailureSamePerson, mailer.FailureReserved, mailer.FailureCancelled:
 		// Not sent on purpose: skipped, not failed.
 		delivery = "Gönderilmedi"
 	default:

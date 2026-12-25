@@ -593,12 +593,13 @@ type Querier interface {
 	// unique_clickers is null, as GetTrackingReport has it, for a send with
 	// links none of which has a role: its totals were counted on every link.
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
-	// Every address the sends' mail is queued to, whatever became of its row: what
-	// keeps a person who answered a form with two addresses at one mail
-	// (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
-	// erasure emptied: core has nothing to say about no address, and who waits for
-	// its word would wait for good.
-	GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendAddressesRow, error)
+	// Which of addresses the sends' mail goes, went or may have gone to: an account's
+	// announcement consent does not carry a mail to the person's other address when
+	// its own is one of them (internal/mailer/consent_gate.go, settlePersons).
+	GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error)
+	// The people the sends let a mail go to already, whatever became of it, and by
+	// which row (internal/mailer/one_mail_a_person.go).
+	GetSendPeople(ctx context.Context, arg GetSendPeopleParams) ([]GetSendPeopleRow, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
 	GetSuppressedAddresses(ctx context.Context, addresses []string) ([]GetSuppressedAddressesRow, error)
@@ -1269,6 +1270,9 @@ type Querier interface {
 	// after minute_since (the current minute and the one before it) and the
 	// hours starting at or after hour_since (every hour of the last 24).
 	SendWindowCounts(ctx context.Context, arg SendWindowCountsParams) ([]MailSendWindow, error)
+	// Writes on the claimed rows whose mail goes now who the person is: people[i]
+	// is ids[i]'s.
+	SetClaimedRowsPerson(ctx context.Context, arg SetClaimedRowsPersonParams) (int64, error)
 	SetClaimedRowsPreferenceCheckedAt(ctx context.Context, arg SetClaimedRowsPreferenceCheckedAtParams) (int64, error)
 	// Gives claimed rows the link their mail is sent with: a promotional mail's
 	// is the grant's withdraw link, which ends the promotional consent.

@@ -29,6 +29,9 @@ const (
 	// an inactive or ambiguous account, the address left the duyuru stream,
 	// no contact consent the mail needs. Never sent.
 	FailurePreference = "preference"
+	// FailureSamePerson: the send mails the person at another of their
+	// addresses (one_mail_a_person.go). Never sent.
+	FailureSamePerson = "same_person"
 	// FailureReserved: an address in a domain reserved for examples and
 	// tests (reservedDomainError). Never sent.
 	FailureReserved = "reserved"
@@ -44,7 +47,7 @@ const (
 
 // FailureClasses are the classes in the order a report lists them.
 var FailureClasses = []string{
-	FailureTransient, FailurePermanent, FailureSuppressed, FailurePreference,
+	FailureTransient, FailurePermanent, FailureSuppressed, FailurePreference, FailureSamePerson,
 	FailureReserved, FailureRender, FailureCancelled, FailureUncertain,
 }
 
@@ -72,7 +75,7 @@ func sendFailureClass(err error) string {
 const SendFailedPrefix = "send failed:"
 
 // failureClassOf is the class of a row failed with reason, as
-// mail_failure_class() reads it in SQL (20261202190000): the fixed reasons
+// mail_failure_class() reads it in SQL (20261226020000): the fixed reasons
 // SkyNotify writes, then the prefixes of the relay's and Graph's replies. A
 // reason no rule knows is permanent, so that what nobody understood is never
 // tried again. The two must agree (TestFailureClassOfMatchesSQL).
@@ -83,6 +86,8 @@ func failureClassOf(reason string) string {
 	case unsubscribedError, noPromotionalConsentError, noAnnouncementConsentError,
 		preferenceErrorPrefix + "opted_out", preferenceErrorPrefix + "inactive", preferenceErrorPrefix + "ambiguous":
 		return FailurePreference
+	case samePersonError:
+		return FailureSamePerson
 	case preferenceUndecidedError, consentUndecidedError:
 		return FailureTransient
 	}

@@ -225,10 +225,14 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 			if taken, err = m.skipUnsubscribed(ctx, q, logger, rows); err != nil {
 				return err
 			}
-			if taken, err = m.gateConsents(ctx, q, logger, taken); err != nil {
+			var persons []gatedRow
+			if taken, persons, err = m.gateConsents(ctx, q, logger, taken); err != nil {
 				return err
 			}
-			taken, err = m.gatePreferences(ctx, q, logger, taken)
+			if taken, err = m.gatePreferences(ctx, q, logger, taken); err != nil {
+				return err
+			}
+			taken, err = m.oneMailAPerson(ctx, q, logger, taken, persons)
 			return err
 		})
 		if err != nil {
@@ -288,12 +292,17 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 			return err
 		}
 		// So is a mail a contact consent holds back (consent_gate.go).
-		if rows, err = m.gateConsents(ctx, q, logger, rows); err != nil || len(rows) == 0 {
+		var persons []gatedRow
+		if rows, persons, err = m.gateConsents(ctx, q, logger, rows); err != nil || len(rows) == 0 {
 			return err
 		}
 		// And a duyuru mail the bulk preference check holds back
 		// (preference_gate.go).
 		if rows, err = m.gatePreferences(ctx, q, logger, rows); err != nil || len(rows) == 0 {
+			return err
+		}
+		// Of a respondent's addresses one goes (one_mail_a_person.go).
+		if rows, err = m.oneMailAPerson(ctx, q, logger, rows, persons); err != nil || len(rows) == 0 {
 			return err
 		}
 		if err := countSends(ctx, q, at, PriorityBulk, len(rows)); err != nil {

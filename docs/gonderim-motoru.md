@@ -79,7 +79,10 @@ kalıcı hatayla düşer, işçi sıradakine geçer.
 grubuna (doğrudan ya da onaylı) gönderimde her üyenin id'si. Yalnız adres
 bilinen gönderimlerde (liste, adla yazılan kişiler, `POST /mail_tasks/single`)
 boştur. Hesap silme kişinin satırlarını adresleriyle ve `sub`'ıyla bulur;
-silinen satırda `recipient_sub` da boşalır. `GET /v1/mail_tasks/{id}/queue`
+silinen satırda `recipient_sub` da boşalır. `person_sub` başkadır: form
+yanıtlayanının adresinin hangi hesabın olduğudur, posta giderken core'un
+söylediği haliyle yazılır ve kişiye gönderim başına tek posta bırakır
+([amac-riza-ve-cikis.md](amac-riza-ve-cikis.md)). `GET /v1/mail_tasks/{id}/queue`
 her satırın `channel`'ını döner.
 
 ## Gönderen şeritleri (`SKYNOTIFY_SEND_HESAP`, `SKYNOTIFY_SEND_BILGI`, `SKYNOTIFY_SEND_DUYURU`, `SKYNOTIFY_LIST_UNSUBSCRIBE`)

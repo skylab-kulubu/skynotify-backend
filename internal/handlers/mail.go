@@ -748,6 +748,8 @@ type FailureCounts struct {
 	Suppressed int64 `json:"suppressed"`
 	// The person said no: a category turned off, an inactive or ambiguous account, the address left the duyuru stream, no contact consent; never sent.
 	Preference int64 `json:"preference"`
+	// The send mails the same person at another of their addresses (a Forms source's respondent); never sent.
+	SamePerson int64 `json:"same_person"`
 	// An address in a domain reserved for examples and tests; never sent.
 	Reserved int64 `json:"reserved"`
 	// The recipient's mail did not render; never sent.
@@ -770,6 +772,8 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 			counts.Suppressed += row.Count
 		case "preference":
 			counts.Preference += row.Count
+		case "same_person":
+			counts.SamePerson += row.Count
 		case "reserved":
 			counts.Reserved += row.Count
 		case "render":

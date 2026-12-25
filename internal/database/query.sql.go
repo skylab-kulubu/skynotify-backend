@@ -1655,6 +1655,7 @@ SELECT count(*) FILTER (WHERE class = 'permanent')                              
        count(*) FILTER (WHERE class = 'suppressed'
            OR (class = 'transient' AND eligible AND address_suppressed))                  AS suppressed,
        count(*) FILTER (WHERE class = 'preference')                                       AS preference,
+       count(*) FILTER (WHERE class = 'same_person')                                      AS same_person,
        count(*) FILTER (WHERE class = 'reserved')                                         AS reserved,
        count(*) FILTER (WHERE class = 'render')                                           AS render,
        count(*) FILTER (WHERE class = 'cancelled')                                        AS cancelled,
@@ -1676,6 +1677,7 @@ type CountRetryLeftRow struct {
 	Permanent      int64 `json:"permanent"`
 	Suppressed     int64 `json:"suppressed"`
 	Preference     int64 `json:"preference"`
+	SamePerson     int64 `json:"same_person"`
 	Reserved       int64 `json:"reserved"`
 	Render         int64 `json:"render"`
 	Cancelled      int64 `json:"cancelled"`
@@ -1699,6 +1701,7 @@ func (q *Queries) CountRetryLeft(ctx context.Context, arg CountRetryLeftParams) 
 		&i.Permanent,
 		&i.Suppressed,
 		&i.Preference,
+		&i.SamePerson,
 		&i.Reserved,
 		&i.Render,
 		&i.Cancelled,
@@ -6118,21 +6121,25 @@ SELECT DISTINCT task_id, recipient_email
 FROM mail_queue
 WHERE task_id = ANY ($1::uuid[])
   AND channel = 'email'
-  AND recipient_email <> ''
+  AND lower(btrim(recipient_email)) = ANY ($2::text[])
+  AND (status <> 'failed' OR person_sub IS NOT NULL)
 `
+
+type GetSendAddressesParams struct {
+	TaskIds   []uuid.UUID `json:"task_ids"`
+	Addresses []string    `json:"addresses"`
+}
 
 type GetSendAddressesRow struct {
 	TaskID         uuid.UUID `json:"task_id"`
 	RecipientEmail string    `json:"recipient_email"`
 }
 
-// Every address the sends' mail is queued to, whatever became of its row: what
-// keeps a person who answered a form with two addresses at one mail
-// (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
-// erasure emptied: core has nothing to say about no address, and who waits for
-// its word would wait for good.
-func (q *Queries) GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendAddressesRow, error) {
-	rows, err := q.db.Query(ctx, getSendAddresses, taskIds)
+// Which of addresses the sends' mail goes, went or may have gone to: an account's
+// announcement consent does not carry a mail to the person's other address when
+// its own is one of them (internal/mailer/consent_gate.go, settlePersons).
+func (q *Queries) GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error) {
+	rows, err := q.db.Query(ctx, getSendAddresses, arg.TaskIds, arg.Addresses)
 	if err != nil {
 		return nil, err
 	}
@@ -6141,6 +6148,46 @@ func (q *Queries) GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]
 	for rows.Next() {
 		var i GetSendAddressesRow
 		if err := rows.Scan(&i.TaskID, &i.RecipientEmail); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getSendPeople = `-- name: GetSendPeople :many
+SELECT id, task_id, person_sub::uuid AS person_sub
+FROM mail_queue
+WHERE task_id = ANY ($1::uuid[])
+  AND person_sub = ANY ($2::uuid[])
+`
+
+type GetSendPeopleParams struct {
+	TaskIds []uuid.UUID `json:"task_ids"`
+	People  []uuid.UUID `json:"people"`
+}
+
+type GetSendPeopleRow struct {
+	ID        uuid.UUID `json:"id"`
+	TaskID    uuid.UUID `json:"task_id"`
+	PersonSub uuid.UUID `json:"person_sub"`
+}
+
+// The people the sends let a mail go to already, whatever became of it, and by
+// which row (internal/mailer/one_mail_a_person.go).
+func (q *Queries) GetSendPeople(ctx context.Context, arg GetSendPeopleParams) ([]GetSendPeopleRow, error) {
+	rows, err := q.db.Query(ctx, getSendPeople, arg.TaskIds, arg.People)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetSendPeopleRow
+	for rows.Next() {
+		var i GetSendPeopleRow
+		if err := rows.Scan(&i.ID, &i.TaskID, &i.PersonSub); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -11842,7 +11889,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure, person_sub
 `
 
 type ProcessBulkQueueItemsParams struct {
@@ -11899,6 +11946,7 @@ func (q *Queries) ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueu
 			&i.SendStartedAt,
 			&i.ManualRetries,
 			&i.LastFailure,
+			&i.PersonSub,
 		); err != nil {
 			return nil, err
 		}
@@ -11922,7 +11970,7 @@ WHERE id IN (SELECT id
                AND next_attempt_at <= NOW()
              ORDER BY next_attempt_at, created_at
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure
+RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure, person_sub
 `
 
 type ProcessSystemQueueItemsParams struct {
@@ -11978,6 +12026,7 @@ func (q *Queries) ProcessSystemQueueItems(ctx context.Context, arg ProcessSystem
 			&i.SendStartedAt,
 			&i.ManualRetries,
 			&i.LastFailure,
+			&i.PersonSub,
 		); err != nil {
 			return nil, err
 		}
@@ -13676,6 +13725,31 @@ func (q *Queries) SendWindowCounts(ctx context.Context, arg SendWindowCountsPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const setClaimedRowsPerson = `-- name: SetClaimedRowsPerson :execrows
+UPDATE mail_queue q
+SET person_sub = p.person_sub
+FROM (SELECT unnest($2::uuid[]) AS id, unnest($3::uuid[]) AS person_sub) p
+WHERE q.id = p.id
+  AND q.status = 'processing'
+  AND q.claimed_by = $1::text
+`
+
+type SetClaimedRowsPersonParams struct {
+	ClaimedBy string      `json:"claimed_by"`
+	Ids       []uuid.UUID `json:"ids"`
+	People    []uuid.UUID `json:"people"`
+}
+
+// Writes on the claimed rows whose mail goes now who the person is: people[i]
+// is ids[i]'s.
+func (q *Queries) SetClaimedRowsPerson(ctx context.Context, arg SetClaimedRowsPersonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setClaimedRowsPerson, arg.ClaimedBy, arg.Ids, arg.People)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setClaimedRowsPreferenceCheckedAt = `-- name: SetClaimedRowsPreferenceCheckedAt :execrows

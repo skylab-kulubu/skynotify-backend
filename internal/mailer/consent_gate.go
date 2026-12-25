@@ -31,8 +31,9 @@ import (
 //     is neither a Member nor a member of the current membership year, with an
 //     account or without, only with the announcement consent of the next rule.
 //     An account's own consent covers each address core has verified as its
-//     person's (a form answered with the School e-mail), one mail a person
-//     (settlePersons); a consent given for an address covers it alone.
+//     person's (a form answered with the School e-mail); a consent given for
+//     an address covers it alone. One mail a person, whatever lets it go
+//     (one_mail_a_person.go).
 //     Always applied, whatever the switches say. The two go without it, a year
 //     member at the address of their record though it has no account: who
 //     turned the mail off is held by core's preference (preference_gate.go) or
@@ -297,9 +298,12 @@ type gatedRow struct {
 	// unsaid: core answered without the part the decision needs, so asking
 	// again at once would not help.
 	unsaid bool
-	// person is the account the respondent's address belongs to, and consented
-	// the address that account's own consent mails (verdict.persons).
-	person, consented string
+	// person is the account a respondent's address belongs to (uuid.Nil: core
+	// names none), consented the address that account's own consent mails, empty
+	// without one, and granted says the row goes by that consent alone.
+	person    uuid.UUID
+	consented string
+	granted   bool
 }
 
 // asked is the category core is asked about the row's address in. Whose an
@@ -318,8 +322,9 @@ type verdict struct {
 	held    map[uuid.UUID]string
 	links   map[uuid.UUID]string
 	waiting []gatedRow
-	// persons are the respondents whose address no consent names, but whose
-	// account gave its own: settlePersons decides.
+	// persons are the respondents' rows that go and whose account core names:
+	// settlePersons decides about those that go by the account's consent, and
+	// oneMailAPerson which of a person's rows goes.
 	persons []gatedRow
 	// members is how many respondents' rows passed this gate this turn without
 	// a consent, as Members; yearMembers how many of them, and of the News
@@ -332,10 +337,11 @@ type verdict struct {
 // gateConsents decides (in q's transaction, from the cache alone) about the
 // bulk rows this process just took that a contact consent applies to: it
 // writes the held failed, puts the waiting back, gives the promotional ones
-// their withdraw link and returns the rows to send.
-func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logger *zerolog.Logger, rows []database.MailQueue) ([]database.MailQueue, error) {
+// their withdraw link and returns the rows to send, and whose the respondents'
+// among them are (oneMailAPerson).
+func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logger *zerolog.Logger, rows []database.MailQueue) ([]database.MailQueue, []gatedRow, error) {
 	if len(rows) == 0 {
-		return rows, nil
+		return rows, nil, nil
 	}
 	ids := make([]uuid.UUID, 0, len(rows))
 	for _, row := range rows {
@@ -343,7 +349,7 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 	}
 	found, err := q.GetConsentGateClaimedRows(ctx, database.GetConsentGateClaimedRowsParams{Ids: ids, ClaimedBy: m.claimant})
 	if err != nil {
-		return nil, fmt.Errorf("read the sends contact consents apply to: %w", err)
+		return nil, nil, fmt.Errorf("read the sends contact consents apply to: %w", err)
 	}
 	var promotional, announcements []gatedRow
 	tests := map[uuid.UUID]bool{}
@@ -372,12 +378,12 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		}
 	}
 	if len(promotional) == 0 && len(announcements) == 0 {
-		return rows, nil
+		return rows, nil, nil
 	}
 
 	v := m.consentCache.decide(promotional, announcements)
 	if err := m.settlePersons(ctx, q, &v); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if v.members > 0 {
 		// Who is a Member is core's to define: a definition that grows shows
@@ -390,10 +396,10 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 			Msg("Rows taken this turn that need no consent, as members of the membership year (core): not how many mails go, the preference check and the budget come next")
 	}
 	if err := m.writeHeld(ctx, q, logger, v.held); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := m.writeWaiting(ctx, q, logger, v.waiting); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A test mail carries no one's own link: its sample link is in its body
 	// (test_mail.go).
@@ -412,7 +418,7 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		if _, err := q.SetClaimedRowsUnsubscribeURL(ctx, database.SetClaimedRowsUnsubscribeURLParams{
 			Ids: linkIDs, Links: linkValues, ClaimedBy: m.claimant,
 		}); err != nil {
-			return nil, fmt.Errorf("give promotional mail its withdraw link: %w", err)
+			return nil, nil, fmt.Errorf("give promotional mail its withdraw link: %w", err)
 		}
 	}
 	waiting := make(map[uuid.UUID]bool, len(v.waiting))
@@ -429,7 +435,7 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		}
 		kept = append(kept, row)
 	}
-	return kept, nil
+	return kept, v.persons, nil
 }
 
 // consentNeed is which contact consent a row's mail needs.
@@ -507,21 +513,31 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 	defer c.mu.Unlock()
 	v := verdict{held: map[uuid.UUID]string{}, links: map[uuid.UUID]string{}}
 	for _, row := range promotional {
-		if !c.fresh(c.promotionalAt) {
+		promotionalKnown := c.fresh(c.promotionalAt)
+		link, consented := c.promotional[row.address]
+		if promotionalKnown && !consented {
+			v.held[row.id] = noPromotionalConsentError
+			continue
+		}
+		account, accountKnown := c.accountOf(row)
+		if !promotionalKnown {
 			c.needs.promotional = true
+		}
+		// Whose a respondent's address is decides whether another of theirs
+		// goes.
+		if !accountKnown && row.respondent {
+			c.ask(row.asked(), row.address)
+		}
+		if !promotionalKnown || (!accountKnown && row.respondent) {
 			v.waiting = append(v.waiting, row)
 			continue
 		}
-		if link, ok := c.promotional[row.address]; ok {
-			v.links[row.id] = link
-		} else {
-			v.held[row.id] = noPromotionalConsentError
-		}
+		v.links[row.id] = link
+		c.goes(&v, row, account)
 	}
 	invitedKnown := c.fresh(c.invitedAt)
 	for _, row := range announcements {
-		account, accountKnown := c.accounts[verdictKey(row.asked(), row.address)]
-		accountKnown = accountKnown && c.fresh(account.at)
+		account, accountKnown := c.accountOf(row)
 		switch {
 		case accountKnown && row.news && account.Refused != "":
 			v.held[row.id] = preferenceErrorPrefix + account.Refused
@@ -532,14 +548,16 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 			case row.respondent, row.news:
 				v.yearMembers++
 			}
-		// Whether it is an account's that said no comes first for a News
-		// send's.
-		case invitedKnown && c.invited[row.address] && (accountKnown || !row.news):
+			c.goes(&v, row, account)
+		// Whose it is comes first for a News send's, whose account may have said
+		// no, and for a respondent's, who may have answered with another address.
+		case invitedKnown && c.invited[row.address] && (accountKnown || !row.news && !row.respondent):
+			c.goes(&v, row, account)
 		// The consent is the person's, not the address's: it covers the other
 		// addresses core has verified as theirs, unless they turned it off.
 		case accountKnown && invitedKnown && row.respondent && account.Refused == "" && c.grants[account.Sub] != "":
-			row.person, row.consented = account.Sub, c.grants[account.Sub]
-			v.persons = append(v.persons, row)
+			row.granted = true
+			c.goes(&v, row, account)
 		case accountKnown && invitedKnown && row.respondent && account.MemberUnsaid:
 			row.unsaid = true
 			v.waiting = append(v.waiting, row)
@@ -558,30 +576,54 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 	return v
 }
 
-// settlePersons decides (in q's transaction) about the respondents who go by
-// their account's consent. The mail goes as one to the address the consent
-// mails would: not when that address left the duyuru stream, and once for a
-// person who answered with more than one address.
-func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *verdict) error {
-	if len(v.persons) == 0 {
-		return nil
+// accountOf is what core said of the row's address, when it did and it is still
+// fresh.
+func (c *consentCache) accountOf(row gatedRow) (account cachedAccount, known bool) {
+	account, known = c.accounts[verdictKey(row.asked(), row.address)]
+	return account, known && c.fresh(account.at)
+}
+
+// goes notes whose a respondent's row that goes is, when core names an account
+// (a Keycloak subject).
+func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
+	if !row.respondent {
+		return
 	}
+	person, err := uuid.Parse(account.Sub)
+	if err != nil {
+		return
+	}
+	row.person, row.consented = person, c.grants[account.Sub]
+	v.persons = append(v.persons, row)
+}
+
+// settlePersons decides (in q's transaction) about the respondents who go by
+// their account's consent: the mail goes as one to the address the consent
+// mails would. Not when that address left the duyuru stream, nor when the send
+// mails it.
+func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *verdict) error {
 	var tasks []uuid.UUID
 	var consented []string
-	others := map[uuid.UUID][]string{}
 	for _, row := range v.persons {
-		if _, ok := others[row.task]; !ok {
-			others[row.task] = nil
+		if row.granted {
 			tasks = append(tasks, row.task)
+			consented = append(consented, row.consented)
 		}
-		consented = append(consented, row.consented)
 	}
-	found, err := q.GetSendAddresses(ctx, tasks)
+	if len(consented) == 0 {
+		return nil
+	}
+	found, err := q.GetSendAddresses(ctx, database.GetSendAddressesParams{TaskIds: tasks, Addresses: consented})
 	if err != nil {
-		return fmt.Errorf("read the sends' other addresses: %w", err)
+		return fmt.Errorf("read which consents' addresses the sends mail: %w", err)
 	}
+	type mailed struct {
+		task    uuid.UUID
+		address string
+	}
+	mails := make(map[mailed]bool, len(found))
 	for _, row := range found {
-		others[row.TaskID] = append(others[row.TaskID], consent.NormalizeAddress(row.RecipientEmail))
+		mails[mailed{row.TaskID, consent.NormalizeAddress(row.RecipientEmail)}] = true
 	}
 	left, err := q.GetUnsubscribedAddresses(ctx, database.GetUnsubscribedAddressesParams{Stream: unsubscribe.StreamDuyuru, Addresses: consented})
 	if err != nil {
@@ -591,49 +633,16 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *
 	for _, row := range left {
 		closed[row.Address] = true
 	}
-	c := m.consentCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	for _, row := range v.persons {
-		alone, known := c.alone(row, others[row.task])
 		switch {
+		case !row.granted:
 		case closed[row.consented]:
 			v.held[row.id] = unsubscribedError
-		case known && !alone:
-			v.held[row.id] = noAnnouncementConsentError
-		case !known:
-			v.waiting = append(v.waiting, row)
+		case row.address != row.consented && mails[mailed{row.task, row.consented}]:
+			v.held[row.id] = samePersonError
 		}
 	}
 	return nil
-}
-
-// alone says the send mails row's person at no other address: not at the one
-// their consent names nor at another that goes without it (by a consent of its
-// own, as a Member's or a year member's), and of the rest the first in order is
-// the one that goes, so that every turn and every process picks the same as
-// long as the person's addresses and consent do not change while the send goes
-// out. Not known, it asks core whose the others are.
-func (c *consentCache) alone(row gatedRow, others []string) (alone, known bool) {
-	known = true
-	for _, other := range others {
-		if other == row.address {
-			continue
-		}
-		if other == row.consented {
-			return false, true
-		}
-		account, ok := c.accounts[verdictKey(row.asked(), other)]
-		if !ok || !c.fresh(account.at) {
-			c.ask(row.asked(), other)
-			known = false
-			continue
-		}
-		if account.Sub == row.person && (c.invited[other] || account.exempts(row) || other < row.address) {
-			return false, true
-		}
-	}
-	return known, known
 }
 
 // writeWaiting puts the waiting rows back to pending, nothing tried: at once
@@ -881,7 +890,7 @@ func (m *mailerImpl) writeHeld(ctx context.Context, q *database.Queries, logger 
 			return fmt.Errorf("hold rows without a consent: %w", err)
 		}
 		logger.Info().Int("count", len(ids)).Str("reason", reason).
-			Msg("Recipients without the contact consent their mail needs, or whose account turned it off: written failed, never sent")
+			Msg("Recipients without the contact consent their mail needs, whose account turned it off, or whom the send mails at another address: written failed, never sent")
 	}
 	return nil
 }

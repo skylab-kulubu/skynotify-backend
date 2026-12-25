@@ -13,6 +13,7 @@ both from a mail that may have gone out.
 | `permanent` | The same mail would be refused again: the relay's 5xx about the recipient's address (`smtp_rejected:`, `smtpReply.permanent`), Graph's `400 ErrorInvalidRecipients` or `413` (`graph_rejected:`), an address that cannot be parsed (`invalid_recipient:`), a channel this image cannot send, a team category that is gone, a duyuru mail without an unsubscribe link, a row a restore closed (`restore: gönderilmedi`). Also any reason no rule knows. | `recordSendFailure` (`permanentError`); the checks; `queue-close-restored` | No |
 | `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`); a retry, for an address suppressed since the row failed | No |
 | `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
+| `same_person` | The send mails the same person at another of their addresses (a form's respondent, `suppressed: same_person`). | the dispatcher (`one_mail_a_person.go`) | No |
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
 | `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
 | `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
@@ -27,7 +28,7 @@ reply holds the bulk lane and costs the row no attempt (`bulk_guard.go`); a row
 throttled past `maxRowThrottles` is retried like any failure, so it too ends
 `transient`.
 
-Cancelled, suppressed, preference and reserved rows are skipped, not failed:
+Cancelled, suppressed, preference, same_person and reserved rows are skipped, not failed:
 they never make a send read failed (`mail_task_status()`, unchanged). An
 `uncertain` row does, as its error (`uncertain: lease_expired`) is none of the
 skipped reasons: the sender sees the send needs a look.
@@ -111,7 +112,7 @@ claim): what it sends may be a second copy, which
 whoever asked for `include_uncertain` accepted.
 
 **What never goes back,** whatever is asked: `permanent`, `suppressed`,
-`preference`, `reserved`, `render`, `cancelled`. Nor a row:
+`preference`, `same_person`, `reserved`, `render`, `cancelled`. Nor a row:
 
 - put back by hand 3 times (`manual_retries`, a `CHECK` holds it at 3):
   `left.exhausted`;

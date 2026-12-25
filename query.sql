@@ -1242,6 +1242,7 @@ SELECT count(*) FILTER (WHERE class = 'permanent')                              
        count(*) FILTER (WHERE class = 'suppressed'
            OR (class = 'transient' AND eligible AND address_suppressed))                  AS suppressed,
        count(*) FILTER (WHERE class = 'preference')                                       AS preference,
+       count(*) FILTER (WHERE class = 'same_person')                                      AS same_person,
        count(*) FILTER (WHERE class = 'reserved')                                         AS reserved,
        count(*) FILTER (WHERE class = 'render')                                           AS render,
        count(*) FILTER (WHERE class = 'cancelled')                                        AS cancelled,
@@ -4556,17 +4557,34 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.claimed_by = sqlc.arg(claimed_by)::text
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL);
 
--- Every address the sends' mail is queued to, whatever became of its row: what
--- keeps a person who answered a form with two addresses at one mail
--- (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
--- erasure emptied: core has nothing to say about no address, and who waits for
--- its word would wait for good.
+-- Which of addresses the sends' mail goes, went or may have gone to: an account's
+-- announcement consent does not carry a mail to the person's other address when
+-- its own is one of them (internal/mailer/consent_gate.go, settlePersons).
 -- name: GetSendAddresses :many
 SELECT DISTINCT task_id, recipient_email
 FROM mail_queue
 WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
   AND channel = 'email'
-  AND recipient_email <> '';
+  AND lower(btrim(recipient_email)) = ANY (sqlc.arg(addresses)::text[])
+  AND (status <> 'failed' OR person_sub IS NOT NULL);
+
+-- The people the sends let a mail go to already, whatever became of it, and by
+-- which row (internal/mailer/one_mail_a_person.go).
+-- name: GetSendPeople :many
+SELECT id, task_id, person_sub::uuid AS person_sub
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND person_sub = ANY (sqlc.arg(people)::uuid[]);
+
+-- Writes on the claimed rows whose mail goes now who the person is: people[i]
+-- is ids[i]'s.
+-- name: SetClaimedRowsPerson :execrows
+UPDATE mail_queue q
+SET person_sub = p.person_sub
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(people)::uuid[]) AS person_sub) p
+WHERE q.id = p.id
+  AND q.status = 'processing'
+  AND q.claimed_by = sqlc.arg(claimed_by)::text;
 
 -- Puts claimed rows back to pending, nothing tried and nothing counted,
 -- to be taken again delay_ms from now: their contact consent is not known
