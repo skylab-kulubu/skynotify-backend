@@ -2126,14 +2126,15 @@ components:
           type: boolean
         tracked:
           description: 'The recipients whose mail went out and is still tracked: who
-            withdrew from tracking is not in it, nor in openers and clickers. Null
-            when no send was tracked, and once the first tracked mail is 90 days old:
-            its events are deleted from then on.'
+            deleted their account is not in it, nor in openers and clickers. Null
+            when no mail of the record went out tracked, when tracking was off as
+            one went out or was deleted for everyone since, and once the first tracked
+            mail is 90 days old: its events are deleted from then on.'
           type: integer
           x-nullable: true
         tracking_open_until:
           description: 'When tracked, openers and clickers become null: 90 days after
-            the first tracked mail went out. Null when none did, and once it has passed.'
+            the first tracked mail went out. Null when they already are.'
           type: string
           x-nullable: true
         undelivered:

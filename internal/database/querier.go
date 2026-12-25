@@ -496,14 +496,17 @@ type Querier interface {
 	// queued while none went out.
 	//
 	// tracked: whose mail went out and is still tracked, as the counts kept after
-	// 90 days have them: a person who withdrew is out of all three counts.
+	// 90 days have them: an erased account is out of all three counts.
 	// openers: likely people, a click of theirs included. clickers: at least one
 	// click that does not look automated (GetTrackingReport's unique_clickers has
 	// the scanners' too) on a link of the mail's own (role content); not known
 	// (clicks_known) when a tracked send has links none of which has a role.
 	// tracked_mails, first_tracked_at: the mails that went out tracked, the ones
 	// closed since included, and when the first did: events begin to go 90 days
-	// after it. Whether the counts are known is the caller's to say.
+	// after it. tracking_closed: one of them is closed and not by an erasure,
+	// which empties the address: it went out with tracking off, or its events
+	// were deleted with everyone's (the purge), so what came of it is not known.
+	// Whether the counts are known is the caller's to say.
 	GetNewsResults(ctx context.Context, sourceRef string) (GetNewsResultsRow, error)
 	// A News send approved in core (POST /v1/news_sends/approved; migration
 	// 20261223190000): the answer its caller's Idempotency-Key was given, and the

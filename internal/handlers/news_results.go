@@ -22,7 +22,7 @@ type NewsResults struct {
 	Sent int64 `json:"sent"`
 	// The recipients whose mail was refused for good (a hard bounce), at the relay or later. Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
-	// The recipients whose mail went out and is still tracked: who withdrew from tracking is not in it, nor in openers and clickers. Null when no send was tracked, and once the first tracked mail is 90 days old: its events are deleted from then on.
+	// The recipients whose mail went out and is still tracked: who deleted their account is not in it, nor in openers and clickers. Null when no mail of the record went out tracked, when tracking was off as one went out or was deleted for everyone since, and once the first tracked mail is 90 days old: its events are deleted from then on.
 	Tracked *int64 `json:"tracked" extensions:"x-nullable"`
 	// The tracked recipients who likely opened the mail: an opening or a click that does not look automated. Null as tracked is.
 	Openers *int64 `json:"openers" extensions:"x-nullable"`
@@ -30,7 +30,7 @@ type NewsResults struct {
 	Clickers *int64 `json:"clickers" extensions:"x-nullable"`
 	// No mail of the record is waiting or being sent, and no send of it waits for its time. A paused send is not settled.
 	Settled bool `json:"settled"`
-	// When tracked, openers and clickers become null: 90 days after the first tracked mail went out. Null when none did, and once it has passed.
+	// When tracked, openers and clickers become null: 90 days after the first tracked mail went out. Null when they already are.
 	TrackingOpenUntil *time.Time `json:"tracking_open_until" extensions:"x-nullable"`
 }
 
@@ -97,7 +97,7 @@ func (h *NewsResultsHandler) Get(c fiber.Ctx) error {
 }
 
 // newsResults is row as it is known at now: the bounces as reader has them,
-// the tracked counts while no tracked mail is past its events' retention.
+// the tracked counts while every tracked mail's events are still kept.
 func newsResults(row database.GetNewsResultsRow, reader bounce.Reader, now time.Time) NewsResults {
 	results := NewsResults{
 		Sends:       row.Sends,
@@ -106,14 +106,10 @@ func newsResults(row database.GetNewsResultsRow, reader bounce.Reader, now time.
 		Undelivered: knownCount(row.Recipients == 0 || reader.Known(row.FirstSentAt, row.LastSentAt, now), row.Undelivered),
 		Settled:     !row.Waiting,
 	}
-	known := row.TrackingRequested
-	if row.TrackedMails > 0 {
-		until := row.FirstTrackedAt.Add(tracking.EventRetention).UTC()
-		if until.After(now) {
-			results.TrackingOpenUntil = &until
-		} else {
-			known = false
-		}
+	until := row.FirstTrackedAt.Add(tracking.EventRetention).UTC()
+	known := row.TrackedMails > 0 && !row.TrackingClosed && until.After(now)
+	if known {
+		results.TrackingOpenUntil = &until
 	}
 	results.Tracked = knownCount(known, row.Tracked)
 	results.Openers = knownCount(known, row.Openers)

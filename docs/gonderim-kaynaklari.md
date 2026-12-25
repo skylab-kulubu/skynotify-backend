@@ -177,7 +177,9 @@ döner.
   sayılmaz; gönderim sayfasındaki `unique_clickers` onları da sayar.
 - Olaylar postadan 90 gün sonra silinmeye başlar. Haberin takipli ilk postası
   90 günü doldurunca üç sayı birden `null` olur (`tracking_open_until`);
-  saklamak isteyen, sayıyı ondan önce okur.
+  saklamak isteyen, sayıyı ondan önce okur. Posta takip kapalıyken çıktıysa ya
+  da takip verisi `purge` ile silindiyse de `null`'dur. `tracked: 0`: takipli
+  posta çıktı, alıcıların hepsi hesabını sildi.
 - `settled: false`: bekleyen ya da gönderilmekte olan posta, duraklatılmış
   gönderim ya da saati bekleyen gönderim var.
 

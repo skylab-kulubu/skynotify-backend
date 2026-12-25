@@ -4926,7 +4926,9 @@ WITH recipients AS (SELECT q.id,
                            (mt.tracking_requested AND q.status = 'sent'
                                AND (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)) AS was_tracked,
                            (mt.tracking_requested AND q.status = 'sent'
-                               AND q.tracking_token IS NOT NULL AND q.tracking_disabled_at IS NULL)      AS tracked
+                               AND q.tracking_token IS NOT NULL AND q.tracking_disabled_at IS NULL)      AS tracked,
+                           (mt.tracking_requested AND q.status = 'sent'
+                               AND q.tracking_disabled_at IS NOT NULL AND q.recipient_email <> '')       AS closed
                     FROM mail_queue q
                              JOIN mail_tasks mt ON mt.id = q.task_id
                     WHERE q.source_ref = $1::text),
@@ -4952,6 +4954,7 @@ WITH recipients AS (SELECT q.id,
                        COALESCE(max(r.sent_at), max(r.created_at), now())    AS last_sent_at,
                        count(*) FILTER (WHERE r.tracked)                     AS tracked,
                        count(*) FILTER (WHERE r.was_tracked)                 AS tracked_mails,
+                       COALESCE(bool_or(r.closed), false)                    AS tracking_closed,
                        COALESCE(min(r.sent_at) FILTER (WHERE r.was_tracked), now()) AS first_tracked_at
                 FROM recipients r)
 SELECT (SELECT count(*) FROM sends)::bigint AS sends,
@@ -4965,9 +4968,9 @@ SELECT (SELECT count(*) FROM sends)::bigint AS sends,
                                AND mt.schedule_state IN ('scheduled', 'firing')))::boolean AS waiting,
        t.first_sent_at::timestamptz         AS first_sent_at,
        t.last_sent_at::timestamptz          AS last_sent_at,
-       EXISTS (SELECT 1 FROM sends s WHERE s.tracking_requested)::boolean AS tracking_requested,
        t.tracked::bigint                    AS tracked,
        t.tracked_mails::bigint              AS tracked_mails,
+       t.tracking_closed::boolean           AS tracking_closed,
        t.first_tracked_at::timestamptz      AS first_tracked_at,
        e.openers::bigint                    AS openers,
        e.clickers::bigint                   AS clickers,
@@ -4982,20 +4985,20 @@ FROM totals t
 `
 
 type GetNewsResultsRow struct {
-	Sends             int64     `json:"sends"`
-	Recipients        int64     `json:"recipients"`
-	Sent              int64     `json:"sent"`
-	Undelivered       int64     `json:"undelivered"`
-	Waiting           bool      `json:"waiting"`
-	FirstSentAt       time.Time `json:"first_sent_at"`
-	LastSentAt        time.Time `json:"last_sent_at"`
-	TrackingRequested bool      `json:"tracking_requested"`
-	Tracked           int64     `json:"tracked"`
-	TrackedMails      int64     `json:"tracked_mails"`
-	FirstTrackedAt    time.Time `json:"first_tracked_at"`
-	Openers           int64     `json:"openers"`
-	Clickers          int64     `json:"clickers"`
-	ClicksKnown       bool      `json:"clicks_known"`
+	Sends          int64     `json:"sends"`
+	Recipients     int64     `json:"recipients"`
+	Sent           int64     `json:"sent"`
+	Undelivered    int64     `json:"undelivered"`
+	Waiting        bool      `json:"waiting"`
+	FirstSentAt    time.Time `json:"first_sent_at"`
+	LastSentAt     time.Time `json:"last_sent_at"`
+	Tracked        int64     `json:"tracked"`
+	TrackedMails   int64     `json:"tracked_mails"`
+	TrackingClosed bool      `json:"tracking_closed"`
+	FirstTrackedAt time.Time `json:"first_tracked_at"`
+	Openers        int64     `json:"openers"`
+	Clickers       int64     `json:"clickers"`
+	ClicksKnown    bool      `json:"clicks_known"`
 }
 
 // What came of every News send of a record together (GET /v1/news_sends),
@@ -5013,14 +5016,17 @@ type GetNewsResultsRow struct {
 // queued while none went out.
 //
 // tracked: whose mail went out and is still tracked, as the counts kept after
-// 90 days have them: a person who withdrew is out of all three counts.
+// 90 days have them: an erased account is out of all three counts.
 // openers: likely people, a click of theirs included. clickers: at least one
 // click that does not look automated (GetTrackingReport's unique_clickers has
 // the scanners' too) on a link of the mail's own (role content); not known
 // (clicks_known) when a tracked send has links none of which has a role.
 // tracked_mails, first_tracked_at: the mails that went out tracked, the ones
 // closed since included, and when the first did: events begin to go 90 days
-// after it. Whether the counts are known is the caller's to say.
+// after it. tracking_closed: one of them is closed and not by an erasure,
+// which empties the address: it went out with tracking off, or its events
+// were deleted with everyone's (the purge), so what came of it is not known.
+// Whether the counts are known is the caller's to say.
 func (q *Queries) GetNewsResults(ctx context.Context, sourceRef string) (GetNewsResultsRow, error) {
 	row := q.db.QueryRow(ctx, getNewsResults, sourceRef)
 	var i GetNewsResultsRow
@@ -5032,9 +5038,9 @@ func (q *Queries) GetNewsResults(ctx context.Context, sourceRef string) (GetNews
 		&i.Waiting,
 		&i.FirstSentAt,
 		&i.LastSentAt,
-		&i.TrackingRequested,
 		&i.Tracked,
 		&i.TrackedMails,
+		&i.TrackingClosed,
 		&i.FirstTrackedAt,
 		&i.Openers,
 		&i.Clickers,

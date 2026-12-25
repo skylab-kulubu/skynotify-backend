@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
@@ -128,6 +131,15 @@ func (w *resultsWorld) event(email string, position int, automated bool) {
 		FROM mail_queue q WHERE q.recipient_email = $1 AND q.source_ref = 'news:kayitlar'`, email, position, automated)
 }
 
+// erase leaves a sent row as Account erasure does: its token closed, its
+// events deleted, its address emptied.
+func (w *resultsWorld) erase(email string) {
+	w.t.Helper()
+	w.exec(`DELETE FROM mail_tracking_events e USING mail_queue q WHERE q.id = e.queue_id AND q.recipient_email = $1`, email)
+	w.exec(`UPDATE mail_queue SET tracking_token = NULL, tracking_disabled_at = now(), recipient_sub = NULL,
+		recipient_email = '' WHERE recipient_email = $1`, email)
+}
+
 func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
 	w := newResultsWorld(t)
 	fromCore, byHand := w.bothSends()
@@ -161,9 +173,9 @@ func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
 	w.event("zeynep@example.org", 1, false)
 	w.expect("both tracked", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":3,"openers":2,"clickers":1,"settled":true}`)
 
-	// Ayşe leaves tracking: out of all three counts.
-	w.exec(`UPDATE mail_queue SET tracking_token = NULL, tracking_disabled_at = now() WHERE recipient_email = 'ayse@example.org'`)
-	w.expect("one withdrew", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":2,"openers":1,"clickers":0,"settled":true}`)
+	// Ayşe's account is erased: out of all three counts.
+	w.erase("ayse@example.org")
+	w.expect("one erased", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":2,"openers":1,"clickers":0,"settled":true}`)
 
 	// A send whose links have no role: its clicks are not known.
 	w.exec(`UPDATE mail_task_links SET role = NULL WHERE task_id = $1`, byHand)
@@ -178,7 +190,49 @@ func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
 	w.exec(`UPDATE mail_tasks SET tracking_requested = false WHERE id = $1`, fromCore)
 	w.expect("old untracked", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":1,"openers":1,"clickers":null,"settled":true}`)
 
+	// Everyone tracked is erased: the tracked mail went out, and a real 0 is left.
+	// (idx_mail_queue_news_once takes one emptied address: Ayşe's row, untracked
+	// by now, gets another.)
+	w.exec(`UPDATE mail_queue SET recipient_email = 'eski@example.org' WHERE recipient_email = ''`)
+	w.erase("zeynep@example.org")
+	w.expect("all erased", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":0,"openers":0,"clickers":null,"settled":true}`)
+
 	w.expect("unknown", "yok-boyle-haber", `{"sends":0,"recipients":0,"sent":0,"undelivered":0,"tracked":null,"openers":null,"clickers":null,"settled":true}`)
+}
+
+// Tracking off as a mail goes out, or its data purged: what came of the mail
+// is not known, which is null and not 0.
+func TestNewsResultsDoNotKnowClosedTracking(t *testing.T) {
+	const unknown = `{"sends":2,"recipients":3,"sent":%d,"undelivered":null,"tracked":null,"openers":null,"clickers":null,"settled":%t}`
+	ctx := context.Background()
+
+	w := newResultsWorld(t)
+	fromCore, byHand := w.bothSends()
+	w.exec(`UPDATE mail_tasks SET tracking_requested = true`)
+	w.expect("tracked, none out", "kayitlar", fmt.Sprintf(unknown, 0, false))
+	w.track(fromCore, "1 day", 1)
+	w.track(byHand, "1 day", 2)
+	var row uuid.UUID
+	if err := w.store.Conn.QueryRow(ctx, `SELECT id FROM mail_queue WHERE recipient_email = 'zeynep@example.org'`).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.store.CloseQueueTrackingFlagOff(ctx, row); err != nil || n != 1 {
+		t.Fatalf("flag off: %d, %v", n, err)
+	}
+	if until := w.expect("one went out with tracking off", "kayitlar", fmt.Sprintf(unknown, 3, true)); until != nil {
+		t.Errorf("flag off until %v", until)
+	}
+
+	w = newResultsWorld(t)
+	fromCore, _ = w.bothSends()
+	w.track(fromCore, "1 day", 1)
+	w.event("ayse@example.org", 0, false)
+	if _, err := w.store.RunTrackingRetention(ctx, database.TrackingRetentionOptions{Mode: tracking.RetentionPurge}); err != nil {
+		t.Fatal(err)
+	}
+	if until := w.expect("purged", "kayitlar", fmt.Sprintf(unknown, 2, false)); until != nil {
+		t.Errorf("purged until %v", until)
+	}
 }
 
 // A cancelled send's people get the record from a later send: they are counted
