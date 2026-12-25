@@ -142,7 +142,7 @@ func TestNewsAddressClosure(t *testing.T) {
 	for name, token := range map[string]string{
 		"a person with every role":   bearer(t, yk, false, append([]string{handlers.MailsReadRole}, newsServiceRoles...)...),
 		"core without the role":      bearer(t, newsService, true, "skynotify:access"),
-		"another service": realmToken(t, map[string]any{"sub": newsService, "azp": "forms", "client_id": "forms", "test_roles": newsServiceRoles}),
+		"another service":            realmToken(t, map[string]any{"sub": newsService, "azp": "forms", "client_id": "forms", "test_roles": newsServiceRoles}),
 		"a person who reads records": bearer(t, yk, false, "skynotify:access", handlers.MailsReadRole),
 	} {
 		if status, raw := ask(token, `{"email":"zeynep@example.org"}`); status != fiber.StatusForbidden || strings.Contains(raw, "closed_at") {
