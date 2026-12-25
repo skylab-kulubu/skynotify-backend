@@ -149,14 +149,14 @@ func (f *skipConsents) Audience(_ context.Context, purpose string) ([]consent.It
 	return items, nil
 }
 
-func (f *skipConsents) Matched(_ context.Context, _ string, addresses []string) (map[string]bool, error) {
+func (f *skipConsents) Matched(_ context.Context, _ string, addresses []string) (map[string]consent.Match, error) {
 	f.asked++
 	if f.down {
 		return nil, context.DeadlineExceeded
 	}
-	matched := map[string]bool{}
+	matched := map[string]consent.Match{}
 	for _, address := range addresses {
-		matched[address] = f.accounts[address]
+		matched[address] = consent.Match{Matched: f.accounts[address]}
 	}
 	return matched, nil
 }
