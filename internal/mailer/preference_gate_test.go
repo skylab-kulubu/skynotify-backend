@@ -25,8 +25,10 @@ type fakeVerdicts struct {
 	// turnedOn: sub → when they turned the category on themselves.
 	turnedOn map[string]time.Time
 	unknown  map[string]bool
-	down     bool
-	asked    []string
+	// ambiguous: the addresses two accounts have verified.
+	ambiguous map[string]bool
+	down      bool
+	asked     []string
 }
 
 func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []consent.Recipient) ([]consent.Result, error) {
@@ -45,6 +47,10 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 	}
 	results := make([]consent.Result, len(recipients))
 	for i, r := range recipients {
+		if f.ambiguous[r.Email] {
+			results[i] = consent.Result{Matched: true, Reason: consent.ReasonAmbiguous}
+			continue
+		}
 		sub := r.Sub
 		if sub == "" {
 			sub = f.accounts[r.Email]
