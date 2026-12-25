@@ -44,7 +44,16 @@ func formSourcePerson(key string) (approvalPerson, bool) {
 // stands in for the already-tested token/service guard.
 func newFormSourceWorld(t *testing.T, opts ...mailer.Option) *approvalWorld {
 	t.Helper()
+	return newFormSourceWorldWith(t, false, opts...)
+}
+
+// newFormSourceWorldWith is newFormSourceWorld with the inbox channel on or off.
+func newFormSourceWorldWith(t *testing.T, inbox bool, opts ...mailer.Option) *approvalWorld {
+	t.Helper()
 	w := newApprovalWorldWithPool(t, 2, opts...)
+	if inbox {
+		w.serve(handlers.MailApprovalOptions{ManualInbox: true})
+	}
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
 	api := app.Group("/v1")
 	api.Use(func(c fiber.Ctx) error {
@@ -58,7 +67,7 @@ func newFormSourceWorld(t *testing.T, opts ...mailer.Option) *approvalWorld {
 		c.Locals("roles", p.roles)
 		return c.Next()
 	})
-	h := handlers.NewMailHandler(w.store, w.mail, w.directory, handlers.WithFormSourceLimit(150), handlers.WithFormSourceClock(w.now))
+	h := handlers.NewMailHandler(w.store, w.mail, w.directory, handlers.WithFormSourceLimit(150), handlers.WithFormSourceClock(w.now), handlers.WithManualInbox(inbox))
 	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid", middlewares.AudienceOff)
 	api.Post("/form_mail_sources", h.CreateFormSource)
 	api.Get("/form_mail_sources/:id", h.GetFormSource)
