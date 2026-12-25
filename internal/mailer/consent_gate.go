@@ -646,8 +646,9 @@ func (m *mailerImpl) fetchInto(ctx context.Context, c *consentCache, needs conse
 		for address := range needs.addresses {
 			addresses = append(addresses, address)
 		}
-		// Matching an address does not depend on the category: club:duyuru
-		// is always one core knows.
+		// Whose an address is and Member do not depend on the category;
+		// YearMember does: whoever turned the club's announcements off is not
+		// exempt by the fee. The send's own category is the preference gate's.
 		matched, err := m.consents.Core.Matched(asking, clubAnnouncements, addresses)
 		if err != nil {
 			return err
