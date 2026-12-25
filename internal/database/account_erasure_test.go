@@ -171,6 +171,11 @@ INSERT INTO mail_approvals (id, submitter_sub, submitter_name, submitter_email, 
     ('60000000-0000-4000-8000-000000000007', '` + erasedSub + `', NULL, NULL, true, 'expired',
      '10000000-0000-4000-8000-000000000001', '11000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
      '{"Heading": "w"}', '2026-09-10T10:00:00Z', '2026-09-10T10:00:00Z', '2026-09-17T10:00:00Z', '2026-09-17T10:00:00Z');
+-- Its inbox text names Deniz too; Ayşe's other request's does not.
+UPDATE mail_approvals SET channels = '{email,inbox}', inbox = '{"title": "Deniz Yılmaz anlatıyor", "summary": "", "link": null}'
+WHERE id = '60000000-0000-4000-8000-000000000006';
+UPDATE mail_approvals SET channels = '{email,inbox}', inbox = '{"title": "Buluşma", "summary": "", "link": null}'
+WHERE id = '60000000-0000-4000-8000-000000000003';
 INSERT INTO mail_approval_recipients (approval_id, position, email, full_name) VALUES
     ('60000000-0000-4000-8000-000000000002', 1, '` + erasedPersonal + `', 'Deniz Yılmaz'),
     ('60000000-0000-4000-8000-000000000003', 1, 'Deniz.Yilmaz@std.yildiz.edu.tr', 'Deniz Yılmaz'),
@@ -375,7 +380,7 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		AccountErasureQueueRowsDeleted:           1,
 		AccountErasureQueueRowsCleared:           2 + 1,
 		AccountErasureBodiesCleared:              3,
-		AccountErasureVariablesCleared:           4 + 1,
+		AccountErasureVariablesCleared:           4 + 1 + 1,
 		AccountErasureActorColumnsReplaced:       11 + 1 + 1 + 2 + 2,
 		AccountErasureNotesCleared:               3 + 1,
 		AccountErasureChangesCleared:             2,
@@ -564,6 +569,9 @@ func TestEraseAccountRemovesThePersonAndLeavesEveryoneElse(t *testing.T) {
 		}
 		if got := queryString(t, store, `SELECT body_variables::text FROM mail_approvals WHERE id = '60000000-0000-4000-8000-000000000006'`); *got != "{}" {
 			t.Errorf("approval variables = %s", *got)
+		}
+		if n := queryCount(t, store, `SELECT count(*) FROM mail_approvals WHERE id = '60000000-0000-4000-8000-000000000006' AND inbox IS NULL AND 'inbox' = ANY (channels)`); n != 1 {
+			t.Error("a request's inbox text naming the person is left")
 		}
 	})
 
