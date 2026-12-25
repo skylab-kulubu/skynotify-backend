@@ -2393,8 +2393,9 @@ ORDER BY d.day;
 -- as mail_task_status derives it, and its recipients by status. A NULL task_id
 -- lists every send and a NULL filter keeps every send (GET /mail_tasks):
 -- search matches the template's name, key or subject, the list's name, the
--- Forms form's title, an approved send's requester, or, on a send to people
--- (no list, no Forms source, not a News send), a recipient's address or name
+-- Forms form's title, a News send's audience by its name, an approved send's
+-- requester, or, on a send to people (no list, no Forms source, not a News
+-- send), a recipient's address or name
 -- (a scheduled one's before it fires too), as skynotify_search_fold() compares
 -- them; created_from and created_before
 -- bound created_at; kinds keeps the sends whose mail_task_kind() (bulk,
@@ -2441,7 +2442,17 @@ WITH page AS (SELECT mt.id
                                       AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
                                           OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
                     OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
+                    OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+                    -- A News send's audience, as newsAudienceName names it; a year is found
+                    -- with a hyphen too.
+                    OR strpos(translate(skynotify_search_fold(CASE
+                           WHEN mt.source_kind IS NULL THEN ''
+                           WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+                           WHEN mt.source_audience LIKE 'year\_members:%'
+                               THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+                           WHEN mt.source_audience LIKE 'teams:%'
+                               THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+                           ELSE '' END), '–', '-'), translate(skynotify_search_fold(sqlc.narg(search)::text), '–', '-')) > 0)
                 AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
                 AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
                 AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
@@ -2588,7 +2599,17 @@ WITH matching AS (SELECT mt.id,
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
        OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+       -- A News send's audience, as newsAudienceName names it; a year is found
+       -- with a hyphen too.
+       OR strpos(translate(skynotify_search_fold(CASE
+              WHEN mt.source_kind IS NULL THEN ''
+              WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+              WHEN mt.source_audience LIKE 'year\_members:%'
+                  THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+              WHEN mt.source_audience LIKE 'teams:%'
+                  THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+              ELSE '' END), '–', '-'), translate(skynotify_search_fold(sqlc.narg(search)::text), '–', '-')) > 0)
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
@@ -2944,7 +2965,17 @@ WHERE NOT mt.test_send
                          AND (strpos(skynotify_search_fold(q.recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
                               OR strpos(skynotify_search_fold(q.recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)))
        OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_email, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
-       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
+       OR strpos(skynotify_search_fold(COALESCE(mt.schedule_recipient_name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
+       -- A News send's audience, as newsAudienceName names it; a year is found
+       -- with a hyphen too.
+       OR strpos(translate(skynotify_search_fold(CASE
+              WHEN mt.source_kind IS NULL THEN ''
+              WHEN mt.source_audience ~ '^members(#ek-[0-9]+)?$' THEN 'Kayıtlı herkes'
+              WHEN mt.source_audience LIKE 'year\_members:%'
+                  THEN COALESCE(NULLIF(mt.source_counts -> 'year' ->> 'label', '') || ' yılı üyeleri', 'Yılın üyeleri')
+              WHEN mt.source_audience LIKE 'teams:%'
+                  THEN replace(regexp_replace(regexp_replace(mt.source_audience, '^teams:|#ek-[0-9]+$', '', 'g'), '[^,]*/', '', 'g'), ',', ', ')
+              ELSE '' END), '–', '-'), translate(skynotify_search_fold(sqlc.narg(search)::text), '–', '-')) > 0)
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR mt.created_at >= sqlc.narg(created_from)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR mt.created_at < sqlc.narg(created_before)::timestamptz)
   AND (sqlc.narg(kinds)::text[] IS NULL OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))

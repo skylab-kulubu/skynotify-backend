@@ -437,7 +437,11 @@ type NewsSendReport struct {
 	// When the send goes out, while it waits for its time (status scheduled); null otherwise.
 	ScheduledAt *time.Time `json:"scheduled_at" extensions:"x-nullable"`
 	// Why the send could not go out (status fire_failed), as schedule.error of GET /mail_tasks/{id} says it; null otherwise, also while a failed attempt is tried again.
-	FireError *string        `json:"fire_error" enums:"sender_not_allowed,audience_unavailable,audience_empty,template_unavailable,content_invalid,content_gone,category_unknown,account_erased,restored,too_late,record_archived,membership_year_over,not_enabled,keycloak_unavailable,preference_unavailable,record_unavailable,internal_error" extensions:"x-nullable"`
+	FireError *string `json:"fire_error" enums:"sender_not_allowed,audience_unavailable,audience_empty,template_unavailable,content_invalid,content_gone,category_unknown,account_erased,restored,too_late,record_archived,membership_year_over,not_enabled,keycloak_unavailable,preference_unavailable,record_unavailable,internal_error" extensions:"x-nullable"`
+	// Whether someone stopped the send: paused (it waits until it is resumed in SkyNotify), cancelled_partway (cancelled once it had begun), cancelled_before_time (a scheduled send that never began). Null when nobody did, and for a paused send with nobody left to send to. status is what it would be anyway: a paused send reads sending.
+	Stopped *string `json:"stopped" enums:"paused,cancelled_partway,cancelled_before_time" extensions:"x-nullable"`
+	// How many people the mail has not gone to because the send is stopped: on paused those still waiting, one being sent included; on cancelled_partway those the cancel skipped, final once status is not sending. An extra send to them (resend-missing) does not lower it. Null when stopped is, and on cancelled_before_time: its recipients were never read.
+	Remaining *int64         `json:"remaining" extensions:"x-nullable"`
 	Source    NewsSendSource `json:"source"`
 	// Who it was for when it was queued.
 	Counts          NewsSendCounts `json:"counts"`
@@ -447,10 +451,35 @@ type NewsSendReport struct {
 	Approval *NewsSendApproval `json:"approval" extensions:"x-nullable"`
 }
 
+// What stopped a News send (NewsSendReport.Stopped).
+const (
+	newsPaused              = "paused"
+	newsCancelledPartway    = "cancelled_partway"
+	newsCancelledBeforeTime = "cancelled_before_time"
+)
+
+// stoppedNews is what stopped a send and how many people it has not gone to for
+// that. A cancel comes before a pause; a paused send whose people are all done
+// waits for nothing.
+func stoppedNews(send MailTaskItem) (*string, *int64) {
+	counts := send.RecipientCounts
+	stopped, remaining := newsPaused, counts.Pending+counts.Processing
+	switch {
+	case send.Schedule != nil && send.Schedule.State == scheduleStateCancelled:
+		stopped = newsCancelledBeforeTime
+		return &stopped, nil
+	case send.CancelledAt != nil:
+		stopped, remaining = newsCancelledPartway, counts.Cancelled
+	case send.PausedAt == nil || remaining == 0:
+		return nil, nil
+	}
+	return &stopped, &remaining
+}
+
 // GetNewsSend godoc
 //
 //	@Summary		A News send's result
-//	@Description	The send's status and numbers, when a scheduled one goes out or why it could not, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.
+//	@Description	The send's status and numbers, when a scheduled one goes out or why it could not, whether it was paused or cancelled and how many people that left out, the record and version it was made of, and who approved it when it was approved in core. No recipient, address or content. Any News send with skynotify:mails:read; core's service account with skynotify:news:send reads the sends it made, and the scheduled ones that go out with a version it approved, and gets 404 for any other.
 //	@Tags			Haber gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"The send's id (POST /news_sends, POST /news_sends/approved)"
@@ -501,6 +530,7 @@ func (h *mailHandlerImpl) GetNewsSend(c fiber.Ctx) error {
 			report.FireError = schedule.Error
 		}
 	}
+	report.Stopped, report.Remaining = stoppedNews(items[0])
 	// A scheduled send has no numbers until it goes out.
 	if len(source.SourceCounts) > 0 {
 		if err := json.Unmarshal(source.SourceCounts, &report.Counts); err != nil {
