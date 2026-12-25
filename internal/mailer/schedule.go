@@ -49,14 +49,27 @@ const (
 	// Keycloak to the commit: less than the lease, so an attempt that hangs
 	// ends before another process begins one.
 	ScheduleAttemptTimeout = 4 * time.Minute
-	// scheduleTooLate is after how long no attempt is made any more. The last
+	// ScheduleTooLate is after how long no attempt is made any more. The last
 	// one is due at ScheduleGiveUp and taken moments later; a send found later
 	// than this was held by a process that died making it, or by none.
-	scheduleTooLate = ScheduleGiveUp + scheduleLease
+	ScheduleTooLate = ScheduleGiveUp + scheduleLease
 )
 
 // scheduleRetryDelays are the waits between attempts; the last one repeats.
 var scheduleRetryDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}
+
+// ScheduleRetryAt is when a send scheduled for scheduledAt is tried again
+// after its attempts failed ones; false when that is past its time.
+func ScheduleRetryAt(now, scheduledAt time.Time, attempts int) (time.Time, bool) {
+	next, last := now.Add(scheduleRetryDelay(attempts)), scheduledAt.Add(ScheduleGiveUp)
+	if !now.Before(last) {
+		return time.Time{}, false
+	}
+	if next.After(last) {
+		next = last
+	}
+	return next, true
+}
 
 func scheduleRetryDelay(attempts int) time.Duration {
 	return scheduleRetryDelays[min(max(attempts, 1), len(scheduleRetryDelays))-1]
@@ -84,8 +97,21 @@ const (
 	FireKeycloakUnavailable   = "keycloak_unavailable"
 	FirePreferenceUnavailable = "preference_unavailable"
 	FireInternalError         = "internal_error"
+	// The News record is no longer published, or no longer public.
+	FireRecordArchived = "record_archived"
+	// The CMS did not answer the News record: tried again.
+	FireRecordUnavailable = "record_unavailable"
+	// Such sends are off on this SkyNotify now.
+	FireNotEnabled = "not_enabled"
 	// No process could try it in time.
 	FireTooLate = "too_late"
+	// Mail onayı: the time came before an approval; the template published
+	// another version since; the submitter leads none of the Teams any more;
+	// core did not say which they lead, tried again.
+	FireApprovalMissing       = "approval_missing"
+	FireTemplateRepublished   = "template_republished"
+	FireLeadershipLost        = "leadership_lost"
+	FireLeadershipUnavailable = "leadership_unavailable"
 	// An erased person was its recipient, or its variables named them
 	// (database.EraseAccount).
 	FireAccountErased = "account_erased"
@@ -130,6 +156,14 @@ func CheckScheduleTime(now, at time.Time) error {
 // list is known.
 var sampleRecipient = RecipientInfo{FullName: "Elif Kaya", Email: "elif.kaya@example.com"}
 
+// NewsSample is who a scheduled News send's mail is rendered for before core
+// has said who gets it: with a reason and a label as core writes them.
+func NewsSample() *RecipientInfo {
+	sample := sampleRecipient
+	sample.Variables = map[string]string{"AudienceReason": "SKY LAB üyesi olduğun için", "CategoryLabel": "Kulüp geneli"}
+	return &sample
+}
+
 // CheckContent holds a mail that goes out later to what it needs, as a send
 // reads and renders it: every variable its subject and HTML use, a value for
 // each of them that is required (ErrScheduleVariables), and a render, for its one recipient
@@ -148,15 +182,22 @@ func CheckContent(subject, plainText, html string, variables []byte, required []
 	if err := json.Unmarshal(variables, &vars); err != nil {
 		return refused(fmt.Errorf("invalid json variables: %w", err))
 	}
-	missing, err := missingVariables(subject, html, vars, required)
+	if recipient == nil {
+		recipient = &sampleRecipient
+	}
+	given := make(map[string]interface{}, len(vars)+len(recipient.Variables))
+	for name, value := range vars {
+		given[name] = value
+	}
+	for name, value := range recipient.Variables {
+		given[name] = value
+	}
+	missing, err := missingVariables(subject, html, given, required)
 	if err != nil {
 		return refused(err)
 	}
 	if len(missing) > 0 {
 		return ErrScheduleVariables.WithParams(map[string]interface{}{"missing": missing})
-	}
-	if recipient == nil {
-		recipient = &sampleRecipient
 	}
 	if _, err := parsed.render(vars, *recipient); err != nil {
 		return refused(err)
@@ -192,6 +233,19 @@ type ScheduleParams struct {
 	// Inbox is a Keycloak group's send's inbox channel (inbox_channel.go):
 	// its items are written when it fires. nil for none.
 	Inbox *InboxSend
+	// News is a News send's record, which goes out as it is now; core says
+	// who gets it when it fires (FireNewsSchedule). nil for any other send.
+	News *NewsSource
+}
+
+// NewsSource is the News record a send is made of, and its audience, as
+// mail_tasks keeps them.
+type NewsSource struct {
+	// news:<slug>.
+	Ref      string
+	Version  int
+	Snapshot []byte
+	Audience string
 }
 
 // Scheduled is a send just scheduled.
@@ -209,7 +263,7 @@ func (m *mailerImpl) Schedule(ctx context.Context, params ScheduleParams) (Sched
 	hook := sendHookOf(ctx)
 	err := m.db.InTx(ctx, func(q *database.Queries) error {
 		var err error
-		if scheduled, err = m.schedule(ctx, q, params); err != nil || hook == nil {
+		if scheduled, err = m.queueOf(q, PriorityBulk, nil).Schedule(ctx, params); err != nil || hook == nil {
 			return err
 		}
 		return hook(ctx, q, Sent{TaskID: scheduled.ID})
@@ -220,8 +274,9 @@ func (m *mailerImpl) Schedule(ctx context.Context, params ScheduleParams) (Sched
 	return scheduled, nil
 }
 
-// schedule is Schedule in q's transaction.
-func (m *mailerImpl) schedule(ctx context.Context, q *database.Queries, params ScheduleParams) (Scheduled, error) {
+// Schedule is Mailer.Schedule in the Queue's transaction.
+func (queue *queue) Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error) {
+	q := queue.q
 	now, err := q.DatabaseNow(ctx)
 	if err != nil {
 		return Scheduled{}, err
@@ -242,13 +297,25 @@ func (m *mailerImpl) schedule(ctx context.Context, q *database.Queries, params S
 	}
 	// A send to the inbox alone renders no mail.
 	if !params.Inbox.only() {
-		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), params.Recipient); err != nil {
+		reader := params.Recipient
+		if params.News != nil {
+			reader = NewsSample()
+		}
+		if err := CheckContent(version.TemplateVersionSummary.Subject, version.PlainTextContent, version.HtmlContent, params.BodyVariables, RequiredNames(template), reader); err != nil {
 			return Scheduled{}, err
 		}
 	}
-	send, err := m.queueOf(q, PriorityBulk, nil).openScheduled(ctx, params)
+	send, err := queue.openScheduled(ctx, params)
 	if err != nil {
 		return Scheduled{}, err
+	}
+	if params.News != nil {
+		if err := q.SetMailTaskNewsSource(ctx, database.SetMailTaskNewsSourceParams{
+			ID: send.taskID, SourceRef: params.News.Ref, SourceVersion: params.News.Version,
+			SourceSnapshot: params.News.Snapshot, SourceAudience: params.News.Audience,
+		}); err != nil {
+			return Scheduled{}, err
+		}
 	}
 	pin := database.ScheduleMailTaskParams{ID: send.taskID, At: params.At, TemplateVersionID: version.TemplateVersionSummary.ID}
 	if params.Recipient != nil {
@@ -320,9 +387,13 @@ type ScheduleClaim struct {
 	SentBy      string
 	TemplateID  uuid.UUID
 	ScheduledAt time.Time
-	// MailListID is the list or group; nil with a Recipient.
+	// MailListID is the list or group; nil with a Recipient, and for a News
+	// send.
 	MailListID *uuid.UUID
 	Recipient  *RecipientInfo
+	// A News send's news:<slug>, its audience as mail_tasks keeps it, and the
+	// kind of its record; "" for any other send.
+	SourceRef, SourceAudience, RecordKind string
 	// Attempt counts this one, from 1.
 	Attempt int
 	// TooLate: its time is so long past that it must not go out any more.
@@ -335,11 +406,15 @@ type ScheduleClaim struct {
 	at       time.Time
 }
 
+// ToEmail and ToInbox are the claimed send's channels.
+func (c *ScheduleClaim) ToEmail() bool { return slices.Contains(c.Channels, ChannelEmail) }
+func (c *ScheduleClaim) ToInbox() bool { return slices.Contains(c.Channels, ChannelInbox) }
+
 // ClaimSchedule takes the send longest due for this process to fire; nil when
 // none is due, or another process holds those that are.
 func (m *mailerImpl) ClaimSchedule(ctx context.Context) (*ScheduleClaim, error) {
 	row, err := m.db.ClaimDueSchedule(ctx, database.ClaimDueScheduleParams{
-		ClaimedBy: m.claimant, LeaseSeconds: seconds(scheduleLease), TooLateSeconds: seconds(scheduleTooLate),
+		ClaimedBy: m.claimant, LeaseSeconds: seconds(scheduleLease), TooLateSeconds: seconds(ScheduleTooLate),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -355,7 +430,13 @@ func (m *mailerImpl) ClaimSchedule(ctx context.Context) (*ScheduleClaim, error) 
 	if row.TemplateID != nil {
 		claim.TemplateID = *row.TemplateID
 	}
-	if row.MailListID == nil {
+	switch {
+	case row.SourceRef != nil:
+		claim.SourceRef, claim.RecordKind = *row.SourceRef, row.SourceRecordKind
+		if row.SourceAudience != nil {
+			claim.SourceAudience = *row.SourceAudience
+		}
+	case row.MailListID == nil:
 		claim.Recipient = &RecipientInfo{}
 		if row.ScheduleRecipientName != nil {
 			claim.Recipient.FullName = *row.ScheduleRecipientName
@@ -412,7 +493,29 @@ func scheduleFailureOf(err error) *ScheduleFailure {
 // either way nothing was written, unless the commit itself was cut off: then
 // FailSchedule finds the claim gone if it went through.
 func (m *mailerImpl) FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error {
-	result, err := m.fireSchedule(ctx, claim, internalList, members)
+	return m.fire(ctx, claim, internalList, members, nil)
+}
+
+// FiringNews is a claimed News send about to go out: core's people, asked
+// before the transaction, and what the handler does in it.
+type FiringNews struct {
+	People []RecipientInfo
+	// Before runs first: it holds the record's other sends off and leaves out
+	// who already got it. inboxReceived got an item of the record already.
+	Before func(ctx context.Context, q *database.Queries) (people []RecipientInfo, inboxReceived map[uuid.UUID]bool, err error)
+	// After runs once the rows are written.
+	After func(ctx context.Context, q *database.Queries) error
+}
+
+// FireNewsSchedule is FireSchedule for a News send. Its people come with
+// core's unsubscribe links and its preferences applied, as when a record is
+// sent at once, so neither is asked for again here.
+func (m *mailerImpl) FireNewsSchedule(ctx context.Context, claim *ScheduleClaim, news FiringNews) error {
+	return m.fire(ctx, claim, false, news.People, &news)
+}
+
+func (m *mailerImpl) fire(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo, news *FiringNews) error {
+	result, err := m.fireSchedule(ctx, claim, internalList, members, news)
 	if errors.Is(err, ErrScheduleLost) {
 		return err
 	}
@@ -424,7 +527,7 @@ func (m *mailerImpl) FireSchedule(ctx context.Context, claim *ScheduleClaim, int
 	return nil
 }
 
-func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) (queueResult, error) {
+func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo, news *FiringNews) (queueResult, error) {
 	// As a send that goes out now decides them (handlers: operatorTracking,
 	// SendSingle): with the flags of now.
 	tracked := !slices.Equal(claim.Channels, []string{ChannelInbox}) &&
@@ -450,6 +553,10 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 			preferences = m.ResolvePeopleTracking(ctx, audience)
 		}
 		verdicts, err = m.ResolvePreferences(ctx, claim.purpose, audience)
+	case news != nil:
+		if tracked && m.TrackingAvailable() {
+			preferences = m.ResolveTracking(ctx, Addressed(audience))
+		}
 	default:
 		if tracked && m.TrackingAvailable() {
 			preferences = m.ResolveTracking(ctx, Addressed(audience))
@@ -463,6 +570,15 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 	var result queueResult
 	err = m.db.InTx(ctx, func(db *database.Queries) error {
 		q := m.queueOf(db, priority, verdicts)
+		var received map[uuid.UUID]bool
+		reader := claim.Recipient
+		if news != nil {
+			var err error
+			if audience, received, err = news.Before(ctx, db); err != nil {
+				return err
+			}
+			reader = NewsSample()
+		}
 		task, err := db.LockFiringSchedule(ctx, database.LockFiringScheduleParams{ID: claim.ID, ClaimedBy: m.claimant, ClaimedAt: claim.at})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrScheduleLost
@@ -476,12 +592,19 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		case task.TemplateArchived:
 			return &ScheduleFailure{Code: FireTemplateUnavailable, Final: true}
 		}
-		inbox, kept, err := StoredInbox(InboxTypeOperator, task.Channels, task.Inbox)
+		itemType := InboxTypeOperator
+		if news != nil {
+			itemType = InboxTypeNews
+		}
+		inbox, kept, err := StoredInbox(itemType, task.Channels, task.Inbox)
 		if err != nil {
 			return err
 		}
 		if !kept {
 			return &ScheduleFailure{Code: FireContentGone, Final: true}
+		}
+		if inbox != nil {
+			inbox.Received = received
 		}
 		if internalList {
 			list, err := db.ShareLockMailingList(ctx, *task.MailListID)
@@ -499,7 +622,7 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 			return &ScheduleFailure{Code: FireAudienceEmpty, Final: true}
 		}
 		if !inbox.only() {
-			if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, nil, claim.Recipient); err != nil {
+			if err := CheckContent(task.Subject, task.PlainTextContent, task.HtmlContent, task.BodyVariables, nil, reader); err != nil {
 				return err
 			}
 		}
@@ -518,6 +641,7 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 			html:              task.HtmlContent,
 			plainText:         task.PlainTextContent,
 			purpose:           task.Purpose,
+			sourceRef:         task.SourceRef,
 			kind:              kind,
 			accountsByAddress: claim.Recipient != nil && kind != trackNone,
 			strict:            claim.Recipient != nil,
@@ -527,6 +651,11 @@ func (m *mailerImpl) fireSchedule(ctx context.Context, claim *ScheduleClaim, int
 		}
 		if err := inboxNobody(inbox, result); err != nil {
 			return err
+		}
+		if news != nil {
+			if err := news.After(ctx, db); err != nil {
+				return err
+			}
 		}
 		return db.RecordMailEngineEvent(ctx, EngineScheduleFired)
 	})
@@ -578,6 +707,8 @@ func (m *mailerImpl) FailSchedule(ctx context.Context, claim *ScheduleClaim, fai
 	m.metrics.scheduleFailed()
 	return ScheduleOutcome{GivenUp: true}, nil
 }
+
+func (m *mailerImpl) CountScheduleFailure() { m.metrics.scheduleFailed() }
 
 // ReleaseSchedule gives a claimed send back at once, its attempt not counted:
 // this process is shutting down.

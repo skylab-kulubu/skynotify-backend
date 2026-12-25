@@ -75,6 +75,8 @@ type mailHandlerImpl struct {
 	bounceMailboxes []string
 	// Where a News send's record is read for source.current_version; nil reads none.
 	newsSources NewsSources
+	// Edits the scheduled News sends; nil edits none.
+	newsSchedules NewsSchedules
 	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
 	manualInbox bool
 }

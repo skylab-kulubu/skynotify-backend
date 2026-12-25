@@ -35,6 +35,10 @@ const (
 	SendEventApprovalApproved    = "approval_approved"
 	SendEventApprovalRejected    = "approval_rejected"
 	SendEventApprovalExpired     = "approval_expired"
+	SendEventApprovalDropped     = "approval_dropped"
+	SendEventApprovalFailed      = "approval_schedule_failed"
+	SendEventApprovalCancelled   = "approval_cancelled"
+	SendEventApprovalSent        = "approval_sent"
 	SendEventCreated             = "created"
 	SendEventScheduled           = mailer.TaskEventScheduled
 	SendEventRescheduled         = mailer.TaskEventRescheduled
@@ -53,6 +57,7 @@ var sendEventOrder = map[string]int{
 	SendEventApprovalSubmitted: 0, SendEventApprovalResubmitted: 1, SendEventApprovalEdited: 2,
 	SendEventApprovalReturned: 3, SendEventApprovalAccepted: 4, SendEventApprovalDeclined: 5,
 	SendEventApprovalApproved: 6, SendEventApprovalRejected: 7, SendEventApprovalExpired: 8,
+	SendEventApprovalDropped: 8, SendEventApprovalFailed: 8, SendEventApprovalCancelled: 8, SendEventApprovalSent: 8,
 	SendEventCreated: 9, SendEventScheduled: 10, SendEventRescheduled: 11, SendEventScheduleFailed: 12,
 	SendEventFired: 13, SendEventQueued: 14, SendEventPaused: 15, SendEventResumed: 16,
 	SendEventRetryRequested: 17, SendEventRetried: 18, SendEventCancelled: 19, SendEventFinished: 20,
@@ -78,7 +83,7 @@ const skynotifyName = "Notify"
 // MailTaskEvent is one event of a send.
 type MailTaskEvent struct {
 	// approval_* (the Mail onayı request the send was queued from, as GET /mail_approvals/{id} tells its history), created, scheduled (for scheduled_at), rescheduled (its time, variables or tracking changed; scheduled_at is its time after it), schedule_failed (it could not go out and will not), fired (its time came: its recipients were read), queued, paused, resumed, retry_requested (a person retried the send's failures), retried, cancelled, finished or bounced.
-	Kind string `json:"kind" enums:"approval_submitted,approval_resubmitted,approval_edited,approval_returned,approval_accepted,approval_declined,approval_approved,approval_rejected,approval_expired,created,scheduled,rescheduled,schedule_failed,fired,queued,paused,resumed,retry_requested,retried,cancelled,finished,bounced"`
+	Kind string `json:"kind" enums:"approval_submitted,approval_resubmitted,approval_edited,approval_returned,approval_accepted,approval_declined,approval_approved,approval_rejected,approval_expired,approval_dropped,approval_schedule_failed,approval_cancelled,approval_sent,created,scheduled,rescheduled,schedule_failed,fired,queued,paused,resumed,retry_requested,retried,cancelled,finished,bounced"`
 	// When it happened. retried: the first retry of the hour; finished: about when the last recipient was answered (its sending, or the attempt that failed it); bounced: the latest report.
 	At time.Time `json:"at"`
 	// retried: the last retry of the hour; null otherwise.

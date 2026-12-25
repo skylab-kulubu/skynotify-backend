@@ -504,6 +504,30 @@ var keepNamesSteps = []erasureStep{
 		      FROM stopped`,
 	},
 	{
+		// So does an approved Mail onayı request that waits for its time: the
+		// person submitted it, or it goes to them or names them.
+		name:  "scheduled requests by, to or naming the person",
+		count: AccountErasureSchedulesStopped,
+		sql: `WITH stopped AS (UPDATE mail_approvals a
+		          SET schedule_state = 'fire_failed',
+		              fire_error = 'account_erased',
+		              schedule_due_at = NULL
+		          WHERE a.schedule_state = 'scheduled'
+		            AND (a.submitter_sub = @subject
+		                 OR EXISTS (SELECT 1 FROM mail_approval_recipients r WHERE r.approval_id = a.id AND lower(r.email) = ANY (@emails::text[]))
+		                 OR ` + nameIn("a.body_variables::text") + ` OR ` + nameIn("COALESCE(a.inbox::text, '')") + `)
+		          RETURNING a.id),
+		          counted AS (INSERT INTO mail_engine_events (kind)
+		              SELECT 'schedule_fire_failed' FROM stopped)
+		      INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+		      SELECT s.id,
+		             (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = s.id),
+		             'schedule_failed',
+		             'Hesap silindiği için gönderilmedi.',
+		             now()
+		      FROM stopped s`,
+	},
+	{
 		// Before the person's queued rows go: a send to the person alone —
 		// Keycloak's reset and verification mails among them — holds values
 		// for them only, the link included, whether or not they name them.
