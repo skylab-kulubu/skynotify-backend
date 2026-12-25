@@ -108,6 +108,13 @@ Content-Type: application/json
 
 - `recipients`: 1–1000 kişi, Keycloak `sub`'ıyla. Aynı `sub` ikinci kez
   geçerse sayılır (`duplicates`) ve atlanır.
+- **Hesabı olmayan alıcı:** `sub` yazılmaz, `email` zorunludur. Yalnız isteğe
+  bağlı, `bulk` şeritli ve yalnız `email` ile giden türde kabul edilir, yoksa
+  `400 notification.sub_required`. Aynı adres ikinci kez geçerse atlanır.
+  Postası SkyNotify'ın kendi çıkış bağlantısını taşır; istekte
+  `unsubscribe_url` verilmez (`400 notification.unsubscribe_url_not_allowed`).
+  Bağlantı kapalıyken (`SKYNOTIFY_UNSUBSCRIBE_LINK`) hiçbir şey kuyruğa
+  girmez: `503 notification.unsubscribe_link_unavailable`.
 - `email`, `name` isteğe bağlı. `variables` her alıcıya aynıdır; alıcının adı ve
   adresi şablonda `.FullName` ve `.Email`.
 - `allowed_channels`: core'un kişinin tercihine göre izin verdiği kanallar
@@ -131,6 +138,13 @@ Content-Type: application/json
   iken duyuru kutusundan `List-Unsubscribe` + `List-Unsubscribe-Post`
   başlıklarıyla gider (README, "Tek tık çıkış"). Boşsa istekte yazılmaz; eski
   bir isteğin `Idempotency-Key` özeti değişmez.
+- `account_addresses` (isteğe bağlı, en çok 10): hesabın doğrulanmış adresleri.
+  İsteğe bağlı ve `bulk` şeritli türde, bunlardan biri duyuru akışından
+  çıkmışsa kişiye e-posta gitmez (`skipped.unsubscribed`). Böylece hesabı yokken
+  kapatan kişi, hesabı başka bir adresle açılınca da kapalı kalır.
+- `turned_on_at` (isteğe bağlı): kişinin türün kategorisini Hesap Merkezi'nde
+  en son kendisinin açtığı an. Bundan önce kapatılmış adres postayı yeniden
+  alır.
 - `source`: nereden geldiği (`kind` en çok 64, `ref` en çok 200 karakter);
   bildirimle saklanır.
 - `expires_at` (isteğe bağlı, gelecekte): konusu bitince kutu öğeleri o an
@@ -234,11 +248,11 @@ düştüyse yazılmaz.
 
 | Durum | Kod |
 |---|---|
-| 400 | `validation.error`, `notification.idempotency_key_required`, `notification.allowed_channels_required`, `notification.expires_at_past`, `notification.unsubscribe_url_not_allowed`, `notification.unsubscribe_url_invalid`, `notification.unsubscribe_url_required`, `attachment.single_recipient_only`, `attachment.too_many`, `attachment.type_not_allowed`, `attachment.content_invalid`, `attachment.content_type_mismatch`, `attachment.too_large` |
+| 400 | `validation.error`, `notification.idempotency_key_required`, `notification.allowed_channels_required`, `notification.expires_at_past`, `notification.sub_required`, `notification.unsubscribe_url_not_allowed`, `notification.unsubscribe_url_invalid`, `notification.unsubscribe_url_required`, `attachment.single_recipient_only`, `attachment.too_many`, `attachment.type_not_allowed`, `attachment.content_invalid`, `attachment.content_type_mismatch`, `attachment.too_large` |
 | 403 | `server.forbidden` (rol yok), `auth.service_account_required` (kişi token'ı) |
 | 409 | `notification.email_variant_missing` (tür e-postayla gider, anahtarında kullanımda şablon yok), `notification.inbox_variant_missing` (tür kutuya gider, kutu metni yok), `notification.channels_unknown` (bu sürüm türün hiçbir kanalını tanımıyor; aynı anahtarla yeniden denenir) |
 | 422 | `notification.type_unknown` (yok ya da arşivli), `notification.idempotency_key_reused` |
-| 503 | `notification.directory_unavailable` |
+| 503 | `notification.directory_unavailable`, `notification.unsubscribe_link_unavailable` |
 
 ### Gözlem
 

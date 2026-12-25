@@ -411,3 +411,33 @@ func TestNothingGoesWhileCoreDoesNotSayWhoseAnAddressIs(t *testing.T) {
 		t.Errorf("%d sends were written", n-sends)
 	}
 }
+
+// Who turned the announcements off from another mail they got without an
+// account, a notification to their address, has them off for News too once they
+// open one.
+func TestWhoTurnedOffFromANotificationWithoutAnAccountStaysOut(t *testing.T) {
+	const elif = "1a000000-0000-4000-8000-000000000061"
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source) VALUES ('elif@example.net', 'duyuru', 'link');
+		INSERT INTO templates (id, key, name, subject, html_content, plain_text_content, react_email_content)
+		VALUES ('7e000000-0000-4000-8000-000000000001', 'club.membership-renewal', 'Yenileme', 'Yenileme', '', '', '');
+		INSERT INTO notification_types (key, required, default_channels, lane) VALUES ('club.membership-renewal', false, '{email}', 'bulk');
+		INSERT INTO notifications (id, type, sent_by, idempotency_key, request_sha256)
+		VALUES ('7e000000-0000-4000-8000-000000000002', 'club.membership-renewal', 'core', 'k', repeat('0', 64));
+		INSERT INTO mail_tasks (id, sent_by, template_id, body_variables, notification_id)
+		VALUES ('7e000000-0000-4000-8000-000000000003', 'core', '7e000000-0000-4000-8000-000000000001', '{}', '7e000000-0000-4000-8000-000000000002');
+		INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status)
+		VALUES ('7e000000-0000-4000-8000-000000000003', 'Elif', 'Elif@example.net', 'Yenileme', '', 'sent')`)
+	w.opened("elif@example.net", elif)
+	w.audience("members", func(people []news.Person) []news.Person {
+		return append(people, member(elif, "elif.okul@example.org", "SKY LAB üyesi olduğun için", "club:duyuru"))
+	})
+	s := w.post(bearer(t, yk, false, announcerRoles...), newsSend("kayitlar", "members"))
+	if s.status != fiber.StatusCreated {
+		t.Fatalf("%d %s", s.status, s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_sub = $2`, s.result.ID, elif); n != 0 {
+		t.Error("the account of a closed address got the record")
+	}
+}

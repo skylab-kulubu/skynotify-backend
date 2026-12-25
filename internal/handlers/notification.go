@@ -17,10 +17,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
+	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
@@ -51,6 +53,9 @@ const (
 	SkipNoAddress = "no_address"
 	// The address Keycloak holds is not verified.
 	SkipUnverified = "unverified"
+	// Another address of the person's left the duyuru stream
+	// (account_addresses). The one the mail goes to is the mailer's to see.
+	SkipUnsubscribed = "unsubscribed"
 	// Push: SKYNOTIFY_PUSH is off.
 	SkipPushOff = "push_off"
 	// Push: the person has no phone registered.
@@ -119,6 +124,16 @@ var (
 		"An unsubscribe_url is an absolute https URL with a host and no user, at most 960 characters of visible ASCII without < > , or \".",
 		fiber.StatusBadRequest,
 	)
+	errSubRequired = apperrors.New(
+		"notification.sub_required",
+		"A recipient without a sub is somebody without an account: only an optional notification type of the bulk lane that goes by e-mail alone takes one.",
+		fiber.StatusBadRequest,
+	)
+	errUnsubscribeLinkUnavailable = apperrors.New(
+		"notification.unsubscribe_link_unavailable",
+		"A recipient without a sub needs SkyNotify's own unsubscribe link, and it is off (SKYNOTIFY_UNSUBSCRIBE_LINK). Nothing was queued; retry with the same Idempotency-Key.",
+		fiber.StatusServiceUnavailable,
+	)
 	errPushRequiresInbox = apperrors.New(
 		"notification_type.push_requires_inbox",
 		"If default_channels includes push, it must also include inbox.",
@@ -156,6 +171,7 @@ type notificationHandlerImpl struct {
 	people PersonDirectory
 	inbox  *InboxMetrics
 	push   push.Mode
+	link   func(address string) (string, bool)
 }
 
 // NotificationOption changes how NewNotificationHandler makes the handler.
@@ -169,6 +185,13 @@ func WithInboxMetrics(metrics *InboxMetrics) NotificationOption {
 // WithPush is SKYNOTIFY_PUSH; off without it.
 func WithPush(mode push.Mode) NotificationOption {
 	return func(h *notificationHandlerImpl) { h.push = mode }
+}
+
+// WithAddressLink is SkyNotify's own unsubscribe link of an address
+// (unsubscribe.Config.Link), for a recipient without an account. Without it
+// such a recipient is refused.
+func WithAddressLink(link func(address string) (string, bool)) NotificationOption {
+	return func(h *notificationHandlerImpl) { h.link = link }
 }
 
 func NewNotificationHandler(db *database.Store, m mailer.Transactional, people PersonDirectory, opts ...NotificationOption) NotificationHandler {
@@ -220,7 +243,7 @@ type ChannelResult struct {
 	Queued int `json:"queued"`
 	// Recipients whose message did not render: for e-mail written failed on the send, for inbox and push nothing.
 	Failed int `json:"failed"`
-	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.
+	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified, unsubscribed; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.
 	Skipped map[string]int `json:"skipped"`
 	// E-mail only: how many of the request's Mail attachments go with the mail (ADR 0082); left out when none.
 	Attachments int `json:"attachments,omitempty"`
@@ -264,9 +287,14 @@ func (h *notificationHandlerImpl) userOf(ctx context.Context, p *person) (*goclo
 // the request's address when it has one; else Keycloak's primary e-mail,
 // for an enabled account whose address is verified.
 func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (mailer.RecipientInfo, string, error) {
-	sub := p.recipient.Sub
-	info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.recipient.Name), Email: strings.TrimSpace(p.recipient.Email), Sub: &sub,
+	info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.recipient.Name), Email: strings.TrimSpace(p.recipient.Email),
 		UnsubscribeURL: p.recipient.UnsubscribeURL}
+	if sub := p.recipient.Sub; sub != uuid.Nil {
+		info.Sub = &sub
+	}
+	if at := p.recipient.TurnedOnAt; at != nil {
+		info.TurnedOnAt = *at
+	}
 	if info.Email == "" {
 		user, err := h.userOf(ctx, p)
 		if err != nil {
@@ -291,6 +319,63 @@ func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (maile
 		}
 	}
 	return info, "", nil
+}
+
+// addressLinks gives the recipients without a sub SkyNotify's own link: they
+// have no account, so core has none for them.
+func (h *notificationHandlerImpl) addressLinks(kind database.NotificationType, recipients []requests.NotificationRecipient) error {
+	for i, r := range recipients {
+		if r.Sub != uuid.Nil {
+			continue
+		}
+		at := map[string]interface{}{"recipient": i}
+		if kind.Required || kind.Lane != "bulk" || !slices.Equal(kind.DefaultChannels, []string{ChannelEmail}) {
+			return errSubRequired.WithParams(at)
+		}
+		if r.UnsubscribeURL != "" {
+			return errUnsubscribeURLNotAllowed.WithParams(at)
+		}
+		ok := false
+		if h.link != nil {
+			recipients[i].UnsubscribeURL, ok = h.link(consent.NormalizeAddress(r.Email))
+		}
+		if !ok {
+			return errUnsubscribeLinkUnavailable.WithParams(at)
+		}
+	}
+	return nil
+}
+
+// leftElsewhere are the people one of whose account_addresses left the duyuru
+// stream after they last turned the category on themselves.
+func (h *notificationHandlerImpl) leftElsewhere(ctx context.Context, people []*person) (map[*person]bool, error) {
+	var addresses []string
+	for _, p := range people {
+		for _, address := range p.recipient.AccountAddresses {
+			addresses = append(addresses, consent.NormalizeAddress(address))
+		}
+	}
+	if len(addresses) == 0 {
+		return nil, nil
+	}
+	found, err := h.db.GetUnsubscribedAddresses(ctx, database.GetUnsubscribedAddressesParams{Stream: unsubscribe.StreamDuyuru, Addresses: addresses})
+	if err != nil {
+		return nil, err
+	}
+	closed := make(map[string]time.Time, len(found))
+	for _, f := range found {
+		closed[f.Address] = f.CreatedAt
+	}
+	left := map[*person]bool{}
+	for _, p := range people {
+		for _, address := range p.recipient.AccountAddresses {
+			at, ok := closed[consent.NormalizeAddress(address)]
+			if on := p.recipient.TurnedOnAt; ok && (on == nil || !on.After(at)) {
+				left[p] = true
+			}
+		}
+	}
+	return left, nil
 }
 
 // channelAllowed is the rule: a required
@@ -459,7 +544,7 @@ var errNotificationReplay = errors.New("idempotency key already used")
 // Send godoc
 //
 //	@Summary		Send a notification to people
-//	@Description	core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.
+//	@Description	core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. Such a type that goes by e-mail alone also takes somebody without an account, by email and without a sub: their mail carries SkyNotify's own unsubscribe link. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json
@@ -467,11 +552,11 @@ var errNotificationReplay = errors.New("idempotency key already used")
 //	@Param			notification	body		requests.SendNotification	true	"The notification"
 //	@Success		201				{object}	handlers.NotificationResult
 //	@Header			201				{string}	Idempotent-Replayed	"true when the answer is the first answer to this Idempotency-Key"
-//	@Failure		400				{object}	apperrors.Problem	"validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
+//	@Failure		400				{object}	apperrors.Problem	"validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.sub_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
 //	@Failure		403				{object}	apperrors.Problem	"server.forbidden: no skynotify:notifications:send; auth.service_account_required: a person's token"
 //	@Failure		409				{object}	apperrors.Problem	"notification.email_variant_missing: the type goes by e-mail and has no template of its key; notification.inbox_variant_missing; notification.channels_unknown: this version knows none of the type's channels, nothing was queued"
 //	@Failure		422				{object}	apperrors.Problem	"notification.type_unknown; notification.idempotency_key_reused"
-//	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; nothing was queued"
+//	@Failure		503				{object}	apperrors.Problem	"notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; notification.unsubscribe_link_unavailable: a recipient without a sub while SkyNotify's own link is off; nothing was queued"
 //	@ID				sendNotification
 //	@Security		keycloak
 //	@Router			/notifications [post]
@@ -524,6 +609,9 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 				return errAllowedChannelsRequired.WithParams(map[string]interface{}{"recipient": i})
 			}
 		}
+	}
+	if err := h.addressLinks(kind, params.Recipients); err != nil {
+		return err
 	}
 	// An unsubscribe link only on mail one may unsubscribe from: an optional type in the bulk lane, never account or system
 	// mail.
@@ -583,14 +671,18 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 
 	// Each person once, in the order named.
 	people := make([]*person, 0, len(params.Recipients))
-	seen := make(map[uuid.UUID]bool, len(params.Recipients))
+	seen := make(map[string]bool, len(params.Recipients))
 	result := NotificationResult{Type: kind.Key, Channels: map[string]ChannelResult{}}
 	for _, r := range params.Recipients {
-		if seen[r.Sub] {
+		who := r.Sub.String()
+		if r.Sub == uuid.Nil {
+			who = consent.NormalizeAddress(r.Email)
+		}
+		if seen[who] {
 			result.Duplicates++
 			continue
 		}
-		seen[r.Sub] = true
+		seen[who] = true
 		people = append(people, &person{recipient: r})
 	}
 	result.Recipients = len(people)
@@ -608,6 +700,13 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	erased := make(map[uuid.UUID]bool, len(gone))
 	for _, sub := range gone {
 		erased[sub] = true
+	}
+
+	var left map[*person]bool
+	if !kind.Required && kind.Lane == "bulk" {
+		if left, err = h.leftElsewhere(ctx, people); err != nil {
+			return err
+		}
 	}
 
 	var emails []mailer.RecipientInfo
@@ -651,6 +750,10 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 				continue
 			}
 			// E-mail: the other channels splitChannels lets in are above.
+			if left[p] {
+				outcome.Skipped[SkipUnsubscribed]++
+				continue
+			}
 			info, skip, err := h.emailOf(ctx, p)
 			if err != nil {
 				log.Error().Ctx(c.Context()).Err(err).Str("type", kind.Key).Msg("notification: Keycloak did not answer a recipient's lookup")

@@ -567,8 +567,8 @@ components:
           additionalProperties:
             type: integer
           description: 'Recipients left out, by reason: not_allowed, unknown_person,
-            disabled, no_address, unverified; for push also push_off, no_device, permission_denied,
-            type_unsupported, directory_unavailable.'
+            disabled, no_address, unverified, unsubscribed; for push also push_off,
+            no_device, permission_denied, type_unsupported, directory_unavailable.'
           type: object
         task_id:
           description: The send its deliveries on this channel belong to (GET /mail_tasks/{id}
@@ -5276,6 +5276,18 @@ components:
       type: object
     requests.NotificationRecipient:
       properties:
+        account_addresses:
+          description: 'The account''s verified addresses, for an optional type of
+            the bulk lane: the person gets no e-mail (skipped unsubscribed) once one
+            of them left the duyuru stream through SkyNotify''s link, as before they
+            had the account, unless turned_on_at is later.'
+          example:
+          - ayse@example.com
+          items:
+            type: string
+          maxItems: 10
+          type: array
+          uniqueItems: false
         allowed_channels:
           description: The channels the person's preferences allow for this notification,
             as core resolved them. Required for an optional type (a person with []
@@ -5299,8 +5311,17 @@ components:
           maxLength: 200
           type: string
         sub:
-          description: The person's Keycloak subject.
+          description: 'The person''s Keycloak subject. Left out only for somebody
+            without an account, known by email alone: for an optional type of the
+            bulk lane that goes by e-mail and nothing else (else 400 notification.sub_required).
+            Their mail carries SkyNotify''s own unsubscribe link.'
           example: 31ef736f-72da-4a40-8791-d523199cf9f0
+          type: string
+        turned_on_at:
+          description: 'When the person last turned the notification''s category on
+            themselves in the Account Center, as core keeps it: an address that left
+            before then gets the e-mail again.'
+          example: "2027-09-20T09:00:00Z"
           type: string
         unsubscribe_url:
           description: 'The person''s one-click unsubscribe link as core signed it
@@ -5312,8 +5333,6 @@ components:
           example: https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB
           maxLength: 960
           type: string
-      required:
-      - sub
       type: object
     requests.NotificationSource:
       properties:
@@ -12657,10 +12676,12 @@ paths:
         An optional type of the bulk lane may give a recipient core''s unsubscribe_url:
         the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE
         is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)
-        from the duyuru mailbox; any other type refuses it. The Idempotency-Key header
-        is required: the same key from the same caller answers the first answer again
-        (Idempotent-Replayed: true) and queues nothing; a different request with it
-        is 422. A notification to exactly one recipient may carry Mail attachments
+        from the duyuru mailbox; any other type refuses it. Such a type that goes
+        by e-mail alone also takes somebody without an account, by email and without
+        a sub: their mail carries SkyNotify''s own unsubscribe link. The Idempotency-Key
+        header is required: the same key from the same caller answers the first answer
+        again (Idempotent-Replayed: true) and queues nothing; a different request
+        with it is 422. A notification to exactly one recipient may carry Mail attachments
         (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries
         them, the inbox ignores them; they are not part of the Idempotency-Key''s
         digest. Only a service account''s token with skynotify:notifications:send
@@ -12701,7 +12722,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'validation.error; notification.idempotency_key_required; notification.allowed_channels_required,
-            notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid,
+            notification.sub_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid,
             notification.unsubscribe_url_required (an optional bulk-lane type''s e-mail
             recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient:
             its index); notification.expires_at_past; attachment.single_recipient_only,
@@ -12735,7 +12756,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'notification.directory_unavailable: Keycloak did not answer
-            a lookup the e-mail needs; nothing was queued'
+            a lookup the e-mail needs; notification.unsubscribe_link_unavailable:
+            a recipient without a sub while SkyNotify''s own link is off; nothing
+            was queued'
       security:
       - keycloak: []
       summary: Send a notification to people

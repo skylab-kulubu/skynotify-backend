@@ -4486,7 +4486,7 @@ WHERE stream = sqlc.arg(stream)::text
 -- The e-mail rows among ids, claimed by claimed_by, whose address left the
 -- duyuru stream, with their send's template's key and whether it is a system
 -- template (mailer.LaneOf: account mail is never in the duyuru stream). A
--- record older than a News send's row to an account is no reason: it was read
+-- record older than a News send's or a notification's row to an account is no reason: it was read
 -- as the row was queued, and the row went past it because the person turned the
 -- announcement on themselves since (commonMailRow.unsubscribed); any other was
 -- written failed then. One written within a minute of that still counts: the
@@ -4501,7 +4501,7 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = sqlc.arg(claimed_by)::text
-  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+  AND ((q.source_ref IS NOT NULL OR mt.notification_id IS NOT NULL) AND q.recipient_sub IS NOT NULL
     AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE;
 
 -- Writes failed the claimed rows whose address left the stream after they
@@ -4894,7 +4894,8 @@ WHERE p.recipient_sub IS NOT NULL;
 -- this record has a row there (whether it counts as received is
 -- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
 -- when the announcements were last turned off there. An address that says
--- neither is left out.
+-- neither is left out. A notification's mail to such an address counts too
+-- when they were turned off there: they are one stream.
 -- name: ListNewsAddressesWithoutAccount :many
 SELECT g.address, g.of_record, u.created_at AS closed_at
 FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
@@ -4902,7 +4903,15 @@ FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
       FROM mail_queue q
       WHERE q.source_ref IS NOT NULL
         AND q.recipient_sub IS NULL
-      GROUP BY 1) g
+      GROUP BY 1
+      UNION
+      SELECT c.address, false
+      FROM mail_unsubscribes c
+      WHERE c.stream = 'duyuru'
+        AND EXISTS (SELECT 1 FROM mail_queue q JOIN mail_tasks mt ON mt.id = q.task_id
+                    WHERE lower(q.recipient_email) = c.address AND q.recipient_sub IS NULL AND mt.notification_id IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM mail_queue q
+                        WHERE lower(q.recipient_email) = c.address AND q.recipient_sub IS NULL AND q.source_ref IS NOT NULL)) g
          LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
 WHERE g.of_record
    OR u.address IS NOT NULL

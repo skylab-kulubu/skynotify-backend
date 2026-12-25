@@ -624,7 +624,7 @@ type Querier interface {
 	// The e-mail rows among ids, claimed by claimed_by, whose address left the
 	// duyuru stream, with their send's template's key and whether it is a system
 	// template (mailer.LaneOf: account mail is never in the duyuru stream). A
-	// record older than a News send's row to an account is no reason: it was read
+	// record older than a News send's or a notification's row to an account is no reason: it was read
 	// as the row was queued, and the row went past it because the person turned the
 	// announcement on themselves since (commonMailRow.unsubscribed); any other was
 	// written failed then. One written within a minute of that still counts: the
@@ -799,7 +799,8 @@ type Querier interface {
 	// this record has a row there (whether it counts as received is
 	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
 	// when the announcements were last turned off there. An address that says
-	// neither is left out.
+	// neither is left out. A notification's mail to such an address counts too
+	// when they were turned off there: they are one stream.
 	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.
