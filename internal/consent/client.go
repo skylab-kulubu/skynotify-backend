@@ -185,8 +185,11 @@ type resolveRequest struct {
 }
 
 type resolvedItem struct {
-	Matched        bool    `json:"matched"`
-	Sub            string  `json:"sub"`
+	Matched bool   `json:"matched"`
+	Sub     string `json:"sub"`
+	// Member is core's word on whether Sub is a Member; nil when core does
+	// not say (an ambiguous address, or a core from before the field).
+	Member         *bool   `json:"member"`
 	Allowed        bool    `json:"allowed"`
 	Reason         *string `json:"reason"`
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
@@ -251,14 +254,27 @@ func (c *Client) resolve(ctx context.Context, category string, recipients []Reci
 	return *answer.Results, nil
 }
 
-// Matched says, for each of addresses (normalized; each asked once), whether
-// it is an account's verified address (core's address directory: the primary
-// e-mail, a YTÜ-linked school address, a verified personal one; an address of
-// two accounts counts as matched). category is the send's core category
-// (club:duyuru when the send names none). Any error is no answer for anyone.
-func (c *Client) Matched(ctx context.Context, category string, addresses []string) (map[string]bool, error) {
+// Match is whose an address is, as core's address directory has it.
+type Match struct {
+	// Matched: a verified address of an account (the primary e-mail, a
+	// YTÜ-linked school address, a verified personal one), or of two.
+	Matched bool
+	// Member: core names one account and says, in so many words, that it is
+	// a Member's. Who is a Member is core's to define (core
+	// docs/news-audience.md, "Recipients"); SkyNotify infers it from nothing
+	// else, an account or a Group least of all.
+	Member bool
+	// MemberUnsaid: core names one account and does not say whether it is a
+	// Member's (a core from before the field). Not known, so not a Member.
+	MemberUnsaid bool
+}
+
+// Matched says, for each of addresses (normalized; each asked once), whose it
+// is. category is the send's core category (club:duyuru when the send names
+// none). Any error is no answer for anyone.
+func (c *Client) Matched(ctx context.Context, category string, addresses []string) (map[string]Match, error) {
 	unique := make([]string, 0, len(addresses))
-	matched := make(map[string]bool, len(addresses))
+	matched := make(map[string]Match, len(addresses))
 	seen := make(map[string]bool, len(addresses))
 	for _, address := range addresses {
 		address = NormalizeAddress(address)
@@ -278,7 +294,12 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 			return nil, err
 		}
 		for i, result := range results {
-			matched[batch[i]] = result.Matched
+			named := result.Matched && result.Sub != ""
+			matched[batch[i]] = Match{
+				Matched:      result.Matched,
+				Member:       named && result.Member != nil && *result.Member,
+				MemberUnsaid: named && result.Member == nil,
+			}
 		}
 	}
 	return matched, nil
