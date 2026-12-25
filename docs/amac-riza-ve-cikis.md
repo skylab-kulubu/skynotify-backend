@@ -371,17 +371,21 @@ imajın sorgularıyla kanıtlar). Kendiliğinden düşme yoktur: kişi yeniden a
 olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
 Yeniden çıkan adresin `created_at`'i son çıkışın zamanıdır.
 
-**Son söz.** Haber gönderiminde kişinin hesabında yaptığı daha yeni seçim kaydı
-geçer: core alıcının yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde
-kendisinin açtığı zamanı verir (`turnedOnAt`). Kayıt bundan eskiyse posta ve gelen
-kutusu öğesi gider. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
+**Son söz.** Kişinin hesabında yaptığı daha yeni seçim kaydı geçer: core alıcının
+yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde kendisinin açtığı
+zamanı verir (`turnedOnAt`; haberde kitlenin, öteki duyurularda
+`recipients/resolve`'un cevabında). Kayıt bundan eskiyse posta ve gelen kutusu
+öğesi gider. Kural her duyuru gönderiminde aynıdır ve tek yerdedir
+(`unsubscribe.Closed`): haber, liste, form, Keycloak grubu, ekip postası, tek kişi
+ve deneme postası. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
 hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıcının
 adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa (eski postanın
 bağlantısından da, tek tıkla da) `created_at` yenilenir ve kayıt yine geçerlidir.
-Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
-Bilinen sınır: kulüp duyurusu üyede varsayılan olarak açıktır; Hesap
-Merkezi'nde anahtar zaten açık göründüğü için kişinin onu kapatıp yeniden açması
-gerekir.
+Alanı vermeyen core'da, core'a sorulmayan alıcıda (`SKYNOTIFY_BULK_PREFERENCE`
+kapalıyken) ve hesabı olmayan adreste kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
+Hesap Merkezi'nin anahtarı da bunu gösterir: core kaydın zamanını
+`POST /v1/news_sends/address-closure` ile sorar, kişi sonradan açmadıysa anahtar
+kapalı görünür ([Kapalı adres](gonderim-kaynaklari.md)).
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
@@ -393,8 +397,8 @@ gerekir.
 - **Göndermeden hemen önce**: dağıtıcı bulk satırlarını aldığı işlemde kaydı
   yeniden okur (alınan satırlar üzerinde tek indeksli sorgu); kuyruğa
   alındıktan sonra çıkan adresin satırı aynı hatayla `failed` olur, gönderilmez
-  ve bütçeye sayılmaz. Haberin hesaplı satırı için yalnız satırdan yeni kayıt
-  sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
+  ve bütçeye sayılmaz. core'a sorulmuş hesaplı satır için yalnız satırdan yeni
+  kayıt sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
 - `hesap` (hesap postaları, liste olarak gönderilse de) ve `bilgi` (Forms
   onayı, bildirimler) kayda bakmaz. Bounce kuralları değişmez: iki kayıt
   birden olan adreste ikisi de geçerlidir.

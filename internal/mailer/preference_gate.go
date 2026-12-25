@@ -183,7 +183,10 @@ type PreferenceVerdicts struct {
 // of is core's answer about the recipient with sub (nil: not known) and
 // address; false when it was not asked about. A row can carry the account
 // Keycloak found for an address core was asked about by the address alone
-// (openedSend.accountsByAddress): that answer is its.
+// (openedSend.accountsByAddress): that answer is its, unless core matched
+// another account. The address changed hands since one of them read it, and the
+// answer's link would turn somebody else's mail off: the row goes without one,
+// and so not at all (unsubscribeMissingError).
 func (v *PreferenceVerdicts) of(sub *uuid.UUID, address string) (consent.Result, bool) {
 	if v == nil {
 		return consent.Result{}, false
@@ -191,6 +194,9 @@ func (v *PreferenceVerdicts) of(sub *uuid.UUID, address string) (consent.Result,
 	result, ok := v.results[recipientKey(sub, address)]
 	if !ok && sub != nil {
 		result, ok = v.results[recipientKey(nil, address)]
+		if result.Sub != "" && !strings.EqualFold(result.Sub, sub.String()) {
+			return consent.Result{}, false
+		}
 	}
 	return result, ok
 }

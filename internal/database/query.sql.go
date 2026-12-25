@@ -5329,6 +5329,37 @@ func (q *Queries) GetMailingListByIdIncludingArchived(ctx context.Context, id uu
 	return i, err
 }
 
+const getNewsAddressClosure = `-- name: GetNewsAddressClosure :one
+SELECT u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+  AND (u.address = $1::text
+    OR (u.address = ANY ($2::text[])
+        AND EXISTS (SELECT 1
+                    FROM mail_queue q
+                    WHERE lower(q.recipient_email) = u.address
+                      AND q.source_ref IS NOT NULL
+                      AND q.recipient_sub IS NULL)))
+ORDER BY u.created_at DESC
+LIMIT 1
+`
+
+type GetNewsAddressClosureParams struct {
+	Address        string   `json:"address"`
+	OtherAddresses []string `json:"other_addresses"`
+}
+
+// When News mail was last closed to an account, by the rule a News send leaves
+// them out with: the record of the account's own address, and of another
+// address of theirs a News mail went to before the account was opened
+// (ListNewsAddressesWithoutAccount). No row: it is open.
+func (q *Queries) GetNewsAddressClosure(ctx context.Context, arg GetNewsAddressClosureParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getNewsAddressClosure, arg.Address, arg.OtherAddresses)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getNewsResendSource = `-- name: GetNewsResendSource :one
 SELECT mt.id,
        mt.body_variables,
@@ -6599,7 +6630,7 @@ WHERE q.id = ANY ($1::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = $2::text
-  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+  AND ((q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL OR q.preference_checked_at IS NOT NULL)
     AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE
 `
 
@@ -6619,11 +6650,12 @@ type GetUnsubscribedClaimedRowsRow struct {
 // The e-mail rows among ids, claimed by claimed_by, whose address left the
 // duyuru stream, with their send's template's key and whether it is a system
 // template (mailer.LaneOf: account mail is never in the duyuru stream). A
-// record older than a News send's row to an account is no reason: it was read
-// as the row was queued, and the row went past it because the person turned the
-// announcement on themselves since (commonMailRow.unsubscribed); any other was
-// written failed then. One written within a minute of that still counts: the
-// queueing may have missed it.
+// record older than the row of an account core was asked about (a News send's,
+// or one with preference_checked_at) is no reason: it was read as the row was
+// queued, and the row went past it because the person turned the category on
+// themselves since (commonMailRow.unsubscribed); any other was written failed
+// then. One written within a minute of that still counts: the queueing may have
+// missed it.
 func (q *Queries) GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error) {
 	rows, err := q.db.Query(ctx, getUnsubscribedClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {

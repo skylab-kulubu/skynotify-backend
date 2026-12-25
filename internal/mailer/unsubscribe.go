@@ -32,11 +32,25 @@ const unsubscribedError = suppressedErrorPrefix + "unsubscribed"
 
 // unsubscribed says whether the row's address is out of the duyuru stream, by
 // when each address left it (unsubscribesOf). It is not once its account's
-// person turned the send's category on themselves after that: their last word
-// stands, for that category alone.
+// person turned the send's category on themselves after that
+// (unsubscribe.Closed), for that category alone.
 func (row commonMailRow) unsubscribed(left map[string]time.Time) bool {
 	at, ok := left[suppressionAddress(row.RecipientEmail)]
-	return ok && !(row.RecipientSub != nil && row.TurnedOnAt.After(at))
+	return ok && unsubscribe.Closed(at, row.TurnedOnAt)
+}
+
+// turnedOnAt is when the person of r's row, whose account is sub, last turned
+// the send's category on themselves: as core answered about the recipient before
+// the transaction, or as its audience gave it for a News send. Zero without an
+// account.
+func (q *queue) turnedOnAt(sub *uuid.UUID, r RecipientInfo) time.Time {
+	if result, _ := q.verdicts.of(sub, r.Email); !result.TurnedOnAt.IsZero() {
+		return result.TurnedOnAt
+	}
+	if r.Sub == nil {
+		return time.Time{}
+	}
+	return r.TurnedOnAt
 }
 
 // unsubscribesOf reads the unsubscribed among rows' recipients, and when they

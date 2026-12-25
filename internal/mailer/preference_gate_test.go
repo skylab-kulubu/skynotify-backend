@@ -22,6 +22,8 @@ type fakeVerdicts struct {
 	// accounts: address → sub; opted: sub → the reason the mail is held.
 	accounts map[string]string
 	opted    map[string]string
+	// turnedOn: sub → when they turned the category on themselves.
+	turnedOn map[string]time.Time
 	unknown  map[string]bool
 	down     bool
 	asked    []string
@@ -54,7 +56,7 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 			results[i] = consent.Result{Matched: true, Sub: sub, Reason: reason}
 			continue
 		}
-		results[i] = consent.Result{Matched: true, Sub: sub, Allowed: true, UnsubscribeURL: personLink(sub)}
+		results[i] = consent.Result{Matched: true, Sub: sub, Allowed: true, UnsubscribeURL: personLink(sub), TurnedOnAt: f.turnedOn[sub]}
 	}
 	return results, nil
 }

@@ -181,7 +181,7 @@ func (q *queue) queueAudience(ctx context.Context, send openedSend, audience []R
 			SelfTest:              send.selfTest,
 			EraseAfterSend:        send.eraseAfterSend,
 			InboxOnly:             r.InboxOnly || r.Email == "",
-			TurnedOnAt:            r.TurnedOnAt,
+			TurnedOnAt:            q.turnedOnAt(sub, r),
 		}
 	}
 	if send.inbox == nil {

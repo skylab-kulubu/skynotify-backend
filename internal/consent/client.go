@@ -186,6 +186,11 @@ type Result struct {
 	Allowed        bool
 	Reason         string
 	UnsubscribeURL string
+	// TurnedOnAt is when the person last turned the category asked on
+	// themselves in the Account Center: an address closed before then is open
+	// to it again (unsubscribe.Closed). Zero when they never did, or core does
+	// not say.
+	TurnedOnAt time.Time
 }
 
 type resolveRequest struct {
@@ -207,6 +212,8 @@ type resolvedItem struct {
 	Allowed        bool    `json:"allowed"`
 	Reason         *string `json:"reason"`
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
+	// TurnedOnAt: Result.TurnedOnAt; absent when there is none.
+	TurnedOnAt time.Time `json:"turnedOnAt"`
 }
 
 // refused is why an account's recipient may not get the category; any reason
@@ -250,7 +257,7 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 		case result.Allowed && (got.UnsubscribeURL == "" || result.Reason != ""):
 			return nil, errors.New("recipients resolve: an allowed result without its link")
 		case result.Allowed:
-			result.UnsubscribeURL = got.UnsubscribeURL
+			result.UnsubscribeURL, result.TurnedOnAt = got.UnsubscribeURL, got.TurnedOnAt
 		case result.Reason != ReasonOptedOut && result.Reason != ReasonInactive && result.Reason != ReasonAmbiguous:
 			return nil, errors.New("recipients resolve: a reason core does not give")
 		}
