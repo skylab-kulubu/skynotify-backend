@@ -73,6 +73,8 @@ func newsAudienceError(ctx context.Context, err error) error {
 func newsAudienceName(key string, sourceCounts []byte) string {
 	audience, _ := news.ParseAudienceKey(key)
 	switch audience.Type {
+	case news.AudienceTypeMembers:
+		return "Kayıtlı herkes"
 	case news.AudienceTypeYearMembers:
 		if year := yearOf(sourceCounts); year != nil && year.Label != "" {
 			return year.Label + " yılı üyeleri"
@@ -85,7 +87,7 @@ func newsAudienceName(key string, sourceCounts []byte) string {
 		}
 		return strings.Join(names, ", ")
 	}
-	return "Kayıtlı herkes"
+	return "Haber alıcıları" // no audience key: nothing writes one
 }
 
 // yearOf is the year a send's source_counts keep; nil for any other audience.
