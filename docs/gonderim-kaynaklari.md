@@ -306,8 +306,8 @@ SkyNotify'ı adlandırmalıdır (yoksa 401; servis hesabı 403
 serbest duyuru çerçevesiyle (`free.basic`, `403
 team_mail.free_announcement_only`), yalnız kendi isteklerini görür; başka
 hiçbir SkyNotify ucuna giremez. Onaylanan isteğinin sonucunu
-`GET /v1/mail_approvals/{id}` yanıtındaki `result` toplamlarından okur
-("Piksel, tıklama ve raporlar").
+`GET /v1/mail_approvals/{id}` yanıtındaki `result` toplamlarından, ekiplerin
+lideri olduğu sürece okur ("Piksel, tıklama ve raporlar").
 
 **Kişinin ekipleri.** `GET /v1/me/team_audiences` lider olduğu ekipleri yol
 sırasında verir: `id`, `path`, `code`, `display_name`, ağaç (`parent_id`,

@@ -1359,6 +1359,12 @@ func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (C
 
 const countMailTasksOutcomes = `-- name: CountMailTasksOutcomes :one
 WITH outcomes AS (SELECT q.status,
+                     q.sent_at,
+                     EXISTS (SELECT 1
+                             FROM mail_bounces b
+                             WHERE b.queue_id = q.id
+                               AND b.kind = 'hard'
+                               AND b.recipient_matched) AS undelivered,
                      q.status = 'failed'
                          AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
                          OR COALESCE(q.error, '') LIKE 'suppressed:%'
@@ -1368,22 +1374,30 @@ WITH outcomes AS (SELECT q.status,
 SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE skipped)                             AS skipped,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
-       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending
+       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
+       count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
+       COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes
 `
 
 type CountMailTasksOutcomesRow struct {
-	Sent    int64 `json:"sent"`
-	Skipped int64 `json:"skipped"`
-	Failed  int64 `json:"failed"`
-	Pending int64 `json:"pending"`
+	Sent        int64     `json:"sent"`
+	Skipped     int64     `json:"skipped"`
+	Failed      int64     `json:"failed"`
+	Pending     int64     `json:"pending"`
+	Undelivered int64     `json:"undelivered"`
+	FirstSentAt time.Time `json:"first_sent_at"`
+	LastSentAt  time.Time `json:"last_sent_at"`
 }
 
 // How an approved request's sends went, in totals only (GET
 // /mail_approvals/{id} result): one row per recipient. A skipped row is
 // mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 // preference: opted_out, inactive or ambiguous, cancelled); failed is every
-// other failed row; pending counts processing too.
+// other failed row; pending counts processing too. undelivered: a hard bounce
+// came, whatever the row says; first_sent_at and last_sent_at are for
+// bounce.Reader.Known, now while none went out.
 func (q *Queries) CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error) {
 	row := q.db.QueryRow(ctx, countMailTasksOutcomes, taskIds)
 	var i CountMailTasksOutcomesRow
@@ -1392,6 +1406,9 @@ func (q *Queries) CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUI
 		&i.Skipped,
 		&i.Failed,
 		&i.Pending,
+		&i.Undelivered,
+		&i.FirstSentAt,
+		&i.LastSentAt,
 	)
 	return i, err
 }
@@ -1760,6 +1777,28 @@ func (q *Queries) CountSoftBounceAddresses(ctx context.Context, arg CountSoftBou
 	var total int64
 	err := row.Scan(&total)
 	return total, err
+}
+
+const countStillTrackedRecipients = `-- name: CountStillTrackedRecipients :one
+SELECT count(*)
+FROM mail_queue
+WHERE task_id = ANY ($1::uuid[])
+  AND status = 'sent'
+  AND tracking_token IS NOT NULL
+  AND tracking_disabled_at IS NULL
+`
+
+// The recipients of sends whose mail went out and who are still tracked, as a
+// News record's results and the retained totals count them. The live report's
+// tracked_recipients has everyone a token was made for: mail that never went
+// out and people whose tracking was closed since (an erasure, a withdrawal)
+// too. Zero once a send's tokens are gone (tracking_closed_at): its retained
+// totals have the number.
+func (q *Queries) CountStillTrackedRecipients(ctx context.Context, taskIds []uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countStillTrackedRecipients, taskIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countSuppressionEntries = `-- name: CountSuppressionEntries :one

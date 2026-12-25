@@ -3036,9 +3036,17 @@ FROM unnest(sqlc.arg(task_ids)::uuid[]) WITH ORDINALITY AS t(task_id, position);
 -- /mail_approvals/{id} result): one row per recipient. A skipped row is
 -- mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 -- preference: opted_out, inactive or ambiguous, cancelled); failed is every
--- other failed row; pending counts processing too.
+-- other failed row; pending counts processing too. undelivered: a hard bounce
+-- came, whatever the row says; first_sent_at and last_sent_at are for
+-- bounce.Reader.Known, now while none went out.
 -- name: CountMailTasksOutcomes :one
 WITH outcomes AS (SELECT q.status,
+                     q.sent_at,
+                     EXISTS (SELECT 1
+                             FROM mail_bounces b
+                             WHERE b.queue_id = q.id
+                               AND b.kind = 'hard'
+                               AND b.recipient_matched) AS undelivered,
                      q.status = 'failed'
                          AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
                          OR COALESCE(q.error, '') LIKE 'suppressed:%'
@@ -3048,7 +3056,10 @@ WITH outcomes AS (SELECT q.status,
 SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE skipped)                             AS skipped,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
-       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending
+       count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
+       count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
+       COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes;
 
 -- Takes a request's row lock without waiting for it: a request someone else is
@@ -3476,6 +3487,20 @@ SELECT t.id, t.sent_by, t.tracking_requested, t.tracking_closed_at,
            AND EXISTS (SELECT 1 FROM mail_queue q WHERE q.task_id = t.id AND q.priority > 0))::boolean AS system_mail,
        t.erase_after_send
 FROM mail_tasks t WHERE t.id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- The recipients of sends whose mail went out and who are still tracked, as a
+-- News record's results and the retained totals count them. The live report's
+-- tracked_recipients has everyone a token was made for: mail that never went
+-- out and people whose tracking was closed since (an erasure, a withdrawal)
+-- too. Zero once a send's tokens are gone (tracking_closed_at): its retained
+-- totals have the number.
+-- name: CountStillTrackedRecipients :one
+SELECT count(*)
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND status = 'sent'
+  AND tracking_token IS NOT NULL
+  AND tracking_disabled_at IS NULL;
 
 -- Aggregates remain inside PostgreSQL: a report never loads raw events or
 -- people into the HTTP process. Link URLs are omitted: one-recipient sends
