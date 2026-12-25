@@ -140,6 +140,37 @@ func TestThePersonsLastWordHoldsForEveryDuyuruSend(t *testing.T) {
 	expectHeld(t, db, "a core that does not say", enqueuePurposed(t, m, purpose, mailer.RecipientInfo{FullName: "Uye", Email: "uye@example.com"}), "uye@example.com", out)
 }
 
+// Core and Keycloak can name different accounts for an address that just
+// changed hands: neither one's answer is used for the other. No link is made,
+// nobody's turning on opens the address, and the mail does not go.
+func TestAnAnswerAboutAnotherAccountIsNotTheRows(t *testing.T) {
+	captureMailerLogs(t)
+	db, core, m := lastWordQueue(t)
+	ctx := context.Background()
+	core.set(func(f *fakeVerdicts) { f.accounts["deniz@example.com"] = ayseSub.String() })
+
+	closed, err := m.EnqueueTrackedSingle(ctx, duyuruTo("deniz@example.com", true), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectHeld(t, db, "a closed address", closed, "deniz@example.com", "suppressed: unsubscribed")
+
+	if _, err := db.Conn.Exec(ctx, `DELETE FROM mail_unsubscribes`); err != nil {
+		t.Fatal(err)
+	}
+	open, err := m.EnqueueTrackedSingle(ctx, duyuruTo("deniz@example.com", true), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link := storedLink(t, db, open, "deniz@example.com"); link != "" {
+		t.Errorf("link %q, want none", link)
+	}
+	if taken := preferenceTurn(t, m); len(taken) != 0 {
+		t.Errorf("sent %d, want none", len(taken))
+	}
+	expectHeld(t, db, "an open address", open, "deniz@example.com", "unsubscribe_missing")
+}
+
 // A duyuru test mail goes where the send would; a test of any other purpose is
 // held by the record as ever.
 func TestATestMailFollowsThePersonsLastWord(t *testing.T) {
