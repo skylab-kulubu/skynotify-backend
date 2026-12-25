@@ -200,6 +200,7 @@ func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 		"a year member in no team":              {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":true,"reason":null}`, consent.Match{Matched: true, YearMember: true}},
 		"a Member who did not pay":              {`{"matched":true,` + sub + `,"member":true,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true, Member: true}},
 		"an account alone":                      {`{"matched":true,` + sub + `,"member":false,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true}},
+		"an account that turned it on itself":   {`{"matched":true,` + sub + `,"member":false,"allowed":true,"reason":null,"turnedOnAt":"2026-12-25T09:00:00Z"}`, consent.Match{Matched: true, TurnedOnAt: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}},
 		"a year member who turned it off":       {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":false,"reason":"opted_out"}`, consent.Match{Matched: true, Refused: "opted_out"}},
 		"a year member without an account":      {`{"matched":false,"yearMember":true}`, consent.Match{YearMember: true}},
 		"a stranger":                            {`{"matched":false,"yearMember":false}`, consent.Match{}},

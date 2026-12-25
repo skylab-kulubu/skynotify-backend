@@ -37,6 +37,8 @@ type fakeConsents struct {
 	// slow: core takes its time, until the caller gives up.
 	slow  bool
 	asked []string
+	// turnedOn: sub → when the person last turned the category on themselves.
+	turnedOn map[string]time.Time
 }
 
 func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.Item, error) {
@@ -70,7 +72,8 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 		}
 		account, refused := f.accounts[address], f.refused[category+" "+address]
 		matched[address] = consent.Match{Matched: account, Sub: f.subs[address], Member: account && !f.memberUnsaid && f.members[address],
-			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused}
+			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused,
+			TurnedOnAt: f.turnedOn[f.subs[address]]}
 	}
 	return matched, nil
 }
@@ -938,6 +941,46 @@ func TestAnAccountsConsentReachesNoFurther(t *testing.T) {
 			}
 			if got := rowTo(t, db, task, school); got.status != "failed" || got.error != want || got.attempts != 0 {
 				t.Errorf("%+v, want failed with %s", got, want)
+			}
+		})
+	}
+}
+
+// The person's last word decides about the address their consent mails: closed,
+// it holds the mail to the School e-mail back until they turn the announcements
+// on themselves, and again once they leave after that.
+func TestAnAccountsLastWordDecidesAboutItsConsentsAddress(t *testing.T) {
+	captureMailerLogs(t)
+	const school = "deniz@std.example.edu"
+	closed := time.Now().Add(-2 * time.Hour)
+	for name, tc := range map[string]struct {
+		turnedOn time.Time
+		goes     bool
+	}{
+		"left":                    {},
+		"turned on, then left":    {turnedOn: closed.Add(-time.Hour)},
+		"left, then turned it on": {turnedOn: closed.Add(time.Hour), goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			if _, err := db.Conn.Exec(context.Background(),
+				`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ('deniz@example.com', 'duyuru', 'link', $1)`, closed); err != nil {
+				t.Fatal(err)
+			}
+			core := denizCore()
+			core.turnedOn = map[string]time.Time{denizSub: tc.turnedOn}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(school)...)
+			taken := takenTo(gatedTurn(t, m))
+			if !tc.goes {
+				if len(taken) != 0 {
+					t.Errorf("taken %d, want none", len(taken))
+				}
+				expectHeld(t, db, "the form", task, school, "suppressed: unsubscribed")
+				return
+			}
+			if len(taken) != 1 || taken[school].ID == uuid.Nil {
+				t.Errorf("taken %d, want the School e-mail", len(taken))
 			}
 		})
 	}
