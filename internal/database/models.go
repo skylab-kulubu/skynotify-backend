@@ -68,6 +68,7 @@ const (
 	MailApprovalEventKindApproved       MailApprovalEventKind = "approved"
 	MailApprovalEventKindRejected       MailApprovalEventKind = "rejected"
 	MailApprovalEventKindExpired        MailApprovalEventKind = "expired"
+	MailApprovalEventKindWithdrawn      MailApprovalEventKind = "withdrawn"
 	MailApprovalEventKindDropped        MailApprovalEventKind = "dropped"
 	MailApprovalEventKindScheduleFailed MailApprovalEventKind = "schedule_failed"
 	MailApprovalEventKindCancelled      MailApprovalEventKind = "cancelled"
@@ -112,12 +113,13 @@ func (ns NullMailApprovalEventKind) Value() (driver.Value, error) {
 type MailApprovalState string
 
 const (
-	MailApprovalStatePending  MailApprovalState = "pending"
-	MailApprovalStateReturned MailApprovalState = "returned"
-	MailApprovalStateApproved MailApprovalState = "approved"
-	MailApprovalStateRejected MailApprovalState = "rejected"
-	MailApprovalStateDeclined MailApprovalState = "declined"
-	MailApprovalStateExpired  MailApprovalState = "expired"
+	MailApprovalStatePending   MailApprovalState = "pending"
+	MailApprovalStateReturned  MailApprovalState = "returned"
+	MailApprovalStateApproved  MailApprovalState = "approved"
+	MailApprovalStateRejected  MailApprovalState = "rejected"
+	MailApprovalStateDeclined  MailApprovalState = "declined"
+	MailApprovalStateExpired   MailApprovalState = "expired"
+	MailApprovalStateWithdrawn MailApprovalState = "withdrawn"
 )
 
 func (e *MailApprovalState) Scan(src interface{}) error {
@@ -363,6 +365,8 @@ type MailApprovalEvent struct {
 	Changes    []byte                `json:"changes"`
 	TaskID     *uuid.UUID            `json:"task_id"`
 	CreatedAt  time.Time             `json:"created_at"`
+	// approved, returned, rejected, accepted, declined: the revision the decider said they decided on; NULL when they did not say.
+	SeenRevision *int `json:"seen_revision"`
 }
 
 type MailApprovalRecipient struct {

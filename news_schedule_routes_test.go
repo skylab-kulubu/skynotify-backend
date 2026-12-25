@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -32,6 +33,7 @@ type newsScheduleWorld struct {
 
 func newNewsScheduleWorld(t *testing.T, with ...func(*handlers.NewsSendOptions)) *newsScheduleWorld {
 	t.Helper()
+	with = append([]func(*handlers.NewsSendOptions){func(o *handlers.NewsSendOptions) { o.Schedule = true }}, with...)
 	w := &newsScheduleWorld{newsWorld: newNewsWorld(t, true, with...), token: bearer(t, yusuf.sub, false, announcerRoles...)}
 	w.kc = &scheduleKeycloak{approverDirectory: &approverDirectory{}, disabled: map[string]bool{}, gone: map[string]bool{},
 		roles: map[string][]string{yusuf.sub: announcerRoles}}
@@ -347,4 +349,197 @@ func TestAScheduledNewsSendIsCancelled(t *testing.T) {
 		t.Fatal("a cancelled send went out")
 	}
 	w.schedule(newsSend("kayitlar", "members"))
+}
+
+// core approves a newer version for the audience of a send that waits: the send
+// keeps its time and goes out with that version, once; the one it was scheduled
+// with never does. Approving it again, or an older one late, changes nothing.
+func TestTheVersionApprovedInCoreTakesTheScheduledSendsPlace(t *testing.T) {
+	w := newNewsScheduleWorld(t, func(o *handlers.NewsSendOptions) { o.Inbox, o.InboxMetrics = true, &handlers.InboxMetrics{} })
+	core := bearer(t, newsService, true, newsServiceRoles...)
+	send := newsSend("kayitlar", "members")
+	send["channels"] = []string{"email", "inbox"}
+	task := w.schedule(send)
+	when := w.page(task).Schedule.ScheduledAt
+	w.edit("kayitlar", func(r *news.Record) { r.Version, r.Title = 4, "Kayıtlar uzatıldı" })
+
+	holds := func(step string, s approvedSent) {
+		t.Helper()
+		if s.status != fiber.StatusCreated || s.result.ID != task || s.result.Queued != 0 || s.result.Status != "scheduled" ||
+			s.result.ScheduledAt == nil || !s.result.ScheduledAt.Equal(when) || s.result.Source.Version != 4 {
+			t.Fatalf("%s: %d %s", step, s.status, s.raw)
+		}
+		if page := w.page(task); page.Source.Version != 4 || page.Source.Changed || page.Schedule.State != "scheduled" || !page.Schedule.ScheduledAt.Equal(when) {
+			t.Errorf("%s: %+v %+v", step, page.Schedule, page.Source)
+		}
+		if n := w.count(`SELECT count(*) FROM mail_task_events WHERE task_id = $1 AND kind = 'rescheduled' AND actor_sub = $2`, task, approver); n != 1 {
+			t.Errorf("%s: the history says it %d times, want once", step, n)
+		}
+	}
+	holds("approved", w.approve(core, "news:1:v4:a", approvedSend("kayitlar", 4, "members")))
+	if s := w.approve(core, "news:1:v4:a", approvedSend("kayitlar", 4, "members")); s.replayed != "true" {
+		t.Errorf("the same key: %d %q %s", s.status, s.replayed, s.raw)
+	}
+	holds("approved again", w.approve(core, "news:1:v4:b", approvedSend("kayitlar", 4, "members")))
+	holds("an older version late", w.approve(core, "news:1:v3:a", approvedSend("kayitlar", 3, "members")))
+	if status, report, raw := w.report(core, task.String()); status != fiber.StatusOK || report.Approval == nil || report.Approval.ApprovedBy != approver || report.Approval.ExpectedVersion != 4 {
+		t.Errorf("core reads the send: %d %s", status, raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != 1 {
+		t.Errorf("%d sends, want the one", n)
+	}
+
+	w.elapse(task, 12*time.Minute)
+	if n := w.fire(); n != 1 {
+		t.Fatalf("%d fired", n)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND subject = 'Duyuru: Kayıtlar uzatıldı'`, task); n != 3 || w.count(`SELECT count(*) FROM mail_queue`) != 3 {
+		t.Errorf("%d of 3 mails carry the approved version", n)
+	}
+	if n := w.count(`SELECT count(*) FROM inbox_items WHERE title <> 'Kayıtlar uzatıldı'`); n != 0 || len(w.newsItems()) == 0 {
+		t.Errorf("%d inbox items carry the version before", n)
+	}
+	w.nobodyTwice()
+	w.edit("kayitlar", func(r *news.Record) { r.Version = 5 })
+	if s := w.approve(core, "news:1:v5:a", approvedSend("kayitlar", 5, "members")); s.status != fiber.StatusConflict || s.error.Code != "news_send.already_sent" || s.error.Params["task_id"] != task.String() {
+		t.Errorf("a version approved after it went out: %d %s", s.status, s.raw)
+	}
+}
+
+// The first approval of the version a send was scheduled with takes its
+// sender's own subject away: what was approved goes. One approved while it goes out waits for the outcome.
+func TestAnApprovalOfAScheduledSendsOwnVersion(t *testing.T) {
+	w := newNewsScheduleWorld(t)
+	core := bearer(t, newsService, true, newsServiceRoles...)
+	send := newsSend("kayitlar", "members")
+	send["subject"] = "Benim konum"
+	task := w.schedule(send)
+	if s := w.approve(core, "news:1:v3:a", approvedSend("kayitlar", 3, "members")); s.status != fiber.StatusCreated || s.result.ID != task {
+		t.Fatalf("approve: %d %s", s.status, s.raw)
+	}
+	holds := func(when string) {
+		t.Helper()
+		if n := w.count(`SELECT count(*) FROM mail_tasks WHERE id = $1 AND body_variables ->> 'Subject' = 'Duyuru: Kayıtlar açıldı' AND source_version = 3 AND channels @> '{email}'
+			AND (SELECT count(*) FROM mail_task_events e WHERE e.task_id = $1 AND e.kind = 'rescheduled' AND e.actor_sub = $2) = 1`, task, approver); n != 1 {
+			t.Errorf("%s: the send does not hold what was approved", when)
+		}
+		if status, report, raw := w.report(core, task.String()); status != fiber.StatusOK || report.Approval == nil || report.Approval.ApprovedBy != approver {
+			t.Errorf("%s: core reads the send: %d %s", when, status, raw)
+		}
+	}
+	holds("approved")
+
+	w.edit("kayitlar", func(r *news.Record) { r.Version = 4 })
+	w.exec(`UPDATE mail_tasks SET schedule_state = 'firing', schedule_claimed_by = 'another', schedule_claimed_at = now(), fire_attempts = 1 WHERE id = $1`, task)
+	s := w.approve(core, "news:1:v4:a", approvedSend("kayitlar", 4, "members"))
+	if s.status != fiber.StatusServiceUnavailable || s.error.Code != "news_send.schedule_firing" || s.retryAfter == "" || s.error.Params["task_id"] != task.String() {
+		t.Errorf("while it goes out: %d %s, Retry-After %q", s.status, s.raw, s.retryAfter)
+	}
+	holds("going out")
+}
+
+// What core approved is what goes: only its time is changed from then on. The
+// fields as they are, sent back with a new time, are no change.
+func TestAnApprovedNewsSendsTextIsNotEdited(t *testing.T) {
+	w := newNewsScheduleWorld(t)
+	core := bearer(t, newsService, true, newsServiceRoles...)
+	task := w.schedule(newsSend("kayitlar", "members"))
+	if s := w.approve(core, "news:1:v3:a", with(approvedSend("kayitlar", 3, "members"), map[string]any{"subject": "Onaylanan konu"})); s.status != fiber.StatusCreated {
+		t.Fatalf("approve: %d %s", s.status, s.raw)
+	}
+	stored := func() (text string) {
+		t.Helper()
+		if err := w.store.Conn.QueryRow(context.Background(), `SELECT concat(body_variables, source_version, source_snapshot, tracking_requested) FROM mail_tasks WHERE id = $1`, task).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	approved, revision := stored(), w.page(task).Schedule.Revision
+	w.edit("kayitlar", func(r *news.Record) { r.Version, r.Title = 4, "Kayıtlar uzatıldı" })
+	untracked := w.count(`SELECT count(*) FROM mail_tasks WHERE id = $1 AND tracking_requested`, task) == 0
+	for _, body := range []map[string]any{
+		{"subject": "Başka"}, {"subject": ""}, {"preheader": "Başka"}, {"format": "summary"}, {"refresh_source": true}, {"tracking": untracked},
+		{"scheduled_at": at(time.Hour), "subject": "Başka"},
+	} {
+		if status, raw := w.patch(task, body); status != fiber.StatusConflict || !strings.Contains(raw, "schedule.approved") {
+			t.Errorf("PATCH %v = %d %s", body, status, raw)
+		}
+	}
+	if page := w.page(task); stored() != approved || page.Schedule.Revision != revision {
+		t.Fatalf("a refused edit changed the send: revision %d, %s", page.Schedule.Revision, stored())
+	}
+
+	later := at(time.Hour)
+	for _, body := range []map[string]any{{"scheduled_at": later}, {"scheduled_at": later, "subject": "Onaylanan konu", "format": "full"}} {
+		if status, raw := w.patch(task, body); status != fiber.StatusOK {
+			t.Fatalf("PATCH %v = %d %s", body, status, raw)
+		}
+	}
+	if stored() != approved {
+		t.Errorf("a new time changed the text: %s", stored())
+	}
+	if status, report, raw := w.report(core, task.String()); status != fiber.StatusOK || report.Approval == nil || report.Approval.ApprovedBy != approver {
+		t.Errorf("after a new time core reads: %d %s", status, raw)
+	}
+	w.elapse(task, 2*time.Hour)
+	if n := w.fire(); n != 1 {
+		t.Fatalf("%d fired", n)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND subject = 'Onaylanan konu'`, task); n != 3 {
+		t.Errorf("%d of 3 mails carry the approved subject", n)
+	}
+}
+
+// core approves a mail: a send scheduled to the inbox alone goes by e-mail too,
+// of the version it was scheduled with or a newer one.
+func TestAnApprovalOfASendToTheInboxAloneIsMailed(t *testing.T) {
+	for _, version := range []int{3, 4} {
+		t.Run(fmt.Sprint("version ", version), func(t *testing.T) {
+			w := newNewsScheduleWorld(t, func(o *handlers.NewsSendOptions) { o.Inbox, o.InboxMetrics = true, &handlers.InboxMetrics{} })
+			task := w.schedule(with(newsSend("kayitlar", "members"), map[string]any{"channels": []string{"inbox"}}))
+			w.edit("kayitlar", func(r *news.Record) { r.Version = version })
+			if s := w.approve(bearer(t, newsService, true, newsServiceRoles...), "news:1:a", approvedSend("kayitlar", version, "members")); s.status != fiber.StatusCreated || s.result.ID != task {
+				t.Fatalf("approve: %d %s", s.status, s.raw)
+			}
+			w.elapse(task, 12*time.Minute)
+			if n := w.fire(); n != 1 {
+				t.Fatalf("%d fired", n)
+			}
+			if mails := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1`, task); mails != 3 || len(w.newsItems()) == 0 {
+				t.Errorf("%d mails and %d inbox items, want 3 and some", mails, len(w.newsItems()))
+			}
+			w.nobodyTwice()
+		})
+	}
+}
+
+// An approved text the send's template version does not render is refused at the
+// approval, and the send stays as it was.
+func TestAnApprovedTextThatDoesNotRenderIsRefusedAtOnce(t *testing.T) {
+	w := newNewsScheduleWorld(t)
+	task := w.schedule(newsSend("kayitlar", "members"))
+	w.exec(`UPDATE template_versions SET html_content = '{{index .Subject 9999}}' WHERE id = (SELECT template_version_id FROM mail_tasks WHERE id = $1)`, task)
+	w.edit("kayitlar", func(r *news.Record) { r.Version = 4 })
+	s := w.approve(bearer(t, newsService, true, newsServiceRoles...), "news:1:v4:a", approvedSend("kayitlar", 4, "members"))
+	if s.status != fiber.StatusUnprocessableEntity || s.error.Code != "schedule.content_invalid" {
+		t.Errorf("approve: %d %s", s.status, s.raw)
+	}
+	if page := w.page(task); page.Source.Version != 3 || page.Schedule.State != "scheduled" || w.count(`SELECT count(*) FROM news_send_approvals`) != 0 {
+		t.Errorf("after the refusal: %+v %+v", page.Schedule, page.Source)
+	}
+}
+
+// Off (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE) no News send is scheduled.
+func TestANewsSendTakesNoTimeWhileThatIsOff(t *testing.T) {
+	w := newNewsScheduleWorld(t, func(o *handlers.NewsSendOptions) { o.Schedule = false })
+	if s := w.postTo(scheduleNewsPath, w.token, with(newsSend("kayitlar", "members"), map[string]any{"scheduled_at": at(time.Hour)})); s.status != fiber.StatusConflict || s.error.Code != "schedule.not_supported" {
+		t.Errorf("schedule: %d %s", s.status, s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM mail_tasks`); n != 0 {
+		t.Errorf("%d sends", n)
+	}
+	var available handlers.NewsSendAvailability
+	if status, raw := w.get("/v1/news_sends/availability", w.token, &available); status != fiber.StatusOK || !available.Available || available.ScheduleAvailable {
+		t.Errorf("availability: %d %s", status, raw)
+	}
 }

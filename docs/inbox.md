@@ -134,7 +134,7 @@ aynı anahtarlı Bildirim türünün kutu metnidir.
 
 | Tür | Kime | Ne zaman gider | Metnin değişkenleri |
 |---|---|---|---|
-| `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin), en geç süresi dolunca | `RequestId`, `TemplateName` |
+| `mail.approval-requested` | `skynotify:mails:approve` taşıyan herkes, isteği sunan hariç | istek karara bağlanınca (kim karar verirse versin) ya da sunan geri çekince, en geç süresi dolunca | `RequestId`, `TemplateName` |
 | `mail.approval-resolved` | isteği sunan; kararı kendisi verdiyse yazılmaz | 90 günde | `RequestId`, `TemplateName`, `Decision` (`approved`, `rejected`, `returned`, `expired`, `cancelled`) |
 
 - **Rolünü sonradan kaybeden** onaycı öğeyi karara ya da süre dolana kadar
@@ -228,7 +228,9 @@ grubuna ya da ekiplere (`team_ids`, serbest duyuru dahil) sunulurken aynı
   postada vardır, onaylayan postayı eklerse posta takipli gider.
 - Onay sürerken istek reddedilip başka amaç, kategori ya da kanalla yeniden
   sunulursa onay `409 mail_approval.changed` alır, bir şey gönderilmez:
-  tercihler eski kategori için sorulmuştur.
+  tercihler eski kategori için sorulmuştur. Onaylayan okuduğu `revision`'ı
+  gönderdiyse arada değişen her istek bu yanıtı alır
+  ([zamanlanmis-gonderim.md](zamanlanmis-gonderim.md#onaylanan-sürüm-ve-geri-çekme)).
 - Öğeler onayda, postanın kuyruk satırlarıyla aynı işlemde yazılır: ret, geri
   gönderme ve süre dolması öğe yazmaz, onayı yinelemek ikinci öğe yazmaz.
   Ekip postasında iki ekipteki kişi tek öğe alır.
@@ -387,7 +389,8 @@ onaylanırsa gruba boş alanlı posta gider. İmajı geri almadan önce, sırayl
    ```
 
 3. `pending` olanı onaylayan kapatır: reddeder ya da `channels: ["email"]` ile
-   onaylar (posta değişkenleri eksikse ikincisi `422` alır, reddedilir).
+   onaylar (posta değişkenleri eksikse ikincisi `422` alır, reddedilir). Sunan
+   da geri çekebilir (`withdraw`).
 4. `returned` olanı onaylayan kapatamaz, karar sunanındır: sunan geri
    gönderilen düzenlemeyi reddeder (`decline`) ya da `deadline_at`'e (geri
    gönderilişinden yedi gün sonra) kadar beklenir, istek kendiliğinden "süresi

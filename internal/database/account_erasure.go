@@ -346,6 +346,11 @@ func nameIn(text string) string {
 // A queue row's rendered mail names the person.
 var mailNames = "(" + nameIn("q.subject") + " OR " + nameIn("q.body") + " OR " + nameIn("COALESCE(q.body_html, '')") + ")"
 
+// undecidedNaming is a request (a) waiting to be decided, or to be resubmitted,
+// whose variables or inbox text name the person.
+var undecidedNaming = `a.state IN ('pending', 'returned')
+		        AND (` + nameIn("a.body_variables::text") + ` OR ` + nameIn("COALESCE(a.inbox::text, '')") + `)`
+
 // scheduledToPerson is a scheduled single mail (t) for the person that has not
 // gone out: its recipient is on the send until it does. Never NULL.
 const scheduledToPerson = "COALESCE(lower(t.schedule_recipient_email) = ANY (@emails::text[]), false)"
@@ -554,6 +559,27 @@ var keepNamesSteps = []erasureStep{
 		      SET inbox = NULL
 		      WHERE inbox IS NOT NULL
 		        AND ` + nameIn("inbox::text"),
+	},
+	{
+		// An undecided request about to lose its variables or its inbox text
+		// is not the one an approver may have open: its history says so, and
+		// its revision, which goes up with it, refuses their decision. Its
+		// lock first: the event is numbered after what was written before it.
+		name: "undecided requests naming the person",
+		sql: `SELECT a.id FROM mail_approvals a
+		      WHERE ` + undecidedNaming + `
+		      ORDER BY a.id FOR UPDATE`,
+	},
+	{
+		name: "events of undecided requests naming the person",
+		sql: `INSERT INTO mail_approval_events (approval_id, seq, kind, note, created_at)
+		      SELECT a.id,
+		             (SELECT COALESCE(max(e.seq), 0) + 1 FROM mail_approval_events e WHERE e.approval_id = a.id),
+		             'edited',
+		             'Hesap silindiği için içeriği boşaltıldı.',
+		             now()
+		      FROM mail_approvals a
+		      WHERE ` + undecidedNaming,
 	},
 	{
 		name:  "approval variables",

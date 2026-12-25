@@ -153,6 +153,7 @@ func undecided(state database.MailApprovalState) bool {
 var mailApprovalStates = []database.MailApprovalState{
 	database.MailApprovalStatePending, database.MailApprovalStateReturned, database.MailApprovalStateApproved,
 	database.MailApprovalStateRejected, database.MailApprovalStateDeclined, database.MailApprovalStateExpired,
+	database.MailApprovalStateWithdrawn,
 }
 
 func parseApprovalState(raw string) (database.NullMailApprovalState, error) {
@@ -162,7 +163,7 @@ func parseApprovalState(raw string) (database.NullMailApprovalState, error) {
 	}
 	if !stateIn(state, mailApprovalStates) {
 		return database.NullMailApprovalState{}, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"state": "must be one of pending, returned, approved, rejected, declined, expired",
+			"state": "must be one of pending, returned, approved, rejected, declined, expired, withdrawn",
 		})
 	}
 	return database.NullMailApprovalState{MailApprovalState: state, Valid: true}, nil
@@ -593,6 +594,8 @@ type approvalAction struct {
 	allows func(a database.MailApproval) bool
 	// It sends the request: a Keycloak group's members are asked for first.
 	sends bool
+	// The revision the decider read the request at; nil when they did not say.
+	seen *int
 	// An approver's edit of the channels, taken with the action.
 	channels requests.ChannelsEdit
 	// repeat says whether the request, locked, is already what the action
@@ -679,11 +682,25 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 			notice, err = h.expireLocked(ctx, q, a)
 			return err
 		}
+		now, err := q.GetMailApprovalRevision(ctx, id)
+		if err != nil {
+			return err
+		}
+		stale := errApprovalChanged.WithParams(map[string]interface{}{"revision": now.Revision})
 		if action.repeat != nil && action.repeat(a) {
+			// Done already, but on another submission than the one read.
+			if action.seen != nil && *action.seen < now.SubmittedRevision {
+				return stale
+			}
 			return nil
 		}
 		if !stateIn(a.State, action.from) || (action.allows != nil && !action.allows(a)) {
 			return errApprovalState.WithParams(map[string]interface{}{"state": a.State, "allowed": action.from})
+		}
+		if action.seen != nil && *action.seen != now.Revision {
+			log.Info().Ctx(ctx).Str("event", "mail_approval_stale_decision").Str("approval_id", id.String()).
+				Int("seen_revision", *action.seen).Int("revision", now.Revision).Msg("refused a decision on a request that changed since it was read")
+			return stale
 		}
 		if action.sends && (prepared.wrote == nil || !sameCategory(h.queuedPurpose(a), h.queuedPurpose(view.MailApproval))) {
 			// Approved when read, no longer so now: nothing was asked. Or
@@ -691,7 +708,7 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 			return errApprovalChanged
 		}
 		if team && action.sends {
-			if a, notice, leadershipLost, err = h.applyTeamPlan(ctx, q, a, caller, prepared.teams); err != nil || leadershipLost {
+			if a, notice, leadershipLost, err = h.applyTeamPlan(ctx, q, a, caller, prepared.teams, action.seen); err != nil || leadershipLost {
 				return err
 			}
 		}
@@ -1172,6 +1189,8 @@ type approvalStep struct {
 	note     string
 	taskID   *uuid.UUID
 	deadline *time.Time
+	// The revision the approver decided on, when they said.
+	seen *int
 }
 
 // decide takes step on a request, locked, by caller.
@@ -1182,13 +1201,14 @@ func (h *mailApprovalHandlerImpl) decide(ctx context.Context, q *database.Querie
 		return err
 	}
 	_, err := q.RecordMailApprovalEvent(ctx, database.RecordMailApprovalEventParams{
-		ApprovalID: a.ID,
-		Kind:       step.kind,
-		ActorSub:   caller.actor(),
-		ActorName:  caller.name,
-		Note:       optionalText(step.note),
-		TaskID:     step.taskID,
-		At:         h.now(),
+		ApprovalID:   a.ID,
+		Kind:         step.kind,
+		ActorSub:     caller.actor(),
+		ActorName:    caller.name,
+		Note:         optionalText(step.note),
+		TaskID:       step.taskID,
+		SeenRevision: step.seen,
+		At:           h.now(),
 	})
 	return err
 }
@@ -1201,7 +1221,7 @@ func optionalText(s string) *string {
 	return &s
 }
 
-// resubmit makes a rejected or declined request, locked, pending again as the
+// resubmit makes a rejected, declined or withdrawn request, locked, pending again as the
 // submitter filled it in now, and records what changed.
 func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, send approvalSend, checked checkedSend) (approvalNotice, error) {
 	changes, err := variableChanges(a.BodyVariables, send.variables)
@@ -1457,9 +1477,14 @@ func effectiveState(state database.MailApprovalState, deadline, now time.Time) d
 }
 
 func approvalItem(view database.GetMailApprovalRow, groupNames map[uuid.UUID]*string, last *MailApprovalEvent, now time.Time) MailApprovalItem {
+	revision := 0
+	if last != nil {
+		revision = last.Seq
+	}
 	return MailApprovalItem{
-		ID:    view.MailApproval.ID,
-		State: string(effectiveState(view.MailApproval.State, view.MailApproval.DeadlineAt, now)),
+		ID:       view.MailApproval.ID,
+		Revision: revision,
+		State:    string(effectiveState(view.MailApproval.State, view.MailApproval.DeadlineAt, now)),
 		Submitter: MailApprovalSubmitter{
 			Sub:   view.MailApproval.SubmitterSub,
 			Name:  view.MailApproval.SubmitterName,
@@ -1535,12 +1560,13 @@ func approvalAudience(view database.GetMailApprovalRow, groupNames map[uuid.UUID
 
 func approvalEventOf(ctx context.Context, e database.MailApprovalEvent) MailApprovalEvent {
 	event := MailApprovalEvent{
-		Seq:     e.Seq,
-		Kind:    string(e.Kind),
-		Note:    e.Note,
-		Changes: []MailApprovalChange{},
-		TaskID:  e.TaskID,
-		At:      e.CreatedAt,
+		Seq:          e.Seq,
+		Kind:         string(e.Kind),
+		Note:         e.Note,
+		Changes:      []MailApprovalChange{},
+		TaskID:       e.TaskID,
+		SeenRevision: e.SeenRevision,
+		At:           e.CreatedAt,
 	}
 	if e.ActorSub != nil {
 		event.Actor = &MailApprovalPerson{Sub: *e.ActorSub, Name: e.ActorName}

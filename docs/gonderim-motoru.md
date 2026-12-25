@@ -379,9 +379,9 @@ geçmişini eskiden yeniye verir:
 
 | `kind` | Ne zaman | Ek alanlar |
 |---|---|---|
-| `approval_*` | gönderimin geldiği Mail onayı isteğinin olayları (`submitted`, `approved`, `rejected`, `sent`…) | `actor`, `note`, `approval_id` |
+| `approval_*` | gönderimin geldiği Mail onayı isteğinin olayları (`submitted`, `approved`, `rejected`, `withdrawn`, `sent`…) | `actor`, `note`, `approval_id` |
 | `created` | gönderim oluşturuldu | `actor` (`person`, `service` ya da `system` = SkyNotify; adı `Notify`) |
-| `scheduled`, `rescheduled` | gönderim zamanlandı; zamanı, değişkenleri ya da takibi değişti | `actor`, `scheduled_at` |
+| `scheduled`, `rescheduled` | gönderim zamanlandı; zamanı, değişkenleri ya da takibi değişti, ya da haber core'da onaylanan yeni sürüme geçti | `actor`, `scheduled_at` |
 | `schedule_failed` | zamanlanmış gönderim gidemedi, artık gitmez | `reason` (gönderimin `schedule.error`'ı) |
 | `fired` | zamanlanmış gönderimin alıcıları okundu ve kuyruğa girdi | |
 | `queued` | ilk kuyruk satırı | `counts.recipients` |

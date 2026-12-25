@@ -63,9 +63,11 @@ func newApprovalTimeWorld(t *testing.T) *approvalTimeWorld {
 }
 
 // process is another SkyNotify process on the same database.
-func (w *approvalTimeWorld) process() handlers.MailApprovalHandler {
+func (w *approvalTimeWorld) process() handlers.MailApprovalHandler { return w.processWith(true) }
+
+func (w *approvalTimeWorld) processWith(schedule bool) handlers.MailApprovalHandler {
 	return handlers.NewMailApprovalHandler(w.store, w.mail, w.kc, handlers.MailApprovalOptions{ClientID: "skynotify",
-		UIURL: "https://notify.yildizskylab.com/", Now: w.now, Teams: w.leaders, ManualInbox: true})
+		UIURL: "https://notify.yildizskylab.com/", Now: w.now, Teams: w.leaders, ManualInbox: true, Schedule: schedule})
 }
 
 func (w *approvalTimeWorld) fire() int {
@@ -469,6 +471,18 @@ func TestTeamLeadershipIsCheckedAgainWhenTheRequestGoesOut(t *testing.T) {
 	if len(answer.TaskIDs) != 1 || answer.History[2].Actor != nil {
 		t.Errorf("sends %v, the drop recorded as %+v", answer.TaskIDs, answer.History[2])
 	}
+	notices := w.mail.of(w.resolved.ID)
+	if len(notices) != 2 || !slices.Equal(notices[1].recipients, []string{lider.email}) || notices[1].variables["Decision"] != "approved" ||
+		!strings.Contains(notices[1].variables["DecisionNote"].(string), "gönderimden çıkarıldı") {
+		t.Errorf("the submitter is told %+v, want the approval and the Team left out", notices)
+	}
+	// The first says when it goes; the second, after it went, gives no time,
+	// and names who approved it.
+	if len(notices) == 2 && (notices[0].variables["ScheduledAt"] == "" || notices[1].variables["ScheduledAt"] != "" ||
+		notices[0].variables["DecidedBy"] == "Notify" || notices[1].variables["DecidedBy"] != notices[0].variables["DecidedBy"]) {
+		t.Errorf("told %v by %v, then %v by %v", notices[0].variables["ScheduledAt"], notices[0].variables["DecidedBy"],
+			notices[1].variables["ScheduledAt"], notices[1].variables["DecidedBy"])
+	}
 
 	w.leaders.led[lider.sub] = []teams.Team{weblab, algolab}
 	none := team()
@@ -480,6 +494,38 @@ func TestTeamLeadershipIsCheckedAgainWhenTheRequestGoesOut(t *testing.T) {
 	w.want("none led", none, "approved", "fire_failed/leadership_lost", "submitted,approved,schedule_failed")
 	if got := w.failures(); !slices.Equal(got, []string{"leadership_lost"}) {
 		t.Errorf("notices %v", got)
+	}
+}
+
+// An edit an approver returned and the submitter accepted is that approver's
+// approval, not one's of an earlier round.
+func TestTheApproverOfTheLastRoundIsNamed(t *testing.T) {
+	w := newApprovalTimeWorld(t)
+	status, request, failure := w.submitAs("lider", w.timed(w.teamSend(teamWeblab, teamAlgolab), time.Hour))
+	if status != fiber.StatusCreated {
+		t.Fatalf("submit = %d %+v", status, failure)
+	}
+	w.approve(request.ID, nil)
+	for _, step := range []struct {
+		who, action string
+		body        any
+	}{
+		{"lider", "resubmit", w.timed(w.teamSend(teamWeblab, teamAlgolab), 2*time.Hour)},
+		{"fatih", "return", map[string]any{"body_variables": map[string]any{"Subject": "Düzenlenmiş konu", "Heading": "x", "BodyHtml": "<p>x</p>"}}},
+		{"lider", "accept", nil},
+	} {
+		if status, _, failure := w.act(step.who, request.ID, step.action, step.body); status != fiber.StatusOK {
+			t.Fatalf("%s = %d %+v", step.action, status, failure)
+		}
+	}
+	w.leaders.led[lider.sub] = []teams.Team{weblab}
+	w.advance(2 * time.Hour)
+	if n := w.fire(); n != 1 {
+		t.Fatalf("%d went out", n)
+	}
+	notices := w.mail.of(w.resolved.ID)
+	if last := notices[len(notices)-1].variables; !strings.Contains(last["DecisionNote"].(string), "gönderimden çıkarıldı") || last["DecidedBy"] != fatih.name {
+		t.Errorf("told %q by %v, want the Team left out and %s", last["DecisionNote"], last["DecidedBy"], fatih.name)
 	}
 }
 
@@ -578,4 +624,63 @@ func TestErasureAndARestoreStopScheduledRequests(t *testing.T) {
 	if n := w.fire(); n != 0 {
 		t.Errorf("%d went out", n)
 	}
+}
+
+// A request too late to be approved that cannot be given up keeps none that
+// was approved from going out.
+func TestAMissedApprovalThatFailsHoldsNoOneUp(t *testing.T) {
+	w := newApprovalTimeWorld(t)
+	missed := w.submit("elif", w.timed(w.mailRequest(), time.Hour))
+	due := w.approved(time.Hour)
+	w.exec(`CREATE FUNCTION refuse_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	w.exec(`CREATE TRIGGER refuse_event BEFORE INSERT ON mail_approval_events FOR EACH ROW WHEN (NEW.kind = 'schedule_failed') EXECUTE FUNCTION refuse_event()`)
+	w.advance(time.Hour)
+	if n, err := w.first.FireScheduled(context.Background()); n != 1 || err == nil {
+		t.Errorf("fired %d, %v; want the approved one, and the error", n, err)
+	}
+	w.want("approved", due.ID, "approved", "fired", "submitted,approved,sent")
+	w.exec(`DROP TRIGGER refuse_event ON mail_approval_events`)
+	w.fire()
+	w.want("missed", missed.ID, "pending", "fire_failed/approval_missing", "submitted,schedule_failed")
+}
+
+// Off (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE) no request takes a time and nothing is
+// written; what already waits goes out at its time, or is cancelled.
+func TestARequestTakesNoTimeWhileThatIsOff(t *testing.T) {
+	w := newApprovalTimeWorld(t)
+	waiting, cancelled, now := w.approved(time.Hour), w.approved(time.Hour), w.approved(time.Hour)
+	w.handler = w.processWith(false)
+	w.app = teamApp(t, w.handler, w.leaders)
+
+	timed := w.timed(w.mailRequest(), 2*time.Hour)
+	if status, _, failure := w.submitAs("elif", timed); status != fiber.StatusConflict || failure.Code != "schedule.not_supported" {
+		t.Errorf("submit = %d %+v", status, failure)
+	}
+	request := w.submit("elif", w.mailRequest())
+	w.refused("yusuf", request.ID, "approve", map[string]any{"scheduled_at": w.in(2 * time.Hour)}, 409, "schedule.not_supported")
+	if status, failure := w.reschedule("yusuf", waiting.ID, map[string]any{"scheduled_at": w.in(2 * time.Hour)}); status != 409 || failure.Code != "schedule.not_supported" {
+		t.Errorf("reschedule = %d %+v", status, failure)
+	}
+	w.refused("elif", waiting.ID, "resubmit", timed, 409, "schedule.not_supported")
+	w.want("refused", request.ID, "pending", "", "submitted")
+	w.want("still waiting", waiting.ID, "approved", "scheduled", "submitted,approved")
+	if answer := w.approve(request.ID, nil); len(answer.TaskIDs) != 1 {
+		t.Errorf("a request without a time: sends %v", answer.TaskIDs)
+	}
+
+	if status, _, failure := w.act("elif", cancelled.ID, "cancel", nil); status != fiber.StatusOK {
+		t.Errorf("cancel = %d %+v", status, failure)
+	}
+	if status, failure := w.reschedule("yusuf", now.ID, map[string]any{"send_now": true}); status != fiber.StatusOK {
+		t.Errorf("send now = %d %+v", status, failure)
+	}
+	w.first = w.handler
+	if n := w.fire(); n != 1 {
+		t.Errorf("sent now: %d went out", n)
+	}
+	w.advance(time.Hour)
+	if n := w.fire(); n != 1 {
+		t.Errorf("at its time: %d went out", n)
+	}
+	w.want("at its time", waiting.ID, "approved", "fired", "submitted,approved,sent")
 }

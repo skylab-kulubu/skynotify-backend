@@ -301,6 +301,13 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid inbox channel configuration")
 	}
+	// A time for a News send and for a Mail onayı request
+	// (docs/zamanlanmis-gonderim.md).
+	newsApprovalSchedule, err := handlers.NewsApprovalScheduleFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid schedule configuration")
+	}
+	newsSends.Options.Schedule = newsApprovalSchedule
 	inboxMetrics := &handlers.InboxMetrics{}
 	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
 	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
@@ -474,13 +481,14 @@ func main() {
 	}
 	newsHandler := handlers.NewNewsSendHandler(db, mailerService,
 		news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
 		Teams:        teamLeaders,
 		Inbox:        approvalInbox,
 		ManualInbox:  manualInbox,
+		Schedule:     newsApprovalSchedule,
 		InboxMetrics: inboxMetrics,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
@@ -1176,6 +1184,7 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 	requests.Post("/:id/reject", approver, approvals.Reject)
 	requests.Post("/:id/accept", approvals.Accept)
 	requests.Post("/:id/decline", approvals.Decline)
+	requests.Post("/:id/withdraw", approvals.Withdraw)
 	requests.Post("/:id/resubmit", approvals.Resubmit)
 	requests.Patch("/:id/schedule", approver, approvals.EditSchedule)
 	requests.Post("/:id/cancel", approvals.Cancel)
@@ -1309,6 +1318,7 @@ func registerTeamMailRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gat
 	app.Post("/v1/mail_approvals/:id/resubmit", seat[0], route(approvals.Resubmit)...)
 	app.Post("/v1/mail_approvals/:id/accept", seat[0], route(approvals.Accept)...)
 	app.Post("/v1/mail_approvals/:id/decline", seat[0], route(approvals.Decline)...)
+	app.Post("/v1/mail_approvals/:id/withdraw", seat[0], route(approvals.Withdraw)...)
 	app.Post("/v1/mail_approvals/:id/cancel", seat[0], route(approvals.Cancel)...)
 	// The free announcement's frame, which the form fills and previews.
 	app.Get("/v1/templates/by-key/:key", seat[0], route(freeTemplateOrTemplatesRead(leaders, templates.GetTemplateByKey))...)
