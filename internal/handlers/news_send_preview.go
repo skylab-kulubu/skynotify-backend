@@ -239,14 +239,14 @@ type NewsSendCount struct {
 	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent, or news_send.already_scheduled while it waits for its time. A cancelled send is none.
 	AlreadySentTaskID *uuid.UUID     `json:"already_sent_task_id"`
 	Source            NewsSendSource `json:"source"`
-	// Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
+	// Who the send would write an inbox item to, at most: core's people with an account, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
 	Inbox *int `json:"inbox" extensions:"x-nullable"`
 }
 
 // Count godoc
 //
 //	@Summary		Count who a News send would reach
-//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.skipped.no_account its members without an account yet, whom no send reaches. With inbox among the channels inbox is how many people may get an item.
+//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, members of the year without an account, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.without_account its members without an account yet, whom the send mails at the address they gave; everyone registered (members) counts them too. With inbox among the channels inbox is how many people may get an item: those without an account get none.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -309,7 +309,8 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	}
 	answer.Counts.AlreadyReceived = len(received)
 	if inbox {
-		answer.Inbox = &answer.Counts.Total
+		accounts := answer.Counts.Total - answer.Counts.WithoutAccount
+		answer.Inbox = &accounts
 	}
 	return c.JSON(answer)
 }

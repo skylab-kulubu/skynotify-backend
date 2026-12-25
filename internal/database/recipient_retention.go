@@ -651,11 +651,10 @@ func (s *Store) recipientRetentionUnits(ctx context.Context, plan *recipientRete
 }
 
 // undecidedQueueRow is a queue row (q) of a send whose recipient is not
-// decided: it names no subject, holds an address, went out or failed, is not
-// a News send's (its address is the record's "bir kez" guard,
-// idx_mail_queue_news_once) and was not found to be someone's.
+// decided: it names no subject, holds an address, went out or failed, and was
+// not found to be someone's.
 const undecidedQueueRow = `q.recipient_sub IS NULL AND btrim(q.recipient_email) <> ''
-		  AND q.status IN ('sent', 'failed') AND q.source_ref IS NULL AND q.recipient_account_at IS NULL`
+		  AND q.status IN ('sent', 'failed') AND q.recipient_account_at IS NULL`
 
 // undecidedFormRow is a Forms snapshot row (r) not emptied and not found to
 // be someone's.
@@ -899,10 +898,11 @@ var sendRecipientRules = []recipientRetentionRule{
 		// The address and the name go; the error and the error before the
 		// last retry (last_failure) keep their codes, with any address in
 		// them masked (a row from before errors held codes only).
-		// A News send's row keeps its address: idx_mail_queue_news_once
-		// holds the record's "bir kez" by it.
+		// A News send's row, a member's who had no account, gives up its
+		// source_ref as in Account erasure: emptied rows share one address, and
+		// idx_mail_queue_news_once takes a record's address once.
 		sql: `UPDATE mail_queue q
-		      SET recipient_email = '', recipient_full_name = '',
+		      SET recipient_email = '', recipient_full_name = '', source_ref = NULL,
 		          error = regexp_replace(q.error, @address_pattern::text, '••••••', 'gi'),
 		          last_failure = regexp_replace(q.last_failure, @address_pattern::text, '••••••', 'gi')
 		      WHERE q.task_id = @task AND ` + undecidedQueueRow + `

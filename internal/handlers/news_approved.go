@@ -177,12 +177,12 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 	// core is asked before the transaction: SkyNotify never waits for it
 	// holding one.
 	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
-	audience, err := h.resolve(ctx, asked)
+	audience, joined, err := h.resolve(ctx, asked, sourceRef)
 	if err != nil {
 		return result, err
 	}
 	counts := countsOf(audience)
-	recipients, category := newsRecipients(audience.People, record.Kind, false, &counts)
+	recipients, category := h.newsRecipients(audience.People, record.Kind, false, &counts)
 
 	options := h.options.mail()
 	options.OwnPage = true
@@ -235,7 +235,7 @@ func (h *newsSendHandlerImpl) queueApproved(ctx context.Context, key newsKey, pa
 		if err := h.queueMissing(ctx, q, newsQueueing{
 			sentBy: key.sentBy, templateID: template.ID, variables: variables, snapshot: snapshot,
 			sourceRef: sourceRef, version: record.Version, audienceKey: audienceKey,
-			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose,
+			recipients: recipients, joined: joined, tracking: tracking, preferences: preferences, purpose: purpose,
 		}, &counts, &result); err != nil {
 			return err
 		}

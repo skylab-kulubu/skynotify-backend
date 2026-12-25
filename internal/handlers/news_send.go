@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
+	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -98,6 +100,12 @@ type NewsAudiences interface {
 	Count(ctx context.Context, asked news.AudienceRequest) (news.Audience, error)
 }
 
+// AddressOwners says whose addresses are now, as core has them
+// (consent.Client).
+type AddressOwners interface {
+	Resolve(ctx context.Context, category string, recipients []consent.Recipient) ([]consent.Result, error)
+}
+
 // NewsSendOptions configure NewsSendHandler.
 type NewsSendOptions struct {
 	// Enabled is SKYNOTIFY_NEWS_SEND=on.
@@ -116,6 +124,13 @@ type NewsSendOptions struct {
 	// RecordWaits are the waits before a record older than an approved send
 	// expects is read again (POST /v1/news_sends/approved).
 	RecordWaits []time.Duration
+	// AddressLink is SkyNotify's own unsubscribe link of an address
+	// (unsubscribe.Config.Link): the way out of a mail to a member who has no
+	// account. Without it, or without its link, none of them is mailed.
+	AddressLink func(address string) (string, bool)
+	// Owners says whose the addresses of earlier mail to members without an
+	// account are now.
+	Owners AddressOwners
 }
 
 func (o NewsSendOptions) mail() news.MailOptions {
@@ -158,17 +173,20 @@ type NewsSendSkipped struct {
 	OptedOut         int `json:"opted_out"`
 	DuplicateEmail   int `json:"duplicate_email"`
 	NoUnsubscribeURL int `json:"no_unsubscribe_url"`
-	// Members of the year without an account yet, on year_members alone.
+	// Members of the year without an account whom core left out, on year_members alone: 0 with a core that answers counts.without_account.
 	NoAccount int `json:"no_account"`
 }
 
 // NewsSendCounts are a News send's numbers, as mail_tasks.source_counts keeps
 // them.
 type NewsSendCounts struct {
-	// core's: the audience's members and followers, total their sum.
+	// core's: the audience's members (with an account) and followers.
 	Members   int `json:"members"`
 	Followers int `json:"followers"`
-	Total     int `json:"total"`
+	// Members of the current membership year who have no account yet, not among members: they get the mail at the address they gave, and no inbox item. 0 for teams.
+	WithoutAccount int `json:"without_account"`
+	// members, followers and without_account together.
+	Total int `json:"total"`
 	// Recipients left out because a row of this record already went to their mailbox, or to them at an address they have since changed (from an earlier send of it).
 	AlreadyReceived int             `json:"already_received"`
 	Skipped         NewsSendSkipped `json:"skipped"`
@@ -204,7 +222,7 @@ type NewsSendResult struct {
 // Send godoc
 //
 //	@Summary		Mail a published News record to an audience
-//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered; year_members: who paid the fee of the membership year season_id names and has an account; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.
+//	@Description	Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered, and the current membership year's members who have no account yet; year_members: who paid the fee of the membership year season_id names, with an account or without; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers why each gets it and each account's own unsubscribe link; who has no account gets the mail at the address they gave, with SkyNotify's link), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received, and so is an account opened since at such an address; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names with an account also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -312,13 +330,13 @@ func (h *newsSendHandlerImpl) prepare(c fiber.Ctx, params requests.SendNews) (pr
 		return preparedNews{}, err
 	}
 	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
-	audience, err := h.resolve(ctx, asked)
+	audience, joined, err := h.resolve(ctx, asked, send.sourceRef)
 	if err != nil {
 		return preparedNews{}, err
 	}
-	send.counts = countsOf(audience)
+	send.counts, send.joined = countsOf(audience), joined
 	var category string
-	send.recipients, category = newsRecipients(audience.People, record.Kind, inbox != nil, &send.counts)
+	send.recipients, category = h.newsRecipients(audience.People, record.Kind, inbox != nil, &send.counts)
 	if h.mailer.PurposeAvailable() {
 		duyuru, statement := mailer.PurposeDuyuru, true
 		send.purpose = mailer.SendPurpose{Purpose: &duyuru, Category: &category, CommercialContentAbsent: &statement}
@@ -349,13 +367,76 @@ func (h *newsSendHandlerImpl) wroteInbox(result NewsSendResult) {
 	}
 }
 
-// resolve asks core who a record goes to.
-func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error) {
+// resolve asks core who the record of sourceRef goes to, less who turned
+// News mail off while they had no account; and whose accounts the addresses it
+// went to without one are now.
+func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest, sourceRef string) (news.Audience, joinedSince, error) {
 	audience, err := h.audiences.Resolve(ctx, asked)
 	if err != nil {
-		return news.Audience{}, newsAudienceError(ctx, err)
+		return news.Audience{}, joinedSince{}, newsAudienceError(ctx, err)
 	}
-	return audience, nil
+	joined, off, err := h.sinceJoined(ctx, sourceRef, asked.NewsKind)
+	if err != nil {
+		return news.Audience{}, joinedSince{}, err
+	}
+	if len(off) > 0 {
+		all := len(audience.People)
+		audience.People = slices.DeleteFunc(audience.People, func(p news.Person) bool {
+			sub, err := uuid.Parse(p.UserID)
+			return err == nil && off[sub]
+		})
+		audience.Skipped.OptedOut += all - len(audience.People)
+	}
+	return audience, joined, nil
+}
+
+// joinedSince are the accounts opened since the record went to their address:
+// subs[i] is addresses[i]'s. Whether that row counts as received is read in the
+// transaction that queues, by the rule of every other row (missingNews).
+type joinedSince struct {
+	addresses []string
+	subs      []uuid.UUID
+}
+
+// sinceJoined reads the mail News sends went out with to members who had no
+// account, and asks core whose those addresses are now: joined are the accounts
+// with a row of the record of sourceRef from before they were opened, off the
+// ones that turned the announcements off from such a mail. The account's own
+// address may be another one, so neither shows at it. Asked before the
+// transaction, as the audience is; core not answering is no audience.
+func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind string) (joined joinedSince, off map[uuid.UUID]bool, err error) {
+	earlier, err := h.db.ListNewsAddressesWithoutAccount(ctx, sourceRef)
+	if err != nil || len(earlier) == 0 {
+		return joinedSince{}, nil, err
+	}
+	if h.options.Owners == nil {
+		return joinedSince{}, nil, newsAudienceError(ctx, errors.New("news send: there is no core to ask whose an address is"))
+	}
+	off = map[uuid.UUID]bool{}
+	for batch := range slices.Chunk(earlier, consent.ResolveBatch) {
+		asked := make([]consent.Recipient, len(batch))
+		for i, row := range batch {
+			asked[i] = consent.Recipient{Email: row.Address}
+		}
+		owners, err := h.options.Owners.Resolve(ctx, "club:"+kind, asked)
+		if err != nil {
+			return joinedSince{}, nil, newsAudienceError(ctx, err)
+		}
+		for i, owner := range owners {
+			sub, err := uuid.Parse(owner.Sub)
+			if err != nil {
+				// Still nobody's, or two accounts'.
+				continue
+			}
+			if batch[i].OfRecord {
+				joined.addresses, joined.subs = append(joined.addresses, batch[i].Address), append(joined.subs, sub)
+			}
+			if batch[i].OptedOut {
+				off[sub] = true
+			}
+		}
+	}
+	return joined, off, nil
 }
 
 // newsQueueing is a News send about to be queued.
@@ -368,6 +449,7 @@ type newsQueueing struct {
 	version     int
 	audienceKey string
 	recipients  []mailer.RecipientInfo
+	joined      joinedSince
 	tracking    bool
 	preferences *mailer.TrackingPreferences
 	purpose     mailer.SendPurpose
@@ -434,7 +516,7 @@ func missingNews(ctx context.Context, q *database.Queries, send *newsQueueing, c
 	if err != nil {
 		return err
 	}
-	people, err := q.ListNewsSourcePeople(ctx, send.sourceRef)
+	people, err := q.ListNewsSourcePeople(ctx, database.ListNewsSourcePeopleParams{SourceRef: send.sourceRef, Addresses: send.joined.addresses, Owners: send.joined.subs})
 	if err != nil {
 		return err
 	}
@@ -503,7 +585,8 @@ func (h *newsSendHandlerImpl) load(ctx context.Context, slug string) (news.Recor
 
 // countsOf are core's numbers for an audience, as a send keeps them.
 func countsOf(audience news.Audience) NewsSendCounts {
-	counts := NewsSendCounts{Members: audience.Counts.Members, Followers: audience.Counts.Followers, Total: audience.Counts.Total,
+	counts := NewsSendCounts{Members: audience.Counts.Members, Followers: audience.Counts.Followers,
+		WithoutAccount: audience.Counts.WithoutAccount, Total: audience.Counts.Total,
 		Skipped: NewsSendSkipped{NotMember: audience.Skipped.NotMember, NotVisible: audience.Skipped.NotVisible,
 			Disabled: audience.Skipped.Disabled, NoEmail: audience.Skipped.NoEmail, Unverified: audience.Skipped.Unverified,
 			OptedOut: audience.Skipped.OptedOut, DuplicateEmail: audience.Skipped.DuplicateEmail, NoAccount: audience.Skipped.NoAccount}}
@@ -518,15 +601,20 @@ func countsOf(audience news.Audience) NewsSendCounts {
 // get the mail; and the send's category: core's for everyone and for a
 // year's members (club:<kind>), or the first team category core answered. A
 // person without a valid link is never queued
-// (counts.skipped.no_unsubscribe_url). With inbox, the people no mail can go
-// to stay, for their inbox item alone.
-func newsRecipients(people []news.Person, kind string, inbox bool, counts *NewsSendCounts) ([]mailer.RecipientInfo, string) {
+// (counts.skipped.no_unsubscribe_url); one without an account gets SkyNotify's
+// own. With inbox, the people no mail can go to stay, for their inbox item
+// alone.
+func (h *newsSendHandlerImpl) newsRecipients(people []news.Person, kind string, inbox bool, counts *NewsSendCounts) ([]mailer.RecipientInfo, string) {
 	category := "club:" + kind
 	teamCategory := ""
 	recipients := make([]mailer.RecipientInfo, 0, len(people))
 	seen := make(map[string]bool, len(people))
 	for _, p := range people {
 		address := strings.ToLower(strings.TrimSpace(p.Email))
+		guest := p.UserID == ""
+		if guest && address != "" && h.options.AddressLink != nil {
+			p.UnsubscribeURL, _ = h.options.AddressLink(address)
+		}
 		noMail := true
 		switch {
 		case address == "":
@@ -541,7 +629,7 @@ func newsRecipients(people []news.Person, kind string, inbox bool, counts *NewsS
 			noMail = false
 			seen[address] = true
 		}
-		if noMail && !inbox {
+		if noMail && (guest || !inbox) {
 			continue
 		}
 		info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.Name), Email: strings.TrimSpace(p.Email), UnsubscribeURL: p.UnsubscribeURL, InboxOnly: noMail,
@@ -601,6 +689,7 @@ func logNewsSend(ctx context.Context, result NewsSendResult, audienceType string
 		Int("failed", result.Failed).
 		Int("inbox_written", inboxWritten(result.InboxCounts)).
 		Int("already_received", result.Counts.AlreadyReceived).
+		Int("without_account", result.Counts.WithoutAccount).
 		Int("opted_out", result.Counts.Skipped.OptedOut).
 		Int("no_unsubscribe_url", result.Counts.Skipped.NoUnsubscribeURL).
 		Bool("resend", result.Counts.ResendOf != nil).

@@ -6,7 +6,7 @@ import "github.com/google/uuid"
 // members of the membership year, or the members of some teams and their
 // followers. core resolves it.
 type NewsSendAudience struct {
-	// members: everyone registered, whether they paid or not (category club:<kind>). year_members: who paid the membership year's fee and has an account (the same category). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).
+	// members: everyone registered, whether they paid or not, and the current membership year's members who have no account yet (category club:<kind>). year_members: who paid the membership year's fee, with an account or without (the same category). teams: the named teams, their sub-teams and their followers (team:<id>:<kind>).
 	Type string `json:"type" validate:"required,oneof=members teams year_members" enums:"members,teams,year_members"`
 	// With teams, 1 to 32 teams, each a team's Keycloak Group path (/UYELER/<area>/<team>) or id; refused with the others.
 	Teams []string `json:"teams" validate:"omitempty,max=32,dive,required,max=255"`

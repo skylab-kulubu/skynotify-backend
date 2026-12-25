@@ -26,7 +26,10 @@ type fakeConsents struct {
 	// yearMembers are the addresses core says are a year member's, with an
 	// account or without; nil is a core that says nothing of the year.
 	yearMembers map[string]bool
-	down        bool
+	// refused: "category address" → why core says that account's may not get
+	// the category.
+	refused map[string]string
+	down    bool
 	// resolveDown fails recipients:resolve alone.
 	resolveDown bool
 	// slow: core takes its time, until the caller gives up.
@@ -59,9 +62,9 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	}
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
-		account := f.accounts[address]
+		account, refused := f.accounts[address], f.refused[category+" "+address]
 		matched[address] = consent.Match{Matched: account, Member: account && !f.memberUnsaid && f.members[address],
-			YearMember: f.yearMembers[address], MemberUnsaid: account && f.memberUnsaid}
+			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused}
 	}
 	return matched, nil
 }

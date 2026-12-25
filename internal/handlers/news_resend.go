@@ -32,7 +32,7 @@ var (
 // ResendMissing godoc
 //
 //	@Summary		Send a finished News send to who was missing from it
-//	@Description	Asks core again who the send's audience is and mails the send's own content (as it was sent, source.version; not the record's newer version) to who never got the record: someone who became a member since, whose address was not verified then, or whose row was cancelled. Nobody gets the record twice: a mailbox any row of this record went to, may have gone to (uncertain) or failed at is left out, and so is an account it went to at an address changed since; all counted already_received. The preferences and unsubscribes are read anew, so who left since is not mailed. The CMS is not asked. The extra send is a send of its own (counts.resend_of names the one it completes), with the same source. Two at once make one send. Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send. Off unless SKYNOTIFY_NEWS_SEND=on. It goes to the channels the first send went to, with its inbox text; who has an item of the record gets no second one. While MANUAL_INBOX_CHANNEL is off it writes no item.
+//	@Description	Asks core again who the send's audience is and mails the send's own content (as it was sent, source.version; not the record's newer version) to who never got the record: someone who became a member since, whose address was not verified then, or whose row was cancelled. Nobody gets the record twice: a mailbox any row of this record went to, may have gone to (uncertain) or failed at is left out, and so is an account it went to at an address changed since, or before the account was opened; all counted already_received. The preferences and unsubscribes are read anew, so who left since is not mailed. The CMS is not asked. The extra send is a send of its own (counts.resend_of names the one it completes), with the same source. Two at once make one send. Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send. Off unless SKYNOTIFY_NEWS_SEND=on. It goes to the channels the first send went to, with its inbox text; who has an item of the record gets no second one. While MANUAL_INBOX_CHANNEL is off it writes no item.
 //	@Tags			Haber gönderimleri
 //	@Produce		json
 //	@Param			id	path		string	true	"The News send (or one of its extra sends), finished or cancelled"	format(uuid)
@@ -100,12 +100,12 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 
 	// core is asked before the transaction, as for a first send.
 	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
-	audience, err := h.resolve(ctx, asked)
+	audience, joined, err := h.resolve(ctx, asked, *source.SourceRef)
 	if err != nil {
 		return err
 	}
 	counts := countsOf(audience)
-	recipients, category := newsRecipients(audience.People, record.Kind, inbox != nil, &counts)
+	recipients, category := h.newsRecipients(audience.People, record.Kind, inbox != nil, &counts)
 	if source.Category != nil {
 		category = *source.Category
 	}
@@ -150,7 +150,7 @@ func (h *newsSendHandlerImpl) ResendMissing(c fiber.Ctx) error {
 		return h.queueMissing(ctx, q, newsQueueing{
 			sentBy: sentBy, templateID: template.ID, variables: source.BodyVariables, snapshot: source.SourceSnapshot,
 			sourceRef: *source.SourceRef, version: *source.SourceVersion, audienceKey: news.ResendAudienceKey(base, last+1),
-			recipients: recipients, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
+			recipients: recipients, joined: joined, tracking: tracking, preferences: preferences, purpose: purpose, inbox: inbox,
 		}, &counts, &result)
 	})
 	if err != nil {

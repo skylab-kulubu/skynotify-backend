@@ -2813,7 +2813,7 @@ const docTemplate = `{
                         "description": "core's numbers for the audience (countOnly: no address is read). already_received is how many mailboxes this record's mail already went to, by any send of it: a send to this audience leaves out those among its people, so at most this many. no_unsubscribe_url is known only when sending (0 here)."
                     },
                     "inbox": {
-                        "description": "Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.",
+                        "description": "Who the send would write an inbox item to, at most: core's people with an account, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -2833,7 +2833,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "members": {
-                        "description": "core's: the audience's members and followers, total their sum.",
+                        "description": "core's: the audience's members (with an account) and followers.",
                         "type": "integer"
                     },
                     "resend_of": {
@@ -2844,6 +2844,11 @@ const docTemplate = `{
                         "$ref": "#/components/schemas/handlers.NewsSendSkipped"
                     },
                     "total": {
+                        "description": "members, followers and without_account together.",
+                        "type": "integer"
+                    },
+                    "without_account": {
+                        "description": "Members of the current membership year who have no account yet, not among members: they get the mail at the address they gave, and no inbox item. 0 for teams.",
                         "type": "integer"
                     },
                     "year": {
@@ -3021,7 +3026,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "no_account": {
-                        "description": "Members of the year without an account yet, on year_members alone.",
+                        "description": "Members of the year without an account whom core left out, on year_members alone: 0 with a core that answers counts.without_account.",
                         "type": "integer"
                     },
                     "no_email": {
@@ -5989,7 +5994,7 @@ const docTemplate = `{
                         "uniqueItems": false
                     },
                     "type": {
-                        "description": "members: everyone registered, whether they paid or not (category club:\u003ckind\u003e). year_members: who paid the membership year's fee and has an account (the same category). teams: the named teams, their sub-teams and their followers (team:\u003cid\u003e:\u003ckind\u003e).",
+                        "description": "members: everyone registered, whether they paid or not, and the current membership year's members who have no account yet (category club:\u003ckind\u003e). year_members: who paid the membership year's fee, with an account or without (the same category). teams: the named teams, their sub-teams and their followers (team:\u003cid\u003e:\u003ckind\u003e).",
                         "enum": [
                             "members",
                             "teams",
@@ -13947,7 +13952,7 @@ const docTemplate = `{
                 ]
             },
             "post": {
-                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered; year_members: who paid the fee of the membership year season_id names and has an account; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers each person's own unsubscribe link and why they get it), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.",
+                "description": "Reads the record of slug from the CMS (inscribed, anonymously: only public records in Faz 1), asks core who it goes to (members: everyone registered, and the current membership year's members who have no account yet; year_members: who paid the fee of the membership year season_id names, with an account or without; or some teams with their sub-teams and followers; core leaves out who turned the category off, a disabled, unverified or address-less account, and answers why each gets it and each account's own unsubscribe link; who has no account gets the mail at the address they gave, with SkyNotify's link), and queues the club.news template to each in the bulk lane, as a duyuru of core's category with List-Unsubscribe from that link. The send keeps the record as it was (source.version; a later edit changes the web, never the mail). A record's mail goes to a mailbox once: an address a row of this record already went to (an earlier send to another audience) is left out and counted already_received, and so is an account opened since at such an address; the same record to the same audience again is 409 news_send.already_sent with that send's id. The year is the one POST /news_sends/count answered (counts.year): once it is not the current one nothing is sent, never to another year's members or to everyone. A cancelled send holds nothing back: its recipients who never got the mail get it when the record is sent again (409 news_send.cancel_finishing while its rows being sent finish). Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send (ADMIN, YK; a service account never); Mail onayı for the others comes with a later version. Off unless SKYNOTIFY_NEWS_SEND=on (503 news_send.not_enabled). With inbox among the channels each person core names with an account also gets one inbox item (type news.sent), or only that: the title, summary and link are the record's unless inbox says otherwise. A person gets one item of a record, whichever send wrote it.",
                 "operationId": "sendNews",
                 "requestBody": {
                     "content": {
@@ -14200,7 +14205,7 @@ const docTemplate = `{
         },
         "/news_sends/count": {
             "post": {
-                "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.skipped.no_account its members without an account yet, whom no send reaches. With inbox among the channels inbox is how many people may get an item.",
+                "description": "The live count of the send form: core counts the audience as the send would resolve it (members, followers, members of the year without an account, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.without_account its members without an account yet, whom the send mails at the address they gave; everyone registered (members) counts them too. With inbox among the channels inbox is how many people may get an item: those without an account get none.",
                 "operationId": "countNewsSendRecipients",
                 "requestBody": {
                     "content": {
@@ -14648,7 +14653,7 @@ const docTemplate = `{
         },
         "/news_sends/{id}/resend-missing": {
             "post": {
-                "description": "Asks core again who the send's audience is and mails the send's own content (as it was sent, source.version; not the record's newer version) to who never got the record: someone who became a member since, whose address was not verified then, or whose row was cancelled. Nobody gets the record twice: a mailbox any row of this record went to, may have gone to (uncertain) or failed at is left out, and so is an account it went to at an address changed since; all counted already_received. The preferences and unsubscribes are read anew, so who left since is not mailed. The CMS is not asked. The extra send is a send of its own (counts.resend_of names the one it completes), with the same source. Two at once make one send. Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send. Off unless SKYNOTIFY_NEWS_SEND=on. It goes to the channels the first send went to, with its inbox text; who has an item of the record gets no second one. While MANUAL_INBOX_CHANNEL is off it writes no item.",
+                "description": "Asks core again who the send's audience is and mails the send's own content (as it was sent, source.version; not the record's newer version) to who never got the record: someone who became a member since, whose address was not verified then, or whose row was cancelled. Nobody gets the record twice: a mailbox any row of this record went to, may have gone to (uncertain) or failed at is left out, and so is an account it went to at an address changed since, or before the account was opened; all counted already_received. The preferences and unsubscribes are read anew, so who left since is not mailed. The CMS is not asked. The extra send is a send of its own (counts.resend_of names the one it completes), with the same source. Two at once make one send. Only a direct sender sends: a person with both skynotify:mails:write and skynotify:mails:send. Off unless SKYNOTIFY_NEWS_SEND=on. It goes to the channels the first send went to, with its inbox text; who has an item of the record gets no second one. While MANUAL_INBOX_CHANNEL is off it writes no item.",
                 "operationId": "resendMissingNews",
                 "parameters": [
                     {

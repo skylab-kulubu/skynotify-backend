@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,10 @@ func (f *fakeAudiences) answer(asked news.AudienceRequest) news.Audience {
 	if asked.Type == news.AudienceTypeYearMembers && asked.SeasonID == "" {
 		asked.SeasonID = thisSeason
 	}
-	return f.answers[news.AudienceKey(asked)]
+	answer := f.answers[news.AudienceKey(asked)]
+	// core's answer is read anew every time.
+	answer.People = slices.Clone(answer.People)
+	return answer
 }
 
 func (f *fakeAudiences) Count(_ context.Context, asked news.AudienceRequest) (news.Audience, error) {
@@ -118,6 +122,7 @@ type newsWorld struct {
 	app       *fiber.App
 	cms       *fakeCMS
 	audiences *fakeAudiences
+	owners    *addressOwners
 	mail      mailer.Transactional
 	sends     handlers.NewsSendHandler
 }
@@ -172,7 +177,8 @@ func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOpt
 	auth := middlewares.NewAuthMiddleware("skynotify", newsUserinfo(t), middlewares.AudienceOff)
 	api := protectedAPI(app, auth, nil)
 	m := mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}))
-	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome,
+	owners := &addressOwners{accounts: map[string]string{}}
+	options := handlers.NewsSendOptions{Enabled: enabled, ReadMore: news.ReadMoreHome, AddressLink: addressLink, Owners: owners,
 		RecordWaits: []time.Duration{time.Millisecond, time.Millisecond}}
 	for _, change := range with {
 		change(&options)
@@ -182,7 +188,7 @@ func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOpt
 	registerNewsSendRoutes(api, auth, sends)
 	registerApprovedNewsRoutes(api, auth, sends, mails)
 	registerMailTaskRoutes(api, auth, mails)
-	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences, mail: m, sends: sends}
+	return &newsWorld{t: t, store: store, app: app, cms: cms, audiences: audiences, owners: owners, mail: m, sends: sends}
 }
 
 // newsUserinfo is the realm /v1 verifies this package's tokens against

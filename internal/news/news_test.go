@@ -85,7 +85,7 @@ func TestCoreReadsTheWholeAudience(t *testing.T) {
 	var asked []AudienceRequest
 	var afters []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != ResolvePath || r.Header.Get("Authorization") != "Bearer servis" || r.URL.Query().Get("limit") != "500" {
+		if r.URL.Path != ResolvePath || r.Header.Get("Authorization") != "Bearer servis" || r.URL.Query().Get("limit") != "500" || r.URL.Query().Get("withoutAccount") != "true" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

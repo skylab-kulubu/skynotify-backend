@@ -204,6 +204,18 @@ type resolvedItem struct {
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
 }
 
+// refused is why an account's recipient may not get the category; any reason
+// but core's other two reads as the person's own no.
+func (r resolvedItem) refused() string {
+	switch {
+	case !r.Matched || r.Allowed:
+		return ""
+	case r.Reason != nil && (*r.Reason == ReasonInactive || *r.Reason == ReasonAmbiguous):
+		return *r.Reason
+	}
+	return ReasonOptedOut
+}
+
 type resolveAnswer struct {
 	Results *[]resolvedItem `json:"results"`
 }
@@ -308,6 +320,10 @@ type Match struct {
 	// MemberUnsaid: core names one account and does not say whether it is a
 	// Member's (a core from before the field). Not known, so not a Member.
 	MemberUnsaid bool
+	// Refused is why the address, an account's, may not get the category
+	// (ReasonOptedOut, ReasonInactive, ReasonAmbiguous); empty when it may, or
+	// when it is no account's.
+	Refused string
 }
 
 // Matched says, for each of addresses (normalized; each asked once), whose it
@@ -343,6 +359,7 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 				// turned the announcements off is not exempt by its fee.
 				YearMember:   result.YearMember && (!result.Matched || (named && result.Allowed)),
 				MemberUnsaid: named && result.Member == nil,
+				Refused:      result.refused(),
 			}
 		}
 	}

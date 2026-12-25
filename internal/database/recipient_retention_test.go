@@ -66,9 +66,8 @@ const (
 //     account), a guest whose error quotes their address, a member known by
 //     address only (Keycloak has them), a member known by subject, an address
 //     another row ties to a subject, and an address Keycloak does not answer
-//     for; two rows of a News record to the two guests (the record's "bir
-//     kez" index holds them); sent from a Forms snapshot of a guest and the
-//     member;
+//     for; two rows of a News record to the two guests, as members who had
+//     no account; sent from a Forms snapshot of a guest and the member;
 //   - a send whose content is still kept, to the guest;
 //   - a rejected Mail onayı request untouched for 400 days, to two guests
 //     and the member, whose variables hold a guest's and the member's
@@ -243,7 +242,7 @@ func TestRecipientRetentionEmptiesOnlyRowsOfPeopleWithoutAnAccount(t *testing.T)
 	}
 	want := RecipientRetentionCounts{
 		Lists: 1, ListMembershipsDeleted: 2, RecipientsDeleted: 1,
-		Sends: 1, QueueRowsCleared: 2, SendsDecided: 0,
+		Sends: 1, QueueRowsCleared: 4, SendsDecided: 0,
 		Approvals: 2, ApprovalRecipientsCleared: 2, ApprovalJSONMasked: 2, ApprovalsDecided: 2,
 		FormRecipientsCleared: 2, AccountRowsMarked: 5,
 		Addresses: 11, AddressesTied: 1, AddressesWithAccount: 1, AddressesWithoutAccount: 8, AddressesUnknown: 1,
@@ -300,10 +299,6 @@ func TestRecipientRetentionEmptiesOnlyRowsOfPeopleWithoutAnAccount(t *testing.T)
 		"queue " + rrClearedSend + " Üye Kimlikle <kimlikli@member.example> -",
 		"queue " + rrClearedSend + " Bağlı <bagli@member.example> smtp_rejected: RCPT TO 550 5.1.1",
 		"queue " + rrClearedSend + " Bilinmeyen <bilinmeyen@guest.example> -",
-		// A News record's rows keep their addresses: the record's "bir
-		// kez" index holds them (emptied, the two would be one).
-		"queue " + rrClearedSend + " Haber Bir <konuk1@guest.example> -",
-		"queue " + rrClearedSend + " Haber İki <konuk2@guest.example> -",
 		// A send whose content is kept keeps its people.
 		"queue " + rrFreshSend + " Konuk Bir <konuk1@guest.example> -",
 		// The Forms snapshot of the send: the guest emptied in place, the
@@ -347,10 +342,13 @@ func TestRecipientRetentionEmptiesOnlyRowsOfPeopleWithoutAnAccount(t *testing.T)
 		strings.Contains(got, "member "+rrOldList+" 75000000-0000-4000-8000-000000000002") {
 		t.Errorf("the list archived a year ago still keeps people without an account:\n%s", got)
 	}
-	if strings.Contains(got, "eski@guest.example") || strings.Contains(got, "Eski Konuk") || strings.Contains(got, "form1@") || strings.Contains(got, "form2@") {
+	if strings.Contains(got, "eski@guest.example") || strings.Contains(got, "Eski Konuk") || strings.Contains(got, "form1@") || strings.Contains(got, "form2@") ||
+		strings.Contains(got, "Haber ") {
 		t.Errorf("a guest's address or name is left:\n%s", got)
 	}
-	if n := queryCount(t, s, `SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email ILIKE 'konuk%' AND source_ref IS NULL`, uuid.MustParse(rrClearedSend)); n != 0 {
+	// A News record's rows too, and then without the record: emptied, the two
+	// would be one to its "bir kez" index.
+	if n := queryCount(t, s, `SELECT count(*) FROM mail_queue WHERE task_id = $1 AND (recipient_email ILIKE 'konuk%' OR source_ref IS NOT NULL)`, uuid.MustParse(rrClearedSend)); n != 0 {
 		t.Errorf("%d guest rows of the emptied send still hold an address", n)
 	}
 
@@ -446,8 +444,8 @@ func TestRecipientRetentionDeletesTheHistoryReadsOfAnEmptiedAddress(t *testing.T
 	}
 
 	apply := runRecipientRetention(t, s, RecipientRetentionOptions{Mode: RecipientRetentionApply, Accounts: newRecipientAccounts()})
-	if apply.Counts.HistoryViewsDeleted != 3 || apply.Counts.QueueRowsCleared != 2 {
-		t.Errorf("apply history_views_deleted = %d, queue_rows_cleared = %d; want 3 and 2",
+	if apply.Counts.HistoryViewsDeleted != 3 || apply.Counts.QueueRowsCleared != 4 {
+		t.Errorf("apply history_views_deleted = %d, queue_rows_cleared = %d; want 3 and 4",
 			apply.Counts.HistoryViewsDeleted, apply.Counts.QueueRowsCleared)
 	}
 	if n := reads(); n != 3 {
