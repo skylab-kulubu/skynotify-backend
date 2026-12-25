@@ -368,7 +368,8 @@ func (h *newsSendHandlerImpl) wroteInbox(result NewsSendResult) {
 }
 
 // resolve asks core who the record of sourceRef goes to, less who turned
-// News mail off while they had no account; and whose accounts the addresses it
+// News mail off while they had no account and did not turn this category on
+// themselves since; and whose accounts the addresses it
 // went to without one are now.
 func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRequest, sourceRef string) (news.Audience, joinedSince, error) {
 	audience, err := h.audiences.Resolve(ctx, asked)
@@ -383,7 +384,8 @@ func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRe
 		all := len(audience.People)
 		audience.People = slices.DeleteFunc(audience.People, func(p news.Person) bool {
 			sub, err := uuid.Parse(p.UserID)
-			return err == nil && off[sub]
+			closed, left := off[sub]
+			return err == nil && left && !p.TurnedOnAt.After(closed)
 		})
 		audience.Skipped.OptedOut += all - len(audience.People)
 	}
@@ -400,11 +402,11 @@ type joinedSince struct {
 
 // sinceJoined reads the mail News sends went out with to members who had no
 // account, and asks core whose those addresses are now: joined are the accounts
-// with a row of the record of sourceRef from before they were opened, off the
-// ones that turned the announcements off from such a mail. The account's own
+// with a row of the record of sourceRef from before they were opened, off when
+// the ones that turned the announcements off from such a mail last did. The account's own
 // address may be another one, so neither shows at it. Asked before the
 // transaction, as the audience is; core not answering is no audience.
-func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind string) (joined joinedSince, off map[uuid.UUID]bool, err error) {
+func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind string) (joined joinedSince, off map[uuid.UUID]time.Time, err error) {
 	earlier, err := h.db.ListNewsAddressesWithoutAccount(ctx, sourceRef)
 	if err != nil || len(earlier) == 0 {
 		return joinedSince{}, nil, err
@@ -412,7 +414,7 @@ func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind s
 	if h.options.Owners == nil {
 		return joinedSince{}, nil, newsAudienceError(ctx, errors.New("news send: there is no core to ask whose an address is"))
 	}
-	off = map[uuid.UUID]bool{}
+	off = map[uuid.UUID]time.Time{}
 	for batch := range slices.Chunk(earlier, consent.ResolveBatch) {
 		asked := make([]consent.Recipient, len(batch))
 		for i, row := range batch {
@@ -431,8 +433,8 @@ func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind s
 			if batch[i].OfRecord {
 				joined.addresses, joined.subs = append(joined.addresses, batch[i].Address), append(joined.subs, sub)
 			}
-			if batch[i].OptedOut {
-				off[sub] = true
+			if closed := batch[i].ClosedAt; closed != nil && closed.After(off[sub]) {
+				off[sub] = *closed
 			}
 		}
 	}
@@ -632,7 +634,7 @@ func (h *newsSendHandlerImpl) newsRecipients(people []news.Person, kind string, 
 		if noMail && (guest || !inbox) {
 			continue
 		}
-		info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.Name), Email: strings.TrimSpace(p.Email), UnsubscribeURL: p.UnsubscribeURL, InboxOnly: noMail,
+		info := mailer.RecipientInfo{FullName: strings.TrimSpace(p.Name), Email: strings.TrimSpace(p.Email), UnsubscribeURL: p.UnsubscribeURL, InboxOnly: noMail, TurnedOnAt: p.TurnedOnAt,
 			Variables: map[string]string{"AudienceReason": p.Reason, "CategoryLabel": p.CategoryLabel}}
 		if sub, err := uuid.Parse(p.UserID); err == nil {
 			info.Sub = &sub

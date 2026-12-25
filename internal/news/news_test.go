@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func cmsServer(t *testing.T, status int, body string) *CMS {
@@ -99,7 +100,7 @@ func TestCoreReadsTheWholeAudience(t *testing.T) {
 				"next":"u1","counts":{"members":2,"followers":0,"total":2},"skipped":{"optedOut":1}}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"items":[{"userId":"u2","email":"b@example.org","name":"B","categories":["club:duyuru"],"via":"member","reason":"r","categoryLabel":"c","unsubscribeUrl":"https://core.example/u?t=2"}],
+		_, _ = io.WriteString(w, `{"items":[{"userId":"u2","email":"b@example.org","name":"B","categories":["club:duyuru"],"via":"member","reason":"r","categoryLabel":"c","unsubscribeUrl":"https://core.example/u?t=2","turnedOnAt":"2026-12-25T09:00:00Z"}],
 			"next":null,"counts":{"members":2,"followers":0,"total":2},"skipped":{"optedOut":1,"unverified":1}}`)
 	}))
 	t.Cleanup(server.Close)
@@ -111,6 +112,9 @@ func TestCoreReadsTheWholeAudience(t *testing.T) {
 	}
 	if len(audience.People) != 2 || audience.People[1].UnsubscribeURL != "https://core.example/u?t=2" {
 		t.Fatalf("people = %+v", audience.People)
+	}
+	if first, second := audience.People[0].TurnedOnAt, audience.People[1].TurnedOnAt; !first.IsZero() || !second.Equal(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("turned on at %s and %s, want never and what core said", first, second)
 	}
 	if audience.Counts.Total != 2 || audience.Skipped.Unverified != 1 || audience.Skipped.OptedOut != 1 {
 		t.Fatalf("counts = %+v %+v", audience.Counts, audience.Skipped)

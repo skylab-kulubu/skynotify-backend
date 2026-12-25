@@ -3,6 +3,7 @@ package mailer
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -29,11 +30,20 @@ import (
 // (20261021090100): it never makes a send read failed.
 const unsubscribedError = suppressedErrorPrefix + "unsubscribed"
 
-// unsubscribesOf reads the unsubscribed among rows' recipients when their
-// send is in the duyuru stream: nil for any other send. An islem send is
+// unsubscribed says whether the row's address is out of the duyuru stream, by
+// when each address left it (unsubscribesOf). It is not once its account's
+// person turned the send's category on themselves after that: their last word
+// stands, for that category alone.
+func (row commonMailRow) unsubscribed(left map[string]time.Time) bool {
+	at, ok := left[suppressionAddress(row.RecipientEmail)]
+	return ok && !(row.RecipientSub != nil && row.TurnedOnAt.After(at))
+}
+
+// unsubscribesOf reads the unsubscribed among rows' recipients, and when they
+// left, when their send is in the duyuru stream: nil for any other send. An islem send is
 // never looked up, nor one without a purpose in the system lane (a login
 // code waits for no lookup); a duyuru send always is, whatever its lane.
-func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[string]bool, error) {
+func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[string]time.Time, error) {
 	purpose := q.lanes.purposeOf(rows[0].Purpose)
 	switch {
 	case purpose != nil && *purpose == PurposeIslem:
@@ -61,11 +71,11 @@ func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[s
 	if LaneOf(purpose, template.Key, template.System, q.priority) != LaneDuyuru {
 		return nil, nil
 	}
-	unsubscribed := make(map[string]bool, len(found))
-	for _, address := range found {
-		unsubscribed[address] = true
+	left := make(map[string]time.Time, len(found))
+	for _, f := range found {
+		left[f.Address] = f.CreatedAt
 	}
-	return unsubscribed, nil
+	return left, nil
 }
 
 // skipUnsubscribed writes failed, with unsubscribedError and nothing tried,

@@ -6458,7 +6458,7 @@ func (q *Queries) GetUnsubscribe(ctx context.Context, arg GetUnsubscribeParams) 
 
 const getUnsubscribedAddresses = `-- name: GetUnsubscribedAddresses :many
 
-SELECT address
+SELECT address, created_at
 FROM mail_unsubscribes
 WHERE stream = $1::text
   AND address = ANY ($2::text[])
@@ -6469,22 +6469,28 @@ type GetUnsubscribedAddressesParams struct {
 	Addresses []string `json:"addresses"`
 }
 
+type GetUnsubscribedAddressesRow struct {
+	Address   string    `json:"address"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // The unsubscribe record of the duyuru stream (ADR 0072; README, "Tek tık çıkış ucu").
 // The unsubscribed among a send's recipients (lower-cased addresses) in a
-// stream: what queueing writes failed when the send is in that stream.
-func (q *Queries) GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]string, error) {
+// stream, and when they last left it: what queueing writes failed when the
+// send is in that stream.
+func (q *Queries) GetUnsubscribedAddresses(ctx context.Context, arg GetUnsubscribedAddressesParams) ([]GetUnsubscribedAddressesRow, error) {
 	rows, err := q.db.Query(ctx, getUnsubscribedAddresses, arg.Stream, arg.Addresses)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []GetUnsubscribedAddressesRow
 	for rows.Next() {
-		var address string
-		if err := rows.Scan(&address); err != nil {
+		var i GetUnsubscribedAddressesRow
+		if err := rows.Scan(&i.Address, &i.CreatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, address)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -6502,6 +6508,8 @@ WHERE q.id = ANY ($1::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = $2::text
+  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+    AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE
 `
 
 type GetUnsubscribedClaimedRowsParams struct {
@@ -6519,7 +6527,12 @@ type GetUnsubscribedClaimedRowsRow struct {
 
 // The e-mail rows among ids, claimed by claimed_by, whose address left the
 // duyuru stream, with their send's template's key and whether it is a system
-// template (mailer.LaneOf: account mail is never in the duyuru stream).
+// template (mailer.LaneOf: account mail is never in the duyuru stream). A
+// record older than a News send's row to an account is no reason: it was read
+// as the row was queued, and the row went past it because the person turned the
+// announcement on themselves since (commonMailRow.unsubscribed); any other was
+// written failed then. One written within a minute of that still counts: the
+// queueing may have missed it.
 func (q *Queries) GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error) {
 	rows, err := q.db.Query(ctx, getUnsubscribedClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {
@@ -7158,10 +7171,10 @@ func (q *Queries) InsertTrackingEvent(ctx context.Context, arg InsertTrackingEve
 	return result.RowsAffected(), nil
 }
 
-const insertUnsubscribe = `-- name: InsertUnsubscribe :execrows
+const insertUnsubscribe = `-- name: InsertUnsubscribe :exec
 INSERT INTO mail_unsubscribes (address, stream, source)
 VALUES ($1::text, $2::text, $3::text)
-ON CONFLICT (address, stream) DO NOTHING
+ON CONFLICT (address, stream) DO UPDATE SET created_at = now(), source = EXCLUDED.source
 `
 
 type InsertUnsubscribeParams struct {
@@ -7171,13 +7184,11 @@ type InsertUnsubscribeParams struct {
 }
 
 // Records an unsubscribe; an address already out of the stream keeps its
-// first record (0 rows).
-func (q *Queries) InsertUnsubscribe(ctx context.Context, arg InsertUnsubscribeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertUnsubscribe, arg.Address, arg.Stream, arg.Source)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// record, with the time of this one: the person's last word is compared with it
+// (GetUnsubscribedAddresses).
+func (q *Queries) InsertUnsubscribe(ctx context.Context, arg InsertUnsubscribeParams) error {
+	_, err := q.db.Exec(ctx, insertUnsubscribe, arg.Address, arg.Stream, arg.Source)
+	return err
 }
 
 const insertUnsubscribeReactivation = `-- name: InsertUnsubscribeReactivation :exec
@@ -9067,7 +9078,7 @@ func (q *Queries) ListMailingListAudience(ctx context.Context, mailListID uuid.U
 }
 
 const listNewsAddressesWithoutAccount = `-- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.of_record, (u.address IS NOT NULL)::boolean AS opted_out
+SELECT g.address, g.of_record, u.created_at AS closed_at
 FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
              COALESCE(bool_or(q.source_ref = $1::text), false)::boolean AS of_record
       FROM mail_queue q
@@ -9081,17 +9092,17 @@ ORDER BY g.address
 `
 
 type ListNewsAddressesWithoutAccountRow struct {
-	Address  string `json:"address"`
-	OfRecord bool   `json:"of_record"`
-	OptedOut bool   `json:"opted_out"`
+	Address  string     `json:"address"`
+	OfRecord bool       `json:"of_record"`
+	ClosedAt *time.Time `json:"closed_at"`
 }
 
 // The mailboxes a News send went to as those of members who had no account
 // (their rows name none), for core to say whose they are now: of_record says
 // this record has a row there (whether it counts as received is
-// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), opted_out
-// that the announcements were turned off there. An address that says neither
-// is left out.
+// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
+// when the announcements were last turned off there. An address that says
+// neither is left out.
 func (q *Queries) ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error) {
 	rows, err := q.db.Query(ctx, listNewsAddressesWithoutAccount, sourceRef)
 	if err != nil {
@@ -9101,7 +9112,7 @@ func (q *Queries) ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef
 	var items []ListNewsAddressesWithoutAccountRow
 	for rows.Next() {
 		var i ListNewsAddressesWithoutAccountRow
-		if err := rows.Scan(&i.Address, &i.OfRecord, &i.OptedOut); err != nil {
+		if err := rows.Scan(&i.Address, &i.OfRecord, &i.ClosedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

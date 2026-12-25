@@ -46,14 +46,13 @@ func (f *unsubscribeFake) GetUnsubscribe(_ context.Context, arg database.GetUnsu
 	return database.GetUnsubscribeRow{Address: arg.Address, Stream: arg.Stream, Source: "link"}, nil
 }
 
-func (f *unsubscribeFake) Unsubscribe(_ context.Context, address, stream string) (bool, error) {
+func (f *unsubscribeFake) Unsubscribe(_ context.Context, address, stream string) error {
 	f.writes++
 	if f.err != nil {
-		return false, f.err
+		return f.err
 	}
-	created := !f.out[stream+" "+address]
 	f.out[stream+" "+address] = true
-	return created, nil
+	return nil
 }
 
 func (f *unsubscribeFake) Resubscribe(_ context.Context, address, stream string) (bool, error) {
@@ -203,7 +202,8 @@ func TestTheUnsubscribePageAsksAndWritesNothing(t *testing.T) {
 
 // A mail client's one-click POST (form-encoded or multipart) records the
 // unsubscribe and answers 200 ok; a second answers the same. The page then
-// says the address is out and offers to resubscribe.
+// says the address left before, promises nothing, and offers to leave again and
+// to resubscribe; leaving there writes again.
 func TestOneClickUnsubscribesAndCanBeRepeated(t *testing.T) {
 	w := newUnsubscribeWorld(t, onConfig(testRing(t, 1, 1)))
 	path := "/u/" + w.token(t, "Ayse@Example.com")
@@ -225,8 +225,13 @@ func TestOneClickUnsubscribesAndCanBeRepeated(t *testing.T) {
 		t.Errorf("record = %v, want the normalized address once", w.store.out)
 	}
 	a := w.call(t, fiber.MethodGet, path, "", nil)
-	if a.status != fiber.StatusOK || !strings.Contains(a.body, "Çıkarıldı") || !strings.Contains(a.body, `name="eylem" value="geri"`) {
+	if a.status != fiber.StatusOK || !strings.Contains(a.body, "Daha önce çıktın") || strings.Contains(a.body, "almayacak") ||
+		!strings.Contains(a.body, `name="eylem" value="cikis"`) || !strings.Contains(a.body, `name="eylem" value="geri"`) {
 		t.Errorf("page after = %d %s", a.status, a.body)
+	}
+	writes := w.store.writes
+	if a := w.form(t, path, url.Values{"eylem": {"cikis"}}); a.status != fiber.StatusOK || !strings.Contains(a.body, "Çıkarıldın") || w.store.writes != writes+1 {
+		t.Errorf("leaving again = %d, %d writes, want one: %s", a.status, w.store.writes-writes, a.body)
 	}
 }
 

@@ -60,7 +60,7 @@ const unsubscribeTimeout = 3 * time.Second
 // referrer or a path.
 type PublicUnsubscribeStore interface {
 	GetUnsubscribe(context.Context, database.GetUnsubscribeParams) (database.GetUnsubscribeRow, error)
-	Unsubscribe(ctx context.Context, address, stream string) (bool, error)
+	Unsubscribe(ctx context.Context, address, stream string) error
 	Resubscribe(ctx context.Context, address, stream string) (bool, error)
 }
 
@@ -124,8 +124,9 @@ func (h *UnsubscribePublicHandler) Other(c fiber.Ctx) error {
 	return nil
 }
 
-// Page is GET /u/{token}: it asks before it acts, or says the address is
-// already out and offers to resubscribe.
+// Page is GET /u/{token}: it asks before it acts. An address with a record can
+// leave again too: who turned the announcement on in the Account Center since
+// then is mailed, and leaving renews the record's time.
 func (h *UnsubscribePublicHandler) Page(c fiber.Ctx) error {
 	result := "invalid"
 	defer h.finish(c, time.Now(), &result)
@@ -156,7 +157,7 @@ func (h *UnsubscribePublicHandler) Page(c fiber.Ctx) error {
 		h.unavailablePage(c)
 	default:
 		result = "already_out"
-		h.outPage(c, subject, "Çıkarıldı")
+		h.alreadyOutPage(c, subject)
 	}
 	return nil
 }
@@ -205,7 +206,7 @@ func (h *UnsubscribePublicHandler) Act(c fiber.Ctx) error {
 		})
 		return nil
 	}
-	if _, err := h.db.Unsubscribe(ctx, subject.Address, subject.Stream); err != nil {
+	if err := h.db.Unsubscribe(ctx, subject.Address, subject.Stream); err != nil {
 		result = "unavailable"
 		if oneClick {
 			unsubscribeText(c, fiber.StatusServiceUnavailable, "unavailable")
@@ -220,7 +221,7 @@ func (h *UnsubscribePublicHandler) Act(c fiber.Ctx) error {
 		unsubscribeText(c, fiber.StatusOK, "ok")
 		return nil
 	}
-	h.outPage(c, subject, "Çıkarıldın")
+	h.outPage(c, subject)
 	return nil
 }
 
@@ -237,9 +238,26 @@ func (h *UnsubscribePublicHandler) askPage(c fiber.Ctx, subject unsubscribe.Subj
 	})
 }
 
-func (h *UnsubscribePublicHandler) outPage(c fiber.Ctx, subject unsubscribe.Subject, title string) {
+// alreadyOutPage does not say that no mail comes: whether the person turned the
+// announcement on since is core's to know.
+func (h *UnsubscribePublicHandler) alreadyOutPage(c fiber.Ctx, subject unsubscribe.Subject) {
 	renderUnsubscribePage(c, fiber.StatusOK, unsubscribePage{
-		Title:   title,
+		Title: "Daha önce çıktın",
+		Lines: []string{
+			maskAddress(subject.Address) + " SKY LAB duyuru postalarından daha önce çıkarıldı.",
+			"Sonra Hesap Merkezi'nde duyuruyu açtıysan postalar yine gelir. Durdurmak için yeniden çık.",
+		},
+		Links: h.accountLinks(),
+		Choices: []unsubscribeChoice{
+			{Value: unsubscribeActionLeave, Label: "Duyurulardan çık"},
+			{Value: unsubscribeActionBack, Label: "Yeniden abone ol"},
+		},
+	})
+}
+
+func (h *UnsubscribePublicHandler) outPage(c fiber.Ctx, subject unsubscribe.Subject) {
+	renderUnsubscribePage(c, fiber.StatusOK, unsubscribePage{
+		Title:   "Çıkarıldın",
 		Lines:   []string{maskAddress(subject.Address) + " artık SKY LAB duyuru postası almayacak."},
 		Links:   h.accountLinks(),
 		Choices: []unsubscribeChoice{{Value: unsubscribeActionBack, Label: "Yeniden abone ol"}},
