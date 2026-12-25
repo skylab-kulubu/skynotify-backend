@@ -168,13 +168,7 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 				continue
 			}
 			if refused == "" && gated {
-				asked := row.RecipientSub
-				if inbox.Accounts != nil {
-					// Respondents are asked about by address, also when tracking
-					// found their account.
-					asked = nil
-				}
-				refused = q.preferenceOf(asked, row.RecipientEmail).skip
+				refused = q.preferenceOf(row.RecipientSub, row.RecipientEmail).skip
 			}
 			if refused == "" && row.unsubscribed(unsubscribed) {
 				refused = unsubscribedError
