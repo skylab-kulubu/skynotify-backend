@@ -19,6 +19,7 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 - Hemen gönderen uçlar (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`,
   `POST /v1/news_sends`) `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
   `422 schedule.wrong_endpoint` döner, `params.endpoint` zamanlayan uçtur.
+  `POST /v1/news_sends` bu alana eskiden `409 schedule.not_supported` dönerdi.
   Zamanlama ayrı uçtadır, çünkü onu bilmeyen eski imaj alanı yok sayıp postayı
   hemen gönderirdi; ayrı uçta 404 döner.
 - `scheduled_at` zorunludur (`400 validation.error`), RFC 3339'dur ve saat farkını taşır (`2027-01-05T09:00:00+03:00`).
@@ -70,8 +71,29 @@ işlemleriyle aynı kurala bağlıdır (kendi gönderimi, ya da doğrudan gönde
 
 **Zamanlanamayanlar** `409 schedule.not_supported` alır ve hiçbir şey
 göndermez: servis hesabının postası; Forms kaynağına gönderim, onaya sunulanı da;
-core'da onaylanan haber. Onay isteyen bir gönderim zamanlanarak onaydan kaçamaz:
-zamanı onayla birlikte istenir ([Mail onayı](#mail-onayı)).
+core'da onaylanan haber; aşağıdaki anahtar kapalıyken haber ve Mail onayı isteği.
+Onay isteyen bir gönderim zamanlanarak onaydan kaçamaz: zamanı onayla birlikte
+istenir ([Mail onayı](#mail-onayı)).
+
+## Haber ve onay anahtarı (`SKYNOTIFY_NEWS_APPROVAL_SCHEDULE`)
+
+`off` (varsayılan) ya da `on`; başka değer açılışı durdurur. Panelde haberin ve
+onaya sunulan gönderimin zamanı görünüp iptal edilebilene kadar kapalı kalır.
+Listeye, gruba ve tek kişiye doğrudan zamanlama bu anahtara bakmaz.
+
+Kapalıyken yeni zaman istenemez, `409 schedule.not_supported` döner ve hiçbir şey
+yazılmaz:
+
+- `POST /v1/news_sends/scheduled`;
+- `scheduled_at` taşıyan `POST /v1/mail_approvals`, `…/resubmit`, `…/approve` ve
+  `PATCH …/schedule`.
+
+Zamansız sunma ve onay aynen çalışır. Anahtar açıkken istenmiş zaman geçerli
+kalır: bekleyen gönderim zamanı gelince gider, iptal edilebilir, `send_now` ile
+hemen gönderilebilir. Hiçbiri gitmesin isteniyorsa kapatmadan önce iptal edilir.
+
+Panel, `GET /v1/news_sends/availability` `schedule_available`'a ve
+`GET /v1/mail_tasks/tracking-mode` `approval_schedule_available`'a bakar.
 
 ## Haber
 
@@ -88,6 +110,25 @@ zamanı gelince kitlesine gider.
 - **Bir kez.** Bekleyen gönderim kaydı o kitleye tutar: aynı kayıt aynı kitleye
   ikinci kez zamanlanamaz ve hemen gönderilemez (`409 news_send.already_scheduled`,
   `params.task_id`). İptal edilen ya da gidemeyen gönderim artık tutmaz.
+- **core yeni sürümü onaylarsa.** `POST /v1/news_sends/approved` aynı kaydı aynı
+  kitleye gönderirse ve bekleyen gönderim henüz başlamadıysa, gönderim onaylanan
+  sürüme geçer: kimliği, saati, göndereni ve takibi aynı kalır, eski
+  sürüm gitmez. Konu, önizleme ve biçim onaydaki gibidir, gönderim zaten o
+  sürümle kurulmuş olsa da; kişinin yazdığı kutu metni kalır. Yalnız kutuya
+  kurulmuşsa e-posta kanalı da eklenir. Onaylanan metin gönderimin şablon
+  sürümüyle o an denenir: çizilmiyorsa `422 schedule.content_invalid` (ya da
+  `400 schedule.variables_missing`) döner, onay yazılmaz ve gönderim eskisi gibi
+  kalır. Yanıt `201`, `status: "scheduled"`, `scheduled_at` ve bekleyen
+  gönderimin kimliğidir; geçmişe `rescheduled` yazılır (`actor` onaylayan). Aynı
+  sürümü yeniden onaylamak ya da eski bir onayın geç gelmesi bir şey değiştirmez.
+  Alıcılar o an yazılıyorsa `503 news_send.schedule_firing` (`Retry-After`),
+  gittiyse `409 news_send.already_sent`: haber yeniden postalanmaz.
+- **Onaylanan metin değişmez.** core'un onayladığı gönderimde yalnız saat
+  değişir; onay kaydı kalır. Başka metin, biçim, sürüm (`refresh_source`) ya da
+  takip `409 schedule.approved` alır, hiçbir şey değişmez; aynı değerleri geri
+  göndermek değişiklik sayılmaz. Kural Mail onayındakiyle birdir: onaylı,
+  bekleyen isteğin de yerinde yalnız saati değişir. Başka metin için core'da yeni
+  sürüm onaylanır ya da gönderim iptal edilip yenisi yapılır.
 - **Değiştirme.** `body_variables` yerine `subject`, `preheader`, `format` ve
   `refresh_source` alır; yanlış alan `400 schedule.field_not_allowed`. Boş konu
   ya da önizleme metni kaydınkidir. Sürüm yenilenince kişinin yazdığı konu,
@@ -113,6 +154,9 @@ açılır. O ana kadar `task_ids` boştur ve görev listesinde yer almaz.
 | `PATCH …/{id}/schedule` | onaylanmış, bekleyen isteğin zamanını değiştirir (`scheduled_at`) ya da hemen gönderir (`send_now`, yarım dakika içinde); yalnız `skynotify:mails:approve` |
 | `POST …/{id}/cancel` | bekleyeni iptal eder; isteği sunan ya da onaylayabilen |
 
+Onaylayanın gördüğü sürüm ve isteği geri çekme zamana bağlı değildir:
+[Onaylanan sürüm ve geri çekme](#onaylanan-sürüm-ve-geri-çekme).
+
 - Yanıtta `schedule`: `scheduled_at`, `state` (`proposed` istenen, `scheduled`
   onaylandı ve bekliyor, `fired`, `fire_failed`, `cancelled`), `fired_at`,
   `attempts`, `error`, `next_attempt_at`. Onaylanınca giden istekte `null`.
@@ -127,17 +171,42 @@ açılır. O ana kadar `task_ids` boştur ve görev listesinde yer almaz.
   düşer (`dropped`), istek yeniden onay bekler ve onaylayanlara haber gider.
   İsteği sunan, bekleyen isteği `resubmit` ile değiştirirse onay o anda düşer.
 - **Zamanı gelince** kitle, core'un tercihleri, izin süzgeci ve ekip liderliği
-  onaydaki gibi yeniden sorulur. Liderliği biten ekip çıkarılır, hiçbiri
-  kalmazsa gönderim yapılmaz (`leadership_lost`). Sunanın hesabı duruyor ve açık
-  olmalıdır.
+  onaydaki gibi yeniden sorulur. Liderliği biten ekip çıkarılır ve sunana hangi
+  ekibin çıkarıldığı `mail.approval-resolved` ile yazılır; hiçbiri kalmazsa
+  gönderim yapılmaz (`leadership_lost`). Sunanın hesabı duruyor ve açık olmalıdır.
 - **Bir kez.** Gönderimler, kutu öğeleri, `fired` işareti ve olay, istek
   kilitliyken tek işlemde yazılır. Yarıda ölen süreç hiçbir şey bırakmaz, ikinci
   süreç isteği artık bekler bulmaz.
 - Zaman burada sürecin saatiyle ölçülür (Mail onayının öteki süreleri gibi).
 - Vazgeçilen ya da iptal edilen istek `resubmit` ile yeniden sunulabilir.
 - `mail.approval-requested` ve `mail.approval-resolved` şablonları `ScheduledAt`
-  alır (İstanbul saati; onaylanınca giden istekte boş). İptalde `Decision`
-  `cancelled`'dır.
+  alır (İstanbul saati). Doluysa gönderim daha gitmemiştir; onaylanınca giden ve
+  zamanı gelip gitmiş istekte boştur. Bu yüzden çıkarılan ekibi yazan ikinci
+  `approved` haberinde boş gelir, `DecidedBy` isteği onaylayan kişidir. İptalde
+  `Decision` `cancelled`'dır.
+
+### Onaylanan sürüm ve geri çekme
+
+- **Sürüm.** Yanıtta `revision` isteğin başına gelen her şeyle artar (düzenleme,
+  yeniden sunma, karar). Onaylayan okuduğu değeri `approve`, `return` ve
+  `reject` gövdesinde `revision` ile geri gönderir; geri gönderilen düzenlemeye
+  karar veren sunan da `accept` ve `decline` gövdesinde. İstek o arada değiştiyse
+  hiçbir karar verilmez: `409 mail_approval.changed`, `params.revision` şimdiki
+  sürümdür; istek yeniden okunur. Aynı sürüm başkasınca onaylanmışsa ikinci onay
+  `200` alır, bir şey değiştirmez.
+- `revision` **sonraki sürümde zorunlu olacak**. Şimdilik gönderilmezse karar
+  eskisi gibi, bakılmadan verilir. Hangi kararın sürüm bildirmeden verildiği
+  geçmişte görünür: olayın `seen_revision` alanı boştur. Geri çevrilen bayat karar
+  log'da `event=mail_approval_stale_decision` olarak yer alır.
+- **Geri çekme.** `POST …/{id}/withdraw`: isteği sunan, onay bekleyen (`pending`)
+  isteğini geri alır. `state` `withdrawn` olur, artık karara bağlanamaz ve süresi
+  dolmaz; kimseye posta gitmez, onaylayanların kutusundaki öğe kalkar. İkinci kez
+  geri çekmek bir şey değiştirmez, `resubmit` ile yeniden sunulur. Başkasının
+  isteği `403 mail_approval.not_submitter`, bekler durumda olmayan
+  `409 mail_approval.state_conflict` alır.
+- Göçler: `20261225100000` (`withdrawn` durumu ve olayı), `20261225100100`
+  (`seen_revision`). Önceki imaj geri çekilmiş isteği gösterir ama yeniden
+  sunduramaz. Göçün geri alınması geri çekilmişleri `declined` yapar.
 
 ## Tetikleme
 

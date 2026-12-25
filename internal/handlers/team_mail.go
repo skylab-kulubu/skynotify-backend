@@ -355,8 +355,9 @@ func sameTeams(a, b []uuid.UUID) bool {
 // applyTeamPlan holds a Team mail request, locked, to its plan before it is
 // sent: none of its Teams led any more rejects it with the reason (lost
 // true); some lost are dropped, recorded as an edit with the reason. The
-// request's Teams changing since the plan was made is a conflict.
-func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, plan *teamPlan) (database.MailApproval, approvalNotice, bool, error) {
+// request's Teams changing since the plan was made is a conflict. seen is the
+// revision the approver decided on, for the rejection.
+func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, plan *teamPlan, seen *int) (database.MailApproval, approvalNotice, bool, error) {
 	if !sameTeams(a.TeamIds, plan.asked) {
 		return a, approvalNotice{}, false, errApprovalChanged
 	}
@@ -368,14 +369,14 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 		return a, approvalNotice{}, false, atSend(errApprovalAudienceUnavailable)
 	}
 	if len(plan.sends) == 0 {
-		reason := "Notify: gönderen artık seçilen ekiplerin hiçbirinin lideri değil (core'un onay anındaki cevabı): " +
+		reason := "Notify: gönderen artık seçilen ekiplerin hiçbirinin lideri değil (core'un o anki cevabı): " +
 			strings.Join(plan.lostNames, ", ") + "."
 		if len(plan.gone) > 0 {
 			reason += " " + goneTeamsNote(plan)
 		}
 		reason += " İstek gönderilmeden reddedildi."
 		if err := h.decide(ctx, q, a, caller, approvalStep{
-			state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason,
+			state: database.MailApprovalStateRejected, kind: database.MailApprovalEventKindRejected, note: reason, seen: seen,
 		}); err != nil {
 			return a, approvalNotice{}, false, err
 		}
@@ -408,7 +409,7 @@ func (h *mailApprovalHandlerImpl) applyTeamPlan(ctx context.Context, q *database
 func droppedTeamsNote(plan *teamPlan) string {
 	var parts []string
 	if len(plan.lost) > 0 {
-		parts = append(parts, "Notify: gönderenin liderliği bittiği için bu ekipler gönderimden çıkarıldı (core'un onay anındaki cevabı): "+
+		parts = append(parts, "Notify: gönderenin liderliği bittiği için bu ekipler gönderimden çıkarıldı (core'un o anki cevabı): "+
 			strings.Join(plan.lostNames, ", ")+".")
 	}
 	if len(plan.gone) > 0 {

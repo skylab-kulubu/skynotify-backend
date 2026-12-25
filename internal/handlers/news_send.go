@@ -109,6 +109,8 @@ type NewsSendOptions struct {
 	ImageHosts []string
 	// Inbox is MANUAL_INBOX_CHANNEL=on: a send may name the inbox channel.
 	Inbox bool
+	// Schedule is SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send may be scheduled.
+	Schedule bool
 	// InboxMetrics counts the inbox items the sends write; nil counts none.
 	InboxMetrics *InboxMetrics
 	// RecordWaits are the waits before a record older than an approved send

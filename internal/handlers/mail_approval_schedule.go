@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/Nerzal/gocloak/v13"
@@ -116,6 +117,9 @@ func scheduleChange(before, after *time.Time) MailApprovalChange {
 func (h *mailApprovalHandlerImpl) submitted(params requests.SubmitMailApproval) (approvalSend, error) {
 	send, err := approvalSendOf(params)
 	if err == nil && send.scheduledAt != nil {
+		if !h.schedule {
+			return send, errScheduleNotSupported
+		}
 		err = mailer.CheckScheduleTime(h.now(), *send.scheduledAt)
 	}
 	return send, err
@@ -129,13 +133,16 @@ func (h *mailApprovalHandlerImpl) checkTime(edit approvalEdit) error {
 	case edit.now:
 		return apperrors.ErrValidation.WithParams(map[string]interface{}{"errors": []validator.FieldError{{
 			Field: "scheduled_at", Code: "exactly_one_of", Params: map[string]interface{}{"fields": []string{"scheduled_at", "send_now"}}}}})
+	case !h.schedule:
+		return errScheduleNotSupported
 	}
 	return mailer.CheckScheduleTime(h.now(), *edit.at)
 }
 
 // approve lets a request, locked, go: at once, or at the time it asks for.
-func (h *mailApprovalHandlerImpl) approve(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared, kind database.MailApprovalEventKind, note string) error {
-	step := approvalStep{state: database.MailApprovalStateApproved, kind: kind, note: note}
+// step is the approval's event.
+func (h *mailApprovalHandlerImpl) approve(ctx context.Context, q *database.Queries, a database.MailApproval, caller approvalCaller, prepared approvalPrepared, step approvalStep) error {
+	step.state = database.MailApprovalStateApproved
 	if a.ScheduledAt == nil {
 		taskIDs, err := h.send(ctx, q, a, prepared)
 		if err != nil {
@@ -247,7 +254,7 @@ func (h *mailApprovalHandlerImpl) recordDropped(ctx context.Context, q *database
 //	@Failure		400			{object}	apperrors.Problem				"validation.error; schedule.too_soon (params.earliest), schedule.too_far (params.latest)"
 //	@Failure		403			{object}	apperrors.Problem				"Not an approver"
 //	@Failure		404			{object}	apperrors.Problem				"No such request"
-//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict: it does not wait for its time; mail_approval.busy"
+//	@Failure		409			{object}	apperrors.Problem				"mail_approval.state_conflict: it does not wait for its time; mail_approval.busy; schedule.not_supported: another time is off on this SkyNotify (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE); send_now is not"
 //	@Failure		500			{object}	apperrors.Problem				"Internal Server Error"
 //	@ID				editMailApprovalSchedule
 //	@Security		keycloak
@@ -333,12 +340,11 @@ func (h *mailApprovalHandlerImpl) Cancel(c fiber.Ctx) error {
 const scheduleBatch = 100
 
 func (h *mailApprovalHandlerImpl) FireScheduled(ctx context.Context) (int, error) {
-	if err := h.missApprovals(ctx); err != nil {
-		return 0, err
-	}
+	// Telling who asked too late keeps nothing approved from going out.
+	missErr := h.missApprovals(ctx)
 	due, err := h.db.ListDueMailApprovals(ctx, database.ListDueMailApprovalsParams{AsOf: h.now(), BatchSize: scheduleBatch})
 	if err != nil {
-		return 0, err
+		return 0, errors.Join(missErr, err)
 	}
 	fired := 0
 	for _, id := range due {
@@ -349,7 +355,7 @@ func (h *mailApprovalHandlerImpl) FireScheduled(ctx context.Context) (int, error
 			fired++
 		}
 	}
-	return fired, nil
+	return fired, missErr
 }
 
 // missApprovals gives up the time of each undecided request it came for, and
@@ -386,7 +392,7 @@ func (h *mailApprovalHandlerImpl) fire(ctx context.Context, id uuid.UUID) bool {
 	}
 	a := view.MailApproval
 	attempt, cancel := context.WithTimeout(ctx, mailer.ScheduleAttemptTimeout)
-	dropped, wrote, err := h.attempt(attempt, view)
+	dropped, sent, err := h.attempt(attempt, view)
 	cancel()
 	switch {
 	case err == nil && dropped:
@@ -397,8 +403,11 @@ func (h *mailApprovalHandlerImpl) fire(ctx context.Context, id uuid.UUID) bool {
 		return false
 	case err == nil:
 		h.mailer.Wake()
-		h.inboxMetrics.WroteSend(wrote)
+		h.inboxMetrics.WroteSend(*sent.wrote)
 		logger.Info().Msg("a scheduled request went out")
+		if sent.teams != nil && sent.teams.dropped() {
+			h.tellDroppedTeams(ctx, id, sent.teams)
+		}
 		return true
 	case errors.Is(err, errNotDue), ctx.Err() != nil:
 		// Decided meanwhile, or this process is shutting down.
@@ -457,8 +466,8 @@ func (h *mailApprovalHandlerImpl) lockDue(ctx context.Context, q *database.Queri
 }
 
 // attempt sends a due request, or drops its approval when it is not what was
-// approved. wrote is how many inbox items the send wrote.
-func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.GetMailApprovalRow) (dropped bool, wrote int, err error) {
+// approved. sent is what it was sent with.
+func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.GetMailApprovalRow) (dropped bool, sent approvalPrepared, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Error().Str("component", "scheduled sends").Str("approval_id", view.MailApproval.ID.String()).Bytes("stack", debug.Stack()).
@@ -468,17 +477,17 @@ func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.Get
 	}()
 	read := view.MailApproval
 	if !waits(read) || read.ScheduleDueAt.After(h.now()) {
-		return false, 0, errNotDue
+		return false, sent, errNotDue
 	}
 	if h.now().After(read.ScheduledAt.Add(mailer.ScheduleTooLate)) {
-		return false, 0, &mailer.ScheduleFailure{Code: mailer.FireTooLate, Final: true}
+		return false, sent, &mailer.ScheduleFailure{Code: mailer.FireTooLate, Final: true}
 	}
 	submitter, err := h.kc.GetUser(ctx, read.SubmitterSub)
 	if err != nil {
-		return false, 0, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
+		return false, sent, &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
 	}
 	if submitter == nil || !gocloak.PBool(submitter.Enabled) {
-		return false, 0, &mailer.ScheduleFailure{Code: mailer.FireSenderNotAllowed, Final: true}
+		return false, sent, &mailer.ScheduleFailure{Code: mailer.FireSenderNotAllowed, Final: true}
 	}
 	prepared, err := h.prepareSend(ctx, view, requests.ChannelsEdit{})
 	if err != nil {
@@ -487,10 +496,10 @@ func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.Get
 		if !errors.As(err, &known) && !errors.As(err, &pg) {
 			err = &mailer.ScheduleFailure{Code: mailer.FireKeycloakUnavailable, Err: err}
 		}
-		return false, 0, err
+		return false, sent, err
 	}
 	if plan := prepared.teams; plan != nil && len(plan.sends) == 0 && len(plan.lost) > 0 {
-		return false, 0, &mailer.ScheduleFailure{Code: mailer.FireLeadershipLost, Final: true}
+		return false, sent, &mailer.ScheduleFailure{Code: mailer.FireLeadershipLost, Final: true}
 	}
 	err = h.db.InTx(ctx, func(q *database.Queries) error {
 		a, err := h.lockDue(ctx, q, read)
@@ -509,7 +518,7 @@ func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.Get
 			return h.recordDropped(ctx, q, a, approvalCaller{}, "İçerik onaylanandan farklı; yeniden onay bekliyor.")
 		}
 		if prepared.teams != nil {
-			if a, _, _, err = h.applyTeamPlan(ctx, q, a, approvalCaller{}, prepared.teams); err != nil {
+			if a, _, _, err = h.applyTeamPlan(ctx, q, a, approvalCaller{}, prepared.teams, nil); err != nil {
 				return err
 			}
 		}
@@ -528,9 +537,42 @@ func (h *mailApprovalHandlerImpl) attempt(ctx context.Context, view database.Get
 		return q.RecordMailEngineEvent(ctx, mailer.EngineScheduleFired)
 	})
 	if err != nil {
-		return false, 0, err
+		return false, sent, err
 	}
-	return dropped, *prepared.wrote, nil
+	return dropped, prepared, nil
+}
+
+// tellDroppedTeams tells a request's submitter that it went out without some of
+// its Teams, as an approval that drops them does: by mail.approval-resolved,
+// with the note its history has.
+func (h *mailApprovalHandlerImpl) tellDroppedTeams(ctx context.Context, id uuid.UUID, plan *teamPlan) {
+	view, err := h.db.GetMailApproval(ctx, id)
+	if err != nil {
+		log.Err(err).Str("component", "scheduled sends").Str("approval_id", id.String()).
+			Msg("a scheduled request's submitter is not told which of its Teams were left out: it could not be read")
+		return
+	}
+	h.deliver(ctx, view, approvalNotice{kind: noticeResolved, by: skynotifySender, decision: decisionApproved, decidedBy: h.approvedBy(ctx, id), note: droppedTeamsNote(plan)})
+}
+
+// approvedBy names the approver of a request's last round, as its history
+// does: whoever approved it, or returned it as its submitter then accepted it.
+// "Notify" when it does not say.
+func (h *mailApprovalHandlerImpl) approvedBy(ctx context.Context, id uuid.UUID) string {
+	events, err := h.db.ListMailApprovalEvents(ctx, id)
+	if err != nil {
+		log.Err(err).Str("component", "scheduled sends").Str("approval_id", id.String()).Msg("who approved a request could not be read")
+	}
+	for _, event := range slices.Backward(events) {
+		if event.Kind != database.MailApprovalEventKindApproved && event.Kind != database.MailApprovalEventKindReturned {
+			continue
+		}
+		if deref(event.ActorName) == "" {
+			break
+		}
+		return *event.ActorName
+	}
+	return "Notify"
 }
 
 // approvalFailure is why a due request did not go out, as its schedule says it.

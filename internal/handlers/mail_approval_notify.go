@@ -23,6 +23,9 @@ const (
 	noticeRequested
 	// The submitter, with mail.approval-resolved.
 	noticeResolved
+	// No one: the submitter took their own request back. The approvers' inbox
+	// items about it go.
+	noticeWithdrawn
 )
 
 // approvalDecision is how mail.approval-resolved's Decision names what
@@ -145,6 +148,8 @@ func (h *mailApprovalHandlerImpl) deliver(ctx context.Context, view database.Get
 		h.endWaitingItems(ctx, view)
 		h.resolvedToInbox(ctx, view, notice)
 		return h.notifySubmitter(ctx, view, notice)
+	case noticeWithdrawn:
+		h.endWaitingItems(ctx, view)
 	}
 	return nil
 }
@@ -202,9 +207,9 @@ func (h *mailApprovalHandlerImpl) notifySubmitter(ctx context.Context, view data
 }
 
 // scheduledText is the two mails' ScheduledAt: when a request goes out, empty
-// for at its approval.
+// for at its approval and for one that has gone: a time says it is still to go.
 func scheduledText(a database.MailApproval) string {
-	if a.ScheduledAt == nil {
+	if a.ScheduledAt == nil || (a.State == database.MailApprovalStateApproved && sent(a)) {
 		return ""
 	}
 	return mailTime(*a.ScheduledAt)
