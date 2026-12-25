@@ -3,11 +3,13 @@ package mailer_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 )
 
 const (
@@ -246,6 +248,45 @@ func TestAnAddressThatGetsNothingHoldsNoOtherBack(t *testing.T) {
 			if taken := takenTo(gatedTurn(t, m)); len(taken) != 1 || taken[denizSchool].ID == uuid.Nil {
 				t.Errorf("taken %d, want the address that can be mailed", len(taken))
 			}
+		})
+	}
+}
+
+// With tracking and the bulk preference check on, Keycloak knows one of the
+// person's addresses by its account and the other not, and core's preference is
+// asked by address: still one mail, and none to who turned the category off.
+func TestATrackedPersonOfTwoAddressesGetsOneMail(t *testing.T) {
+	captureMailerLogs(t)
+	for name, off := range map[string]bool{"wants it": false, "turned it off": true} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			core := denizCore()
+			denizIsAMember(core)
+			verdicts := preferenceCore()
+			verdicts.accounts = map[string]string{denizPrimary: denizSub, denizSchool: denizSub}
+			if off {
+				verdicts.opted = map[string]string{denizSub: consent.ReasonOptedOut}
+			}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn(),
+				mailer.WithPreferenceGate(mailer.PreferenceGate{On: true, Core: verdicts, Links: skynotifyLinks(t)}),
+				operatorTracking(tracking.ModeOn, coreSays(), &fakeAccounts{accounts: map[string]uuid.UUID{denizPrimary: uuid.MustParse(denizSub)}}))
+			mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, nil)
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(denizSchool, denizPrimary)...)
+			var taken []database.MailQueue
+			for range 3 {
+				taken = append(taken, preferenceTurn(t, m)...)
+				mailer.WaitConsentFetches(m)
+			}
+			if off {
+				if len(taken) != 0 {
+					t.Errorf("taken %d, want none", len(taken))
+				}
+				return
+			}
+			if len(taken) != 1 || taken[0].RecipientEmail != denizPrimary {
+				t.Fatalf("taken %d, want the primary address alone", len(taken))
+			}
+			expectSamePerson(t, db, task, denizSchool)
 		})
 	}
 }
