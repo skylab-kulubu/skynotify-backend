@@ -85,7 +85,8 @@ Gerçek gönderim için STARTTLS'li bir SMTP rölesinin değerlerini verip
 | `DATABASE_MIGRATIONS_MODE` | `off` | `apply`: bekleyen göçleri açılışta uygular. Boş veritabanında `apply` gerekir ([`docs/database-migrations.md`](docs/database-migrations.md)) |
 | `DATABASE_MIGRATIONS_URL` | `DATABASE_URL` | yalnız göç işi (`skynotify-backend migrate`) okur: şemanın sahibi rolün adresi; uygulamanın ortamına girmez ([Göç işi](docs/database-migrations.md#göç-işi-skynotify-backend-migrate)) |
 | `APP_PORT` | `3000` | dinlenen port |
-| `MAIL_SENDER` | `on` | `paused`: kuyruğa yazar, göndermez |
+| `MAIL_SENDER` | `on` | `paused` posta ve anlık bildirim gönderimini durdurur. Açık kanallar kuyruğa yazmaya devam eder |
+| `SKYNOTIFY_PUSH` | `off` | `validate` istekleri Firebase'e doğrulatır. `on` telefonlara gönderir. [Ayarlar ve açılış koşulları](docs/push.md) |
 | `KEYCLOAK_CLIENT_ID` | `skynotify` | rolleri Notify'ın izinleri olan istemci |
 | `KEYCLOAK_ADMIN_URL` | yok | Admin REST çağrılarının gideceği iç adres |
 | `TRUSTED_PROXY_RANGES` | özel ağlar | `X-Forwarded-For`'u okunan proxy aralıkları |
@@ -419,7 +420,7 @@ belgeleriyle:
 | Mail onayı kutuda | `SKYNOTIFY_APPROVAL_INBOX` | [inbox](docs/inbox.md#mail-onayı-skynotify_approval_inbox) |
 | Elle gönderim kutuda | `MANUAL_INBOX_CHANNEL` | [inbox](docs/inbox.md#elle-gönderim-manual_inbox_channel) |
 | Haberin ve onayın zamanı | `SKYNOTIFY_NEWS_APPROVAL_SCHEDULE` | [zamanlanmis-gonderim](docs/zamanlanmis-gonderim.md#haber-ve-onay-anahtarı-skynotify_news_approval_schedule) |
-| Anlık bildirim | `SKYNOTIFY_PUSH` | [push](docs/push.md) |
+| Anlık bildirim | `SKYNOTIFY_PUSH`, `SKYNOTIFY_FCM_PROJECT_ID`, `SKYNOTIFY_FCM_SERVICE_ACCOUNT_JSON`, `MAIL_SENDER` | [push](docs/push.md) |
 | İçerik ve saklama | `MAIL_CONTENT_RETENTION_DAYS`, `SENT_CONTENT_VIEWS_RETENTION_DAYS`, `SKYNOTIFY_RECIPIENT_RETENTION*` | [icerik-ve-saklama](docs/icerik-ve-saklama.md) |
 | Takip | `SKYNOTIFY_TRACKING*` | [takip](docs/takip.md) |
 | Kimlik ve proxy | `KEYCLOAK_*`, `V1_TOKEN_AUDIENCE_MODE`, `TRUSTED_PROXY_RANGES`, `SKYNOTIFY_UI_URL` | [api-ve-kimlik](docs/api-ve-kimlik.md) |
@@ -480,8 +481,9 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
   sağlıklı olunca eski durur. Kuyruk kirası çift gönderimi önler; göçler
   expand/contract kuralına uyar ([`docs/database-migrations.md`](docs/database-migrations.md)).
   Sırlar OpenBao'da durur, Dokploy'da yalnız referansları vardır ([ADR 0049](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0049-secrets-live-in-openbao-and-services-hold-references.md)).
-- Yedekten geri yükleme `MAIL_SENDER=paused` ile başlar
-  ([`docs/data-lifecycle.md`](docs/data-lifecycle.md#backup-and-restore)).
+- Yedekten geri yükleme `MAIL_SENDER=paused` ve `SKYNOTIFY_PUSH=off` ile başlar.
+  Push açılmadan önce [eski cihaz kayıtları temizlenir](docs/push.md#saklama-ve-silme).
+  [Yedekten dönüş adımları](docs/data-lifecycle.md#backup-and-restore) diğer kanallar için de geçerlidir.
 
 ## Güvenlik ve kişisel veri ilkeleri
 
@@ -546,7 +548,7 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 | [`docs/inbox.md`](docs/inbox.md) | uygulama içi kutu, `/v1/me/inbox` |
 | [`docs/kisinin-yetkileri.md`](docs/kisinin-yetkileri.md) | kişinin Notify'da ne yapabildiği, `/v1/me/access` |
 | [`docs/devices.md`](docs/devices.md) | anlık bildirim için cihaz kaydı, `/v1/me/devices` |
-| [`docs/push.md`](docs/push.md) | `push` kanalı: bayrak, kime gider, teslim satırları, saklama |
+| [`docs/push.md`](docs/push.md) | Anlık bildirim ayarları, FCM teslimi, yeniden deneme, ölçümler ve geri dönüş |
 | [`docs/icerik-ve-saklama.md`](docs/icerik-ve-saklama.md) | gönderilen içerik, hesapsız alıcıların saklaması |
 | [`docs/takip.md`](docs/takip.md) | açılma ve tıklama takibi, sistem ve operatör postaları, raporlar, saklama, core sözleşmesi |
 | [`docs/delivery-failures.md`](docs/delivery-failures.md) | teslim hatası sınıfları, belirsiz satırlar, yeniden deneme |

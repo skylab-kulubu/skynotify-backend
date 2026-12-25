@@ -2,8 +2,8 @@
 
 core ne olduğunu ve kime gideceğini söyler, SkyNotify hangi kanaldan ve hangi
 metinle gideceğini seçer ([ADR 0070](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0070-communication-is-one-service-core-says-what-and-to-whom-the-service-picks-the-channel.md)). Kanallar e-posta ve uygulama içi kutu
-([`inbox.md`](inbox.md)) ve anlık bildirim ([`push.md`](push.md); bugün
-kapalı); SMS sonra gelir.
+([`inbox.md`](inbox.md)) ile [anlık bildirimdir](push.md). Anlık bildirim
+varsayılan olarak kapalıdır.
 
 ## Kısaca
 
@@ -177,7 +177,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
 Push'un kendi nedenleri (`push_off`, `no_device`, `permission_denied`,
-`directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
+`type_unsupported`, `directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
 
 İstekte adres verilmişse Keycloak'a sorulmaz: adresi veren çağıran onun
 doğruluğundan sorumludur. Adres için sorulan Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve

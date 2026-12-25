@@ -529,6 +529,45 @@ func (q *Queries) ClaimDueSchedule(ctx context.Context, arg ClaimDueSchedulePara
 	return i, err
 }
 
+const claimPushDelivery = `-- name: ClaimPushDelivery :one
+WITH due AS (SELECT p.id
+             FROM push_deliveries p
+             WHERE p.status = 'pending'
+               AND p.delivery_mode IN ('on', 'validate')
+               AND p.delivery_mode = $1::text
+               AND p.next_attempt_at <= now()
+               AND p.expires_at > now()
+               AND (p.lease_until IS NULL OR p.lease_until <= now())
+             ORDER BY p.next_attempt_at, p.id
+             LIMIT 1 FOR UPDATE SKIP LOCKED)
+UPDATE push_deliveries p
+SET attempts = p.attempts + 1, lease_until = clock_timestamp() + interval '1 minute'
+FROM due
+WHERE p.id = due.id AND p.expires_at > clock_timestamp()
+RETURNING p.id, p.attempts, p.lease_until::timestamptz AS lease_until, p.delivery_mode::text AS delivery_mode
+`
+
+type ClaimPushDeliveryRow struct {
+	ID           uuid.UUID `json:"id"`
+	Attempts     int       `json:"attempts"`
+	LeaseUntil   time.Time `json:"lease_until"`
+	DeliveryMode string    `json:"delivery_mode"`
+}
+
+// One due phone per claim. Unknown modes, including the old NULL rows, are
+// never claimed. The attempt number fences even a re-claim by the same worker.
+func (q *Queries) ClaimPushDelivery(ctx context.Context, deliveryMode string) (ClaimPushDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, claimPushDelivery, deliveryMode)
+	var i ClaimPushDeliveryRow
+	err := row.Scan(
+		&i.ID,
+		&i.Attempts,
+		&i.LeaseUntil,
+		&i.DeliveryMode,
+	)
+	return i, err
+}
+
 const clearDueMailContent = `-- name: ClearDueMailContent :many
 WITH due AS (SELECT mt.id
              FROM mail_tasks mt
@@ -2985,6 +3024,56 @@ func (q *Queries) DeleteSuppression(ctx context.Context, id uuid.UUID) (DeleteSu
 	return i, err
 }
 
+const deleteUnregisteredPushDevice = `-- name: DeleteUnregisteredPushDevice :execrows
+WITH target AS (SELECT d.id, p.lease_until
+                FROM device_registrations d
+                         JOIN push_deliveries p ON p.device_id = d.id AND p.user_id = d.user_id
+                WHERE p.id = $1::uuid AND p.status = 'pending'
+                  AND p.delivery_mode = 'on'
+                  AND p.attempts = $2::int
+                  AND p.lease_until = $3::timestamptz
+                  AND d.id = $4::uuid AND d.user_id = $5::uuid
+                  AND d.platform = $6 AND d.token_kind = $7
+                  AND d.token = $8 AND d.last_seen_at = $9
+                FOR UPDATE OF d, p SKIP LOCKED)
+DELETE FROM device_registrations d
+USING target t
+WHERE d.id = t.id AND t.lease_until > clock_timestamp()
+`
+
+type DeleteUnregisteredPushDeviceParams struct {
+	ID         uuid.UUID `json:"id"`
+	Attempts   int       `json:"attempts"`
+	LeaseUntil time.Time `json:"lease_until"`
+	DeviceID   uuid.UUID `json:"device_id"`
+	UserID     uuid.UUID `json:"user_id"`
+	Platform   string    `json:"platform"`
+	TokenKind  string    `json:"token_kind"`
+	Token      string    `json:"-"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+}
+
+// A typed FCM UNREGISTERED reply in live mode can remove only the exact
+// registration that was sent to. Renewing even the same token protects it.
+// Cascading deletes remove the deliveries, including this one.
+func (q *Queries) DeleteUnregisteredPushDevice(ctx context.Context, arg DeleteUnregisteredPushDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnregisteredPushDevice,
+		arg.ID,
+		arg.Attempts,
+		arg.LeaseUntil,
+		arg.DeviceID,
+		arg.UserID,
+		arg.Platform,
+		arg.TokenKind,
+		arg.Token,
+		arg.LastSeenAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUnseenDevices = `-- name: DeleteUnseenDevices :execrows
 DELETE FROM device_registrations
 WHERE last_seen_at < $1::timestamptz - interval '270 days'
@@ -3281,6 +3370,56 @@ func (q *Queries) FindMailTaskDraftSend(ctx context.Context, arg FindMailTaskDra
 	var i FindMailTaskDraftSendRow
 	err := row.Scan(&i.DraftID, &i.IdempotencyKey, &i.Result)
 	return i, err
+}
+
+const finishPushDelivery = `-- name: FinishPushDelivery :one
+WITH owned AS (SELECT p.id, p.lease_until,
+                      CASE WHEN $3::text = 'pending'
+                                AND GREATEST($2::timestamptz, clock_timestamp()) >= p.expires_at
+                           THEN 'expired' ELSE $3::text END AS outcome
+               FROM push_deliveries p
+               WHERE p.id = $4::uuid AND p.status = 'pending'
+                 AND p.delivery_mode = $5::text
+                 AND p.attempts = $6::int
+                 AND p.lease_until = $7::timestamptz
+               FOR UPDATE SKIP LOCKED)
+UPDATE push_deliveries p
+SET status          = o.outcome,
+    lease_until     = NULL,
+    done_at         = CASE WHEN o.outcome <> 'pending' THEN clock_timestamp() END,
+    error_code      = COALESCE(NULLIF($1::text, ''), CASE WHEN o.outcome = 'expired' THEN p.error_code END),
+    next_attempt_at = CASE WHEN o.outcome = 'pending' THEN $2::timestamptz ELSE p.next_attempt_at END
+FROM owned o
+WHERE p.id = o.id AND o.lease_until > clock_timestamp()
+RETURNING p.status
+`
+
+type FinishPushDeliveryParams struct {
+	ErrorCode     string    `json:"error_code"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+	Status        string    `json:"status"`
+	ID            uuid.UUID `json:"id"`
+	DeliveryMode  string    `json:"delivery_mode"`
+	Attempts      int       `json:"attempts"`
+	LeaseUntil    time.Time `json:"lease_until"`
+}
+
+// Accept only this still-live lease. A retry that cannot fit within the
+// original deadline becomes terminal without another claim.
+// An expired row keeps why it last waited, for whoever is asked about it.
+func (q *Queries) FinishPushDelivery(ctx context.Context, arg FinishPushDeliveryParams) (string, error) {
+	row := q.db.QueryRow(ctx, finishPushDelivery,
+		arg.ErrorCode,
+		arg.NextAttemptAt,
+		arg.Status,
+		arg.ID,
+		arg.DeliveryMode,
+		arg.Attempts,
+		arg.LeaseUntil,
+	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const flagSuppressionsExempt = `-- name: FlagSuppressionsExempt :exec
@@ -6650,20 +6789,24 @@ WITH phones AS (SELECT d.id, d.user_id
                 WHERE d.user_id = ANY ($1::uuid[])
                   AND d.os_permission <> 'denied'
                     FOR KEY SHARE SKIP LOCKED),
+     ws AS (SELECT E' \t\n\x0B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'::text AS chars),
      written AS (
-         INSERT INTO push_deliveries (notification_id, device_id, user_id, title, body, data, expires_at)
+         INSERT INTO push_deliveries (notification_id, device_id, user_id, delivery_mode, title, body, data, expires_at)
              SELECT i.notification_id,
                     p.id,
                     p.user_id,
-                    i.title,
-                    CASE WHEN char_length(i.summary) > 240 THEN regexp_replace(left(i.summary, 239), '\s+$', '') || '…'
-                         ELSE i.summary END,
+                    $2::text,
+                    t.title,
+                    CASE WHEN char_length(t.summary) > 240 THEN rtrim(left(t.summary, 239), ws.chars) || '…'
+                         ELSE t.summary END,
                     CASE WHEN i.notification_type = 'event.message'
                              THEN jsonb_build_object('type', i.notification_type, 'inbox_id', i.id)
                          ELSE jsonb_strip_nulls(jsonb_build_object('type', i.notification_type, 'inbox_id', i.id, 'link', i.link)) END,
                     LEAST(now() + interval '3 days', i.expires_at)
              FROM phones p
-                      JOIN inbox_items i ON i.notification_id = $2::uuid AND i.user_id = p.user_id
+                      JOIN inbox_items i ON i.notification_id = $3::uuid AND i.user_id = p.user_id
+                      CROSS JOIN ws
+                      CROSS JOIN LATERAL (SELECT btrim(i.title, ws.chars) AS title, btrim(i.summary, ws.chars) AS summary) t
              RETURNING user_id)
 SELECT count(DISTINCT user_id)::int AS people
 FROM written
@@ -6671,15 +6814,17 @@ FROM written
 
 type InsertPushDeliveriesParams struct {
 	UserIds        []uuid.UUID `json:"user_ids"`
+	DeliveryMode   string      `json:"delivery_mode"`
 	NotificationID uuid.UUID   `json:"notification_id"`
 }
 
 // One delivery for each phone of the people that may show it, with the title
-// of the person's inbox item and the start of its summary; an event.message
-// one carries no link. Answers how many people got at least one. A phone
+// of the person's inbox item and the start of its summary, both without the
+// white space (Go's unicode.IsSpace) around them; an event.message one
+// carries no link. Answers how many people got at least one. A phone
 // being deleted right now is left out: its registration is not waited for.
 func (q *Queries) InsertPushDeliveries(ctx context.Context, arg InsertPushDeliveriesParams) (int, error) {
-	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.NotificationID)
+	row := q.db.QueryRow(ctx, insertPushDeliveries, arg.UserIds, arg.DeliveryMode, arg.NotificationID)
 	var people int
 	err := row.Scan(&people)
 	return people, err
@@ -10307,6 +10452,48 @@ func (q *Queries) ListUnsubscribeReactivations(ctx context.Context, arg ListUnsu
 	return items, nil
 }
 
+const listWaitingPushPeople = `-- name: ListWaitingPushPeople :many
+SELECT p.user_id
+FROM push_deliveries p
+         JOIN notifications n ON n.id = p.notification_id
+WHERE p.status = 'pending'
+  AND p.delivery_mode = $1::text
+  AND p.next_attempt_at <= now()
+  AND p.expires_at > now()
+  AND n.type = $2::text
+GROUP BY p.user_id
+ORDER BY min(p.next_attempt_at), p.user_id
+LIMIT $3::int
+`
+
+type ListWaitingPushPeopleParams struct {
+	DeliveryMode     string `json:"delivery_mode"`
+	NotificationType string `json:"notification_type"`
+	MaxPeople        int    `json:"max_people"`
+}
+
+// Whom else core is asked about in the same call (docs/push.md): the people
+// whose due deliveries of the type wait too, the longest waiting first.
+func (q *Queries) ListWaitingPushPeople(ctx context.Context, arg ListWaitingPushPeopleParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWaitingPushPeople, arg.DeliveryMode, arg.NotificationType, arg.MaxPeople)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockBounceQueueRow = `-- name: LockBounceQueueRow :one
 
 SELECT id, channel, status, recipient_email, sent_at
@@ -11231,6 +11418,105 @@ func (q *Queries) PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (i
 	return result.RowsAffected(), nil
 }
 
+const preparePushDelivery = `-- name: PreparePushDelivery :one
+SELECT p.notification_id, p.device_id, p.user_id, p.title, p.body,
+       d.platform, d.token_kind, d.token, d.last_seen_at,
+       COALESCE(n.source_kind, '')::text AS source_kind,
+       COALESCE(n.source_ref, '')::text AS source_ref,
+       COALESCE(i.id::text, '')::text AS inbox_id,
+       COALESCE(i.notification_type, '')::text AS notification_type,
+       CASE WHEN i.notification_type = 'event.message' THEN ''
+            ELSE COALESCE(p.data ->> 'link', '') END::text AS link,
+       LEAST(p.expires_at, i.expires_at)::timestamptz AS expires_at,
+       CASE WHEN d.platform = 'ios' THEN
+           (SELECT count(*) FROM inbox_items u
+            WHERE u.user_id = p.user_id AND u.seen_at IS NULL
+              AND u.archived_at IS NULL AND u.expires_at > now())
+            ELSE 0 END::int AS unseen,
+       (p.created_at > clock_timestamp() - interval '1 minute')::boolean AS fresh,
+       CASE WHEN LEAST(p.expires_at, i.expires_at) <= clock_timestamp() THEN 'expired'
+            WHEN d.user_id <> p.user_id THEN 'owner_changed'
+            WHEN b.sub_digest IS NOT NULL THEN 'disabled'
+            WHEN d.os_permission = 'denied' THEN 'permission_denied'
+            WHEN i.id IS NULL THEN 'inbox_missing'
+            ELSE '' END::text AS refusal
+FROM device_registrations d
+         JOIN push_deliveries p ON p.device_id = d.id
+         JOIN notifications n ON n.id = p.notification_id
+         LEFT JOIN inbox_items i ON i.notification_id = p.notification_id AND i.user_id = p.user_id
+                            AND i.id::text = p.data ->> 'inbox_id' AND i.notification_type = p.data ->> 'type'
+                            AND i.notification_type = n.type
+         LEFT JOIN account_blocks b ON b.sub_digest = sha256(convert_to(p.user_id::text, 'UTF8'))
+WHERE p.id = $1::uuid AND p.status = 'pending'
+  AND p.delivery_mode = $2::text
+  AND p.attempts = $3::int
+  AND p.lease_until = $4::timestamptz
+  AND p.lease_until > clock_timestamp()
+    FOR SHARE OF d SKIP LOCKED FOR UPDATE OF p SKIP LOCKED
+`
+
+type PreparePushDeliveryParams struct {
+	ID           uuid.UUID `json:"id"`
+	DeliveryMode string    `json:"delivery_mode"`
+	Attempts     int       `json:"attempts"`
+	LeaseUntil   time.Time `json:"lease_until"`
+}
+
+type PreparePushDeliveryRow struct {
+	NotificationID   uuid.UUID `json:"notification_id"`
+	DeviceID         uuid.UUID `json:"device_id"`
+	UserID           uuid.UUID `json:"user_id"`
+	Title            string    `json:"title"`
+	Body             string    `json:"body"`
+	Platform         string    `json:"platform"`
+	TokenKind        string    `json:"token_kind"`
+	Token            string    `json:"-"`
+	LastSeenAt       time.Time `json:"last_seen_at"`
+	SourceKind       string    `json:"source_kind"`
+	SourceRef        string    `json:"source_ref"`
+	InboxID          string    `json:"inbox_id"`
+	NotificationType string    `json:"notification_type"`
+	Link             string    `json:"link"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	Unseen           int       `json:"unseen"`
+	Fresh            bool      `json:"fresh"`
+	Refusal          string    `json:"refusal"`
+}
+
+// Read the current address and its registration time together, immediately
+// before sending. The caller closes a refused delivery in the same short
+// transaction. Skip a busy registration rather than race a change of owner.
+func (q *Queries) PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, preparePushDelivery,
+		arg.ID,
+		arg.DeliveryMode,
+		arg.Attempts,
+		arg.LeaseUntil,
+	)
+	var i PreparePushDeliveryRow
+	err := row.Scan(
+		&i.NotificationID,
+		&i.DeviceID,
+		&i.UserID,
+		&i.Title,
+		&i.Body,
+		&i.Platform,
+		&i.TokenKind,
+		&i.Token,
+		&i.LastSeenAt,
+		&i.SourceKind,
+		&i.SourceRef,
+		&i.InboxID,
+		&i.NotificationType,
+		&i.Link,
+		&i.ExpiresAt,
+		&i.Unseen,
+		&i.Fresh,
+		&i.Refusal,
+	)
+	return i, err
+}
+
 const processBulkQueueItems = `-- name: ProcessBulkQueueItems :many
 UPDATE mail_queue
 SET status          = 'processing',
@@ -11473,6 +11759,28 @@ func (q *Queries) PublishTemplateDraft(ctx context.Context, arg PublishTemplateD
 		&i.SeedVariableLabels,
 		&i.OperatorVariableLabels,
 	)
+	return i, err
+}
+
+const readPushQueueMetrics = `-- name: ReadPushQueueMetrics :one
+SELECT count(*)::bigint AS pending,
+       GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - min(created_at)))))::bigint AS oldest_seconds
+FROM push_deliveries
+WHERE status = 'pending'
+  AND delivery_mode = $1::text
+  AND expires_at > now()
+`
+
+type ReadPushQueueMetricsRow struct {
+	Pending       int64 `json:"pending"`
+	OldestSeconds int64 `json:"oldest_seconds"`
+}
+
+// The sender's queue: what waits in one mode, and since when.
+func (q *Queries) ReadPushQueueMetrics(ctx context.Context, deliveryMode string) (ReadPushQueueMetricsRow, error) {
+	row := q.db.QueryRow(ctx, readPushQueueMetrics, deliveryMode)
+	var i ReadPushQueueMetricsRow
+	err := row.Scan(&i.Pending, &i.OldestSeconds)
 	return i, err
 }
 
