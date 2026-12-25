@@ -555,17 +555,22 @@ func (h *mailApprovalHandlerImpl) tellDroppedTeams(ctx context.Context, id uuid.
 	h.deliver(ctx, view, approvalNotice{kind: noticeResolved, by: skynotifySender, decision: decisionApproved, decidedBy: h.approvedBy(ctx, id), note: droppedTeamsNote(plan)})
 }
 
-// approvedBy names who approved a request, as its history does; "Notify" when
-// it does not say.
+// approvedBy names the approver of a request's last round, as its history
+// does: whoever approved it, or returned it as its submitter then accepted it.
+// "Notify" when it does not say.
 func (h *mailApprovalHandlerImpl) approvedBy(ctx context.Context, id uuid.UUID) string {
 	events, err := h.db.ListMailApprovalEvents(ctx, id)
 	if err != nil {
 		log.Err(err).Str("component", "scheduled sends").Str("approval_id", id.String()).Msg("who approved a request could not be read")
 	}
 	for _, event := range slices.Backward(events) {
-		if event.Kind == database.MailApprovalEventKindApproved && deref(event.ActorName) != "" {
-			return *event.ActorName
+		if event.Kind != database.MailApprovalEventKindApproved && event.Kind != database.MailApprovalEventKindReturned {
+			continue
 		}
+		if deref(event.ActorName) == "" {
+			break
+		}
+		return *event.ActorName
 	}
 	return "Notify"
 }

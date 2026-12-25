@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,6 +79,9 @@ var (
 		fiber.StatusForbidden)
 	errScheduleFiring = apperrors.New("schedule.firing",
 		"The send is going out right now. Try again in a moment.",
+		fiber.StatusConflict)
+	errScheduleApproved = apperrors.New("schedule.approved",
+		"What this News send mails was approved in core: only its time can be changed. To mail something else, approve it in core, or cancel the send and schedule another.",
 		fiber.StatusConflict)
 	errScheduleChanged = apperrors.New("schedule.changed",
 		"The send was edited since the revision you sent: nothing was changed. Read it again (params.revision is the current one).",
@@ -259,7 +263,7 @@ func scheduleAsker(c fiber.Ctx) error {
 // EditSchedule godoc
 //
 //	@Summary		Edit a scheduled send
-//	@Description	Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. A News send takes subject, preheader, format and refresh_source instead (its variables are the record's); refresh_source takes the record's version now, and nothing else does. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).
+//	@Description	Changes the time, the variables or the tracking of a send that is still waiting for its time, up to 2 minutes before it. A field left out stays as it is. The recipients and the template version do not change: cancel the send and make another. Whoever changes it, the send stays its sender's. revision, the schedule.revision you read, refuses the edit when someone else edited the send since; left out, the last edit stands. body_variables replaces them all, so it must have every variable the template's subject and HTML use; a send to the inbox alone uses none. A News send takes subject, preheader, format and refresh_source instead (its variables are the record's); refresh_source takes the record's version now, and nothing else does. Once core approved what a News send mails, only its time changes (409 schedule.approved); a field sent as it is changes nothing. The send's own sender with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write and skynotify:mails:send: ADMIN, YK).
 //	@Tags			Mail gönderimleri
 //	@Accept			json
 //	@Produce		json
@@ -269,7 +273,7 @@ func scheduleAsker(c fiber.Ctx) error {
 //	@Failure		400			{object}	apperrors.Problem	"request.id_invalid: the id is not a UUID; schedule.field_not_allowed (params.field): body_variables of a News send, or a News field of another; schedule.too_soon (params.earliest), schedule.too_far (params.latest); schedule.variables_missing (params.missing, the variables' names): body_variables lacks one the template uses, or a Required one is empty"
 //	@Failure		403			{object}	apperrors.Problem	"Forbidden: neither a direct sender (skynotify:mails:write and skynotify:mails:send) nor the send's sender"
 //	@Failure		404			{object}	apperrors.Problem	"Not Found; with refresh_source news_send.not_found: the record is no longer published"
-//	@Failure		409			{object}	apperrors.Problem	"schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one); with refresh_source news_send.kind_changed, news_send.private_record"
+//	@Failure		409			{object}	apperrors.Problem	"schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon: less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed: it was edited since revision (params.revision, the current one); schedule.approved: another text, record version or tracking of a News send approved in core; with refresh_source news_send.kind_changed, news_send.private_record"
 //	@Failure		422			{object}	apperrors.Problem	"schedule.content_invalid (params.error): the template does not render with these variables"
 //	@ID				editMailTaskSchedule
 //	@Security		keycloak
@@ -337,7 +341,20 @@ func (h *mailHandlerImpl) EditSchedule(c fiber.Ctx) error {
 			return errScheduleChanged.WithParams(map[string]interface{}{"revision": send.ScheduleRevision})
 		}
 		edit := database.SetMailTaskScheduleParams{ID: id, At: *send.ScheduledAt, BodyVariables: send.BodyVariables, TrackingRequested: send.TrackingRequested}
+		// What was approved is what goes: only its time is anyone's to change.
+		approved := false
+		if isNews && (params.Tracking != nil || params.EditScheduledNews.Asked()) {
+			switch _, err := q.GetNewsSendApprovalByTask(ctx, id); {
+			case err == nil:
+				approved = true
+			case !errors.Is(err, pgx.ErrNoRows):
+				return err
+			}
+		}
 		if params.Tracking != nil {
+			if approved && *params.Tracking != send.TrackingRequested {
+				return errScheduleApproved
+			}
 			edit.TrackingRequested = tracking
 		}
 		if params.ScheduledAt != nil {
@@ -366,10 +383,21 @@ func (h *mailHandlerImpl) EditSchedule(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
+			if approved {
+				// The fields may come back as they were read, with a new time.
+				if same, err := h.newsSchedules.Edited(send, requests.EditSchedule{}, nil); err != nil {
+					return err
+				} else if edited.Version != same.Version || !bytes.Equal(edited.Variables, same.Variables) {
+					return errScheduleApproved
+				}
+			}
 			if !slices.Equal(send.Channels, []string{ChannelInbox}) {
 				if err := checkScheduledContent(ctx, q, send, edited.Variables); err != nil {
 					return err
 				}
+			}
+			if approved {
+				edited = EditedNews{Variables: send.BodyVariables, Version: *send.SourceVersion, Snapshot: send.SourceSnapshot, Inbox: send.Inbox}
 			}
 			edit.BodyVariables = edited.Variables
 			if err := q.SetScheduledNewsRecord(ctx, database.SetScheduledNewsRecordParams{

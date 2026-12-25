@@ -497,6 +497,38 @@ func TestTeamLeadershipIsCheckedAgainWhenTheRequestGoesOut(t *testing.T) {
 	}
 }
 
+// An edit an approver returned and the submitter accepted is that approver's
+// approval, not one's of an earlier round.
+func TestTheApproverOfTheLastRoundIsNamed(t *testing.T) {
+	w := newApprovalTimeWorld(t)
+	status, request, failure := w.submitAs("lider", w.timed(w.teamSend(teamWeblab, teamAlgolab), time.Hour))
+	if status != fiber.StatusCreated {
+		t.Fatalf("submit = %d %+v", status, failure)
+	}
+	w.approve(request.ID, nil)
+	for _, step := range []struct {
+		who, action string
+		body        any
+	}{
+		{"lider", "resubmit", w.timed(w.teamSend(teamWeblab, teamAlgolab), 2*time.Hour)},
+		{"fatih", "return", map[string]any{"body_variables": map[string]any{"Subject": "Düzenlenmiş konu", "Heading": "x", "BodyHtml": "<p>x</p>"}}},
+		{"lider", "accept", nil},
+	} {
+		if status, _, failure := w.act(step.who, request.ID, step.action, step.body); status != fiber.StatusOK {
+			t.Fatalf("%s = %d %+v", step.action, status, failure)
+		}
+	}
+	w.leaders.led[lider.sub] = []teams.Team{weblab}
+	w.advance(2 * time.Hour)
+	if n := w.fire(); n != 1 {
+		t.Fatalf("%d went out", n)
+	}
+	notices := w.mail.of(w.resolved.ID)
+	if last := notices[len(notices)-1].variables; !strings.Contains(last["DecisionNote"].(string), "gönderimden çıkarıldı") || last["DecidedBy"] != fatih.name {
+		t.Errorf("told %q by %v, want the Team left out and %s", last["DecisionNote"], last["DecidedBy"], fatih.name)
+	}
+}
+
 // What cannot be asked is asked again for two hours; what cannot be mended is
 // given up at once. Either way nothing goes out and the submitter is told once.
 func TestAScheduledRequestThatCannotGoOut(t *testing.T) {

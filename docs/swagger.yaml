@@ -9267,9 +9267,11 @@ paths:
         them all, so it must have every variable the template''s subject and HTML
         use; a send to the inbox alone uses none. A News send takes subject, preheader,
         format and refresh_source instead (its variables are the record''s); refresh_source
-        takes the record''s version now, and nothing else does. The send''s own sender
-        with skynotify:mails:write, or a direct sender (a person with skynotify:mails:write
-        and skynotify:mails:send: ADMIN, YK).'
+        takes the record''s version now, and nothing else does. Once core approved
+        what a News send mails, only its time changes (409 schedule.approved); a field
+        sent as it is changes nothing. The send''s own sender with skynotify:mails:write,
+        or a direct sender (a person with skynotify:mails:write and skynotify:mails:send:
+        ADMIN, YK).'
       operationId: editMailTaskSchedule
       parameters:
       - description: Task ID
@@ -9325,8 +9327,9 @@ paths:
                 $ref: '#/components/schemas/Problem'
           description: 'schedule.not_scheduled: it is not waiting for its time; schedule.firing_soon:
             less than 2 minutes are left; schedule.firing: it is going out now; schedule.changed:
-            it was edited since revision (params.revision, the current one); with
-            refresh_source news_send.kind_changed, news_send.private_record'
+            it was edited since revision (params.revision, the current one); schedule.approved:
+            another text, record version or tracking of a News send approved in core;
+            with refresh_source news_send.kind_changed, news_send.private_record'
         "422":
           content:
             application/json:
@@ -11552,10 +11555,12 @@ paths:
         503 news_send.record_behind with Retry-After; a newer one is mailed as it
         is (source.version). It goes by mail alone: asking for the inbox (channels,
         inbox) is 400 send.inbox_not_supported. A send of the record scheduled to
-        this audience in SkyNotify that has not gone out yet takes the approved version:
-        it keeps its time and its id, the version it was scheduled with never goes,
-        and the answer is that send (status scheduled, scheduled_at, queued 0); the
-        same version again changes nothing. Once it has begun it is 503 news_send.schedule_firing,
+        this audience in SkyNotify that has not gone out yet takes the approved version,
+        its subject, preheader and format included, and goes by e-mail too when it
+        was for the inbox alone: it keeps its time and its id, what it was scheduled
+        with never goes, from then on only its time can be changed, and the answer
+        is that send (status scheduled, scheduled_at, queued 0); the same version
+        again changes nothing. Once it has begun it is 503 news_send.schedule_firing,
         then 409 news_send.already_sent. 503 and 409 news_send.cancel_finishing are
         worth a retry with the same key; the other refusals are final (on 409 news_send.already_sent
         params.task_id is the send that already went to this audience). Off unless
@@ -11596,9 +11601,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: validation.error; news_send.idempotency_key_required; attachment.not_allowed;
+          description: 'validation.error; news_send.idempotency_key_required; attachment.not_allowed;
             send.inbox_not_supported; news_send.commercial_statement_required; news_send.teams_invalid;
-            news_send.team_unknown; news_send.slug_too_long
+            news_send.team_unknown; news_send.slug_too_long; schedule.variables_missing
+            (params.missing): as schedule.content_invalid'
         "403":
           content:
             application/json:
@@ -11619,7 +11625,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'news_send.no_recipients (params: the counts); news_send.idempotency_key_reused'
+          description: 'news_send.no_recipients (params: the counts); news_send.idempotency_key_reused;
+            schedule.content_invalid (params.error): the approved version does not
+            render with the template version of the send scheduled to this audience,
+            which stays as it was'
         "503":
           content:
             application/json:

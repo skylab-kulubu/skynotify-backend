@@ -19,6 +19,7 @@ okunur ve sıradan bir gönderim gibi kuyruğa girer.
 - Hemen gönderen uçlar (`POST /v1/mail_tasks`, `POST /v1/mail_tasks/single`,
   `POST /v1/news_sends`) `scheduled_at` almaz: gövdede varsa hiçbir şey göndermeden
   `422 schedule.wrong_endpoint` döner, `params.endpoint` zamanlayan uçtur.
+  `POST /v1/news_sends` bu alana eskiden `409 schedule.not_supported` dönerdi.
   Zamanlama ayrı uçtadır, çünkü onu bilmeyen eski imaj alanı yok sayıp postayı
   hemen gönderirdi; ayrı uçta 404 döner.
 - `scheduled_at` zorunludur (`400 validation.error`), RFC 3339'dur ve saat farkını taşır (`2027-01-05T09:00:00+03:00`).
@@ -111,13 +112,23 @@ zamanı gelince kitlesine gider.
   `params.task_id`). İptal edilen ya da gidemeyen gönderim artık tutmaz.
 - **core yeni sürümü onaylarsa.** `POST /v1/news_sends/approved` aynı kaydı aynı
   kitleye gönderirse ve bekleyen gönderim henüz başlamadıysa, gönderim onaylanan
-  sürüme geçer: kimliği, saati, göndereni, takibi ve kanalları aynı kalır, eski
-  sürüm gitmez. Konu, önizleme ve biçim onaydaki gibidir; kişinin yazdığı kutu
-  metni kalır. Yanıt `201`, `status: "scheduled"`, `scheduled_at` ve bekleyen
+  sürüme geçer: kimliği, saati, göndereni ve takibi aynı kalır, eski
+  sürüm gitmez. Konu, önizleme ve biçim onaydaki gibidir, gönderim zaten o
+  sürümle kurulmuş olsa da; kişinin yazdığı kutu metni kalır. Yalnız kutuya
+  kurulmuşsa e-posta kanalı da eklenir. Onaylanan metin gönderimin şablon
+  sürümüyle o an denenir: çizilmiyorsa `422 schedule.content_invalid` (ya da
+  `400 schedule.variables_missing`) döner, onay yazılmaz ve gönderim eskisi gibi
+  kalır. Yanıt `201`, `status: "scheduled"`, `scheduled_at` ve bekleyen
   gönderimin kimliğidir; geçmişe `rescheduled` yazılır (`actor` onaylayan). Aynı
   sürümü yeniden onaylamak ya da eski bir onayın geç gelmesi bir şey değiştirmez.
   Alıcılar o an yazılıyorsa `503 news_send.schedule_firing` (`Retry-After`),
   gittiyse `409 news_send.already_sent`: haber yeniden postalanmaz.
+- **Onaylanan metin değişmez.** core'un onayladığı gönderimde yalnız saat
+  değişir; onay kaydı kalır. Başka metin, biçim, sürüm (`refresh_source`) ya da
+  takip `409 schedule.approved` alır, hiçbir şey değişmez; aynı değerleri geri
+  göndermek değişiklik sayılmaz. Kural Mail onayındakiyle birdir: onaylı,
+  bekleyen isteğin de yerinde yalnız saati değişir. Başka metin için core'da yeni
+  sürüm onaylanır ya da gönderim iptal edilip yenisi yapılır.
 - **Değiştirme.** `body_variables` yerine `subject`, `preheader`, `format` ve
   `refresh_source` alır; yanlış alan `400 schedule.field_not_allowed`. Boş konu
   ya da önizleme metni kaydınkidir. Sürüm yenilenince kişinin yazdığı konu,
