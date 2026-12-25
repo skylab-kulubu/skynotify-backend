@@ -12,7 +12,16 @@ type ResultMetrics struct {
 	mu      sync.Mutex
 	results map[string]uint64
 	apple   uint64
-	fcmAuth uint64
+	causes  map[string]uint64
+}
+
+// resultCauses are the counters of what holds deliveries back, apart from
+// their results: skynotify_push_<name>_total.
+var resultCauses = []struct{ name, help string }{
+	{"fcm_auth_unavailable", "Committed attempts without FCM authorization, also counted as retry or expired."},
+	{"fcm_forbidden", "Committed attempts FCM answered 403: the service account's permission, or a device of another sender."},
+	{"preference_unavailable", "Committed attempts that waited for core's push preference, also counted as retry or expired."},
+	{"core_channel_refused", "Questions core refused because it does not know the push channel."},
 }
 
 func (m *ResultMetrics) record(status, code string) {
@@ -45,15 +54,17 @@ func (m *ResultMetrics) record(status, code string) {
 	}
 }
 
-// recordFCMAuth counts a committed attempt that never reached FCM because
-// its authorization could not be prepared.
-func (m *ResultMetrics) recordFCMAuth() {
+// recordCause counts one of resultCauses.
+func (m *ResultMetrics) recordCause(name string) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.fcmAuth++
+	if m.causes == nil {
+		m.causes = make(map[string]uint64)
+	}
+	m.causes[name]++
 }
 
 // Prometheus returns the fixed result series, including zero counts. Apple
@@ -73,8 +84,9 @@ func (m *ResultMetrics) Prometheus() string {
 	b.WriteString("# HELP skynotify_push_apple_auth_errors_total Committed iOS third-party authentication failures.\n")
 	b.WriteString("# TYPE skynotify_push_apple_auth_errors_total counter\n")
 	fmt.Fprintf(&b, "skynotify_push_apple_auth_errors_total %d\n", m.apple)
-	b.WriteString("# HELP skynotify_push_fcm_auth_unavailable_total Committed attempts without FCM authorization, also counted as retry or expired.\n")
-	b.WriteString("# TYPE skynotify_push_fcm_auth_unavailable_total counter\n")
-	fmt.Fprintf(&b, "skynotify_push_fcm_auth_unavailable_total %d\n", m.fcmAuth)
+	for _, cause := range resultCauses {
+		name := "skynotify_push_" + cause.name + "_total"
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, cause.help, name, name, m.causes[cause.name])
+	}
 	return b.String()
 }

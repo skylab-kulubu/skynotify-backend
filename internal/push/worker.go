@@ -66,16 +66,27 @@ type RecipientResolver interface {
 }
 
 type worker struct {
-	mode             Mode
-	paused           bool
-	store            deliveryStore
-	recipients       RecipientResolver
-	preferences      PreferenceReader
-	allowed          map[preferenceKey]preference
-	metrics          *ResultMetrics
-	logger           *zerolog.Logger
-	nextAppleWarning time.Time
-	nextAuthWarning  time.Time
+	mode               Mode
+	paused             bool
+	store              deliveryStore
+	recipients         RecipientResolver
+	preferences        PreferenceReader
+	allowed            map[preferenceKey]preference
+	metrics            *ResultMetrics
+	logger             *zerolog.Logger
+	nextAppleWarning   time.Time
+	nextAuthWarning    time.Time
+	nextForbidden      time.Time
+	nextCoreWarning    time.Time
+	nextChannelWarning time.Time
+	// resume is when the next delivery may be claimed: FCM asked for time, or
+	// refuses whatever is sent.
+	resume time.Time
+	// unauthorized: FCM refused the last token. One refusal gets a new token;
+	// a second in a row is not about the token's age.
+	unauthorized bool
+	nextProbe    time.Time
+	probed       bool
 	// Complete any slow setup before reading the current registration.
 	// The returned transport must be ready for one request without refresh.
 	prepareClient func(context.Context) (*fcmClient, error)
@@ -89,6 +100,16 @@ var errRecipientRefused = errors.New("push recipient refused")
 var errDirectoryUnavailable = errors.New("push directory unavailable")
 var errOptedOut = errors.New("push turned off by its recipient")
 var errPreferenceUnavailable = errors.New("push preference unavailable")
+var errChannelRefused = errors.New("push channel unknown to core")
+
+// How long the whole queue waits, not only the delivery that met the error.
+const (
+	authPause      = time.Minute
+	forbiddenPause = 5 * time.Minute
+	// maxPause bounds what a Retry-After holds the others back for. The
+	// delivery it answered waits all of it.
+	maxPause = 10 * time.Minute
+)
 
 func (w *worker) hasResolver() bool {
 	// A nil client pointer wrapped in the interface must not claim work.
@@ -125,21 +146,32 @@ func (w *worker) checkRecipient(ctx context.Context, id uuid.UUID) error {
 }
 
 // Run drains one delivery at a time. Wait between empty polls or dependency
-// failures. Cancellation stops new claims and in-flight transport.
+// failures, and longer when FCM holds the whole queue (resume). Cancellation
+// stops new claims and in-flight transport.
 func (w *worker) Run(ctx context.Context) {
 	if w.paused || !w.mode.Writes() || !w.hasResolver() || w.preferences == nil {
 		return
 	}
 	for ctx.Err() == nil {
-		if applied, err := w.step(ctx); applied && err == nil {
+		w.probePreferences(ctx)
+		applied, err := w.step(ctx)
+		wait := w.resume.Sub(w.clock())
+		if applied && err == nil && wait <= 0 {
 			continue
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(max(time.Second, wait)):
 		}
 	}
+}
+
+func (w *worker) clock() time.Time {
+	if w.now == nil {
+		return time.Now()
+	}
+	return w.now()
 }
 
 // step returns true only for a result accepted under the original lease.
@@ -153,10 +185,7 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 	if !w.hasResolver() {
 		return false, errDirectoryUnavailable
 	}
-	clock := w.now
-	if clock == nil {
-		clock = time.Now
-	}
+	clock := w.clock
 	l, ok, err := w.store.Claim(ctx, w.mode)
 	if err != nil {
 		return false, errDeliveryStore
@@ -213,6 +242,24 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		})
 	}
 	now := clock()
+	if err == nil {
+		// A new token (the next prepareClient gets one) may be all it takes.
+		// Refused twice in a row, authorization itself is unavailable.
+		repeated := outcome == fcmUnauthorized && w.unauthorized
+		if !authUnavailable && outcome != fcmRetry {
+			w.unauthorized = outcome == fcmUnauthorized
+		}
+		authUnavailable = authUnavailable || repeated
+		switch {
+		case authUnavailable:
+			w.resume = now.Add(authPause)
+		case outcome == fcmForbidden:
+			floor = forbiddenPause
+			w.resume = now.Add(floor)
+		case outcome == fcmRetry && floor > 0:
+			w.resume = now.Add(min(floor, maxPause))
+		}
+	}
 	if err == errDeliveryChanged || !now.Before(l.LeaseUntil) {
 		return false, nil
 	}
@@ -228,13 +275,17 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		result = deliveryResult{Status: "failed", ErrorCode: "refused"}
 	case errOptedOut:
 		result = deliveryResult{Status: "failed", ErrorCode: "opted_out"}
-	case errDirectoryUnavailable, errPreferenceUnavailable:
+	case errDirectoryUnavailable, errPreferenceUnavailable, errChannelRefused:
 		unavailable = err
 		result = w.result(l, d, fcmRetry, 0, now)
 		if result.Status == "pending" {
-			result.ErrorCode = "directory_unavailable"
-			if err == errPreferenceUnavailable {
+			switch err {
+			case errDirectoryUnavailable:
+				result.ErrorCode = "directory_unavailable"
+			case errPreferenceUnavailable:
 				result.ErrorCode = "preference_unavailable"
+			case errChannelRefused:
+				result.ErrorCode = "core_channel_refused"
 			}
 		}
 	case errFCMExpired:
@@ -263,10 +314,21 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 				"FCM rejected iOS authorization. Check the APNs configuration.")
 		}
 		if authUnavailable {
-			// Retried or expired, either way FCM was never asked.
-			w.metrics.recordFCMAuth()
+			// Retried or expired: FCM was not asked, or refused a new token.
+			w.metrics.recordCause("fcm_auth_unavailable")
 			w.warn(&w.nextAuthWarning, clock(), "push_fcm_auth_unavailable",
-				"Could not prepare FCM authorization. Check the service account and its token exchange.")
+				"FCM authorization is unavailable. Check the service account and its token exchange.")
+		}
+		if outcome == fcmForbidden || outcome == fcmSenderMismatch {
+			w.metrics.recordCause("fcm_forbidden")
+			w.warn(&w.nextForbidden, clock(), "push_fcm_forbidden",
+				"FCM answered 403. Check the service account's permission and that the project is the app's.")
+		}
+		switch unavailable {
+		case errPreferenceUnavailable:
+			w.metrics.recordCause("preference_unavailable")
+		case errChannelRefused:
+			w.channelRefused(clock())
 		}
 	}
 	if unavailable != nil {
@@ -284,11 +346,14 @@ func (w *worker) warn(next *time.Time, now time.Time, event, message string) {
 		return
 	}
 	*next = now.Add(5 * time.Minute)
-	logger := w.logger
-	if logger == nil {
-		logger = &log.Logger
+	w.log().Warn().Str("event", event).Msg(message)
+}
+
+func (w *worker) log() *zerolog.Logger {
+	if w.logger == nil {
+		return &log.Logger
 	}
-	logger.Warn().Str("event", event).Msg(message)
+	return w.logger
 }
 
 func (w *worker) prepare(ctx context.Context, l lease) (preparedDelivery, bool, error) {
@@ -314,12 +379,16 @@ func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor t
 		return deliveryResult{Status: "sent"}
 	case fcmValidated:
 		return deliveryResult{Status: "validated"}
-	case fcmRetry:
+	case fcmRetry, fcmUnauthorized, fcmForbidden:
 		next := retryAt(now, d.Input.ExpiresAt, l.Attempts, floor, w.jitter)
 		if next.IsZero() {
 			return deliveryResult{Status: "expired"}
 		}
-		return deliveryResult{Status: "pending", ErrorCode: "fcm_retry", NextAttemptAt: next}
+		code := "fcm_retry"
+		if outcome == fcmForbidden {
+			code = "fcm_forbidden"
+		}
+		return deliveryResult{Status: "pending", ErrorCode: code, NextAttemptAt: next}
 	case fcmUnregistered:
 		r := deliveryResult{Status: "failed", ErrorCode: "unregistered"}
 		if l.Mode == On {
@@ -331,6 +400,8 @@ func (w *worker) result(l lease, d preparedDelivery, outcome fcmOutcome, floor t
 		return r
 	case fcmAppleAuth:
 		return deliveryResult{Status: "failed", ErrorCode: "third_party_auth_error"}
+	case fcmSenderMismatch:
+		return deliveryResult{Status: "failed", ErrorCode: "sender_id_mismatch"}
 	case fcmFailed:
 		return deliveryResult{Status: "failed", ErrorCode: "fcm_rejected"}
 	default:

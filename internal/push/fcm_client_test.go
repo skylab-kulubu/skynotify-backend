@@ -176,13 +176,16 @@ func TestFCMClientSingleAttempt(t *testing.T) {
 		{"redirect", On, 307, "", "", fcmUnknown, 0},
 		{"malformed", On, 400, unregistered, "", fcmFailed, 0},
 		{"apple", On, 401, apple, "", fcmAppleAuth, 0},
-		{"forbidden", On, 403, "", "", fcmFailed, 0},
+		{"unauthorized", On, 401, "", "", fcmUnauthorized, 0},
+		{"forbidden", On, 403, "", "", fcmForbidden, 0},
 		{"project", On, 404, "UNREGISTERED", "", fcmUnknown, 0},
 		{"device", On, 404, unregistered, "", fcmUnregistered, 0},
 		{"short read", On, 404, unregistered, "", fcmUnknown, 0},
 		{"too large", On, 404, unregistered + strings.Repeat(" ", maxFCMResponseBytes), "", fcmUnknown, 0},
 		{"limited", On, 429, "", "30", fcmRetry, time.Minute},
 		{"internal", On, 500, "", "120", fcmRetry, 2 * time.Minute},
+		{"gateway", On, 502, "", "120", fcmRetry, 2 * time.Minute},
+		{"gateway timeout", On, 504, "", "", fcmRetry, 0},
 		{"unavailable", On, 503, "", sampleNow.Add(90 * time.Second).Format(http.TimeFormat), fcmRetry, 88 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

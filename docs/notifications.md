@@ -177,7 +177,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | `unverified` | Keycloak'taki adres doğrulanmamış |
 
 Push'un kendi nedenleri (`push_off`, `no_device`, `permission_denied`,
-`directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
+`type_unsupported`, `directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
 
 İstekte adres verilmişse Keycloak'a sorulmaz: adresi veren çağıran onun
 doğruluğundan sorumludur. Adres için sorulan Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve

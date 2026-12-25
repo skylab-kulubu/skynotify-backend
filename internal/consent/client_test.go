@@ -296,8 +296,8 @@ func TestPushAllowed(t *testing.T) {
 		{http.StatusOK, `{"results":[]}`},
 	} {
 		status, answer = bad.status, bad.body
-		if allowed, err := client.PushAllowed(context.Background(), "event:messages", people); err == nil || allowed != nil {
-			t.Errorf("%d %q: allowed %v, want an error", bad.status, bad.body, allowed)
+		if allowed, err := client.PushAllowed(context.Background(), "event:messages", people); err == nil || allowed != nil || errors.Is(err, consent.ErrPushRefused) != (bad.status == http.StatusBadRequest) {
+			t.Errorf("%d %q: allowed %v, error %v", bad.status, bad.body, allowed, err)
 		}
 	}
 }

@@ -127,7 +127,7 @@ func (s *recipientSequence) Finish(ctx context.Context, l lease, r deliveryResul
 	status, err := s.fakeDeliveries.Finish(ctx, l, r)
 	s.outcomes = append(s.outcomes, r)
 	s.claims = 0 // make the next delivery available
-	if len(s.outcomes) == 3 {
+	if s.cancel != nil && len(s.outcomes) == 3 {
 		s.cancel()
 	}
 	return status, err

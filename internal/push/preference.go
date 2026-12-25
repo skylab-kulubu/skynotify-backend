@@ -2,11 +2,13 @@ package push
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 )
 
 const (
@@ -22,7 +24,8 @@ const (
 )
 
 // PreferenceReader says which of people let a push of category reach them now;
-// one it does not know is not in the answer (consent.Client).
+// one it does not know is not in the answer (consent.Client). The error of a
+// core that does not take the push channel wraps consent.ErrPushRefused.
 type PreferenceReader interface {
 	PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error)
 }
@@ -66,6 +69,9 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 		ask, cancel := context.WithTimeout(ctx, preferenceTimeout)
 		defer cancel()
 		answers, err := w.preferences.PushAllowed(ask, category, people)
+		if errors.Is(err, consent.ErrPushRefused) {
+			return errChannelRefused
+		}
 		if err != nil || ask.Err() != nil {
 			return errPreferenceUnavailable
 		}
@@ -79,6 +85,40 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 		return errOptedOut
 	}
 	return nil
+}
+
+// probePreferences asks core, once a minute until it answers, whether it takes
+// the push channel. A delivery less than a minute old is not asked about, so a
+// check with SKYNOTIFY_PUSH=validate would not show a core that refuses it.
+func (w *worker) probePreferences(ctx context.Context) {
+	now := w.clock()
+	if w.probed || now.Before(w.nextProbe) {
+		return
+	}
+	w.nextProbe = now.Add(time.Minute)
+	ask, cancel := context.WithTimeout(ctx, preferenceTimeout)
+	defer cancel()
+	// An account nobody has: core answers that it does not know it.
+	_, err := w.preferences.PushAllowed(ask, "event:updates", []uuid.UUID{uuid.New()})
+	switch {
+	case ctx.Err() != nil:
+	case errors.Is(err, consent.ErrPushRefused):
+		w.channelRefused(now)
+	case err != nil:
+		w.warn(&w.nextCoreWarning, now, "push_core_unavailable",
+			"core did not answer a push preference check. It is asked again in a minute.")
+	default:
+		w.probed = true
+		w.log().Info().Str("event", "push_core_ready").Msg("core answers push preferences.")
+	}
+}
+
+// channelRefused reports a core too old for the push channel. Deliveries older
+// than a minute wait for it, until they expire.
+func (w *worker) channelRefused(now time.Time) {
+	w.metrics.recordCause("core_channel_refused")
+	w.warn(&w.nextChannelWarning, now, "push_core_channel_refused",
+		"core does not know the push channel, so deliveries older than a minute wait. Release core's push preferences.")
 }
 
 // remember keeps core's answers and forgets those too old to use.

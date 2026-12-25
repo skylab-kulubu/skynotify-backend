@@ -19,6 +19,9 @@ const (
 	fcmUnregistered
 	fcmAppleAuth
 	fcmRetry
+	fcmUnauthorized
+	fcmForbidden
+	fcmSenderMismatch
 )
 
 // classifyFCM returns a result and a minimum retry delay. A retry still needs
@@ -33,8 +36,15 @@ func classifyFCM(mode Mode, platform string, status int, body []byte, retryAfter
 			return fcmValidated, 0
 		}
 		return fcmSent, 0
-	case http.StatusBadRequest, http.StatusForbidden:
+	case http.StatusBadRequest:
 		return fcmFailed, 0
+	case http.StatusForbidden:
+		// The device belongs to another sender. Any other 403 is about the
+		// service account or the project, not about this delivery.
+		if fcmErrorCode(body) == "SENDER_ID_MISMATCH" {
+			return fcmSenderMismatch, 0
+		}
+		return fcmForbidden, 0
 	case http.StatusNotFound:
 		if fcmErrorCode(body) == "UNREGISTERED" {
 			return fcmUnregistered, 0
@@ -43,12 +53,14 @@ func classifyFCM(mode Mode, platform string, status int, body []byte, retryAfter
 		if platform == "ios" && fcmErrorCode(body) == "THIRD_PARTY_AUTH_ERROR" {
 			return fcmAppleAuth, 0
 		}
+		return fcmUnauthorized, 0
 	case http.StatusTooManyRequests:
 		return fcmRetry, max(time.Minute, retryFloor(retryAfter, now))
-	case http.StatusInternalServerError, http.StatusServiceUnavailable:
-		return fcmRetry, retryFloor(retryAfter, now)
 	case 0:
 		return fcmRetry, 0
+	}
+	if status >= http.StatusInternalServerError {
+		return fcmRetry, retryFloor(retryAfter, now)
 	}
 	return fcmUnknown, 0
 }

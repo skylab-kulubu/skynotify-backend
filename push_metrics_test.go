@@ -36,7 +36,7 @@ func TestPushMetricsRouteQueue(t *testing.T) {
 		if ctx.Response.StatusCode() != fiber.StatusOK || !strings.Contains(body, "skynotify_account_access_gate_total{") {
 			t.Fatal("scrape lost the existing metrics")
 		}
-		for _, private := range []string{personAyse.String(), phone.String(), "SKY SEC", "team.joined"} {
+		for _, private := range []string{personAyse.String(), phone.String(), "Kodlama Gecesi", "event.door-staff-added"} {
 			if strings.Contains(body, private) {
 				t.Fatal("push metrics contain a person, device or notification")
 			}

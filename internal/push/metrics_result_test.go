@@ -132,8 +132,8 @@ func TestPushWorkerAppleWarning(t *testing.T) {
 		warn           bool
 	}{
 		{0, "ios", "{}", false},
-		{0, "android", apple, false},
 		{0, "ios", apple, true},
+		{0, "android", apple, false},
 		{0, "ios", apple, false},
 		{5*time.Minute - time.Nanosecond, "ios", apple, false},
 		{5 * time.Minute, "ios", apple, true},
@@ -148,8 +148,8 @@ func TestPushWorkerAppleWarning(t *testing.T) {
 		}
 		w.store = s
 		logs.Reset()
-		if applied, err := w.step(t.Context()); err != nil || !applied || s.finished.Status != "failed" {
-			t.Fatal("expected a committed failed delivery")
+		if applied, err := w.step(t.Context()); err != nil || !applied || (s.finished.Status == "failed") != (tc.platform == "ios" && tc.body == apple) {
+			t.Fatal("only a confirmed Apple error fails its delivery")
 		}
 		if !tc.warn {
 			if logs.Len() != 0 {
@@ -166,7 +166,7 @@ func TestPushWorkerAppleWarning(t *testing.T) {
 	}
 	got := w.metrics.Prometheus()
 	if !strings.Contains(got, "skynotify_push_apple_auth_errors_total 5\n") ||
-		!strings.Contains(got, `skynotify_push_deliveries_total{result="failed"} 7`+"\n") {
+		!strings.Contains(got, `skynotify_push_deliveries_total{result="failed"} 5`+"\n") {
 		t.Fatal("warning suppression affected recorded failures")
 	}
 }

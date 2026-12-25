@@ -413,6 +413,7 @@ func TestPushWorkerRecipientBackoff(t *testing.T) {
 func TestPushWorkerResult(t *testing.T) {
 	const gone = `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`
 	const apple = `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}`
+	const mismatch = `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}`
 	for _, tc := range []struct {
 		name                     string
 		mode                     Mode
@@ -427,7 +428,11 @@ func TestPushWorkerResult(t *testing.T) {
 		{"bare not found", On, 404, "UNREGISTERED", "", "failed", "fcm_unknown", 0},
 		{"apple", On, 401, apple, "", "failed", "third_party_auth_error", 0},
 		{"bad input", On, 400, gone, "", "failed", "fcm_rejected", 0},
-		{"forbidden", On, 403, gone, "", "failed", "fcm_rejected", 0},
+		{"unauthorized", On, 401, "", "", "pending", "fcm_retry", 31 * time.Second},
+		{"forbidden", On, 403, gone, "", "pending", "fcm_forbidden", 5*time.Minute + time.Second},
+		{"other sender", On, 403, mismatch, "", "failed", "sender_id_mismatch", 0},
+		{"gateway", On, 502, "", "90", "pending", "fcm_retry", 91 * time.Second},
+		{"gateway timeout", On, 504, "", "", "pending", "fcm_retry", 31 * time.Second},
 		{"rate", On, 429, "", "10", "pending", "fcm_retry", 61 * time.Second},
 		{"busy", On, 500, "", "90", "pending", "fcm_retry", 91 * time.Second},
 		{"unavailable", Validate, 503, "", "", "pending", "fcm_retry", 31 * time.Second},
@@ -473,6 +478,80 @@ func TestPushWorkerResult(t *testing.T) {
 			} else if r.Unregistered != nil {
 				t.Fatal("unexpected unregistered device")
 			}
+		})
+	}
+}
+
+// What FCM says about the project or the account holds the whole queue back,
+// not only the delivery that met it, and is counted and warned about.
+func TestPushWorkerPause(t *testing.T) {
+	const mismatch = `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}`
+	reply := func(status int, after, body string) *http.Response {
+		return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {after}}, Body: io.NopCloser(strings.NewReader(body))}
+	}
+	for _, tc := range []struct {
+		name         string
+		replies      []*http.Response // one a delivery; nil: no token
+		pause        time.Duration
+		event, cause string
+	}{
+		{"sent", []*http.Response{reply(200, "", "")}, 0, "", ""},
+		{"no token", []*http.Response{nil}, time.Minute, "push_fcm_auth_unavailable", "fcm_auth_unavailable"},
+		{"token refused once", []*http.Response{reply(401, "", "")}, 0, "", ""},
+		{"new token refused too", []*http.Response{reply(401, "", ""), reply(503, "", ""), reply(401, "", "")}, time.Minute, "push_fcm_auth_unavailable", "fcm_auth_unavailable"},
+		{"new token taken", []*http.Response{reply(401, "", ""), reply(200, "", ""), reply(401, "", "")}, 0, "", ""},
+		{"rate", []*http.Response{reply(429, "", "")}, time.Minute, "", ""},
+		{"rate with a time", []*http.Response{reply(429, "120", "")}, 2 * time.Minute, "", ""},
+		{"very long", []*http.Response{reply(429, "86400", "")}, 10 * time.Minute, "", ""},
+		{"unavailable", []*http.Response{reply(503, "", "")}, 0, "", ""},
+		{"gateway with a time", []*http.Response{reply(502, "30", "")}, 30 * time.Second, "", ""},
+		{"forbidden", []*http.Response{reply(403, "", "")}, 5 * time.Minute, "push_fcm_forbidden", "fcm_forbidden"},
+		{"other sender", []*http.Response{reply(403, "", mismatch)}, 0, "push_fcm_forbidden", "fcm_forbidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				asked := 0
+				c := testFCMClient(t, func(*http.Request) (*http.Response, error) { return tc.replies[asked-1], nil })
+				c.now = time.Now
+				s := &recipientSequence{fakeDeliveries: testDeliveries()}
+				s.lease.LeaseUntil = start.Add(time.Hour)
+				s.target.Input.ExpiresAt = start.Add(72 * time.Hour)
+				w := testWorker(s, c)
+				w.preferences = testPreferences(func(context.Context, string, []uuid.UUID) (map[uuid.UUID]bool, error) { return nil, nil })
+				w.prepareClient = func(context.Context) (*fcmClient, error) {
+					if asked++; asked > len(tc.replies) {
+						// The delivery after them: how long did it wait?
+						if waited := time.Since(start); waited != tc.pause {
+							t.Errorf("the next delivery waited %s, want %s", waited, tc.pause)
+						}
+						cancel()
+						return nil, errFCMAuth
+					}
+					if tc.replies[asked-1] == nil {
+						return nil, errFCMAuth
+					}
+					return c, nil
+				}
+				var logs bytes.Buffer
+				logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
+				w.logger, w.metrics = &logger, new(ResultMetrics)
+				w.Run(ctx)
+				if got := logs.String(); (tc.event == "") != (got == "") || !strings.Contains(got, tc.event) || strings.Count(got, "\n") > 1 {
+					t.Errorf("logged %q, want one %q", got, tc.event)
+				}
+				for _, cause := range resultCauses {
+					want := " 0\n"
+					if cause.name == tc.cause {
+						want = " 1\n"
+					}
+					if !strings.Contains(w.metrics.Prometheus(), "\nskynotify_push_"+cause.name+"_total"+want) {
+						t.Errorf("%s: want%s", cause.name, want)
+					}
+				}
+			})
 		})
 	}
 }

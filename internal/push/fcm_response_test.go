@@ -13,6 +13,8 @@ func TestFCMResponse(t *testing.T) {
 		{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`
 	const thirdParty = `{"error":{"details":[
 		{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}`
+	const mismatch = `{"error":{"details":[
+		{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}`
 	for _, tc := range []struct {
 		name     string
 		mode     Mode
@@ -25,15 +27,16 @@ func TestFCMResponse(t *testing.T) {
 		{"checked", Validate, "android", 200, "", fcmValidated},
 		{"off", Off, "ios", 200, "", fcmUnknown},
 		{"bad request", On, "ios", 400, unregistered, fcmFailed},
-		{"forbidden", On, "android", 403, unregistered, fcmFailed},
+		{"forbidden", On, "android", 403, unregistered, fcmForbidden},
+		{"other sender", On, "android", 403, mismatch, fcmSenderMismatch},
 		{"unregistered", On, "android", 404, unregistered, fcmUnregistered},
 		{"unknown project", On, "ios", 404, `{"error":{"status":"NOT_FOUND"}}`, fcmUnknown},
 		{"wrong type", On, "android", 404, strings.Replace(unregistered, "v1.FcmError", "v1.Other", 1), fcmUnknown},
 		{"message only", On, "ios", 404, `{"error":{"message":"UNREGISTERED"}}`, fcmUnknown},
 		{"invalid JSON", On, "ios", 404, unregistered + "?", fcmUnknown},
 		{"apple", On, "ios", 401, thirdParty, fcmAppleAuth},
-		{"other platform", On, "android", 401, thirdParty, fcmUnknown},
-		{"other auth", On, "ios", 401, unregistered, fcmUnknown},
+		{"other platform", On, "android", 401, thirdParty, fcmUnauthorized},
+		{"other auth", On, "ios", 401, unregistered, fcmUnauthorized},
 		{"unknown", On, "ios", 202, "", fcmUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

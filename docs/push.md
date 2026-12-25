@@ -42,9 +42,11 @@ anahtar SkyNotify'a verilmez.
 `on` yapmadan önce:
 
 - [core-backend#779](https://github.com/skylab-kulubu/core-backend/pull/779)
-  yayında olmalı: tercih oradan sorulur. Yayında değilse core soruyu reddeder ve
-  bir dakikadan eski satırlar gönderilmeden kapanır.
+  yayında olmalı: tercih oradan sorulur. Yayında değilse core soruyu reddeder;
+  bir dakikadan eski satırlar bekler ve son tarihlerinde gönderilmeden kapanır.
 - Yukarıdaki ayarlar ve APNs anahtarı verilmiş, `validate` ile denenmiş olmalı.
+  İşçi açılışta core'a boş bir tercih sorusu sorar: günlükte `push_core_ready`
+  görünmeli, `push_core_channel_refused` görünmemeli.
 
 ## Kime gider
 
@@ -64,6 +66,7 @@ kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 | `not_allowed` | `allowed_channels`'ta `push` yok ya da alan gönderilmedi |
 | `no_device` | Kayıtlı telefonu yok |
 | `permission_denied` | Telefonlarının hiçbirinde bildirim izni yok |
+| `type_unsupported` | Uygulamada bu türün bildirim kanalı yok: yalnız etkinlik türleri push taşır |
 | `unknown_person` | Keycloak'ta kişi yok |
 | `disabled` | Hesabı kapalı ya da core hesabı siliyor |
 | `directory_unavailable` | Yalnız push için sorulan kişide Keycloak yanıt vermedi |
@@ -122,15 +125,23 @@ az kalmışsa sıfır yazılır. İşçi süre dolduktan sonra yeni istek başla
 | HTTP 200 | Moda göre `validated` veya `sent` |
 | HTTP 404 ve FCM'in `UNREGISTERED` kodu | `unregistered` sayılır. Yalnız `on` modunda, aşağıdaki denetimlerden geçen kayıt kaldırılabilir |
 | iOS için HTTP 401 ve `THIRD_PARTY_AUTH_ERROR` | `failed` ve ayrı Apple hata sayacı. APNs ayarını hesap sahibiyle kontrol edin |
-| HTTP 400 veya 403 | `failed`, hata kodu `fcm_rejected`. Cihaz kaydı korunur |
-| HTTP 429, 500, 503 veya bağlantı hatası | Kalan süre elverirse yeniden denenir, hata kodu `fcm_retry` |
-| Erişim belirteci alınamadı veya yetkilendirme hazırlanamadı | FCM'e istek gitmez. Kalan süre elverirse yeniden denenir, hata kodu `fcm_auth_unavailable`. Ayrı sayaç ve uyarı |
-| Diğer yanıtlar, düz 401 ve 404 dahil | `failed`, hata kodu `fcm_unknown`. Cihaz kaydı korunur |
+| HTTP 400 | `failed`, hata kodu `fcm_rejected`. Cihaz kaydı korunur |
+| HTTP 403 ve `SENDER_ID_MISMATCH` | Adres başka bir Firebase projesinin. `failed`, hata kodu `sender_id_mismatch`. Sayaç ve uyarı |
+| Diğer 403 | Kalan süre elverirse en erken 5 dakika sonra yeniden denenir, hata kodu `fcm_forbidden`. **Bütün kuyruk 5 dakika bekler.** Sayaç ve uyarı |
+| Düz 401 | Belirteç yenilenir, kalan süre elverirse yeniden denenir (`fcm_retry`). Yeni belirteç de reddedilirse yetkilendirme hazırlanamamış sayılır |
+| HTTP 429, bütün 5xx yanıtları veya bağlantı hatası | Kalan süre elverirse yeniden denenir, hata kodu `fcm_retry` |
+| Erişim belirteci alınamadı veya yetkilendirme hazırlanamadı | FCM'e istek gitmez. Kalan süre elverirse yeniden denenir, hata kodu `fcm_auth_unavailable`. **Bütün kuyruk 1 dakika bekler.** Ayrı sayaç ve uyarı |
+| Diğer yanıtlar, düz 404 dahil | `failed`, hata kodu `fcm_unknown`. Cihaz kaydı korunur |
 
 İlk bekleme 30 saniyedir, her denemede iki katına çıkar ve 10 dakikada
 durur. Daha uzun bir `Retry-After` değeri önceliklidir. 429 için alt sınır
-60 saniyedir. İşçi bu süreye en çok dörtte biri kadar rastgele süre ekler.
+60 saniyedir. 429'da ve `Retry-After`'lı 5xx'te bütün kuyruk da o kadar, en çok
+10 dakika bekler. İşçi bu süreye en çok dörtte biri kadar rastgele süre ekler.
 Sonraki deneme son tarihe yetişmeyecekse satır `expired` olur.
+
+FCM'e tek HTTP/2 bağlantısı açık tutulur; ağın sessizce kopardığı bağlantı
+`ping` ile en çok 15 saniyede fark edilip kapatılır. Bir istek en çok 15 saniye
+sürer.
 
 Yanıt kaybolursa FCM önceki isteği almış olabilir. Yeniden denemelerde aynı
 bildirim kimliği Android'de `tag`, iOS'ta `apns-collapse-id` olarak kullanılır.
@@ -158,6 +169,8 @@ ve türün tercih kategorisiyle (`event:updates`, `event:reminders`,
 `allowed_channels`'ı geçerlidir, sorulmaz; core'un yanıtı da bir dakika
 kullanılır. Bir soru, o türden bekleyen en çok 1000 kişiyi birlikte sorar.
 core'un henüz tanımadığı yeni hesabın satırı da yanıt gelmemiş gibi bekler.
+core `push` kanalını tanımıyorsa (`400`) satır aynı biçimde bekler, hata kodu
+`core_channel_refused`.
 
 Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
 satırları da silinir. Son okumayla ağ isteği arasında kısa bir aralık kalır:
@@ -180,6 +193,9 @@ Kabın içinden erişilen `GET /v1/metrics`, `validate` ve `on` modlarında
 | `skynotify_push_deliveries_total{result="…"}` | İşçinin kaydettiği sonuçlar. `sent`, `validated`, `retry`, `failed`, `expired`, `unregistered`, `refused` (hesap, izin ya da tercih) |
 | `skynotify_push_apple_auth_errors_total` | Apple kimlik hataları. Bunlar ayrıca `failed` içinde sayılır |
 | `skynotify_push_fcm_auth_unavailable_total` | Yetkilendirme hazırlanamadığı için FCM'e gidemeyen denemeler. Bunlar ayrıca `retry` ya da `expired` içinde sayılır |
+| `skynotify_push_fcm_forbidden_total` | FCM'in 403 yanıtları: servis hesabının izni ya da projesi yanlış |
+| `skynotify_push_preference_unavailable_total` | core tercih sorusuna yanıt vermediği için bekletilen denemeler. Bunlar ayrıca `retry` ya da `expired` içinde sayılır |
+| `skynotify_push_core_channel_refused_total` | core `push` kanalını tanımadığı için reddedilen sorular. Artıyorsa core'un sürümü eskidir |
 
 Kuyruk sorgusu başarısızsa o okumada iki kuyruk ölçümü de yayımlanmaz.
 Sayaçlar süreç başınadır. Süpürücünün kapattığı satırlar işçi sayaçlarına
@@ -189,7 +205,7 @@ girmez. Kişi, cihaz adresi ve mesaj içeriği ölçümlere veya günlüklere ek
 olarak kaydettiğinde Apple hata sayacını her defasında artırır. İlkinde hemen
 `event=push_apple_auth_error` içeren sabit bir `WARN` kaydı yazar. Aynı işçi
 bir sonraki uyarıyı en erken beş dakika sonra yeni bir hata kaydedildiğinde
-yazar. Kira kaybında, veritabanı hatasında, genel 401 yanıtında veya Android
+yazar. Kira kaybında, veritabanı hatasında, düz 401 yanıtında veya Android
 tesliminde bu uyarı verilmez.
 
 Erişim belirteci alınamadığında veya yetkilendirme hazırlanamadığında işçi
@@ -198,6 +214,12 @@ ve `event=push_fcm_auth_unavailable` içeren sabit bir `WARN` kaydı yazar. Bu
 uyarı da işçi başına en çok beş dakikada bir yazılır. Kayıtta servis hesabı,
 belirteç veya Google'ın yanıtı yer almaz. Servis hesabını, anahtarın
 geçerliliğini ve `oauth2.googleapis.com` erişimini kontrol edin.
+
+Aynı biçimde, sabit metinle ve en çok beş dakikada bir: `push_fcm_forbidden`
+(403) ve `push_core_channel_refused` (core `push` kanalını tanımıyor). İşçi
+açılışta core'a boş bir tercih sorusu sorar ve yanıt alana kadar dakikada bir
+yineler: yanıt gelirse `push_core_ready`, core'a ulaşılamazsa
+`push_core_unavailable` yazar.
 
 ## Kapanış
 

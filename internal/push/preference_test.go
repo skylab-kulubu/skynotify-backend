@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
 )
 
 // testPreferences answers like core. A nil one has nobody to answer about:
@@ -34,6 +36,7 @@ func TestPushWorkerPreference(t *testing.T) {
 		{"turned off", "failed", "opted_out", "refused", nil},
 		{"not answered about", "pending", "preference_unavailable", "retry", errPreferenceUnavailable},
 		{"unavailable", "pending", "preference_unavailable", "retry", errPreferenceUnavailable},
+		{"channel unknown to core", "pending", "core_channel_refused", "retry", errChannelRefused},
 		{"waiting list unavailable", "", "", "", errDeliveryStore},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +61,8 @@ func TestPushWorkerPreference(t *testing.T) {
 					return map[uuid.UUID]bool{other: true, s.target.UserID: false}, nil
 				case "not answered about":
 					return map[uuid.UUID]bool{other: true}, nil
+				case "channel unknown to core":
+					return nil, consent.ErrPushRefused
 				case "unavailable":
 					return map[uuid.UUID]bool{s.target.UserID: true}, errors.New("private core details")
 				}
@@ -70,6 +75,11 @@ func TestPushWorkerPreference(t *testing.T) {
 			}
 			if tc.metric != "" && !strings.Contains(w.metrics.Prometheus(), `skynotify_push_deliveries_total{result="`+tc.metric+`"} 1`+"\n") {
 				t.Error("the result is not counted")
+			}
+			for cause, reason := range map[string]error{"preference_unavailable": errPreferenceUnavailable, "core_channel_refused": errChannelRefused} {
+				if counted := strings.Contains(w.metrics.Prometheus(), "skynotify_push_"+cause+"_total 1\n"); counted != (tc.err == reason) {
+					t.Errorf("%s counted: %v", cause, counted)
+				}
 			}
 		})
 	}
@@ -105,6 +115,48 @@ func TestPushPreferenceIsAskedOnceAMinute(t *testing.T) {
 	if len(w.allowed) != 4 {
 		t.Errorf("%d answers kept, want only the usable four", len(w.allowed))
 	}
+}
+
+// With no delivery at all, a core without the push channel is found at the
+// start, and asked again until it takes it.
+func TestPushPreferencesAreProbed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testDeliveries()
+		s.claims = 1 // nothing to send
+		asked := 0
+		w := testWorker(s, testFCMClient(t, nil))
+		w.mode, w.now, w.metrics = Validate, nil, new(ResultMetrics)
+		var logs strings.Builder
+		logger := zerolog.New(&logs)
+		w.logger = &logger
+		w.preferences = testPreferences(func(_ context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error) {
+			if category != "event:updates" || len(people) != 1 {
+				t.Errorf("asked about %d people for %q", len(people), category)
+			}
+			switch asked++; asked {
+			case 1:
+				return nil, errors.New("private core details")
+			case 2, 3:
+				return nil, consent.ErrPushRefused
+			}
+			return nil, nil
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer cancel()
+		w.Run(ctx)
+		if asked != 4 || !strings.Contains(w.metrics.Prometheus(), "skynotify_push_core_channel_refused_total 2\n") {
+			t.Errorf("asked %d times\n%s", asked, w.metrics.Prometheus())
+		}
+		var events []string
+		for line := range strings.Lines(logs.String()) {
+			_, event, _ := strings.Cut(line, `"event":"`)
+			event, _, _ = strings.Cut(event, `"`)
+			events = append(events, event)
+		}
+		if want := []string{"push_core_unavailable", "push_core_channel_refused", "push_core_ready"}; !slices.Equal(events, want) || strings.Contains(logs.String(), "private") {
+			t.Errorf("logged %v, want %v", events, want)
+		}
+	})
 }
 
 func TestPushPreferenceDoesNotWaitForCore(t *testing.T) {

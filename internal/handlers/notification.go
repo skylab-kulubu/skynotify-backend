@@ -59,6 +59,8 @@ const (
 	SkipPermissionDenied = "permission_denied"
 	// Push: Keycloak did not answer a lookup only push needed.
 	SkipDirectoryUnavailable = "directory_unavailable"
+	// Push: the phones have no notification channel for the type (push.Sends).
+	SkipTypeUnsupported = "type_unsupported"
 )
 
 var (
@@ -218,7 +220,7 @@ type ChannelResult struct {
 	Queued int `json:"queued"`
 	// Recipients whose message did not render: for e-mail written failed on the send, for inbox and push nothing.
 	Failed int `json:"failed"`
-	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, directory_unavailable.
+	// Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.
 	Skipped map[string]int `json:"skipped"`
 	// E-mail only: how many of the request's Mail attachments go with the mail (ADR 0082); left out when none.
 	Attachments int `json:"attachments,omitempty"`
@@ -316,7 +318,7 @@ const pushLookupBudget = 2 * time.Second
 // out. Keycloak is asked only about a person who has a phone to send to and
 // was not looked up for e-mail; when it does not answer in time, that person's
 // push is left out and the other channels go.
-func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool, people []*person, erased map[uuid.UUID]bool) ([]uuid.UUID, ChannelResult, error) {
+func (h *notificationHandlerImpl) pushPeople(ctx context.Context, kind string, required bool, people []*person, erased map[uuid.UUID]bool) ([]uuid.UUID, ChannelResult, error) {
 	outcome := ChannelResult{Skipped: map[string]int{}}
 	if !h.push.Writes() {
 		outcome.Skipped[SkipPushOff] = len(people)
@@ -337,6 +339,10 @@ func (h *notificationHandlerImpl) pushPeople(ctx context.Context, required bool,
 		subs = append(subs, p.recipient.Sub)
 	}
 	if len(allowed) == 0 {
+		return nil, outcome, nil
+	}
+	if !push.Sends(kind) {
+		outcome.Skipped[SkipTypeUnsupported] = len(allowed)
 		return nil, outcome, nil
 	}
 	rows, err := h.db.ListPushPeople(ctx, subs)
@@ -664,7 +670,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 	// can open the full message from the notification.
 	var pushPeople []uuid.UUID
 	if slices.Contains(channels, ChannelPush) {
-		to, outcome, err := h.pushPeople(ctx, kind.Required, people, erased)
+		to, outcome, err := h.pushPeople(ctx, kind.Key, kind.Required, people, erased)
 		if err != nil {
 			return err
 		}

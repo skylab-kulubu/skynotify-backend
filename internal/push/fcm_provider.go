@@ -23,6 +23,7 @@ const (
 	fcmScope        = "https://www.googleapis.com/auth/firebase.messaging"
 	fcmGrant        = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 	fcmRefreshEarly = time.Minute
+	fcmTimeout      = 15 * time.Second // one request
 )
 
 var (
@@ -51,13 +52,22 @@ type fcmAccess struct {
 // the network or ambient credentials. The worker prepares one transport
 // before its final device lookup. RoundTrip cannot start a token refresh.
 func NewFCMProvider(projectID, raw string) (func(context.Context) (http.RoundTripper, error), error) {
-	p, err := newFCMProvider(projectID, raw, &http.Transport{
-		ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second,
-	})
+	p, err := newFCMProvider(projectID, raw, newFCMTransport())
 	if err != nil {
 		return nil, err
 	}
 	return p.prepare, nil
+}
+
+// newFCMTransport keeps one HTTP/2 connection between deliveries. A dead one
+// (the network dropped it without a word) does not answer the ping and is
+// closed, instead of timing every later request out.
+func newFCMTransport() *http.Transport {
+	return &http.Transport{
+		ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second,
+		ResponseHeaderTimeout: fcmTimeout,
+		HTTP2:                 &http.HTTP2Config{SendPingTimeout: 10 * time.Second, PingTimeout: 5 * time.Second, WriteByteTimeout: 10 * time.Second},
+	}
 }
 
 func newFCMProvider(projectID, raw string, base http.RoundTripper) (*fcmProvider, error) {

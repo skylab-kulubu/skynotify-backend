@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
@@ -53,7 +52,7 @@ func configFromEnv(value func(string) string, provider providerFactory) (Config,
 		if err != nil {
 			return nil, errFCMClient
 		}
-		return newFCMClient(project, transport, 15*time.Second)
+		return newFCMClient(project, transport, fcmTimeout)
 	}}, nil
 }
 

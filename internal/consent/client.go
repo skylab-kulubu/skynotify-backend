@@ -158,6 +158,10 @@ const (
 // send's team category names a Group that is no team's own.
 var ErrCategoryUnknown = errors.New("recipients resolve: the category names no team")
 
+// ErrPushRefused is core's 400 to a question about the push channel: this core
+// is older than its push preferences.
+var ErrPushRefused = errors.New("recipients resolve: core does not take the push channel")
+
 // Recipient is one recipient asked about: by Keycloak subject when the send
 // knows it, else by address. Exactly one is set.
 type Recipient struct {
@@ -235,13 +239,17 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 // a push of category (event:updates, event:reminders, event:messages) reach
 // them now. A person core does not know (yet: its directory may be minutes
 // old) is left out of the answer. Any error is no answer for anyone, and names
-// no person.
+// no person: ErrPushRefused for a core that does not take the push channel.
 func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error) {
 	asked := make([]Recipient, len(people))
 	for i, person := range people {
 		asked[i] = Recipient{Sub: person.String()}
 	}
 	items, err := c.resolve(ctx, "push", category, asked)
+	var refused *StatusError
+	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest {
+		return nil, ErrPushRefused
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -24,10 +24,15 @@ import (
 // for each phone of each person it reaches. Nothing sends them.
 
 // newPushWorld has the optional event.reminder go by e-mail, inbox and push,
-// and the required team.joined by inbox and push.
+// and the required event.door-staff-added and team.joined by inbox and push.
 func newPushWorld(t *testing.T, mode push.Mode) *notificationWorld {
 	t.Helper()
 	w := newInboxWorldWithPush(t, mode)
+	w.exec(`
+		INSERT INTO notification_types (key, category, required, default_channels, lane)
+		VALUES ('event.door-staff-added', NULL, true, '{inbox}', 'system');
+		INSERT INTO notification_variants (type, channel, title, summary, link)
+		VALUES ('event.door-staff-added', 'inbox', 'Kapı görevlisi oldun: {{.Event}}', '', '')`)
 	w.exec(`UPDATE notification_types SET default_channels = default_channels || '{push}' WHERE 'inbox' = ANY (default_channels)`)
 	return w
 }
@@ -56,8 +61,28 @@ func (w *notificationWorld) register(person, id uuid.UUID, permission string) {
 	}
 }
 
+// joined is the required type that goes by inbox and push only.
 func joined(recipients ...map[string]any) map[string]any {
+	return map[string]any{"type": "event.door-staff-added", "recipients": recipients, "variables": map[string]any{"Event": "Kodlama Gecesi"}}
+}
+
+func teamJoined(recipients ...map[string]any) map[string]any {
 	return map[string]any{"type": "team.joined", "recipients": recipients, "variables": map[string]any{"Team": "SKY SEC"}}
+}
+
+// The app has a channel, and core a preference, only for event types: push
+// added to any other type writes no delivery, and the answer says why.
+func TestPushOfATypeThePhonesDoNotKnow(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.phone(personAyse, "granted")
+	result := w.send("team", teamJoined(recipient(personAyse, "", "push"), recipient(personMehmet, "")))
+	want := handlers.ChannelResult{Skipped: map[string]int{"type_unsupported": 1, "not_allowed": 1}}
+	if got := result.Channels["push"]; !reflect.DeepEqual(got, want) || result.Channels["inbox"].Queued != 2 {
+		t.Errorf("result %+v", result)
+	}
+	if n := w.count(`SELECT count(*) FROM push_deliveries`); n != 0 || w.people.asked != 0 {
+		t.Errorf("%d deliveries, Keycloak asked %d times", n, w.people.asked)
+	}
 }
 
 // Each phone that may show it gets one delivery with the person's inbox
@@ -309,7 +334,7 @@ func TestTodaysRequestIsAnsweredTheSameByATypeWithPush(t *testing.T) {
 		w.exec(`UPDATE notification_types SET required = true WHERE key = 'event.reminder'`)
 		send("required", reminder("evt-2", recipient(personAyse, ""), recipient(personMehmet, "mehmet@example.com", []string{}...), recipient(personOff, "")))
 		// Keycloak does not answer for this one, and is not asked.
-		send("inbox-only", joined(recipient(personBroken, ""), recipient(personAyse, "")))
+		send("inbox-only", teamJoined(recipient(personBroken, ""), recipient(personAyse, "")))
 		for sql, into := range map[string]*[]string{
 			`SELECT recipient_email || ' ' || subject || ' ' || priority FROM mail_queue ORDER BY 1`:         &o.Mails,
 			`SELECT user_id || ' ' || title || ' ' || COALESCE(link, '') FROM inbox_items ORDER BY 1, title`: &o.Items,

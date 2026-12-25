@@ -178,6 +178,10 @@ func validMessageID(value string) bool {
 	return err == nil && id != uuid.Nil && id.String() == value
 }
 
+// Sends says whether push can carry the type: the phone app has a notification
+// channel, and core a preference, only for event types.
+func Sends(typ string) bool { return eventChannel(typ) != "" }
+
 func eventChannel(typ string) string {
 	switch typ {
 	case "event.ticket-created", "event.ticket-cancelled", "event.waitlist-promoted",
