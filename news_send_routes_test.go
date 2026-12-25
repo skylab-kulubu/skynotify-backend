@@ -312,7 +312,7 @@ func TestNewsSendGoesToEachMailboxOnce(t *testing.T) {
 		t.Fatalf("row link %q, html %q", link, html)
 	}
 	if !strings.Contains(html, "WEBLAB ekibini takip ettiğin için") || !strings.Contains(html, "<s>gelme</s>") ||
-		strings.Contains(html, "<script") || strings.Contains(html, "javascript:") || !strings.Contains(html, `href="https://yildizskylab.com/"`) {
+		strings.Contains(html, "<script") || strings.Contains(html, "javascript:") || !strings.Contains(html, `href="https://yildizskylab.com/?utm_source=email&amp;utm_medium=email&amp;utm_campaign=kayitlar"`) {
 		t.Fatalf("row html = %q", html)
 	}
 	var version int

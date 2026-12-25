@@ -169,18 +169,18 @@ func TestVariablesOfARecord(t *testing.T) {
 	if vars["Subject"] != "Duyuru: Kayıtlar açıldı" || vars["Preheader"] != "Özet" || vars["BodyHtml"] != "" || vars["FullBody"] != false {
 		t.Fatalf("vars = %v", vars)
 	}
-	if vars["ReadMoreUrl"] != "https://yildizskylab.com/" || vars["HeroUrl"] != "" || vars["CtaHref"] != "https://forms.example/f" || vars["CtaLabel"] != "Bağlantıyı aç" {
+	if vars["ReadMoreUrl"] != "https://yildizskylab.com/?utm_source=email&utm_medium=email&utm_campaign=kayitlar" || vars["HeroUrl"] != "" || vars["CtaHref"] != "https://forms.example/f" || vars["CtaLabel"] != "Bağlantıyı aç" {
 		t.Fatalf("vars = %v", vars)
 	}
 	vars = Variables(record, FormatFull, " Kendi konum ", "Önizleme", MailOptions{ReadMore: ReadMorePages})
 	if vars["Subject"] != "Kendi konum" || vars["Preheader"] != "Önizleme" || vars["BodyHtml"] != "<p>Gövde</p>" || vars["KindLabel"] != "Duyuru" {
 		t.Fatalf("vars = %v", vars)
 	}
-	if vars["ReadMoreUrl"] != "https://yildizskylab.com/duyurular/kayitlar" {
+	if vars["ReadMoreUrl"] != "https://yildizskylab.com/duyurular/kayitlar?utm_source=email&utm_medium=email&utm_campaign=kayitlar" {
 		t.Fatalf("read more = %v", vars["ReadMoreUrl"])
 	}
 	news := Variables(Record{Slug: "a", Title: "Haber", Body: "b", Kind: KindNews}, FormatFull, "", "", MailOptions{ReadMore: ReadMorePages})
-	if news["Subject"] != "Haber" || !strings.HasSuffix(news["ReadMoreUrl"].(string), "/haberler/a") {
+	if news["Subject"] != "Haber" || !strings.HasPrefix(news["ReadMoreUrl"].(string), SiteURL+"/haberler/a?") {
 		t.Fatalf("news vars = %v", news)
 	}
 }
@@ -264,8 +264,8 @@ func TestReadMoreIsTheRecordsOwnPageForAnApprovedSend(t *testing.T) {
 	} {
 		vars := Variables(Record{Slug: "a", Title: "A", Kind: KindNews, CanonicalURL: test.canonical}, FormatSummary, "", "",
 			MailOptions{ReadMore: test.mode, OwnPage: test.ownPage})
-		if vars["ReadMoreUrl"] != test.want {
-			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], test.want)
+		if want := test.want + "?utm_source=email&utm_medium=email&utm_campaign=a"; vars["ReadMoreUrl"] != want {
+			t.Errorf("%s: %v, want %s", name, vars["ReadMoreUrl"], want)
 		}
 	}
 }
