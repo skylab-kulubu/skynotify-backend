@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -95,7 +98,11 @@ var (
 	sablonsuz  = approvalPerson{"20000000-0000-4000-8000-000000000006", "Şablonsuz Lider", "sablonsuz@yildizskylab.com", []string{"skynotify:access"}}
 )
 
-var teamPeople = map[string]approvalPerson{"lider": lider, "kaptan": kaptan, "lider-rollu": liderRollu, "sablonsuz": sablonsuz}
+// digerLider leads ALGOLAB and ayse nothing, neither with a role.
+var digerLider = approvalPerson{"20000000-0000-4000-8000-000000000007", "Diğer Lider", "diger@yildizskylab.com", []string{}}
+
+var teamPeople = map[string]approvalPerson{"lider": lider, "kaptan": kaptan, "lider-rollu": liderRollu, "sablonsuz": sablonsuz,
+	"diger-lider": digerLider, "ayse": ayse}
 
 func newTeamWorld(t *testing.T) *teamWorld {
 	t.Helper()
@@ -113,9 +120,10 @@ func newTeamWorldWith(t *testing.T, opts handlers.MailApprovalOptions) *teamWorl
 	gate := mailer.PreferenceGate{On: true, Core: verdicts, Links: unsubscribe.Config{On: true, BaseURL: "https://api.example.org/api/skynotify", Ring: ring}}
 	w := newApprovalWorldWithPool(t, 0, purposesOn(), mailer.WithPreferenceGate(gate))
 	leaders := &chainLeaders{led: map[string][]teams.Team{
-		lider.sub:     {algolab, weblab, frontend},
-		kaptan.sub:    {weblab, frontend},
-		sablonsuz.sub: {weblab},
+		lider.sub:      {algolab, weblab, frontend},
+		kaptan.sub:     {weblab, frontend},
+		sablonsuz.sub:  {weblab},
+		digerLider.sub: {algolab},
 	}}
 	w.directory.groups[teamWeblab.String()] = []*gocloak.User{ayse.user(), mehmet.user(), lider.user()}
 	w.directory.groups[teamFrontend.String()] = []*gocloak.User{ayse.user()}
@@ -451,5 +459,158 @@ func TestApprovingApprovedTeamMailAgainAsksNothing(t *testing.T) {
 	}
 	if w.leaders.calls != calls {
 		t.Fatal("core was asked approving an approved request")
+	}
+}
+
+// A Leader without roles reads what came of their own Team mail, counts only,
+// while core says they lead the Teams it went to; the opens and clicks of
+// fewer than ten tracked people are withheld from them and from no one else.
+func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
+	w := newTeamWorld(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := w.store.Conn.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	var members []*gocloak.User
+	for i := range 12 {
+		members = append(members, approvalPerson{uuid.NewString(), fmt.Sprintf("Alıcı No%02d", i), fmt.Sprintf("alici%02d@example.com", i), nil}.user())
+	}
+	w.directory.groups[teamWeblab.String()] = members
+
+	_, request, _ := w.submitAs("lider", w.teamSend(teamWeblab))
+	path := "/v1/mail_approvals/" + request.ID.String()
+	status, approved, failure := w.act("yusuf", request.ID, "approve", nil)
+	if status != fiber.StatusOK || len(approved.TaskIDs) != 1 {
+		t.Fatalf("approve = %d %v %+v", status, approved.TaskIDs, failure)
+	}
+	task := approved.TaskIDs[0]
+
+	// expect compares the result who reads, inbox apart; "" is none.
+	expect := func(stage, who, want string) {
+		t.Helper()
+		var answer struct {
+			Result map[string]any `json:"result"`
+		}
+		status, raw := w.call(who, fiber.MethodGet, path, nil, &answer)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s, %s: %d %s", stage, who, status, raw)
+		}
+		if who == "lider" && (strings.Contains(string(raw), "Alıcı No") || strings.Contains(string(raw), "alici")) {
+			t.Errorf("%s: the answer names a recipient: %s", stage, raw)
+		}
+		delete(answer.Result, "inbox")
+		var wanted map[string]any
+		if want != "" {
+			if err := json.Unmarshal([]byte(want), &wanted); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !reflect.DeepEqual(answer.Result, wanted) {
+			t.Errorf("%s, %s: result %v, want %v", stage, who, answer.Result, wanted)
+		}
+	}
+
+	expect("queued", "lider", `{"sent":0,"skipped":0,"failed":0,"pending":12,"undelivered":null,"tracking":null,"tracking_withheld":false}`)
+
+	// Ten of them tracked: seven opened it, one of those clicked, one mail
+	// came back.
+	exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since) VALUES ('bilgi@bildirim.example.org', 'on', now(), now() - interval '200 days')`)
+	exec(`UPDATE mail_tasks SET tracking_requested = true WHERE id = $1`, task)
+	exec(`UPDATE mail_queue SET status = 'sent', sent_at = now() - interval '1 hour' WHERE task_id = $1`, task)
+	exec(`UPDATE mail_queue SET tracking_token = decode(md5(id::text), 'hex'), tracking_skip_reason = NULL WHERE task_id = $1 AND recipient_email < 'alici10'`, task)
+	exec(`INSERT INTO mail_task_links (task_id, link_token, url, position, role) VALUES ($1, decode('0101010101010101', 'hex'), 'https://yildizskylab.com/', 0, 'content')`, task)
+	exec(`INSERT INTO mail_tracking_events (queue_id, task_id, kind, link_id, source_class, automated_likely, classifier_version)
+		SELECT q.id, q.task_id, 'open', NULL, 'browser', false, 1 FROM mail_queue q WHERE q.task_id = $1 AND q.recipient_email < 'alici07'
+		UNION ALL
+		SELECT q.id, q.task_id, 'click', l.id, 'browser', false, 1 FROM mail_queue q JOIN mail_task_links l ON l.task_id = q.task_id WHERE q.task_id = $1 AND q.recipient_email < 'alici01'`, task)
+	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code, recipient_matched, ndr_id_sha256, received_at)
+		SELECT id, 'dsn', 'hard', 'failed', '5.1.10', 550, true, encode(sha256(id::text::bytea), 'hex'), now() FROM mail_queue WHERE task_id = $1 AND recipient_email LIKE 'alici11%'`, task)
+	ten := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
+	expect("ten tracked", "lider", ten)
+
+	// The ten are who the mail went out to and are still tracked, as in a News
+	// record's results: with one of them not so, the Leader reads none, and
+	// whoever may read every send what they did.
+	few := `"tracking":null,"tracking_withheld":true}`
+	everyone := `"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
+	restore := func() {
+		exec(`UPDATE mail_queue SET status = 'sent', tracking_disabled_at = NULL, tracking_token = CASE WHEN recipient_email < 'alici10' THEN decode(md5(id::text), 'hex') END WHERE task_id = $1`, task)
+	}
+	for _, stage := range []struct{ name, sql, counts string }{
+		{"one failed", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":11,"skipped":0,"failed":1,"pending":0,"undelivered":1,`},
+		{"one waits", `UPDATE mail_queue SET status = 'pending' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":11,"skipped":0,"failed":0,"pending":1,"undelivered":1,`},
+		{"four never went out", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email BETWEEN 'alici06' AND 'alici10'`,
+			`{"sent":8,"skipped":0,"failed":4,"pending":0,"undelivered":1,`},
+		{"one erased since", `UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
+			`{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`},
+	} {
+		exec(stage.sql, task)
+		expect(stage.name, "lider", stage.counts+few)
+		expect(stage.name, "dk", stage.counts+everyone)
+		restore()
+	}
+	expect("ten again", "lider", ten)
+
+	// All twelve tracked and one closed since: the Leader reads eleven.
+	exec(`UPDATE mail_queue SET tracking_token = decode(md5(id::text), 'hex') WHERE task_id = $1`, task)
+	exec(`UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`, task)
+	expect("eleven of twelve", "lider", strings.Replace(ten, `"tracked_recipients":10`, `"tracked_recipients":11`, 1))
+	expect("eleven of twelve", "dk", strings.Replace(ten, `"tracked_recipients":10`, `"tracked_recipients":12`, 1))
+
+	// Past its 90 days no token is left: the retained totals say how many.
+	exec(`UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1`, task)
+	exec(`UPDATE mail_tasks SET tracking_closed_at = now() WHERE id = $1`, task)
+	exec(`INSERT INTO mail_task_tracking_totals (task_id, tracked_recipients, unique_opens, unique_likely_human_opens, unique_clickers) VALUES ($1, 10, 7, 7, 1)`, task)
+	expect("retained", "lider", ten)
+	exec(`UPDATE mail_task_tracking_totals SET tracked_recipients = 9 WHERE task_id = $1`, task)
+	expect("nine retained", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`+few)
+	exec(`DELETE FROM mail_task_tracking_totals WHERE task_id = $1`, task)
+	exec(`UPDATE mail_tasks SET tracking_closed_at = NULL WHERE id = $1`, task)
+	restore()
+
+	// Nine: withheld from the Leader's seat. An approver, a reader of every
+	// send and the sender with skynotify:access read what they did.
+	exec(`UPDATE mail_queue SET tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`, task)
+	nine := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":{"tracked_recipients":9,"opened":7,"clicked":1},"tracking_withheld":false}`
+	expect("nine tracked", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":null,"tracking_withheld":true}`)
+	for _, who := range []string{"yusuf", "dk", "lider-rollu"} {
+		expect("nine tracked", who, nine)
+	}
+
+	// Anyone else's request is not found, as an id that is none; a send's id
+	// is no request's.
+	for name, tc := range map[string]struct {
+		who, path string
+		status    int
+	}{
+		"another Team's Leader":      {"diger-lider", path, fiber.StatusNotFound},
+		"another Leader of the Team": {"kaptan", path, fiber.StatusNotFound},
+		"an unknown request":         {"lider", "/v1/mail_approvals/" + uuid.NewString(), fiber.StatusNotFound},
+		"the send's id":              {"lider", "/v1/mail_approvals/" + task.String(), fiber.StatusNotFound},
+		"a member":                   {"ayse", path, fiber.StatusForbidden},
+	} {
+		if status, raw := w.call(tc.who, fiber.MethodGet, tc.path, nil, nil); status != tc.status {
+			t.Errorf("%s = %d %s, want %d", name, status, raw, tc.status)
+		}
+	}
+
+	// No longer the Team's Leader, by core's answer now and not by the one the
+	// seat kept: no result. With skynotify:access nothing changes.
+	w.leaders.kept = map[string][]teams.Team{lider.sub: {algolab, weblab}}
+	w.leaders.led[lider.sub] = []teams.Team{algolab}
+	expect("leadership over", "lider", "")
+	expect("leadership over", "lider-rollu", nine)
+	w.leaders.err = errors.New("core down")
+	expect("core down", "lider", "")
+
+	// Leading nothing, they are not let in.
+	w.leaders.kept, w.leaders.err, w.leaders.led = nil, nil, map[string][]teams.Team{}
+	if status, raw := w.call("lider", fiber.MethodGet, path, nil, nil); status != fiber.StatusForbidden {
+		t.Errorf("a Leader of nothing = %d %s", status, raw)
 	}
 }

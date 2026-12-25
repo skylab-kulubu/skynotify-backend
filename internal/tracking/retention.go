@@ -25,7 +25,9 @@ const EventRetention = EventRetentionDays * 24 * time.Hour
 // people are kept for good (ADR-0074). A send with fewer
 // keeps its counts too, and the retention run deletes them a year after the
 // send was created (mail_tasks.created_at), as its content.
-// It no longer limits who sees a send's counts.
+// The counts of fewer are also what a small group is where they could tell on
+// a person: a News record's results and a Leader's own Team mail are given
+// without them. Whoever may read every send sees them whatever the number.
 const TotalsMinRecipients = 10
 
 // RetentionMode is what the retention run does: SKYNOTIFY_TRACKING_RETENTION.

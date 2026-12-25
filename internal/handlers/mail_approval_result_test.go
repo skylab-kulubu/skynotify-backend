@@ -4,11 +4,12 @@ import (
 	"testing"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/ptr"
 )
 
-// An approved request's opens and clicks are summed over its tracked sends
-// and never withheld: a send
+// An approved request's opens and clicks are summed over its tracked sends,
+// whoever reads them: a send
 // in the system lane is summed as any other, whatever the number of tracked
 // recipients.
 func TestApprovalTrackingSumsTheSends(t *testing.T) {
@@ -60,5 +61,55 @@ func TestApprovalTrackingSumsTheSends(t *testing.T) {
 			got.Opened != tt.want.Opened || !ptr.Equal(got.Clicked, tt.want.Clicked))) {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// A Leader's seat is told the opens and clicks of ten still tracked people or more;
+// of fewer it is told only that they are few, and of nobody nothing.
+func TestWithholdFewTrackedPeople(t *testing.T) {
+	for still, want := range map[int]struct{ given, withheld bool }{
+		0: {false, false}, 1: {false, true}, 9: {false, true}, 10: {true, false},
+	} {
+		result := MailApprovalResult{Sent: 12, Tracking: &MailApprovalTracking{TrackedRecipients: 14}}
+		result.withholdFew(still)
+		if (result.Tracking != nil) != want.given || result.TrackingWithheld != want.withheld || result.Sent != 12 ||
+			(want.given && result.Tracking.TrackedRecipients != still) {
+			t.Errorf("%d still tracked: %+v", still, result)
+		}
+	}
+	untracked := MailApprovalResult{Sent: 3}
+	if untracked.withholdFew(3); untracked.TrackingWithheld {
+		t.Error("untracked reads as few")
+	}
+}
+
+// A Leader's seat is told why someone got no inbox item only when ten people
+// or more were to get one; how many got none always.
+func TestApprovalInboxWithholdsTheReasonsOfFew(t *testing.T) {
+	counts := func(written int) *mailer.InboxCounts {
+		return &mailer.InboxCounts{Written: written, Skipped: mailer.InboxSkipped{NoAccount: 1, Preference: 2, Disabled: 1}}
+	}
+	for _, tt := range []struct {
+		written  int
+		few, why bool
+	}{{0, true, false}, {5, true, false}, {6, true, true}, {0, false, true}} {
+		got := approvalInbox(counts(tt.written), tt.few)
+		s := got.Skipped
+		reasons := []*int{s.NoAccount, s.Preference, s.Disabled, s.AlreadyReceived}
+		sum := s.ReasonWithheld
+		for _, n := range reasons {
+			if (n != nil) != tt.why {
+				t.Errorf("%+v: reasons %v", tt, reasons)
+			}
+			if n != nil {
+				sum += *n
+			}
+		}
+		if got.Written != tt.written || sum != 4 || (s.ReasonWithheld == 0) != tt.why {
+			t.Errorf("%+v: %+v, %d without an item", tt, got, sum)
+		}
+	}
+	if approvalInbox(nil, true) != nil {
+		t.Error("no inbox reads as one")
 	}
 }
