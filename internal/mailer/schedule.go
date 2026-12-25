@@ -163,7 +163,7 @@ var sampleRecipient = RecipientInfo{FullName: "Elif Kaya", Email: "elif.kaya@exa
 // has said who gets it: with a reason and a label as core writes them.
 func NewsSample() *RecipientInfo {
 	sample := sampleRecipient
-	sample.Variables = map[string]string{"AudienceReason": "SKY LAB üyesi olduğun için", "CategoryLabel": "Kulüp geneli"}
+	sample.Variables = map[string]string{"AudienceReason": "SKY LAB hesabın olduğu için", "CategoryLabel": "Kulüp geneli"}
 	return &sample
 }
 

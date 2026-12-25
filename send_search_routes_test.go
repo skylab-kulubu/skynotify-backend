@@ -85,7 +85,7 @@ func searchApp(t *testing.T) (*fiber.App, *database.Store) {
 		`INSERT INTO mail_tasks (id, sent_by, template_id, body_variables, created_at, purpose, category,
 		                        source_kind, source_ref, source_version, source_snapshot, source_audience) VALUES
 		    ('` + searchSendN + `', '` + searchOperator + `', '` + searchNewsTemplate + `', '{}', '2026-11-12 10:00+03', 'duyuru', 'club:haber',
-		     'news', 'news:bahar', 1, '{}', 'all')`,
+		     'news', 'news:bahar', 1, '{}', 'members')`,
 		// A: 12 list recipients in the bulk lane, tracked, sent yesterday.
 		`INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, priority, sent_at, tracking_token)
 		 SELECT '` + searchSendA + `', 'Üye ' || n, 'uye' || n || '@ornek.example.net', 'Bahar şenliği', 'G', 'sent', 0,

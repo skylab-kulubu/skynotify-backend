@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
@@ -313,4 +314,84 @@ func TestAnApprovalForAYearsMembersTakesTheirScheduledSend(t *testing.T) {
 	if year, all := w.page(ofYear), w.page(everyone); year.Source.Version != 4 || year.Source.Year == nil || all.Source.Version != 3 || all.Source.Year != nil {
 		t.Errorf("the year's send %+v, everyone's %+v", year.Source, all.Source)
 	}
+}
+
+// Every read of a News send names its audience, whatever is left of its
+// content, and never one of its people; a mail to one person
+// still names that person.
+func TestANewsSendIsListedByItsAudience(t *testing.T) {
+	w := newNewsScheduleWorld(t)
+	w.audiences.answers["year_members:"+thisSeason] = yearMembers()
+	want := map[uuid.UUID]string{}
+	send := func(body map[string]any, name string) uuid.UUID {
+		t.Helper()
+		s := w.post(w.token, body)
+		if s.status != fiber.StatusCreated {
+			t.Fatalf("%s: %d %s", name, s.status, s.raw)
+		}
+		want[s.result.ID] = name
+		return s.result.ID
+	}
+	send(newsSend("kayitlar", "teams", "/UYELER/ARGE/WEBLAB"), "WEBLAB")
+	send(newsSend("kayitlar", "members"), "Kayıtlı herkes")
+	w.audience("year_members:"+thisSeason, func(people []news.Person) []news.Person { return append(people, newMember("51")) })
+	old := send(yearSend("kayitlar", thisSeason), "2026–2027 yılı üyeleri")
+	w.finish(old)
+	w.exec(`UPDATE mail_tasks SET body_variables = '{}', content_cleared_at = now() WHERE id = $1`, old)
+	w.edit("yarin", func(r *news.Record) {
+		*r = news.Record{Slug: "yarin", Version: 1, Title: "Yarın", Body: "b", Kind: news.KindAnnouncement, Audience: news.AudiencePublic}
+	})
+	want[w.schedule(yearSend("yarin", thisSeason))] = "2026–2027 yılı üyeleri"
+	single := uuid.New()
+	w.exec(`INSERT INTO mail_tasks (id, sent_by, body_variables) VALUES ($1, 'svc', '{}')`, single)
+	w.exec(`INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body) VALUES ($1, 'Tek Kişi', 'tek@example.org', 'k', 'g')`, single)
+
+	type listed struct {
+		ID       uuid.UUID             `json:"id"`
+		Audience handlers.SendAudience `json:"audience"`
+	}
+	check := func(where string, items []listed) {
+		t.Helper()
+		seen := 0
+		for _, item := range items {
+			to := item.Audience
+			if item.ID == single {
+				if to.Kind != "single" || to.Name != nil || to.RecipientFullName == nil || *to.RecipientFullName != "Tek Kişi" || to.RecipientEmail == nil {
+					t.Errorf("%s: the mail to one person reads %+v", where, to)
+				}
+				continue
+			}
+			seen++
+			if to.Kind != "mailing_list" || to.Name == nil || *to.Name != want[item.ID] || to.MailListID != nil || to.Source != nil || to.RecipientFullName != nil || to.RecipientEmail != nil {
+				t.Errorf("%s: a send to %q reads %+v", where, want[item.ID], to)
+			}
+		}
+		if seen != len(want) {
+			t.Errorf("%s: %d News sends, want %d", where, seen, len(want))
+		}
+	}
+	token := bearer(t, yk, false, "skynotify:access", "skynotify:mails:read")
+	for _, path := range []string{"/v1/mail_tasks", "/v1/mail_tasks/report"} {
+		var items []listed
+		if status, _ := w.get(path, token, &items); status != fiber.StatusOK {
+			t.Fatalf("%s: %d", path, status)
+		}
+		check(path, items)
+	}
+	var summary struct {
+		RecentSends []listed `json:"recent_sends"`
+	}
+	if status, _ := w.get("/v1/mail_tasks/summary", token, &summary); status != fiber.StatusOK {
+		t.Fatalf("the summary: %d", status)
+	}
+	check("the summary", summary.RecentSends)
+	var pages []listed
+	for id := range want {
+		var page listed
+		if status, _ := w.get("/v1/mail_tasks/"+id.String(), token, &page); status != fiber.StatusOK {
+			t.Fatalf("a send's page: %d", status)
+		}
+		pages = append(pages, page)
+	}
+	check("the pages", pages)
 }
