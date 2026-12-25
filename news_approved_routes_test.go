@@ -130,6 +130,7 @@ func TestAnApprovedNewsRecordGoesOnceUnderItsKey(t *testing.T) {
 	w := newNewsWorldReading(t, true, news.ReadMorePages)
 	w.seedTemplate()
 	page := "https://yildizskylab.com/duyurular/kayitlar"
+	link := page + "?utm_source=email&amp;utm_medium=email&amp;utm_campaign=kayitlar"
 	w.edit("kayitlar", func(r *news.Record) { r.CanonicalURL = page })
 	token := bearer(t, newsService, true, newsServiceRoles...)
 	body := approvedSend("kayitlar", 3, "teams", "/UYELER/ARGE/WEBLAB")
@@ -140,7 +141,7 @@ func TestAnApprovedNewsRecordGoesOnceUnderItsKey(t *testing.T) {
 		t.Fatalf("first: %d %s", first.status, first.raw)
 	}
 	if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_email = 'mehmet@example.org'
-		AND list_unsubscribe_url LIKE '%unsubscribe?t=02' AND body_html LIKE '%href="' || $2 || '"%'`, first.result.ID, page); n != 1 {
+		AND list_unsubscribe_url LIKE '%unsubscribe?t=02' AND body_html LIKE '%href="' || $2 || '"%'`, first.result.ID, link); n != 1 {
 		t.Fatal("the row has not its own unsubscribe link and the record's page")
 	}
 	if n := w.count(`SELECT count(*) FROM mail_approvals`); n != 0 {
@@ -400,13 +401,13 @@ func TestAnApprovedNewsSendLeavesOutWhoGotTheRecordAtAnOldAddress(t *testing.T) 
 // then it goes as the whole text, the answer says so, and the link is the
 // site's home page.
 func TestAnApprovedSummaryGoesWholeUntilTheSiteHasNewsPages(t *testing.T) {
-	page := "https://yildizskylab.com/duyurular/kayitlar"
+	page, tags := "https://yildizskylab.com/duyurular/kayitlar", "?utm_source=email&amp;utm_medium=email&amp;utm_campaign=kayitlar"
 	for mode, want := range map[string]struct {
 		format, link string
 		body         bool
 	}{
-		news.ReadMoreHome:  {news.FormatFull, "https://yildizskylab.com/", true},
-		news.ReadMorePages: {news.FormatSummary, page, false},
+		news.ReadMoreHome:  {news.FormatFull, "https://yildizskylab.com/" + tags, true},
+		news.ReadMorePages: {news.FormatSummary, page + tags, false},
 	} {
 		w := newNewsWorldReading(t, true, mode)
 		w.seedTemplate()
