@@ -4558,12 +4558,15 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
 
 -- Every address the sends' mail is queued to, whatever became of its row: what
 -- keeps a person who answered a form with two addresses at one mail
--- (internal/mailer/consent_gate.go, settlePersons).
+-- (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
+-- erasure emptied: core has nothing to say about no address, and who waits for
+-- its word would wait for good.
 -- name: GetSendAddresses :many
 SELECT DISTINCT task_id, recipient_email
 FROM mail_queue
 WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
-  AND channel = 'email';
+  AND channel = 'email'
+  AND recipient_email <> '';
 
 -- Puts claimed rows back to pending, nothing tried and nothing counted,
 -- to be taken again delay_ms from now: their contact consent is not known
