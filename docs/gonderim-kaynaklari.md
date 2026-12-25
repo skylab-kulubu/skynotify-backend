@@ -207,18 +207,21 @@ Zamanlanmış gönderimde iki alan daha vardır, ötekilerde boştur:
 
 Yeniden denenen gönderimde `fire_error` boştur; yalnız vazgeçilince dolar.
 
-Duraklatılan ya da iptal edilen gönderimi `stopped` söyler. `status` bundan
-etkilenmez: duraklatılan gönderim `sending` olarak kalır.
+Duraklatılan ya da iptal edilen gönderimi `stopped` söyler; okuyan önce
+`stopped`'a, sonra `status`'a bakar. Duraklatılan gönderimin `status`'u
+`sending`'dir, gitmeyen adres varsa `failed`: hata oranından kendiliğinden
+duraklayan gönderim `failed` ve `stopped: paused` döner.
 
 | `stopped` | Ne oldu | `remaining` |
 |---|---|---|
 | `paused` | duraklatıldı, sürdürülünce devam eder | bekleyen kişi (gönderilmekte olan dahil) |
-| `cancelled_partway` | başladıktan sonra iptal edildi | iptal yüzünden gitmeyen kişi |
+| `cancelled_partway` | başladıktan sonra iptal edildi | iptal yüzünden gitmeyen kişi; iptalde bekleyen kalmamışsa `0` |
 | `cancelled_before_time` | saatinden önce iptal edildi | boş: kitle hiç okunmadı |
 
 Öteki gönderimlerde ve bekleyeni kalmamış duraklatılmış gönderimde ikisi de
-boştur. `cancelled_partway` sayısı `status` `sending` iken artabilir. Eksik
-kalanlara sonradan gönderilmesi onu düşürmez.
+boştur. `cancelled_partway` sayısı, gönderilmekte olan alıcı
+(`recipient_counts.processing`) bitene kadar artabilir. Eksik kalanlara sonradan
+gönderilmesi onu düşürmez.
 
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 

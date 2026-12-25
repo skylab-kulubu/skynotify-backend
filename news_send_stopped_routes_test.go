@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
+	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 )
 
 // A News send's report says who stopped it and how many people that left out,
@@ -122,6 +124,7 @@ func TestANewsSendIsFoundByItsAudience(t *testing.T) {
 	type listed struct {
 		ID       uuid.UUID             `json:"id"`
 		Audience handlers.SendAudience `json:"audience"`
+		Source   *handlers.SendSource  `json:"source"`
 	}
 	find := func(q string, want ...uuid.UUID) {
 		t.Helper()
@@ -156,12 +159,16 @@ func TestANewsSendIsFoundByItsAudience(t *testing.T) {
 	find("arge")
 	find("ek-")
 
-	// Whatever name the list shows, it finds the send by it.
+	// Whatever name the list shows, it finds the send by it: the name is Go's
+	// (newsAudienceName), the search has its own in SQL. Every type a send takes
+	// is here; a new one fails until it has a send above and a name in both.
 	var all []listed
 	if status, _ := w.get("/v1/mail_tasks", token, &all); status != fiber.StatusOK || len(all) != 5 {
 		t.Fatalf("the list: %d, %d sends", status, len(all))
 	}
+	shown := map[string]bool{}
 	for _, item := range all {
+		shown[item.Source.AudienceType] = true
 		var items []listed
 		w.get("/v1/mail_tasks?"+url.Values{"q": {*item.Audience.Name}}.Encode(), token, &items)
 		found := false
@@ -170,6 +177,16 @@ func TestANewsSendIsFoundByItsAudience(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%q does not find its send", *item.Audience.Name)
+		}
+	}
+	audience, _ := reflect.TypeFor[requests.NewsSendAudience]().FieldByName("Type")
+	_, types, _ := strings.Cut(audience.Tag.Get("validate"), "oneof=")
+	if len(strings.Fields(types)) == 0 {
+		t.Fatal("the types a send takes are not read")
+	}
+	for _, name := range strings.Fields(types) {
+		if !shown[name] {
+			t.Errorf("no send here goes to %s: its name is not searched", name)
 		}
 	}
 }
