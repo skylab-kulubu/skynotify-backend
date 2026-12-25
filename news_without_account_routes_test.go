@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +21,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
+	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
 // News mail to the members of the current year who have no account yet
@@ -297,7 +301,8 @@ func TestWhoTurnedNewsOffWithoutAnAccountStaysOut(t *testing.T) {
 // the Account Center after their address was closed gets the next record there
 // and in the inbox, whether the closed address is the account's own or one it
 // has besides. An account alone, or a choice from before, opens nothing; and
-// closing it again is the last word again.
+// closing it again, by an old mail's link (its page or one-click), is the last
+// word again.
 func TestTurningItOnInTheAccountOpensAClosedAddress(t *testing.T) {
 	const elif, mehmet = "1a000000-0000-4000-8000-000000000061", "1a000000-0000-4000-8000-000000000002"
 	w := newNewsWorld(t, true, func(o *handlers.NewsSendOptions) { o.Inbox, o.InboxMetrics = true, &handlers.InboxMetrics{} })
@@ -310,6 +315,13 @@ func TestTurningItOnInTheAccountOpensAClosedAddress(t *testing.T) {
 	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source, created_at)
 		SELECT unnest(ARRAY ['elif@example.net', 'mehmet@example.org']), 'duyuru', 'link', now() - interval '2 hours'`)
 	closed := time.Now().Add(-2 * time.Hour)
+	ring, err := unsubscribe.NewRing(1, map[byte][]byte{1: bytes.Repeat([]byte{1}, unsubscribe.KeySize)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := unsubscribe.Config{On: true, BaseURL: "https://api.example.org", AccountURL: unsubscribe.DefaultAccountURL, Ring: ring}
+	links := fiber.New(fiber.Config{ErrorHandler: errorHandler})
+	handlers.NewUnsubscribePublicHandler(w.store, cfg).Register(links)
 	w.opened("elif@example.net", elif)
 	w.audience("members", func(people []news.Person) []news.Person {
 		return append(slices.DeleteFunc(people, func(p news.Person) bool { return p.UserID == "" }),
@@ -328,9 +340,22 @@ func TestTurningItOnInTheAccountOpensAClosedAddress(t *testing.T) {
 		{"yeniden-kapatti", closed.Add(time.Hour), true, 0},
 	} {
 		if step.again {
-			for _, address := range []string{"elif@example.net", "mehmet@example.org"} {
-				if err := w.store.Unsubscribe(context.Background(), address, "duyuru"); err != nil {
-					t.Fatal(err)
+			for address, leave := range map[string]url.Values{
+				"elif@example.net":   {"eylem": {"cikis"}},
+				"mehmet@example.org": {"List-Unsubscribe": {"One-Click"}},
+			} {
+				link, ok := cfg.Link(address)
+				if !ok {
+					t.Fatal("no link")
+				}
+				path := strings.TrimPrefix(link, cfg.BaseURL)
+				if _, page := call(t, links, fiber.MethodGet, path); !strings.Contains(page, `value="cikis"`) || strings.Contains(page, "almayacak") {
+					t.Errorf("%s cannot leave again: %s", address, page)
+				}
+				request := httptest.NewRequest(fiber.MethodPost, path, strings.NewReader(leave.Encode()))
+				request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationForm)
+				if response, err := links.Test(request); err != nil || response.StatusCode != fiber.StatusOK {
+					t.Fatalf("%s leaves: %v %v", address, response, err)
 				}
 			}
 		}

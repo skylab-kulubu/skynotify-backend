@@ -18517,7 +18517,7 @@
         },
         "/u/{token}": {
             "get": {
-                "description": "Shows a page and changes nothing (mail scanners open the link): the masked address and one button, or, when the address is already out, a button to resubscribe. HEAD answers the same without a body.",
+                "description": "Shows a page and changes nothing (mail scanners open the link): the masked address and one button, or, when the address left before, buttons to leave again and to resubscribe. HEAD answers the same without a body.",
                 "operationId": "unsubscribePage",
                 "responses": {
                     "200": {
@@ -18560,7 +18560,7 @@
                 }
             ],
             "post": {
-                "description": "List-Unsubscribe=One-Click (a mail client's one-click) or eylem=cikis (the page's button) records the address out of the duyuru stream; eylem=geri resubscribes it. Repeating a POST answers as the first.",
+                "description": "List-Unsubscribe=One-Click (a mail client's one-click) or eylem=cikis (the page's button) records the address out of the duyuru stream; eylem=geri resubscribes it. Repeating a POST answers as the first; leaving again renews the record's time.",
                 "operationId": "unsubscribe",
                 "requestBody": {
                     "content": {

@@ -347,8 +347,12 @@ geçer: core alıcının yanında, kişinin gönderimin kategorisini Hesap Merke
 kendisinin açtığı zamanı verir (`turnedOnAt`). Kayıt bundan eskiyse posta ve gelen
 kutusu öğesi gider. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
 hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıcının
-adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa kayıt yine geçerlidir.
+adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa (eski postanın
+bağlantısından da, tek tıkla da) `created_at` yenilenir ve kayıt yine geçerlidir.
 Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
+Bilinen sınır: kulüp duyurusu üyede varsayılan olarak açıktır; Hesap
+Merkezi'nde anahtar zaten açık göründüğü için kişinin onu kapatıp yeniden açması
+gerekir.
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
@@ -371,7 +375,8 @@ Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
 (OpenAPI: [unsubscribe-public.openapi.yaml](unsubscribe-public.openapi.yaml)).
 - `GET` hiçbir şey yazmaz (tarayıcılar ve posta tarayıcıları açar): "Bu adres
   SKY LAB duyuru postalarından çıkarılsın mı?", maskeli adres (`a…@example.com`),
-  tek düğme; kayıt varsa "Çıkarıldı" ve "Yeniden abone ol". Hesap Merkezi'nin
+  tek düğme; kayıt varsa "Daha önce çıktın", "Duyurulardan çık" (kaydın zamanını
+  yeniler) ve "Yeniden abone ol". Hesap Merkezi'nin
   iletişim tercihleri bağlantısı (`SKYNOTIFY_UNSUBSCRIBE_ACCOUNT_URL`, varsayılan
   `https://my.yildizskylab.com/communication-preferences`).
 - `POST` gövdesi `List-Unsubscribe=One-Click` (form-encoded ya da multipart):
