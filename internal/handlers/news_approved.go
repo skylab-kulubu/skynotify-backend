@@ -432,8 +432,8 @@ type NewsSendReport struct {
 	ID        uuid.UUID `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 	// The send's derived status, as on GET /mail_tasks/{id}.
-	Status      SendStatus     `json:"status" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
-	CancelledAt *time.Time     `json:"cancelled_at" extensions:"x-nullable"`
+	Status      SendStatus `json:"status" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
+	CancelledAt *time.Time `json:"cancelled_at" extensions:"x-nullable"`
 	// When the send goes out, while it waits for its time (status scheduled); null otherwise.
 	ScheduledAt *time.Time `json:"scheduled_at" extensions:"x-nullable"`
 	// Why the send could not go out (status fire_failed), as schedule.error of GET /mail_tasks/{id} says it; null otherwise, also while a failed attempt is tried again.
