@@ -609,9 +609,11 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *
 }
 
 // alone says the send mails row's person at no other address: not at the one
-// their consent names nor at another that goes by a consent of its own, and
-// of the rest the first in order is the one that goes, so that every turn and
-// every process picks the same. Not known, it asks core whose the others are.
+// their consent names nor at another that goes without it (by a consent of its
+// own, as a Member's or a year member's), and of the rest the first in order is
+// the one that goes, so that every turn and every process picks the same as
+// long as the person's addresses and consent do not change while the send goes
+// out. Not known, it asks core whose the others are.
 func (c *consentCache) alone(row gatedRow, others []string) (alone, known bool) {
 	known = true
 	for _, other := range others {
@@ -627,7 +629,7 @@ func (c *consentCache) alone(row gatedRow, others []string) (alone, known bool) 
 			known = false
 			continue
 		}
-		if account.Sub == row.person && (c.invited[other] || other < row.address) {
+		if account.Sub == row.person && (c.invited[other] || account.exempts(row) || other < row.address) {
 			return false, true
 		}
 	}

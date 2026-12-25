@@ -595,7 +595,9 @@ type Querier interface {
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
 	// Every address the sends' mail is queued to, whatever became of its row: what
 	// keeps a person who answered a form with two addresses at one mail
-	// (internal/mailer/consent_gate.go, settlePersons).
+	// (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
+	// erasure emptied: core has nothing to say about no address, and who waits for
+	// its word would wait for good.
 	GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendAddressesRow, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.

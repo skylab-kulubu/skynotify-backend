@@ -139,8 +139,10 @@ izni olan kişiye gider:
   o hesaba ait olduğunu doğruladığı öteki adreslerde de geçer (örneğin forma
   yazılan okul adresi). Hesapsız verilmiş rıza yalnız verildiği adreste geçer.
   Rızası bu yolla geçen kişiye bir gönderimden tek posta gider: rızanın adresi
-  ya da kendi rızası olan başka bir adresi de aynı gönderimdeyse yalnız orası,
-  değilse adreslerinin alfabetik ilki alır. Rızanın adresi duyuru akışından
+  ya da kendi başına geçen (kendi rızası ya da aidat kaydı olan) başka bir
+  adresi de aynı gönderimdeyse yalnız orası, değilse adreslerinin alfabetik
+  ilki alır. Kişinin adresleri ve izni gönderim sırasında değişmedikçe her
+  turda aynı adres seçilir. Rızanın adresi duyuru akışından
   çıkmışsa kişinin öteki adreslerine de gitmez (`suppressed: unsubscribed`).
   Kulüp üyesinde ve yıl üyesinde rıza aranmaz, tercih kuralı geçerlidir
   ("Toplu postada tercih"); aidat kaydı olan ama hesabı olmayan adreste

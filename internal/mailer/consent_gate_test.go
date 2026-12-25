@@ -803,6 +803,78 @@ func TestAnAccountsConsentCoversTheirVerifiedAddresses(t *testing.T) {
 	}
 }
 
+// The mail that went to one of the person's addresses keeps the one that comes
+// after it back, though it waits no more.
+func TestAPersonsAddressAfterTheirMailWentGetsNone(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("deniz@std.example.edu", "deniz.kisisel@example.com")...)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := db.Conn.Exec(context.Background(), sql, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE mail_queue SET next_attempt_at = NOW() + INTERVAL '1 hour' WHERE task_id = $1 AND recipient_email = 'deniz@std.example.edu'`)
+	if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken["deniz.kisisel@example.com"].ID == uuid.Nil {
+		t.Fatalf("the personal address: taken %d, want it alone", len(taken))
+	}
+	exec(`UPDATE mail_queue SET status = 'sent', sent_at = NOW() WHERE task_id = $1 AND recipient_email = 'deniz.kisisel@example.com'`)
+	exec(`UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1 AND recipient_email = 'deniz@std.example.edu'`)
+	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
+		t.Errorf("the School e-mail after it: taken %d, want none", len(taken))
+	}
+	if got := rowTo(t, db, task, "deniz@std.example.edu"); got.status != "failed" || got.error != samePerson {
+		t.Errorf("the School e-mail: %+v, want it held", got)
+	}
+}
+
+// Of the person's addresses of one turn, the one that goes without the
+// account's consent, by a consent of its own or by the year's fee recorded for
+// it, is the one that goes, whatever the order.
+func TestAPersonsAddressThatGoesByItselfIsTheirMail(t *testing.T) {
+	captureMailerLogs(t)
+	const school, personal = "deniz@std.example.edu", "deniz.kisisel@example.com"
+	for name, change := range map[string]func(core *fakeConsents){
+		"a consent of its own": func(core *fakeConsents) {
+			core.audiences[consent.PurposeEventInvitations] = append(core.audiences[consent.PurposeEventInvitations],
+				consent.Item{Email: school, TextVersion: "davet-v2", WithdrawURL: denizWithdraw})
+		},
+		"the year's fee": func(core *fakeConsents) { core.yearMembers = map[string]bool{school: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			core := denizCore()
+			change(core)
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(personal, school)...)
+			if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken[school].ID == uuid.Nil {
+				t.Errorf("taken %d, want the School e-mail alone", len(taken))
+			}
+		})
+	}
+}
+
+// A row Account erasure emptied has no address to ask core about: the person
+// beside it gets their mail and the send ends.
+func TestAnErasedRespondentsRowHoldsNoOneUp(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("silinen@example.com", "deniz@std.example.edu")...)
+	if _, err := db.Conn.Exec(context.Background(),
+		`UPDATE mail_queue SET status = 'sent', sent_at = NOW(), recipient_email = '', subject = '', body = '' WHERE task_id = $1 AND recipient_email = 'silinen@example.com'`, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken["deniz@std.example.edu"].ID == uuid.Nil {
+		t.Errorf("taken %d, want the School e-mail", len(taken))
+	}
+	if n := count(t, db, `SELECT count(*)::int FROM mail_queue WHERE status = 'pending'`); n != 0 {
+		t.Errorf("%d rows still wait", n)
+	}
+}
+
 // Nothing else reaches the other address: not a consent that does not cover
 // the announcements or waits for its renewal, not one given for an address
 // alone, not a person who turned the announcements off, at core or at the

@@ -6118,6 +6118,7 @@ SELECT DISTINCT task_id, recipient_email
 FROM mail_queue
 WHERE task_id = ANY ($1::uuid[])
   AND channel = 'email'
+  AND recipient_email <> ''
 `
 
 type GetSendAddressesRow struct {
@@ -6127,7 +6128,9 @@ type GetSendAddressesRow struct {
 
 // Every address the sends' mail is queued to, whatever became of its row: what
 // keeps a person who answered a form with two addresses at one mail
-// (internal/mailer/consent_gate.go, settlePersons).
+// (internal/mailer/consent_gate.go, settlePersons). Not the rows Account
+// erasure emptied: core has nothing to say about no address, and who waits for
+// its word would wait for good.
 func (q *Queries) GetSendAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendAddressesRow, error) {
 	rows, err := q.db.Query(ctx, getSendAddresses, taskIds)
 	if err != nil {
