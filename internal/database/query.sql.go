@@ -5403,6 +5403,7 @@ SELECT (SELECT count(*) FROM sends)::bigint AS sends,
                              FROM mail_tasks mt
                              WHERE mt.source_ref = $1::text
                                AND mt.cancelled_at IS NULL
+                               AND mt.schedule_state IS DISTINCT FROM 'fire_failed'
                                AND mt.schedule_state IN ('scheduled', 'firing')))::boolean AS waiting,
        t.first_sent_at::timestamptz         AS first_sent_at,
        t.last_sent_at::timestamptz          AS last_sent_at,
