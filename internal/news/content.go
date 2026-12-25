@@ -161,7 +161,9 @@ func (o MailOptions) readMore(record Record) string {
 
 // Variables are the club.news template's variables for a send of record.
 // They are the same for every recipient. Each recipient's own
-// AudienceReason, CategoryLabel and UnsubscribeUrl come from core.
+// AudienceReason, CategoryLabel and UnsubscribeUrl come from core. The links
+// to our own pages say they were opened from this record's mail (tagLink);
+// record itself is not changed.
 func Variables(record Record, format, subject, preheader string, options MailOptions) map[string]any {
 	full := format == FormatFull
 	if strings.TrimSpace(preheader) == "" {
@@ -178,15 +180,15 @@ func Variables(record Record, format, subject, preheader string, options MailOpt
 		"HeroAlt":     record.HeroAlt,
 		"CtaHref":     "",
 		"CtaLabel":    "",
-		"ReadMoreUrl": options.readMore(record),
+		"ReadMoreUrl": tagLink(options.readMore(record), record.Slug),
 		"KindLabel":   KindLabel(record.Kind),
 	}
 	if full {
-		vars["BodyHtml"] = BodyHTML(record.Body)
+		vars["BodyHtml"] = tagBody(BodyHTML(record.Body), record.Slug)
 	}
 	if record.Cta != nil {
 		if href := webLink(record.Cta.Href); href != "" {
-			vars["CtaHref"] = href
+			vars["CtaHref"] = tagLink(href, record.Slug)
 			vars["CtaLabel"] = record.Cta.Label
 			if record.Cta.Label == "" {
 				vars["CtaLabel"] = "Bağlantıyı aç"
