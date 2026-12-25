@@ -4918,7 +4918,22 @@ func (q *Queries) GetNewsResendSource(ctx context.Context, id uuid.UUID) (GetNew
 }
 
 const getNewsResults = `-- name: GetNewsResults :one
-WITH recipients AS (SELECT q.id,
+WITH linked AS (SELECT q.id, q.task_id
+                FROM mail_queue q
+                WHERE q.source_ref = $1::text),
+     erased AS (SELECT q.id
+                FROM mail_queue q
+                WHERE q.task_id IN (SELECT l.task_id
+                                    FROM linked l
+                                    UNION
+                                    SELECT mt.id
+                                    FROM mail_tasks mt
+                                    WHERE mt.source_ref = $1::text
+                                      AND mt.cancelled_at IS NULL)
+                  AND q.source_ref IS NULL
+                  AND q.recipient_email = ''
+                  AND q.status = 'sent'),
+     recipients AS (SELECT q.id,
                            q.task_id,
                            q.status,
                            q.sent_at,
@@ -4931,7 +4946,7 @@ WITH recipients AS (SELECT q.id,
                                AND q.tracking_disabled_at IS NOT NULL AND q.recipient_email <> '')       AS closed
                     FROM mail_queue q
                              JOIN mail_tasks mt ON mt.id = q.task_id
-                    WHERE q.source_ref = $1::text),
+                    WHERE q.id IN (SELECT l.id FROM linked l UNION ALL SELECT x.id FROM erased x)),
      sends AS (SELECT mt.id, mt.tracking_requested
                FROM mail_tasks mt
                WHERE mt.id IN (SELECT r.task_id FROM recipients r)),
@@ -5007,7 +5022,8 @@ type GetNewsResultsRow struct {
 // record's source_ref: an address has at most one (idx_mail_queue_news_once),
 // so no recipient is in the sum twice. A row that gave its source_ref up
 // (cancelled, or failed for a while with no retry left) is no recipient, nor
-// is one never queued to go.
+// is one never queued to go. An erased account's row gives it up too: one
+// whose mail went out still counts, found by its send (erased).
 //
 // waiting: a row is still to go out, or a send of the record waits for its
 // time (it has no rows yet).

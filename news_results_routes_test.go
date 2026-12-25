@@ -132,12 +132,12 @@ func (w *resultsWorld) event(email string, position int, automated bool) {
 }
 
 // erase leaves a sent row as Account erasure does: its token closed, its
-// events deleted, its address emptied.
+// events deleted, its address emptied and the record given up.
 func (w *resultsWorld) erase(email string) {
 	w.t.Helper()
 	w.exec(`DELETE FROM mail_tracking_events e USING mail_queue q WHERE q.id = e.queue_id AND q.recipient_email = $1`, email)
 	w.exec(`UPDATE mail_queue SET tracking_token = NULL, tracking_disabled_at = now(), recipient_sub = NULL,
-		recipient_email = '' WHERE recipient_email = $1`, email)
+		source_ref = NULL, recipient_email = '' WHERE recipient_email = $1`, email)
 }
 
 func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
@@ -191,9 +191,6 @@ func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
 	w.expect("old untracked", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":1,"openers":1,"clickers":null,"settled":true}`)
 
 	// Everyone tracked is erased: the tracked mail went out, and a real 0 is left.
-	// (idx_mail_queue_news_once takes one emptied address: Ayşe's row, untracked
-	// by now, gets another.)
-	w.exec(`UPDATE mail_queue SET recipient_email = 'eski@example.org' WHERE recipient_email = ''`)
 	w.erase("zeynep@example.org")
 	w.expect("all erased", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":0,"openers":0,"clickers":null,"settled":true}`)
 

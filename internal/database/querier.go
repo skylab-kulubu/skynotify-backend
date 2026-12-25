@@ -487,7 +487,8 @@ type Querier interface {
 	// record's source_ref: an address has at most one (idx_mail_queue_news_once),
 	// so no recipient is in the sum twice. A row that gave its source_ref up
 	// (cancelled, or failed for a while with no retry left) is no recipient, nor
-	// is one never queued to go.
+	// is one never queued to go. An erased account's row gives it up too: one
+	// whose mail went out still counts, found by its send (erased).
 	//
 	// waiting: a row is still to go out, or a send of the record waits for its
 	// time (it has no rows yet).
