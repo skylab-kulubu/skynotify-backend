@@ -19,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
+	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
 )
 
 // MailsSendRole sends mail without Mail onayı. A person holding it with
@@ -385,7 +386,7 @@ func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRe
 		audience.People = slices.DeleteFunc(audience.People, func(p news.Person) bool {
 			sub, err := uuid.Parse(p.UserID)
 			closed, left := off[sub]
-			return err == nil && left && !p.TurnedOnAt.After(closed)
+			return err == nil && left && unsubscribe.Closed(closed, p.TurnedOnAt)
 		})
 		audience.Skipped.OptedOut += all - len(audience.People)
 	}

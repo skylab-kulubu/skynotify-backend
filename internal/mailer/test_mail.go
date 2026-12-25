@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,9 @@ import (
 //     its outcome is written (mail_tasks.erase_after_send).
 //   - It asks less of an address and holds more. A test is nobody's own
 //     transaction, so an address a bounce suppressed or that left the duyuru
-//     stream gets none, whatever the template or the purpose. Core's
+//     stream gets none, whatever the template or the purpose; a duyuru test
+//     goes, as its send would, once the person turned the category on
+//     themselves since. Core's
 //     preference and, for a promotional mail, its consent hold it as they hold
 //     the send's. An address without an account needs no announcement consent:
 //     the sender picked it by hand. The dispatcher looks at all of it again
@@ -334,13 +337,14 @@ func (m *mailerImpl) testSkips(ctx context.Context, q *database.Queries, address
 	if err != nil {
 		return nil, err
 	}
-	unsubscribed := map[string]bool{}
+	leftAt := map[string]time.Time{}
 	for _, l := range left {
-		unsubscribed[l.Address] = true
+		leftAt[l.Address] = l.CreatedAt
 	}
 	skipped, seen := make([]string, len(addresses)), map[string]bool{}
 	for i, address := range addresses {
 		answer, _ := verdicts.of(nil, address)
+		closedAt, left := leftAt[keys[i]]
 		switch {
 		case seen[keys[i]]:
 			skipped[i] = TestSkipDuplicate
@@ -348,7 +352,7 @@ func (m *mailerImpl) testSkips(ctx context.Context, q *database.Queries, address
 			skipped[i] = TestSkipReserved
 		case suppressed[keys[i]]:
 			skipped[i] = TestSkipSuppressed
-		case unsubscribed[keys[i]]:
+		case left && unsubscribe.Closed(closedAt, answer.TurnedOnAt):
 			skipped[i] = TestSkipUnsubscribed
 		case answer.Matched && !answer.Allowed:
 			skipped[i] = answer.Reason

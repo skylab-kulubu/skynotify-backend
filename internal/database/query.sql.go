@@ -6539,7 +6539,7 @@ WHERE q.id = ANY ($1::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = $2::text
-  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+  AND ((q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL OR q.preference_checked_at IS NOT NULL)
     AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE
 `
 
@@ -6559,11 +6559,12 @@ type GetUnsubscribedClaimedRowsRow struct {
 // The e-mail rows among ids, claimed by claimed_by, whose address left the
 // duyuru stream, with their send's template's key and whether it is a system
 // template (mailer.LaneOf: account mail is never in the duyuru stream). A
-// record older than a News send's row to an account is no reason: it was read
-// as the row was queued, and the row went past it because the person turned the
-// announcement on themselves since (commonMailRow.unsubscribed); any other was
-// written failed then. One written within a minute of that still counts: the
-// queueing may have missed it.
+// record older than the row of an account core was asked about (a News send's,
+// or one with preference_checked_at) is no reason: it was read as the row was
+// queued, and the row went past it because the person turned the category on
+// themselves since (commonMailRow.unsubscribed); any other was written failed
+// then. One written within a minute of that still counts: the queueing may have
+// missed it.
 func (q *Queries) GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error) {
 	rows, err := q.db.Query(ctx, getUnsubscribedClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {
