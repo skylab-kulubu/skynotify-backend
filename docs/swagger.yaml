@@ -2297,6 +2297,15 @@ components:
         updated_at:
           type: string
       type: object
+    handlers.NewsAddressClosure:
+      properties:
+        closed_at:
+          description: When the person last closed News mail from a mail's own link.
+            Null while it is open.
+          example: "2026-12-20T09:00:00Z"
+          type: string
+          x-nullable: true
+      type: object
     handlers.NewsResults:
       properties:
         clickers:
@@ -5242,6 +5251,26 @@ components:
             the send''s report.'
           example: bilet-gecekodu-2026.pdf
           type: string
+      type: object
+    requests.NewsAddressClosure:
+      properties:
+        email:
+          description: The address the account's mail goes to.
+          example: ayse@example.com
+          maxLength: 320
+          type: string
+        other_emails:
+          description: The account's other verified addresses, at most 5.
+          example:
+          - ayse@std.example.edu
+          items:
+            type: string
+          maxItems: 5
+          type: array
+          uniqueItems: false
+      required:
+      - email
+      - other_emails
       type: object
     requests.NewsSendAudience:
       properties:
@@ -11835,6 +11864,66 @@ paths:
       summary: Send a finished News send to who was missing from it
       tags:
       - Haber gönderimleri
+  /news_sends/address-closure:
+    post:
+      description: 'Application permission: only core''s service account token (client
+        credentials; client_id = azp = core) with skynotify:news:send. A person''s
+        token and another service''s are refused with 403 whatever roles they hold
+        (Kişinin token''ı rolü taşısa da 403 alır). core asks with the caller''s own
+        verified addresses, to show their communication preferences as the next send
+        would apply them: closed_at is when the person last closed the announcements
+        from a mail''s own link, at any of these addresses. A category they turned
+        on themselves after that is open again. A bounced address is not in it: that
+        is no choice of the person. Nothing is written and no address is logged.'
+      operationId: getNewsAddressClosure
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/requests.NewsAddressClosure'
+              description: One account's verified addresses
+              summary: addresses
+        description: One account's verified addresses
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.NewsAddressClosure'
+          description: OK
+          headers:
+            Cache-Control:
+              description: no-store
+              schema:
+                type: string
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: validation.error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'server.forbidden: no skynotify:news:send, or not core''s service
+            account; auth.service_account_required: a person''s token'
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+        x-badges:
+        - name: Uygulama izni (yalnız servis hesabı)
+      security:
+      - keycloakApp:
+        - skynotify:news:send
+      summary: Since when News mail is closed to an account's addresses
+      tags:
+      - Servisler arası
   /news_sends/approved:
     post:
       description: 'Application permission: only core''s service account token (client

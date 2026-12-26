@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
@@ -229,7 +230,7 @@ func TestResolveReadsTheWholeAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		fmt.Fprint(w, `{"results":[
-			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000001","allowed":true,"reason":null,"unsubscribeUrl":"https://api.example.org/v1/communication-preferences/unsubscribe?t=a"},
+			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000001","allowed":true,"reason":null,"unsubscribeUrl":"https://api.example.org/v1/communication-preferences/unsubscribe?t=a","turnedOnAt":"2026-12-25T09:00:00Z"},
 			{"matched":false},
 			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000002","allowed":false,"reason":"opted_out"},
 			{"matched":true,"allowed":false,"reason":"ambiguous"}]}`)
@@ -249,7 +250,8 @@ func TestResolveReadsTheWholeAnswer(t *testing.T) {
 		t.Errorf("recipients %s", asked)
 	}
 	want := []consent.Result{
-		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000001", Allowed: true, UnsubscribeURL: "https://api.example.org/v1/communication-preferences/unsubscribe?t=a"},
+		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000001", Allowed: true, UnsubscribeURL: "https://api.example.org/v1/communication-preferences/unsubscribe?t=a",
+			TurnedOnAt: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)},
 		{},
 		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000002", Reason: "opted_out"},
 		{Matched: true, Reason: "ambiguous"},

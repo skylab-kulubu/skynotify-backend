@@ -273,6 +273,22 @@ döner.
 - `settled: false`: bekleyen ya da gönderilmekte olan posta, duraklatılmış
   gönderim ya da saati bekleyen gönderim var.
 
+**Kapalı adres: `POST /v1/news_sends/address-closure`.** core, Hesap Merkezi'nin
+iletişim tercihleri ekranını hazırlarken kişinin kendi doğrulanmış adreslerini
+gövdede verir (`email`: postanın gittiği adres, `other_emails`: ötekiler, en çok
+5) ve duyuruların bu kişiye ne zaman kapandığını alır (`closed_at`; açıksa
+`null`). Cevap bu adreslerin çıkış kayıtlarının en yenisidir: kişi hangi
+adresinden, hangi postanın bağlantısından çıktıysa çıksın, hesabı o sırada
+olsun olmasın. Kişi bir türü bundan sonra kendisi açtıysa o türün postası gider
+([son söz](amac-riza-ve-cikis.md#tek-tık-çıkış-ucu-skynotify_unsubscribe_link-mail_unsubscribes)),
+o yüzden anahtar ancak öyleyken açık görünür.
+
+- Yalnız `core` servis hesabı, `skynotify:news:send` ile. Kişi soramaz; core
+  yalnız soran kişinin kendi adreslerini gönderir.
+- Geri dönen posta engeli burada yoktur: kişinin seçimi değildir, anahtarı
+  açmak da kaldırmaz. Kişi onu `GET /v1/me/email-delivery` ile görür.
+- Hiçbir şey yazmaz, günlüğe adres düşmez.
+
 ## Ekip postası (`SKYNOTIFY_TEAM_SEND`, `GET /v1/me/team_audiences`)
 
 Leader kendi ekibine ya da altındaki alt ekiplere Mail onayıyla posta

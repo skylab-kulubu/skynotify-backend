@@ -42,8 +42,17 @@ import (
 //     row waits (as the contact consents' rows do, consent_gate.go). A row
 //     core still has not answered about after preferenceUndecidedAfter while
 //     core fails is written failed, "preference: unavailable" (undecided,
-//     not skipped). An address without an account waits for nothing: its
-//     unsubscribe record is read there anyway (unsubscribe.go).
+//     not skipped). An address without an account waits for nothing, core
+//     down or not: its unsubscribe record is read there anyway
+//     (unsubscribe.go). Whether it became somebody's since it was queued is so
+//     not asked: an account opened in between, whose person closed another
+//     address, gets that one mail.
+//   - Whose the addresses closed to the stream are is asked with the
+//     recipients, both times: a closure is its person's, whichever address of
+//     theirs the mail goes to, until they turn the category on themselves
+//     (unsubscribe.PeopleWhoClosed, the one rule: a News send goes by it, and
+//     the Account Center shows it). While core has not said whose one is, the
+//     row waits.
 //   - The safety net: a duyuru row without a link is never sent; it is
 //     written failed, unsubscribe_missing.
 //   - A test mail to its own sender's verified address alone (self_test, a
@@ -178,12 +187,17 @@ type PreferenceVerdicts struct {
 	category string
 	results  map[string]consent.Result
 	at       time.Time
+	// closed: the accounts whose person closed the stream.
+	closed unsubscribe.People
 }
 
 // of is core's answer about the recipient with sub (nil: not known) and
 // address; false when it was not asked about. A row can carry the account
 // Keycloak found for an address core was asked about by the address alone
-// (openedSend.accountsByAddress): that answer is its.
+// (openedSend.accountsByAddress): that answer is its, unless core matched
+// another account. The address changed hands since one of them read it, and the
+// answer's link would turn somebody else's mail off: the row goes without one,
+// and so not at all (unsubscribeMissingError).
 func (v *PreferenceVerdicts) of(sub *uuid.UUID, address string) (consent.Result, bool) {
 	if v == nil {
 		return consent.Result{}, false
@@ -191,8 +205,22 @@ func (v *PreferenceVerdicts) of(sub *uuid.UUID, address string) (consent.Result,
 	result, ok := v.results[recipientKey(sub, address)]
 	if !ok && sub != nil {
 		result, ok = v.results[recipientKey(nil, address)]
+		if result.Sub != "" && !strings.EqualFold(result.Sub, sub.String()) {
+			return consent.Result{}, false
+		}
 	}
 	return result, ok
+}
+
+// closedAt is when the person of the recipient with sub and address last closed
+// the stream, at whichever address of theirs; zero when they did not, or no
+// account is known.
+func (v *PreferenceVerdicts) closedAt(sub *uuid.UUID, address string) time.Time {
+	result, _ := v.of(sub, address)
+	if result.Sub == "" {
+		return time.Time{}
+	}
+	return v.closed.LastClosed(result.Sub)
 }
 
 // Allows says the recipient with sub and address may get the send as far as
@@ -267,6 +295,18 @@ func (m *mailerImpl) ResolvePreferences(ctx context.Context, purpose SendPurpose
 		verdicts.at = m.preferenceCache.now()
 		return verdicts, nil
 	}
+	closures, err := m.db.ListClosedAddresses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the addresses closed to the duyuru stream: %w", err)
+	}
+	recipientsAsked := len(asked)
+	for _, closure := range closures {
+		if key := recipientKey(nil, closure.Address); !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+			asked = append(asked, askedRecipient(nil, closure.Address))
+		}
+	}
 	if m.preferences.Core == nil {
 		m.logger.Warn().Msg("Bulk preference check: no core to ask (CORE_URL): the send is refused")
 		return nil, ErrPreferenceUnavailable
@@ -290,12 +330,17 @@ func (m *mailerImpl) ResolvePreferences(ctx context.Context, purpose SendPurpose
 		}
 		for i, result := range results {
 			verdicts.results[keys[start+i]] = result
-			counts[verdictCount(result)]++
+			if start+i < recipientsAsked {
+				counts[verdictCount(result)]++
+			}
 		}
 	}
+	verdicts.closed = unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
+		return verdicts.results[recipientKey(nil, address)].Sub, true
+	})
 	verdicts.at = m.preferenceCache.now()
 	m.preferenceCache.remember(category, verdicts.results, verdicts.at)
-	m.logger.Info().Str("event", "bulk_preference_resolve").Int("asked", len(asked)).Int("allowed", counts["allowed"]).
+	m.logger.Info().Str("event", "bulk_preference_resolve").Int("asked", recipientsAsked).Int("closed_addresses", len(closures)).Int("allowed", counts["allowed"]).
 		Int("no_account", counts["no_account"]).Int("opted_out", counts[consent.ReasonOptedOut]).
 		Int("inactive", counts[consent.ReasonInactive]).Int("ambiguous", counts[consent.ReasonAmbiguous]).
 		Dur("took", time.Since(started)).Msg("Bulk preference check: core answered")
@@ -408,6 +453,11 @@ type checkedRow struct {
 	category  string
 	key       string
 	recipient consent.Recipient
+	// closable: the closures apply (a notification has its own category, which
+	// they do not close). own is when the row's own address was closed, zero
+	// while it is open.
+	closable bool
+	own      time.Time
 }
 
 // preferenceVerdict is what the dispatcher decides about the rows of a turn.
@@ -417,11 +467,56 @@ type preferenceVerdict struct {
 	waiting []gatedRow
 }
 
+// need notes a recipient the next fetch asks about.
+func (c *preferenceCache) need(category, key string, recipient consent.Recipient) {
+	if c.needs == nil {
+		c.needs = map[string]map[string]consent.Recipient{}
+	}
+	if c.needs[category] == nil {
+		c.needs[category] = map[string]consent.Recipient{}
+	}
+	c.needs[category][key] = recipient
+}
+
+// holder is whose address is now, as the cache has it for category: "" is
+// nobody's. known is false while core has not said, and the next fetch asks.
+func (c *preferenceCache) holder(category, address string) (sub string, known bool) {
+	key := recipientKey(nil, address)
+	verdict, ok := c.verdicts[verdictKey(category, key)]
+	if !ok || !c.fresh(verdict.at) {
+		c.need(category, key, askedRecipient(nil, address))
+		return "", false
+	}
+	return verdict.result.Sub, true
+}
+
+// closed says whether the stream is closed to row, whom core allows it
+// (result): its person closed it (people), or its address left it and is another
+// account's now, whose person's choice this is not. known false: core has not
+// said yet whose one of the closed addresses is.
+func (c *preferenceCache) closed(row checkedRow, result consent.Result, people unsubscribe.People) (closed, known bool) {
+	if !row.closable {
+		return false, true
+	}
+	if !row.own.IsZero() {
+		if sub, ok := c.holder(row.category, row.address); ok {
+			turnedOnAt := result.TurnedOnAt
+			if sub != "" && !strings.EqualFold(sub, result.Sub) {
+				turnedOnAt = time.Time{}
+			}
+			closed = unsubscribe.Closed(row.own, turnedOnAt)
+		}
+	}
+	return closed || people.Closed(result.Sub, result.TurnedOnAt), !people.Unknown
+}
+
 // decide sorts the rows by what the cache knows, and notes what it does not.
-func (c *preferenceCache) decide(rows []checkedRow) preferenceVerdict {
+// closures are the stream's closed addresses.
+func (c *preferenceCache) decide(rows []checkedRow, closures []database.ListClosedAddressesRow) preferenceVerdict {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v := preferenceVerdict{held: map[uuid.UUID]string{}, checked: map[time.Time][]uuid.UUID{}}
+	people := map[string]unsubscribe.People{}
 	for _, row := range rows {
 		if at, ok := c.gone[row.category]; ok && c.fresh(at) {
 			v.held[row.id] = preferenceCategoryGoneError
@@ -430,19 +525,28 @@ func (c *preferenceCache) decide(rows []checkedRow) preferenceVerdict {
 		verdict, ok := c.verdicts[verdictKey(row.category, row.key)]
 		switch {
 		case !ok || !c.fresh(verdict.at):
-			if c.needs == nil {
-				c.needs = map[string]map[string]consent.Recipient{}
-			}
-			if c.needs[row.category] == nil {
-				c.needs[row.category] = map[string]consent.Recipient{}
-			}
-			c.needs[row.category][row.key] = row.recipient
+			c.need(row.category, row.key, row.recipient)
 			v.waiting = append(v.waiting, row.gatedRow)
 		// No account any more (an address unverified since): its link and
 		// SkyNotify's record still apply.
 		case !verdict.result.Matched:
+			if row.closable && !row.own.IsZero() {
+				v.held[row.id] = unsubscribedError
+			}
 		case verdict.result.Allowed:
-			v.checked[verdict.at] = append(v.checked[verdict.at], row.id)
+			if _, ok := people[row.category]; !ok && row.closable {
+				people[row.category] = unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
+					return c.holder(row.category, address)
+				})
+			}
+			switch closed, known := c.closed(row, verdict.result, people[row.category]); {
+			case closed:
+				v.held[row.id] = unsubscribedError
+			case !known:
+				v.waiting = append(v.waiting, row.gatedRow)
+			default:
+				v.checked[verdict.at] = append(v.checked[verdict.at], row.id)
+			}
 		default:
 			v.held[row.id] = preferenceErrorPrefix + verdict.result.Reason
 		}
@@ -491,7 +595,7 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
-		checked = append(checked, checkedRow{gatedRow: gated, category: *row.Category,
+		checked = append(checked, checkedRow{gatedRow: gated, category: *row.Category, closable: !row.Notification,
 			key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)})
 	}
 	if len(missing) == 0 && len(checked) == 0 {
@@ -500,7 +604,11 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 	if err := m.writePreferenceHeld(ctx, q, logger, missing); err != nil {
 		return nil, err
 	}
-	v := m.preferenceCache.decide(checked)
+	closures, err := readClosures(ctx, q, checked)
+	if err != nil {
+		return nil, err
+	}
+	v := m.preferenceCache.decide(checked, closures)
 	if err := m.writePreferenceHeld(ctx, q, logger, v.held); err != nil {
 		return nil, err
 	}
@@ -536,6 +644,26 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 		kept = append(kept, row)
 	}
 	return kept, nil
+}
+
+// readClosures reads the duyuru stream's record as it is now: when each row's
+// own address was closed (checkedRow.own), and every closed address.
+func readClosures(ctx context.Context, q *database.Queries, rows []checkedRow) ([]database.ListClosedAddressesRow, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	closures, err := q.ListClosedAddresses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the addresses closed to the duyuru stream: %w", err)
+	}
+	own := make(map[string]time.Time, len(closures))
+	for _, closure := range closures {
+		own[closure.Address] = closure.CreatedAt
+	}
+	for i := range rows {
+		rows[i].own = own[rows[i].address]
+	}
+	return closures, nil
 }
 
 // writePreferenceHeld writes the held rows failed with their reason, nothing

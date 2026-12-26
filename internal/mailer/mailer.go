@@ -135,7 +135,8 @@ type RecipientInfo struct {
 	InboxOnly bool
 	// TurnedOnAt is when the account's person last turned the send's category on
 	// themselves (news.Person.TurnedOnAt): an address closed before then gets
-	// the send. Zero for none.
+	// the send. Zero for none; core's answer about the recipient, when it is
+	// asked, says it too (queue.turnedOnAt).
 	TurnedOnAt time.Time
 }
 
@@ -746,7 +747,7 @@ type commonMailRow struct {
 	EraseAfterSend bool
 	// InboxOnly: RecipientInfo.InboxOnly, or no address.
 	InboxOnly bool
-	// TurnedOnAt: RecipientInfo.TurnedOnAt.
+	// TurnedOnAt: queue.turnedOnAt.
 	TurnedOnAt time.Time
 }
 
