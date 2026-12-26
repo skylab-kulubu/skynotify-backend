@@ -4647,7 +4647,9 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
 -- The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
 -- core is asked about them together with the rows that wait for its answer
 -- (internal/mailer/consent_gate.go). Those due within the minute an answer
--- lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+-- lasts, in the order ProcessBulkQueueItems takes them; it takes none. A row due
+-- only within that minute has its place here too, which a take before its time
+-- does not give it: all that does is ask core about a row it need not yet.
 -- name: GetConsentGateNextRows :many
 SELECT q.id,
        q.recipient_email,
