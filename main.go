@@ -37,6 +37,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
 	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/teams"
 	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/internal/unsubscribe"
@@ -300,8 +301,25 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid inbox channel configuration")
 	}
+	// A time for a News send and for a Mail onayı request
+	// (docs/zamanlanmis-gonderim.md).
+	newsApprovalSchedule, err := handlers.NewsApprovalScheduleFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid schedule configuration")
+	}
+	newsSends.Options.Schedule = newsApprovalSchedule
 	inboxMetrics := &handlers.InboxMetrics{}
 	newsSends.Options.Inbox, newsSends.Options.InboxMetrics = manualInbox, inboxMetrics
+	newsSends.Options.AddressLink = unsubscribeConfig.Link
+	// The push channel (docs/push.md): SKYNOTIFY_PUSH, off unless set.
+	pushConfig, err := push.ConfigFromEnv(config.Value)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid push configuration")
+	}
+	pushMode := pushConfig.Mode()
+	if pushMode.Writes() && trackingConfig.CoreURL == "" {
+		log.Fatal().Msg("SKYNOTIFY_PUSH=validate and on need CORE_URL, core's address on the Docker network (e.g. http://core-backend:8080)")
+	}
 	// A stop signal ends a wait for another process's migrations, never a
 	// migration under way. Off, the migration job (`skynotify-backend
 	// migrate`) owns the schema and the server touches none of it.
@@ -354,10 +372,13 @@ func main() {
 	logBounceReader(bounceReaderConfig)
 	logUnsubscribeLink(unsubscribeConfig)
 	logNewsSend(newsSends)
+	var pushPreferences push.PreferenceReader
 	if trackingConfig.CoreURL != "" {
 		coreClient := consent.NewClient(trackingConfig.CoreURL, kcClient, nil)
 		consentGate.Core = coreClient
 		preferenceGate.Core = coreClient
+		newsSends.Options.Owners = coreClient
+		pushPreferences = coreClient
 	}
 	log.Info().Bool("promotional", consentGate.Promotional).Bool("list_consent", consentGate.ListConsent).Bool("core", consentGate.Core != nil).
 		Msg("contact consents (SKYNOTIFY_PROMOTIONAL, SKYNOTIFY_LIST_CONSENT)")
@@ -370,6 +391,7 @@ func main() {
 	}
 	log.Info().Bool("team_send", teamSend).Msg("Team mail (SKYNOTIFY_TEAM_SEND)")
 	log.Info().Bool("approval_inbox", approvalInbox).Msg("Mail onayı notifications in the inbox (SKYNOTIFY_APPROVAL_INBOX)")
+	log.Info().Str("mode", string(pushMode)).Msg("push deliveries (SKYNOTIFY_PUSH)")
 	db := database.NewStore(conn)
 	mailerService := mailer.NewMailer(db, mailer.SMTPConfig{
 		FromEmail: cfg.SMTPFrom,
@@ -459,13 +481,18 @@ func main() {
 	if newsSends.CMSURL != "" {
 		newsCMS = news.NewCMS(newsSends.CMSURL, nil)
 	}
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithManualInbox(manualInbox))
+	newsHandler := handlers.NewNewsSendHandler(db, mailerService,
+		news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options)
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
 		Teams:        teamLeaders,
 		Inbox:        approvalInbox,
+		ManualInbox:  manualInbox,
+		Schedule:     newsApprovalSchedule,
 		InboxMetrics: inboxMetrics,
+		NDRMailboxes: bounceReaderConfig.Mailboxes,
 	})
 	erasureHandler := handlers.NewAccountErasureHandler(db, erasuretoken.NewVerifier(erasureTokenConfig(cfg)), accountAccessGate, erasureCheck)
 	withdrawalHandler := handlers.NewTrackingWithdrawalHandler(erasuretoken.NewVerifier(withdrawalTokenConfig(cfg)), accountAccessGate)
@@ -490,7 +517,11 @@ func main() {
 	handlers.NewTrackingPublicHandler(db, trackingConfig).Register(app)
 	handlers.NewUnsubscribePublicHandler(db, unsubscribeConfig).Register(app)
 	registerPublicRoutes(app, accountAccessGate, readiness)
-	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{})
+	var pushResults *push.ResultMetrics
+	if pushMode.Writes() {
+		pushResults = &push.ResultMetrics{}
+	}
+	registerMetricsRoute(app, gateMetrics, coreEvents, mailerService, inboxMetrics, httpObs, runtimeMetrics{}, push.NewQueueMetrics(db, pushMode), pushResults)
 	// Before registerPersonAndAPIRoutes: /v1's skynotify:access chain must
 	// never run for core's service calls (their tokens have no such role).
 	registerServiceRoutes(app, erasureHandler, withdrawalHandler)
@@ -504,10 +535,10 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics)),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics), handlers.WithPush(pushMode)),
 		suppression:   handlers.NewSuppressionHandler(db),
-		newsSend: handlers.NewNewsSendHandler(db, mailerService,
-			news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options),
+		newsSend:      newsHandler,
+		newsResults:   handlers.NewNewsResultsHandler(db, bounceReaderConfig.Mailboxes),
 	})
 
 	// Paused (MAIL_SENDER=paused), this only puts back the processing rows
@@ -519,7 +550,8 @@ func main() {
 	schedulesStopped := make(chan struct{})
 	go func() {
 		defer close(schedulesStopped)
-		fireScheduledSends(workers, handlers.NewScheduleRunner(db, mailerService, kcClient, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL")), scheduleInterval)
+		schedules := handlers.NewScheduleRunner(db, mailerService, kcClient, newsHandler, cfg.KeycloakClientID, config.Value("SKYNOTIFY_UI_URL"))
+		fireScheduledSends(workers, scheduleInterval, schedules.FireDue, approvalHandler.FireScheduled)
 	}()
 	approvalsStopped := make(chan struct{})
 	go func() {
@@ -566,6 +598,9 @@ func main() {
 		log.Fatal().Err(err).Msg("error starting server")
 	}
 
+	pushStopped := startPush(stop, pushMode, mailSender, func(ctx context.Context) {
+		pushConfig.Run(ctx, db, kcClient, pushPreferences, pushResults)
+	})
 	closers = append(closers,
 		closing{name: "the readiness database pool", close: readinessDatabase.Close},
 		closing{name: "the database pool", close: conn.Close},
@@ -587,6 +622,7 @@ func main() {
 			{name: "the tracking retention run", done: trackingRetentionStopped},
 			{name: "the recipient retention run", done: recipientRetentionStopped},
 			{name: "the mailer's sends", done: mailerService.Stopped()},
+			pushStopped,
 		}, coreEvents.stopped...),
 		Close: closers,
 		Logf:  func(format string, args ...any) { log.Info().Msgf(format, args...) },
@@ -721,6 +757,7 @@ type apiHandlers struct {
 	notification  handlers.NotificationHandler
 	suppression   handlers.SuppressionHandler
 	newsSend      handlers.NewsSendHandler
+	newsResults   *handlers.NewsResultsHandler
 }
 
 // registerPersonAndAPIRoutes serves a person's own routes and Team mail's,
@@ -752,6 +789,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerSuppressionRoutes(api, auth, h.suppression)
 	registerNewsSendRoutes(api, auth, h.newsSend)
 	registerApprovedNewsRoutes(api, auth, h.newsSend, h.mail)
+	registerNewsResultsRoutes(api, auth, h.newsResults)
 }
 
 // registerListRoutes serves the mailing lists: written with
@@ -1152,7 +1190,10 @@ func registerMailApprovalRoutes(api fiber.Router, auth middlewares.AuthMiddlewar
 	requests.Post("/:id/reject", approver, approvals.Reject)
 	requests.Post("/:id/accept", approvals.Accept)
 	requests.Post("/:id/decline", approvals.Decline)
+	requests.Post("/:id/withdraw", approvals.Withdraw)
 	requests.Post("/:id/resubmit", approvals.Resubmit)
+	requests.Patch("/:id/schedule", approver, approvals.EditSchedule)
+	requests.Post("/:id/cancel", approvals.Cancel)
 }
 
 // registerSuppressionRoutes serves the suppression list and the unsubscribe
@@ -1283,6 +1324,8 @@ func registerTeamMailRoutes(app *fiber.App, auth middlewares.AuthMiddleware, gat
 	app.Post("/v1/mail_approvals/:id/resubmit", seat[0], route(approvals.Resubmit)...)
 	app.Post("/v1/mail_approvals/:id/accept", seat[0], route(approvals.Accept)...)
 	app.Post("/v1/mail_approvals/:id/decline", seat[0], route(approvals.Decline)...)
+	app.Post("/v1/mail_approvals/:id/withdraw", seat[0], route(approvals.Withdraw)...)
+	app.Post("/v1/mail_approvals/:id/cancel", seat[0], route(approvals.Cancel)...)
 	// The free announcement's frame, which the form fills and previews.
 	app.Get("/v1/templates/by-key/:key", seat[0], route(freeTemplateOrTemplatesRead(leaders, templates.GetTemplateByKey))...)
 }
@@ -1327,8 +1370,9 @@ const inboxSweepBatch = 1000
 
 // sweepInbox deletes the inbox items past their expiry — 90 days after they
 // were written, or sooner (ADR 0070; ADR-0062: each service deletes its own
-// data with its own job) — and the devices not seen for 270 days, at startup
-// and every interval after. It logs the counts only.
+// data with its own job) — the devices not seen for 270 days and the push
+// deliveries that are over, at startup and every interval after. It logs the
+// counts only.
 func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -1347,6 +1391,16 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 		if unseen > 0 {
 			log.Info().Str("event", "device_sweep").Int64("devices", unseen).Msg("deleted devices not seen for 270 days")
 		}
+		expired, err := db.ExpirePushDeliveries(ctx, time.Now())
+		if err == nil {
+			deleted, err = db.DeleteDonePushDeliveries(ctx, time.Now())
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Str("event", "push_sweep_failed").Msg("push delivery sweep failed")
+		}
+		if err == nil && expired+deleted > 0 {
+			log.Info().Str("event", "push_sweep").Int64("expired", expired).Int64("deleted", deleted).Msg("closed push deliveries past their expiry, deleted those done 7 days ago")
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -1360,13 +1414,16 @@ func sweepInbox(ctx context.Context, db *database.Store, interval time.Duration)
 const scheduleInterval = 30 * time.Second
 
 // fireScheduledSends fires the scheduled sends that are due, at once and then
-// every interval.
-func fireScheduledSends(ctx context.Context, schedules *handlers.ScheduleRunner, interval time.Duration) {
+// every interval: the sends themselves, and the approved requests whose sends
+// are made at their time.
+func fireScheduledSends(ctx context.Context, interval time.Duration, fire ...func(context.Context) (int, error)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if _, err := schedules.FireDue(ctx); err != nil && ctx.Err() == nil {
-			log.Error().Err(err).Msg("could not look for scheduled sends that are due")
+		for _, due := range fire {
+			if _, err := due(ctx); err != nil && ctx.Err() == nil {
+				log.Error().Err(err).Msg("could not look for scheduled sends that are due")
+			}
 		}
 		select {
 		case <-ctx.Done():

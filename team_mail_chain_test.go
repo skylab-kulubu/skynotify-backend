@@ -48,9 +48,24 @@ type chainLeaders struct {
 	led   map[string][]teams.Team
 	err   error
 	calls int
+	// kept, when set, is what Led answers instead: an earlier answer of core's.
+	kept map[string][]teams.Team
 }
 
 func (l *chainLeaders) Led(_ context.Context, sub string) ([]teams.Team, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls++
+	if l.kept != nil {
+		return l.kept[sub], nil
+	}
+	if l.err != nil {
+		return nil, l.err
+	}
+	return l.led[sub], nil
+}
+
+func (l *chainLeaders) LedNow(_ context.Context, sub string) ([]teams.Team, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
@@ -58,10 +73,6 @@ func (l *chainLeaders) Led(_ context.Context, sub string) ([]teams.Team, error) 
 		return nil, l.err
 	}
 	return l.led[sub], nil
-}
-
-func (l *chainLeaders) LedNow(ctx context.Context, sub string) ([]teams.Team, error) {
-	return l.Led(ctx, sub)
 }
 
 // chainToken is a token as Keycloak issues it, signed by the realm /v1
@@ -171,6 +182,8 @@ var teamSeatRoutes = map[string]string{
 	"POST /v1/mail_approvals/:id/resubmit": `{"template_id":"` + uuid.NewString() + `","team_ids":["` + chainTeam.String() + `"]}`,
 	"POST /v1/mail_approvals/:id/accept":   "",
 	"POST /v1/mail_approvals/:id/decline":  "",
+	"POST /v1/mail_approvals/:id/withdraw": "",
+	"POST /v1/mail_approvals/:id/cancel":   "",
 	"GET /v1/templates/by-key/:key":        "",
 	"GET /v1/me/inbox":                     "",
 	"GET /v1/me/inbox/counts":              "",

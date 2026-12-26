@@ -111,7 +111,7 @@ künye satırı eklenmez. İmajı geri almak da güvenlidir; sütunlar kalır.
 
 ## Tanıtım postası ve hesapsız liste alıcısı (`SKYNOTIFY_PROMOTIONAL`, `SKYNOTIFY_LIST_CONSENT`)
 
-İki tür `duyuru` postası yalnız
+Dört tür `duyuru` postası yalnız
 core'un rıza kaydında (`contact_consents`, core `docs/contact-consents.md`)
 izni olan kişiye gider:
 
@@ -124,14 +124,39 @@ izni olan kişiye gider:
   ("Tanıtım içerikli e-postaları almak istemiyorsan: İzni geri al"): tek tık
   tanıtım iznini kapatır. Şablon `{{.UnsubscribeUrl}}` yazıyorsa orada duyuru
   bağlantısı kalır.
+- **Forms kaynağının yanıtlayanlarına duyuru** (bayrağa bağlı değildir, her
+  zaman uygulanır; doğrudan ve onaylı gönderim). Ne kulüp üyesi (`member`)
+  ne o yılın üyesi (`yearMember`) olan yanıtlayan, hesabı olsun olmasın,
+  postayı yalnız duyuru rızası varsa alır; rıza bir sonraki maddedeki gibi
+  sayılır. İkisinde rıza aranmaz, tercih kuralı geçerlidir ("Toplu postada
+  tercih"); aidat kaydı olan ama hesabı olmayan adreste SkyNotify'ın kendi
+  çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler
+  (`recipients/resolve` yanıtındaki `member` ve `yearMember`; tanımları core
+  `docs/news-audience.md`, "Recipients"): yalnız açık `true` rızanın yerine
+  geçer. Tanım core'da değişirse bu kuralın kapsamı da değişir; rıza
+  aranmadan giden iki sayı da her turda loga yazılır. Belirsiz adres (birden
+  çok hesabın) ikisi de sayılmaz. `club:duyuru`'yu kapatmış yıl üyesinin
+  aidatı rızanın yerine geçmez. Yıl üyeliği yalnız bu kuralda ve bir
+  sonrakinde sayılır: tanıtım postasında ve öteki `duyuru` postalarında hiçbir
+  şeyi değiştirmez. Hesap şablonuyla gönderilen `duyuru` da bu kurala
+  girer. Yanıtlayanlara `islem` gönderimi ve Forms'un kendi `forms.*`
+  postaları girmez.
+- **Hesabını açmamış üyeye haber** (bayrağa bağlı değildir, her zaman
+  uygulanır). [Haberden gönderimin](gonderim-kaynaklari.md#haberden-gönderim-post-v1news_sends-skynotify_news_send)
+  hesabı bilinmeyen satırı, core adresin o yılın üyesine ait olduğunu
+  (`yearMember`) söylüyorsa rıza aranmadan gider. Kayıt iptal edilmişse ya da
+  yıl bitmişse yalnız duyuru rızasıyla gider. Adres posta kuyruktayken bir
+  hesabın olduysa o hesabın tercihi geçerlidir: gönderimin kategorisini
+  (`club:duyuru` ya da `club:haber`) kapattıysa, hesap kapalıysa ya da adres
+  iki hesabınsa posta gitmez, önceden verilmiş rıza da bunu değiştirmez.
 - **Hesapsız alıcıya duyuru** (`SKYNOTIFY_LIST_CONSENT=on`; bayrağın adı ilk
-  kapsamı olan listeden kalır). Her `duyuru` postasında (iç liste, Forms
-  kaynağının yanıtlayanları, kişiye tek posta, onaylı gönderim), core'un `recipients:resolve`'ünün
+  kapsamı olan listeden kalır). Öteki her `duyuru` postasında (iç liste,
+  kişiye tek posta, onaylı gönderim), core'un `recipients:resolve`'ünün
   hiçbir hesaba eşlemediği adres yalnız core'un `event_invitations`
   kitlesindeyse alır; kayıt `davet-v1` metniyle verilmişse (yalnız davet) ya
   da yenileme sorusu bekliyorsa (`renewalDue`) sayılmaz. Hesaplı alıcı
   tercih kuralıyla ("Toplu postada tercih") gider. Keycloak grubu üyeleri ve
-  haber gönderiminin alıcıları hesaptır; satırında hesap (`recipient_sub`)
+  haber gönderiminin öteki alıcıları hesaptır; satırında hesap (`recipient_sub`)
   olan alıcı bu kurala girmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
@@ -152,24 +177,28 @@ satırları (giriş kodları) toplu şerit alınmadan önce işçilere verilir.
 | Sonuç | |
 |---|---|
 | `suppressed: no_promotional_consent` | tanıtım izni yok: `failed`, atlanmış sayılır |
-| `suppressed: no_announcement_consent` | hesapsız adres, duyuru rızası yok: `failed`, atlanmış sayılır |
+| `suppressed: no_announcement_consent` | hesapsız adres (haberde: artık yıl üyesinin olmayan adres) ya da kulüp üyesi de yıl üyesi de olmayan yanıtlayan, duyuru rızası yok: `failed`, atlanmış sayılır |
+| `preference: opted_out`, `preference: inactive`, `preference: ambiguous` | haberde: adres artık bir hesabın ve core o hesaba bu kategoride gönderilemeyeceğini söylüyor: `failed`, atlanmış sayılır |
 | bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken yaşına göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
-| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz |
+| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
 
 **core kapalıysa** bilinmeyen rıza yok sayılmaz: satır bekler, gönderilmez
 (kapalı yönde). core başarısız olunca 30 saniye sorulmaz (devre kesici).
 Listedeki hesaplı üye core yüzünden düşürülmez; rızası önbellekte görünen
-misafir yine alır. Hesap eşlemesi her zaman `club:duyuru` ile sorulur:
-eşleme kategoriye bağlı değildir, sonradan silinmiş bir ekip soruyu bozmaz.
+misafir yine alır. Hesap eşlemesi `club:duyuru` ile sorulur: eşleme
+kategoriye bağlı değildir, sonradan silinmiş bir ekip soruyu bozmaz. Yalnız
+haberin hesabı bilinmeyen satırı kendi kategorisiyle sorulur, çünkü tercihe de
+bakılır; core cevap verene kadar bekler, rızası olsa da.
 Tanıtım kuralı bayraktan ve şablondan bağımsız her zaman uygulanır: bayrak
 açıkken kuyruğa girmiş tanıtım postası bayrak kapatılınca herkese gitmez,
 hesap şablonuyla (`keycloak.*`, `account.*`) gönderilen tanıtım da izin arar.
-`textVersion`'ı boş kayıt duyuru rızası sayılmaz.
+`textVersion`'ı boş kayıt duyuru rızası sayılmaz. Yanıtlayan kuralı da her
+zaman uygulanır: `CORE_URL` yokken Forms kaynağına `duyuru` bekler, gönderilmez.
 
 | Değişken | |
 |---|---|
 | `SKYNOTIFY_PROMOTIONAL` | `off` (ya da boş, varsayılan): `commercial_content_absent: false` reddedilir. `on`: `duyuru`'da kabul edilir; `GET /v1/mail_tasks/tracking-mode` `promotional_available: true` döner |
-| `SKYNOTIFY_LIST_CONSENT` | `off` (ya da boş, varsayılan): duyuru postası bugünkü gibi, `own_event_statement` yok sayılır. `on`: hesapsız alıcıya her `duyuru`da (liste, Forms kaynağı, kişiye tek posta, onaylı gönderim) duyuru rızası aranır, beyanlı liste ya da grup postası hariç; `islem` etkilenmez; `tracking-mode` `list_consent_available: true` döner |
+| `SKYNOTIFY_LIST_CONSENT` | `off` (ya da boş, varsayılan): hesapsız alıcıda rıza aranmaz, `own_event_statement` yok sayılır. `on`: hesapsız alıcıya her `duyuru`da (liste, kişiye tek posta, onaylı gönderim) duyuru rızası aranır, beyanlı liste ya da grup postası hariç; Forms kaynağının kuralı iki değerde de geçerlidir; `islem` etkilenmez; `tracking-mode` `list_consent_available: true` döner |
 
 Başka değer açılışı durdurur; ikisinden biri `on` iken `CORE_URL` gerekir.
 `SKYNOTIFY_PROMOTIONAL=on` ayrıca `SKYNOTIFY_MAIL_PURPOSE=on`,
@@ -311,6 +340,19 @@ SkyNotify'a kopyalanmaz. Satırlara bağlantıyı koymak ve core'a sormak
 dahil her postayı durdururdu; yeni tabloyu hiç okumaz (göç testi bunu eski
 imajın sorgularıyla kanıtlar). Kendiliğinden düşme yoktur: kişi yeniden abone
 olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
+Yeniden çıkan adresin `created_at`'i son çıkışın zamanıdır.
+
+**Son söz.** Haber gönderiminde kişinin hesabında yaptığı daha yeni seçim kaydı
+geçer: core alıcının yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde
+kendisinin açtığı zamanı verir (`turnedOnAt`). Kayıt bundan eskiyse posta ve gelen
+kutusu öğesi gider. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
+hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıcının
+adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa (eski postanın
+bağlantısından da, tek tıkla da) `created_at` yenilenir ve kayıt yine geçerlidir.
+Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
+Bilinen sınır: kulüp duyurusu üyede varsayılan olarak açıktır; Hesap
+Merkezi'nde anahtar zaten açık göründüğü için kişinin onu kapatıp yeniden açması
+gerekir.
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
@@ -322,7 +364,8 @@ olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
 - **Göndermeden hemen önce**: dağıtıcı bulk satırlarını aldığı işlemde kaydı
   yeniden okur (alınan satırlar üzerinde tek indeksli sorgu); kuyruğa
   alındıktan sonra çıkan adresin satırı aynı hatayla `failed` olur, gönderilmez
-  ve bütçeye sayılmaz.
+  ve bütçeye sayılmaz. Haberin hesaplı satırı için yalnız satırdan yeni kayıt
+  sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
 - `hesap` (hesap postaları, liste olarak gönderilse de) ve `bilgi` (Forms
   onayı, bildirimler) kayda bakmaz. Bounce kuralları değişmez: iki kayıt
   birden olan adreste ikisi de geçerlidir.
@@ -332,7 +375,8 @@ olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
 (OpenAPI: [unsubscribe-public.openapi.yaml](unsubscribe-public.openapi.yaml)).
 - `GET` hiçbir şey yazmaz (tarayıcılar ve posta tarayıcıları açar): "Bu adres
   SKY LAB duyuru postalarından çıkarılsın mı?", maskeli adres (`a…@example.com`),
-  tek düğme; kayıt varsa "Çıkarıldı" ve "Yeniden abone ol". Hesap Merkezi'nin
+  tek düğme; kayıt varsa "Daha önce çıktın", "Duyurulardan çık" (kaydın zamanını
+  yeniler) ve "Yeniden abone ol". Hesap Merkezi'nin
   iletişim tercihleri bağlantısı (`SKYNOTIFY_UNSUBSCRIBE_ACCOUNT_URL`, varsayılan
   `https://my.yildizskylab.com/communication-preferences`).
 - `POST` gövdesi `List-Unsubscribe=One-Click` (form-encoded ya da multipart):

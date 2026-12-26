@@ -118,6 +118,13 @@ Swarm Settings; durations in nanoseconds), it is:
 
 ## Shutdown
 
+The [push sender](push.md) receives the stop signal immediately, in parallel
+with the mailer's drain. It stops taking deliveries and cancels in-flight
+requests. A definitive result can still be recorded for up to three seconds
+within the current lease. An interrupted attempt remains leased and can be
+retried when its one-minute lease expires. The sender joins the existing
+25-second shutdown budget. Neither startup nor `/ready` probes Firebase.
+
 On SIGTERM (Docker's stop; SIGINT too, a second one kills at once) SkyNotify:
 
 1. answers `/ready` with `503`;

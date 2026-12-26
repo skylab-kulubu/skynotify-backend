@@ -133,6 +133,10 @@ type RecipientInfo struct {
 	// (EnqueueWithRecipientsParams.Inbox); so it is of one without an
 	// address, whatever this says.
 	InboxOnly bool
+	// TurnedOnAt is when the account's person last turned the send's category on
+	// themselves (news.Person.TurnedOnAt): an address closed before then gets
+	// the send. Zero for none.
+	TurnedOnAt time.Time
 }
 
 type EnqueueWithRecipientsParams struct {
@@ -277,6 +281,8 @@ type Queue interface {
 	// preference check is on, a duyuru send's rows get no link and the
 	// dispatcher never sends them (unsubscribe_missing).
 	WithPreferences(verdicts *PreferenceVerdicts) Queue
+	// Schedule opens a send that goes out later (schedule.go).
+	Schedule(ctx context.Context, params ScheduleParams) (Scheduled, error)
 }
 
 // Transactional is a Mailer that can also queue a send in a caller's
@@ -309,10 +315,14 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
-	// ClaimSchedule, FireSchedule, FailSchedule and ReleaseSchedule fire the
+	// ClaimSchedule, FireSchedule, FireNewsSchedule, FailSchedule and ReleaseSchedule fire the
 	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
 	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
 	FireSchedule(ctx context.Context, claim *ScheduleClaim, internalList bool, members []RecipientInfo) error
+	FireNewsSchedule(ctx context.Context, claim *ScheduleClaim, news FiringNews) error
+	// CountScheduleFailure counts a schedule given up elsewhere (an approved
+	// Mail onayı request) in this process's metrics.
+	CountScheduleFailure()
 	FailSchedule(ctx context.Context, claim *ScheduleClaim, failure *ScheduleFailure) (ScheduleOutcome, error)
 	ReleaseSchedule(ctx context.Context, claim *ScheduleClaim) error
 	// Wake asks the dispatcher to look at the queue now. Call it after the
@@ -736,6 +746,8 @@ type commonMailRow struct {
 	EraseAfterSend bool
 	// InboxOnly: RecipientInfo.InboxOnly, or no address.
 	InboxOnly bool
+	// TurnedOnAt: RecipientInfo.TurnedOnAt.
+	TurnedOnAt time.Time
 }
 
 // queue writes sends through q: the pool's queries, or a transaction's, in
@@ -1255,7 +1267,7 @@ func (q *queue) renderAndQueue(ctx context.Context, rows []commonMailRow, strict
 			})
 			continue
 		}
-		if unsubscribed[suppressionAddress(row.RecipientEmail)] {
+		if row.unsubscribed(unsubscribed) {
 			q.logger.Warn().Str("task_id", row.TaskID.String()).
 				Msg("A recipient left the duyuru stream: written failed, never sent; the others are queued")
 			failed = append(failed, database.CreateFailedMailQueueItemParams{

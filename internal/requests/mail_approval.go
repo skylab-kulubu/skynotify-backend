@@ -1,6 +1,10 @@
 package requests
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // SubmitMailApproval is a send submitted for Mail onayı, filled in the way a
 // send is: a template, and either a mailing list — an internal list or a
@@ -23,9 +27,10 @@ type SubmitMailApproval struct {
 	Tracking bool `json:"tracking"`
 	// The purpose of the send once approved (as POST /mail_tasks takes it): islem only to people or to a Forms source.
 	SendPurpose
-	InboxUnsupported
+	SendChannels
 	NoAttachments
-	ScheduleUnsupported
+	// When it is to go out, if not at its approval: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. The approver may change it. It never goes out unapproved: one whose time comes first waits for an approval with another time, or to go out at once. Not for a Forms source.
+	ScheduledAt *time.Time `json:"scheduled_at"`
 }
 
 // MailApprovalRecipient is one person a request goes to.
@@ -36,33 +41,62 @@ type MailApprovalRecipient struct {
 }
 
 // ApproveMailApproval approves a pending request and sends it. With no
-// body_variables it goes out exactly as submitted; with them, the approver's
-// edit goes out instead, recorded and told to the submitter.
+// body_variables, channels or inbox it goes out exactly as submitted; with any
+// of them, the approver's edit goes out instead, recorded and told to the
+// submitter.
 type ApproveMailApproval struct {
 	// The variables as the approver edited them, whole. Leave them out to send the request as it stands.
 	BodyVariables map[string]interface{} `json:"body_variables"`
+	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
-	ScheduleUnsupported
+	// When it goes out, in place of the time it asks for; RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead. Left out, a request that asks for a time goes out then.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// Send it now, whatever time it asks for. Never with scheduled_at.
+	SendNow bool `json:"send_now"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
+}
+
+// ScheduleMailApproval changes when an approved request goes out: one of the
+// two.
+type ScheduleMailApproval struct {
+	// Its new time: RFC 3339 with its offset, at least 10 minutes and at most 30 days ahead.
+	ScheduledAt *time.Time `json:"scheduled_at"`
+	// Send it now: it goes out within half a minute.
+	SendNow bool `json:"send_now"`
 }
 
 // ReturnMailApproval hands an approver's edit of a pending request back to
 // its submitter, who accepts it — and it goes out — or declines it.
 type ReturnMailApproval struct {
-	// The variables as the approver edited them, whole. They must differ from the request's.
-	BodyVariables map[string]interface{} `json:"body_variables" validate:"required"`
+	// The variables as the approver edited them, whole. Leave them out to edit only the channels or the inbox text: one of body_variables, channels and inbox is required, and something must differ from the request's.
+	BodyVariables map[string]interface{} `json:"body_variables"`
+	ChannelsEdit
 	// A word for the submitter, mailed with the decision.
 	Note string `json:"note" validate:"max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
 // RejectMailApproval refuses a pending request, with the reason the
 // submitter is told.
 type RejectMailApproval struct {
 	Reason string `json:"reason" validate:"required,max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
+}
+
+// AcceptMailApproval is a submitter taking an approver's returned edit.
+type AcceptMailApproval struct {
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }
 
 // DeclineMailApproval is a submitter refusing an approver's returned edit.
 type DeclineMailApproval struct {
 	// A word for the record: why the edit was not taken.
 	Note string `json:"note" validate:"max=2000"`
+	// The revision of the request you read, as reading it answers it: the decision is refused when the request has changed since (409 mail_approval.changed, params.revision), and nothing is decided. Send it always. Left out it is not compared, for now, and the event of the decision says so (seen_revision is null); a coming version requires it.
+	Revision *int `json:"revision" validate:"omitempty,min=1"`
 }

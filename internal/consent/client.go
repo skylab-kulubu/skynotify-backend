@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skykit-go/obs"
 )
 
@@ -157,6 +158,10 @@ const (
 // send's team category names a Group that is no team's own.
 var ErrCategoryUnknown = errors.New("recipients resolve: the category names no team")
 
+// ErrPushRefused is core's 400 to a question about the push channel: this core
+// is older than its push preferences.
+var ErrPushRefused = errors.New("recipients resolve: core does not take the push channel")
+
 // Recipient is one recipient asked about: by Keycloak subject when the send
 // knows it, else by address. Exactly one is set.
 type Recipient struct {
@@ -185,11 +190,30 @@ type resolveRequest struct {
 }
 
 type resolvedItem struct {
-	Matched        bool    `json:"matched"`
-	Sub            string  `json:"sub"`
+	Matched bool   `json:"matched"`
+	Sub     string `json:"sub"`
+	// Member is core's word on whether Sub is a Member; nil when core does
+	// not say (an ambiguous address, or a core from before the field).
+	Member *bool `json:"member"`
+	// YearMember is core's word on whether the recipient is a member of the
+	// current membership year: of an account, or of an address none has. False
+	// when core does not say (a core from before the field).
+	YearMember     bool    `json:"yearMember"`
 	Allowed        bool    `json:"allowed"`
 	Reason         *string `json:"reason"`
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
+}
+
+// refused is why an account's recipient may not get the category; any reason
+// but core's other two reads as the person's own no.
+func (r resolvedItem) refused() string {
+	switch {
+	case !r.Matched || r.Allowed:
+		return ""
+	case r.Reason != nil && (*r.Reason == ReasonInactive || *r.Reason == ReasonAmbiguous):
+		return *r.Reason
+	}
+	return ReasonOptedOut
 }
 
 type resolveAnswer struct {
@@ -204,7 +228,7 @@ type resolveAnswer struct {
 // (a short list, a reason core does not give, an allowed result without its
 // link) is not knowing.
 func (c *Client) Resolve(ctx context.Context, category string, recipients []Recipient) ([]Result, error) {
-	items, err := c.resolve(ctx, category, recipients)
+	items, err := c.resolve(ctx, "email", category, recipients)
 	if err != nil {
 		return nil, err
 	}
@@ -230,14 +254,41 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 	return results, nil
 }
 
+// PushAllowed asks core, in one call, which of at most ResolveBatch people let
+// a push of category (event:updates, event:reminders, event:messages) reach
+// them now. A person core does not know (yet: its directory may be minutes
+// old) is left out of the answer. Any error is no answer for anyone, and names
+// no person: ErrPushRefused for a core that does not take the push channel.
+func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error) {
+	asked := make([]Recipient, len(people))
+	for i, person := range people {
+		asked[i] = Recipient{Sub: person.String()}
+	}
+	items, err := c.resolve(ctx, "push", category, asked)
+	var refused *StatusError
+	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest {
+		return nil, ErrPushRefused
+	}
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[uuid.UUID]bool, len(items))
+	for i, got := range items {
+		if got.Matched {
+			allowed[people[i]] = got.Allowed
+		}
+	}
+	return allowed, nil
+}
+
 // resolve is one recipients:resolve call: core's answer about each
 // recipient, in the order asked.
-func (c *Client) resolve(ctx context.Context, category string, recipients []Recipient) ([]resolvedItem, error) {
+func (c *Client) resolve(ctx context.Context, channel, category string, recipients []Recipient) ([]resolvedItem, error) {
 	if len(recipients) == 0 || len(recipients) > ResolveBatch {
 		return nil, fmt.Errorf("recipients resolve: %d recipients, want 1 to %d", len(recipients), ResolveBatch)
 	}
 	var answer resolveAnswer
-	err := c.call(ctx, http.MethodPost, ResolvePath, resolveRequest{Channel: "email", Category: category, Recipients: recipients}, &answer)
+	err := c.call(ctx, http.MethodPost, ResolvePath, resolveRequest{Channel: channel, Category: category, Recipients: recipients}, &answer)
 	var refused *StatusError
 	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest && refused.Code == "recipients_resolve_category_unknown" {
 		return nil, ErrCategoryUnknown
@@ -251,14 +302,36 @@ func (c *Client) resolve(ctx context.Context, category string, recipients []Reci
 	return *answer.Results, nil
 }
 
-// Matched says, for each of addresses (normalized; each asked once), whether
-// it is an account's verified address (core's address directory: the primary
-// e-mail, a YTÜ-linked school address, a verified personal one; an address of
-// two accounts counts as matched). category is the send's core category
-// (club:duyuru when the send names none). Any error is no answer for anyone.
-func (c *Client) Matched(ctx context.Context, category string, addresses []string) (map[string]bool, error) {
+// Match is whose an address is, as core's address directory has it.
+type Match struct {
+	// Matched: a verified address of an account (the primary e-mail, a
+	// YTÜ-linked school address, a verified personal one), or of two.
+	Matched bool
+	// Member: core names one account and says, in so many words, that it is
+	// a Member's. Who is a Member is core's to define (core
+	// docs/news-audience.md, "Recipients"); SkyNotify infers it from nothing
+	// else, an account or a Group least of all.
+	Member bool
+	// YearMember: core says, in so many words, that the current membership
+	// year's fee is recorded for the address: for the one account it names,
+	// which may get the category, or for an address no account has (then not
+	// Matched).
+	YearMember bool
+	// MemberUnsaid: core names one account and does not say whether it is a
+	// Member's (a core from before the field). Not known, so not a Member.
+	MemberUnsaid bool
+	// Refused is why the address, an account's, may not get the category
+	// (ReasonOptedOut, ReasonInactive, ReasonAmbiguous); empty when it may, or
+	// when it is no account's.
+	Refused string
+}
+
+// Matched says, for each of addresses (normalized; each asked once), whose it
+// is. category is the send's core category (club:duyuru when the send names
+// none). Any error is no answer for anyone.
+func (c *Client) Matched(ctx context.Context, category string, addresses []string) (map[string]Match, error) {
 	unique := make([]string, 0, len(addresses))
-	matched := make(map[string]bool, len(addresses))
+	matched := make(map[string]Match, len(addresses))
 	seen := make(map[string]bool, len(addresses))
 	for _, address := range addresses {
 		address = NormalizeAddress(address)
@@ -273,12 +346,21 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 		for i, address := range batch {
 			asked[i] = Recipient{Email: address}
 		}
-		results, err := c.resolve(ctx, category, asked)
+		results, err := c.resolve(ctx, "email", category, asked)
 		if err != nil {
 			return nil, err
 		}
 		for i, result := range results {
-			matched[batch[i]] = result.Matched
+			named := result.Matched && result.Sub != ""
+			matched[batch[i]] = Match{
+				Matched: result.Matched,
+				Member:  named && result.Member != nil && *result.Member,
+				// An address of two accounts is nobody's, and an account that
+				// turned the announcements off is not exempt by its fee.
+				YearMember:   result.YearMember && (!result.Matched || (named && result.Allowed)),
+				MemberUnsaid: named && result.Member == nil,
+				Refused:      result.refused(),
+			}
 		}
 	}
 	return matched, nil

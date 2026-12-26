@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
@@ -176,5 +177,54 @@ func TestAnAddressThatLeftAfterQueueingGetsNoMail(t *testing.T) {
 				t.Errorf("a second turn took %d rows", len(again))
 			}
 		})
+	}
+}
+
+// A News send goes to an account at a closed address once its person turned the
+// category on themselves since, and the dispatcher lets it pass: the record is
+// older than the row. Closed again while it waits, it is held; a bounce holds
+// as ever, and an address without an account has no such choice.
+func TestANewsMailPassesARecordOlderThanThePersonsOwnChoice(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	if _, err := db.Conn.Exec(context.Background(), `
+		INSERT INTO mail_unsubscribes (address, stream, source, created_at)
+		SELECT unnest(ARRAY ['zeynep@example.com', 'deniz@example.com', 'mehmet@example.com', 'rizali@example.com', 'ayse@example.com']),
+		       'duyuru', 'link', now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn, purposesOn())
+	mailer.PrepareTurns(m, 10)
+	since, before := time.Now().Add(-time.Hour), time.Now().Add(-3*time.Hour)
+	account := func(name, email string, at time.Time) mailer.RecipientInfo {
+		sub := uuid.New()
+		return mailer.RecipientInfo{FullName: name, Email: email, Sub: &sub, TurnedOnAt: at}
+	}
+	purpose, category, absent, ref := mailer.PurposeDuyuru, "club:duyuru", true, "news:kulup-toplantisi"
+	task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+		SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{}`), SourceRef: &ref,
+		Purpose: mailer.SendPurpose{Purpose: &purpose, Category: &category, CommercialContentAbsent: &absent},
+		Recipients: []mailer.RecipientInfo{
+			account("Zeynep", "Zeynep@example.com", since),
+			account("Deniz", "deniz@example.com", since),
+			account("Mehmet", "mehmet@example.com", since),
+			account("Ayşe", "ayse@example.com", before),
+			{FullName: "Rizali", Email: "rizali@example.com", TurnedOnAt: since},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Unsubscribe(context.Background(), "deniz@example.com", "duyuru"); err != nil {
+		t.Fatal(err)
+	}
+	if taken := mailer.Turn(context.Background(), m); len(taken) != 1 || taken[0].RecipientEmail != "Zeynep@example.com" {
+		t.Errorf("taken %d, want Zeynep's alone", len(taken))
+	}
+	for email, want := range map[string]string{"deniz@example.com": "suppressed: unsubscribed", "ayse@example.com": "suppressed: unsubscribed",
+		"rizali@example.com": "suppressed: unsubscribed", "mehmet@example.com": "suppressed: dsn 5.1.10"} {
+		if got := rowTo(t, db, task, email); got.status != "failed" || got.error != want || got.attempts != 0 {
+			t.Errorf("%s: %+v, want failed with %s", email, got, want)
+		}
 	}
 }

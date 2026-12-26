@@ -97,10 +97,10 @@ func (w *newsWorld) nobodyTwice() {
 	w.t.Helper()
 	if n := w.count(`
 		SELECT count(*) FROM (
-		    SELECT q.recipient_sub FROM mail_queue q JOIN mail_tasks t ON t.id = q.task_id
+		    SELECT 1 FROM mail_queue q JOIN mail_tasks t ON t.id = q.task_id
 		    WHERE t.source_ref IS NOT NULL
 		      AND (q.status <> 'failed' OR q.failure_class = 'uncertain' OR (q.failure_class = 'transient' AND q.source_ref IS NOT NULL))
-		    GROUP BY t.source_ref, q.recipient_sub HAVING count(*) > 1) twice`); n != 0 {
+		    GROUP BY t.source_ref, COALESCE(q.recipient_sub::text, lower(q.recipient_email)) HAVING count(*) > 1) twice`); n != 0 {
 		w.t.Fatalf("%d people get the record twice", n)
 	}
 }
