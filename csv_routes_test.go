@@ -252,6 +252,19 @@ func TestCSVFilesLongerThanAPage(t *testing.T) {
 			t.Errorf("%s: %d different rows, want %d", target, len(seen), want.rows)
 		}
 	}
+
+	// The second page's people all go once the file's recipients are known (the
+	// download is recorded then): the third page still comes.
+	exec(`CREATE FUNCTION test_drop_second_page() RETURNS trigger LANGUAGE plpgsql AS $$
+	      BEGIN
+	          DELETE FROM mail_queue WHERE id IN (SELECT id FROM mail_queue WHERE task_id = NEW.task_id
+	                                              ORDER BY id OFFSET 500 LIMIT 500);
+	          RETURN NULL;
+	      END $$`)
+	exec(`CREATE TRIGGER test_drop_second_page AFTER INSERT ON csv_downloads FOR EACH ROW EXECUTE FUNCTION test_drop_second_page()`)
+	if rows := download(t, app, searchReader, "/v1/mail_tasks/"+searchSendF+"/recipients.csv")[1:]; len(rows) != 601 {
+		t.Errorf("a page nobody is left on: %d rows, want the other 601", len(rows))
+	}
 }
 
 func TestSendsCSV(t *testing.T) {
