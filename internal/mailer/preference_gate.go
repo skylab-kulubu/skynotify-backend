@@ -748,7 +748,7 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 		defer m.preferenceFetches.Done()
 		started := time.Now()
 		asked := 0
-		err := withoutPanic(logger, "preferences asked", func() (err error) {
+		err := m.withoutPanic(logger, duringPreferences, func() (err error) {
 			m.addNextRecipients(ctx, logger, needs, closed, most)
 			asked, err = m.fetchVerdicts(ctx, needs)
 			return err
@@ -794,22 +794,23 @@ func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logg
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, next := range rows {
+	id := func(row database.GetPreferenceGateNextRowsRow) uuid.UUID { return row.ID }
+	readNextRows(m, logger, rows, id, func(next database.GetPreferenceGateNextRowsRow) {
 		row := database.GetPreferenceGateClaimedRowsRow(next)
 		if !m.preferenceChecked(row) {
-			continue
+			return
 		}
 		checked, ok := m.checkedRowOf(row)
 		if !ok || room[checked.category] == 0 {
-			continue
+			return
 		}
 		asked := needs[checked.category]
 		if _, ok := asked[checked.key]; ok || c.lately(c.verdicts[verdictKey(checked.category, checked.key)].at) {
-			continue
+			return
 		}
 		asked[checked.key] = checked.recipient
 		room[checked.category]--
-	}
+	})
 }
 
 // fetchVerdicts reads what needs names from core, within the round's

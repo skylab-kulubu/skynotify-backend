@@ -1595,7 +1595,7 @@ func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender,
 	var err error
 	if known {
 		rowLogger := logger.With().Str("job_id", job.ID.String()).Logger()
-		if err = withoutPanic(&rowLogger, "send", func() error { return sender.Send(ctx, job) }); errors.Is(err, errPanicked) {
+		if err = m.withoutPanic(&rowLogger, duringSend, func() error { return sender.Send(ctx, job) }); errors.Is(err, errPanicked) {
 			err = errSendPanicked
 		}
 	} else {
@@ -1743,6 +1743,9 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 			m.lostLease(logger, job, "failed")
 		} else {
 			m.metrics.failed(Priority(job.Priority), class, 1)
+			if class == FailureUncertain {
+				m.recordEngineEvent(ctx, logger, EngineUncertain)
+			}
 			m.suppressRefused(ctx, logger, job, sendErr)
 			m.countSendFailure(ctx, logger, job)
 		}

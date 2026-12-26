@@ -1028,6 +1028,17 @@ FROM mail_approval_tasks mat
          JOIN mail_approvals a ON a.id = mat.approval_id
 WHERE mat.task_id = sqlc.arg(task_id);
 
+-- Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+-- delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+-- the rows still due: a paused send's parked ones stay parked.
+-- name: PostponePendingRows :execrows
+UPDATE mail_queue q
+SET next_attempt_at = NOW() + p.delay * INTERVAL '1 second'
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(delay_seconds)::int[]) AS delay) p
+WHERE q.id = p.id
+  AND q.status = 'pending'
+  AND q.next_attempt_at <= NOW();
+
 -- Parks a paused send's pending rows: never due until it is resumed
 -- (ResumeMailTask). For a send its failure rate paused. Runs after the pause
 -- is committed: a send an operator resumed since is left as it is.
@@ -1345,8 +1356,8 @@ WHERE status = 'processing'
   AND claimed_at IS NULL;
 
 -- Writes one of the engine's events: throttle, failure_pause,
--- retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
--- writes uncertain).
+-- retry_requested, uncertain, schedule_fired or schedule_fire_failed
+-- (ResetDeadJobs writes uncertain itself too).
 -- name: RecordMailEngineEvent :exec
 INSERT INTO mail_engine_events (kind)
 VALUES (sqlc.arg(kind)::text);

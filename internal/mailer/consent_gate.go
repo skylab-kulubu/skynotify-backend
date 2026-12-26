@@ -841,7 +841,7 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 	m.consentFetches.Add(1)
 	go func() {
 		defer m.consentFetches.Done()
-		err := withoutPanic(logger, "contact consents asked", func() error {
+		err := m.withoutPanic(logger, duringConsents, func() error {
 			m.addNextAddresses(ctx, logger, needs, most)
 			return m.fetchInto(ctx, c, needs)
 		})
@@ -884,10 +884,11 @@ func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logge
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, row := range rows {
+	id := func(row database.GetConsentGateNextRowsRow) uuid.UUID { return row.ID }
+	readNextRows(m, logger, rows, id, func(row database.GetConsentGateNextRowsRow) {
 		gated, need := m.gatedRowOf(database.GetConsentGateClaimedRowsRow(row))
 		if need == consentNone || (need == consentPromotional && !gated.respondent) {
-			continue
+			return
 		}
 		for category, left := range room {
 			if left == 0 || !gated.asksIn(category) || c.lately(c.accounts[verdictKey(category, gated.address)].at) {
@@ -898,7 +899,7 @@ func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logge
 				room[category]--
 			}
 		}
-	}
+	})
 }
 
 // fetchInto reads what needs names from core, within consentRoundTimeout, and

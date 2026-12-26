@@ -12,7 +12,7 @@ import (
 )
 
 // The engine's events (mail_engine_events): what the last 24 hours' counts
-// count. ResetDeadJobs writes one more kind itself, uncertain, one a row.
+// count. ResetDeadJobs writes uncertain itself too, one a row.
 const (
 	// EngineThrottle: the relay throttled the account and the bulk lane was
 	// held.
@@ -21,6 +21,9 @@ const (
 	EngineFailurePause = "failure_pause"
 	// EngineRetryRequested: someone put a send's failures back.
 	EngineRetryRequested = "retry_requested"
+	// EngineUncertain: a bulk row's send panicked, and its mail may have gone
+	// out.
+	EngineUncertain = "uncertain"
 	// EngineScheduleFired: a scheduled send's rows were written.
 	// EngineScheduleFireFailed: one was given up, and nothing went out.
 	EngineScheduleFired      = "schedule_fired"

@@ -12009,6 +12009,31 @@ func (q *Queries) PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (i
 	return result.RowsAffected(), nil
 }
 
+const postponePendingRows = `-- name: PostponePendingRows :execrows
+UPDATE mail_queue q
+SET next_attempt_at = NOW() + p.delay * INTERVAL '1 second'
+FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::int[]) AS delay) p
+WHERE q.id = p.id
+  AND q.status = 'pending'
+  AND q.next_attempt_at <= NOW()
+`
+
+type PostponePendingRowsParams struct {
+	Ids          []uuid.UUID `json:"ids"`
+	DelaySeconds []int       `json:"delay_seconds"`
+}
+
+// Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+// delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+// the rows still due: a paused send's parked ones stay parked.
+func (q *Queries) PostponePendingRows(ctx context.Context, arg PostponePendingRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, postponePendingRows, arg.Ids, arg.DelaySeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const preparePushDelivery = `-- name: PreparePushDelivery :one
 SELECT p.notification_id, p.device_id, p.user_id, p.title, p.body,
        d.platform, d.token_kind, d.token, d.last_seen_at,
@@ -12552,8 +12577,8 @@ VALUES ($1::text)
 `
 
 // Writes one of the engine's events: throttle, failure_pause,
-// retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
-// writes uncertain).
+// retry_requested, uncertain, schedule_fired or schedule_fire_failed
+// (ResetDeadJobs writes uncertain itself too).
 func (q *Queries) RecordMailEngineEvent(ctx context.Context, kind string) error {
 	_, err := q.db.Exec(ctx, recordMailEngineEvent, kind)
 	return err
