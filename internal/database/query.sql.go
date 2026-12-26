@@ -3948,6 +3948,98 @@ func (q *Queries) GetConsentGateClaimedRows(ctx context.Context, arg GetConsentG
 	return items, nil
 }
 
+const getConsentGateNextRows = `-- name: GetConsentGateNextRows :many
+SELECT q.id,
+       q.recipient_email,
+       q.recipient_sub,
+       q.priority,
+       q.created_at,
+       t.key,
+       coalesce(t.system, false)::boolean AS system,
+       mt.purpose,
+       mt.category,
+       (mt.purpose IS NOT DISTINCT FROM 'duyuru' AND mt.commercial_content_absent IS FALSE)::boolean AS promotional,
+       (ml.id IS NOT NULL)::boolean AS to_list,
+       (mt.form_source_id IS NOT NULL)::boolean AS to_form,
+       (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
+       (q.source_ref IS NOT NULL)::boolean AS news,
+       mt.self_test,
+       mt.test_send
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+         LEFT JOIN templates t ON t.id = mt.template_id
+         LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
+WHERE q.id IN (SELECT id
+               FROM mail_queue
+               WHERE status = 'pending'
+                 AND priority <= 0
+                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
+               ORDER BY next_attempt_at, created_at
+               LIMIT $1::int)
+  AND q.channel = 'email'
+  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+`
+
+type GetConsentGateNextRowsRow struct {
+	ID             uuid.UUID  `json:"id"`
+	RecipientEmail string     `json:"recipient_email"`
+	RecipientSub   *uuid.UUID `json:"recipient_sub"`
+	Priority       int16      `json:"priority"`
+	CreatedAt      *time.Time `json:"created_at"`
+	Key            *string    `json:"key"`
+	System         bool       `json:"system"`
+	Purpose        *string    `json:"purpose"`
+	Category       *string    `json:"category"`
+	Promotional    bool       `json:"promotional"`
+	ToList         bool       `json:"to_list"`
+	ToForm         bool       `json:"to_form"`
+	OwnEvent       bool       `json:"own_event"`
+	News           bool       `json:"news"`
+	SelfTest       bool       `json:"self_test"`
+	TestSend       bool       `json:"test_send"`
+}
+
+// The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
+// core is asked about them together with the rows that wait for its answer
+// (internal/mailer/consent_gate.go). Those due within the minute an answer
+// lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+func (q *Queries) GetConsentGateNextRows(ctx context.Context, maxRows int) ([]GetConsentGateNextRowsRow, error) {
+	rows, err := q.db.Query(ctx, getConsentGateNextRows, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetConsentGateNextRowsRow
+	for rows.Next() {
+		var i GetConsentGateNextRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RecipientEmail,
+			&i.RecipientSub,
+			&i.Priority,
+			&i.CreatedAt,
+			&i.Key,
+			&i.System,
+			&i.Purpose,
+			&i.Category,
+			&i.Promotional,
+			&i.ToList,
+			&i.ToForm,
+			&i.OwnEvent,
+			&i.News,
+			&i.SelfTest,
+			&i.TestSend,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getDailySentCounts = `-- name: GetDailySentCounts :many
 WITH today AS (SELECT ($2::timestamptz AT TIME ZONE $1::text)::date AS day),
      days AS (SELECT today.day - back AS day
@@ -5944,6 +6036,93 @@ func (q *Queries) GetPreferenceGateClaimedRows(ctx context.Context, arg GetPrefe
 	var items []GetPreferenceGateClaimedRowsRow
 	for rows.Next() {
 		var i GetPreferenceGateClaimedRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RecipientEmail,
+			&i.RecipientSub,
+			&i.Priority,
+			&i.CreatedAt,
+			&i.PreferenceCheckedAt,
+			&i.HasLink,
+			&i.Notification,
+			&i.Key,
+			&i.System,
+			&i.Purpose,
+			&i.Category,
+			&i.SelfTest,
+			&i.TestSend,
+			&i.RequiredNotification,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getPreferenceGateNextRows = `-- name: GetPreferenceGateNextRows :many
+SELECT q.id,
+       q.recipient_email,
+       q.recipient_sub,
+       q.priority,
+       q.created_at,
+       q.preference_checked_at,
+       (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
+       (mt.notification_id IS NOT NULL)::boolean AS notification,
+       t.key,
+       coalesce(t.system, false)::boolean AS system,
+       mt.purpose,
+       mt.category,
+       mt.self_test,
+       mt.test_send,
+       (nt.required IS TRUE)::boolean AS required_notification
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+         LEFT JOIN templates t ON t.id = mt.template_id
+         LEFT JOIN notifications n ON n.id = mt.notification_id
+         LEFT JOIN notification_types nt ON nt.key = n.type
+WHERE q.id IN (SELECT id
+               FROM mail_queue
+               WHERE status = 'pending'
+                 AND priority <= 0
+                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
+               ORDER BY next_attempt_at, created_at
+               LIMIT $1::int)
+  AND q.channel = 'email'
+`
+
+type GetPreferenceGateNextRowsRow struct {
+	ID                   uuid.UUID  `json:"id"`
+	RecipientEmail       string     `json:"recipient_email"`
+	RecipientSub         *uuid.UUID `json:"recipient_sub"`
+	Priority             int16      `json:"priority"`
+	CreatedAt            *time.Time `json:"created_at"`
+	PreferenceCheckedAt  *time.Time `json:"preference_checked_at"`
+	HasLink              bool       `json:"has_link"`
+	Notification         bool       `json:"notification"`
+	Key                  *string    `json:"key"`
+	System               bool       `json:"system"`
+	Purpose              *string    `json:"purpose"`
+	Category             *string    `json:"category"`
+	SelfTest             bool       `json:"self_test"`
+	TestSend             bool       `json:"test_send"`
+	RequiredNotification bool       `json:"required_notification"`
+}
+
+// The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
+// them (GetConsentGateNextRows).
+func (q *Queries) GetPreferenceGateNextRows(ctx context.Context, maxRows int) ([]GetPreferenceGateNextRowsRow, error) {
+	rows, err := q.db.Query(ctx, getPreferenceGateNextRows, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetPreferenceGateNextRowsRow
+	for rows.Next() {
+		var i GetPreferenceGateNextRowsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RecipientEmail,

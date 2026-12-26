@@ -389,6 +389,11 @@ type Querier interface {
 	// send without a purpose that goes to no list (queued before purposes) is not
 	// read.
 	GetConsentGateClaimedRows(ctx context.Context, arg GetConsentGateClaimedRowsParams) ([]GetConsentGateClaimedRowsRow, error)
+	// The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
+	// core is asked about them together with the rows that wait for its answer
+	// (internal/mailer/consent_gate.go). Those due within the minute an answer
+	// lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+	GetConsentGateNextRows(ctx context.Context, maxRows int) ([]GetConsentGateNextRowsRow, error)
 	// A queue row has no sent time of its own. created_at — when that recipient's
 	// mail was queued — stands in for it: the dispatcher is woken on enqueue, so a
 	// mail that goes through on its first attempt leaves within seconds, and only a
@@ -587,6 +592,9 @@ type Querier interface {
 	// what picks the row's lane. A required notification type never carries a
 	// link (POST /v1/notifications refuses one), so the safety net leaves it be.
 	GetPreferenceGateClaimedRows(ctx context.Context, arg GetPreferenceGateClaimedRowsParams) ([]GetPreferenceGateClaimedRowsRow, error)
+	// The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
+	// them (GetConsentGateNextRows).
+	GetPreferenceGateNextRows(ctx context.Context, maxRows int) ([]GetPreferenceGateNextRowsRow, error)
 	GetRecipientByEmail(ctx context.Context, email string) (Recipient, error)
 	GetRecipients(ctx context.Context, arg GetRecipientsParams) ([]Recipient, error)
 	GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error)

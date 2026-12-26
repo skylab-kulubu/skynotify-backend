@@ -38,8 +38,9 @@ import (
 //     decided again (or, a row that knows its person, decided at last: a
 //     news send's), every turn, from what core said at most
 //     preferenceCacheTTL ago; what is not known is fetched after the
-//     transaction, in the background, in one request per category, and the
-//     row waits (as the contact consents' rows do, consent_gate.go). A row
+//     transaction, in the background, in one request per category that names
+//     the next rows too (ask_together.go), and the row waits (as the contact
+//     consents' rows do, consent_gate.go). A row
 //     core still has not answered about after preferenceUndecidedAfter while
 //     core fails is written failed, "preference: unavailable" (undecided,
 //     not skipped). An address without an account waits for nothing, core
@@ -413,6 +414,8 @@ type preferenceCache struct {
 	// gone: the categories core called no team in the last fetch.
 	gone     map[string]time.Time
 	fetching bool
+	// next is how many of the next rows the next fetch reads (nextRows).
+	next int
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -424,7 +427,7 @@ type cachedVerdict struct {
 }
 
 func newPreferenceCache() *preferenceCache {
-	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, ttl: preferenceCacheTTL,
+	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, next: consent.ResolveBatch, ttl: preferenceCacheTTL,
 		roundTimeout: preferenceRoundTimeout, breakerOpen: preferenceBreakerOpen, fetchDelay: preferenceFetchDelay, now: time.Now}
 }
 
@@ -576,8 +579,7 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 	missing := map[uuid.UUID]string{}
 	var checked []checkedRow
 	for _, row := range found {
-		// A test mail to its own sender reaches nobody else (self_test).
-		if row.SelfTest || LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, Priority(row.Priority)) != LaneDuyuru {
+		if !m.preferenceChecked(row) {
 			continue
 		}
 		// A required notification type (a ticket, a certificate) may carry
@@ -587,18 +589,9 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 			missing[row.ID] = unsubscribeMissingError
 			continue
 		}
-		// Asked about again: a row core gave a verdict about when it was
-		// queued, and one that knows its person (a news send's, whose link
-		// came from core's audience).
-		if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || row.Category == nil {
-			continue
+		if askedAgain(row) {
+			checked = append(checked, m.checkedRowOf(row))
 		}
-		gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
-		if row.CreatedAt != nil {
-			gated.queued = *row.CreatedAt
-		}
-		checked = append(checked, checkedRow{gatedRow: gated, category: *row.Category, closable: !row.Notification,
-			key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)})
 	}
 	if len(missing) == 0 && len(checked) == 0 {
 		return rows, nil
@@ -648,6 +641,29 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 	return kept, nil
 }
 
+// preferenceChecked says the check applies to row, a duyuru mail. A test mail to
+// its own sender reaches nobody else (self_test).
+func (m *mailerImpl) preferenceChecked(row database.GetPreferenceGateClaimedRowsRow) bool {
+	return !row.SelfTest && LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, Priority(row.Priority)) == LaneDuyuru
+}
+
+// askedAgain says core is asked about row again before it goes: a row core gave
+// a verdict about when it was queued, and one that knows its person (a news
+// send's, whose link came from core's audience).
+func askedAgain(row database.GetPreferenceGateClaimedRowsRow) bool {
+	return (row.PreferenceCheckedAt != nil || row.RecipientSub != nil) && row.Category != nil
+}
+
+// checkedRowOf is row, one core is asked about again, as decide reads it.
+func (m *mailerImpl) checkedRowOf(row database.GetPreferenceGateClaimedRowsRow) checkedRow {
+	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
+	if row.CreatedAt != nil {
+		gated.queued = *row.CreatedAt
+	}
+	return checkedRow{gatedRow: gated, category: *row.Category, closable: !row.Notification,
+		key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)}
+}
+
 // readClosures reads the duyuru stream's record as it is now: when each row's
 // own address was closed (checkedRow.own), and every closed address.
 func readClosures(ctx context.Context, q *database.Queries, rows []checkedRow) ([]database.ListClosedAddressesRow, error) {
@@ -690,8 +706,9 @@ func (m *mailerImpl) writePreferenceHeld(ctx context.Context, q *database.Querie
 // fetchPreferences starts, unless one is under way or core's breaker is
 // open, a fetch of what the last turns found unknown, outside any
 // transaction and the dispatcher's turn: one recipients:resolve per
-// category (a turn holds far fewer than consent.ResolveBatch rows), all
-// within preferenceRoundTimeout. It wakes the dispatcher when it is done.
+// category, about the waiting rows and the next ones together
+// (ask_together.go), all within preferenceRoundTimeout. It wakes the
+// dispatcher when it is done.
 func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logger) {
 	c := m.preferenceCache
 	c.mu.Lock()
@@ -699,7 +716,7 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 		c.mu.Unlock()
 		return
 	}
-	needs := c.needs
+	needs, next := c.needs, c.next
 	c.needs = nil
 	c.fetching = true
 	c.mu.Unlock()
@@ -707,9 +724,10 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 	go func() {
 		defer m.preferenceFetches.Done()
 		started := time.Now()
+		m.addNextRecipients(ctx, logger, needs, next)
 		asked, err := m.fetchVerdicts(ctx, needs)
 		c.mu.Lock()
-		c.fetching = false
+		c.fetching, c.next = false, nextRows(next, err)
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -722,6 +740,37 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 			Dur("took", time.Since(started)).Msg("Bulk preference check: asked core again before sending")
 		m.wake()
 	}()
+}
+
+// addNextRecipients adds to the recipients needs asks about, in the same
+// categories, those of the next rows the lane takes (ask_together.go). The
+// waiting rows are asked about without them when they cannot be read.
+func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logger, needs map[string]map[string]consent.Recipient, next int) {
+	if next == 0 {
+		return
+	}
+	reading, cancel := context.WithTimeout(ctx, m.preferenceCache.roundTimeout)
+	defer cancel()
+	rows, err := m.db.GetPreferenceGateNextRows(reading, next)
+	if err != nil {
+		logger.Warn().Err(err).Msg("Bulk preference check: the next rows not read, core is asked about the waiting ones alone")
+		return
+	}
+	room := make(map[string]int, len(needs))
+	for category, named := range needs {
+		room[category] = roomToAsk(len(named))
+	}
+	for _, next := range rows {
+		row := database.GetPreferenceGateClaimedRowsRow(next)
+		if !m.preferenceChecked(row) || !askedAgain(row) || room[*row.Category] == 0 {
+			continue
+		}
+		checked, asked := m.checkedRowOf(row), needs[*row.Category]
+		if _, ok := asked[checked.key]; !ok {
+			asked[checked.key] = checked.recipient
+			room[*row.Category]--
+		}
+	}
 }
 
 // fetchVerdicts reads what needs names from core, within the round's

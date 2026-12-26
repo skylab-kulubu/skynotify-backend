@@ -208,6 +208,15 @@ izin en çok bu kadar geç sayılır), bilinmeyen şey işlemden sonra arka plan
 en çok 5 saniyede core'dan okunur; dağıtıcı beklemez. Sistem şeridinin
 satırları (giriş kodları) toplu şerit alınmadan önce işçilere verilir.
 
+<a id="birlikte-sormak"></a>**Birlikte sormak.** Bekleyen satır sıranın arkasına düşer, cevap 60 saniye
+yaşar. Yalnız turda alınan birkaç satır sorulsaydı sırası bir dakikadan uzun
+süren gönderimde her satır döndüğünde cevabı eskimiş olurdu ve gönderim hiç
+bitmezdi. Bu yüzden core'a, bekleyen satırlarla birlikte aynı kategoride
+sıradaki satırlar da sorulur: kategori başına bir istek, en çok 1000 alıcı,
+hangi gönderimden olurlarsa olsunlar. Dakikası dolan cevaplar da böyle toplu
+tazelenir. core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250,
+62, … yalnız bekleyenler), cevap verdikçe yeniden büyür.
+
 | Sonuç | |
 |---|---|
 | `suppressed: no_promotional_consent` | tanıtım izni yok: `failed`, atlanmış sayılır |
@@ -300,8 +309,8 @@ core'un hüküm verdiği satırları (`preference_checked_at` dolu) ve kişisini
 bilen satırları (`recipient_sub` dolu; haberden gönderimin core kitlesinden
 gelen satırları da) kategorisiyle yeniden karara bağlar. Eşik yok: her tur karar verir. Karar süreç içi önbellekten verilir
 (hüküm en çok 60 saniye eski); bilinmeyen hüküm işlemden sonra arka planda,
-kategori başına tek istekle, en çok 5 saniyede sorulur ve satır bekler (rıza
-kapısının kalıbı). Kuyruğa alırken alınan hüküm ilk turlarda kullanılır.
+sıradaki satırlarla [birlikte](#birlikte-sormak), kategori başına tek istekle,
+en çok 5 saniyede sorulur ve satır bekler (rıza kapısının kalıbı). Kuyruğa alırken alınan hüküm ilk turlarda kullanılır.
 
 | Sonuç | |
 |---|---|

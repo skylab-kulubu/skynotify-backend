@@ -68,7 +68,8 @@ import (
 // withdrawn after the send was queued holds the mail too. Core is never
 // asked inside that transaction or under the budget's lock: the gate reads what core said from a cache (consentCacheTTL), and
 // what it does not know yet is fetched after the transaction, in the
-// background (at most consentRoundTimeout), while the dispatcher goes on.
+// background (at most consentRoundTimeout), the next rows' with it
+// (ask_together.go), while the dispatcher goes on.
 //
 //   - Held: a row core's answer says no to is written failed with nothing
 //     tried, its error counted skipped (suppressedErrorPrefix), never sent.
@@ -230,6 +231,8 @@ type consentCache struct {
 	needs consentNeeds
 	// fetching: a fetch is under way.
 	fetching bool
+	// next is how many of the next rows the next fetch reads (nextRows).
+	next int
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -264,7 +267,7 @@ type consentNeeds struct {
 func (n consentNeeds) empty() bool { return !n.promotional && !n.invited && len(n.addresses) == 0 }
 
 func newConsentCache() *consentCache {
-	return &consentCache{accounts: map[string]cachedAccount{}, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
+	return &consentCache{accounts: map[string]cachedAccount{}, next: consent.ResolveBatch, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
 		breakerOpen: consentBreakerOpen, fetchDelay: consentFetchDelay, now: time.Now}
 }
 
@@ -322,6 +325,12 @@ func (r gatedRow) asked() string {
 	return r.category
 }
 
+// asksIn says the gate asks core about the row's address in category: the
+// category whose it is is asked in, or a respondent's send's own (settlePersons).
+func (r gatedRow) asksIn(category string) bool {
+	return r.asked() == category || (r.respondent && cmp.Or(r.sendCategory, clubAnnouncements) == category)
+}
+
 // verdict is what the gate decides about a row.
 type verdict struct {
 	held    map[uuid.UUID]string
@@ -364,21 +373,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 	}
 	for _, row := range found {
 		tests[row.ID] = row.TestSend
-		gated := gatedRow{id: row.ID, task: tasks[row.ID], address: consent.NormalizeAddress(row.RecipientEmail), queued: m.consentCache.now()}
-		if row.CreatedAt != nil {
-			gated.queued = *row.CreatedAt
-		}
-		gated.respondent, gated.news = row.ToForm, row.News
-		if row.ToForm && row.Category != nil {
-			gated.sendCategory = *row.Category
-		}
-		if row.News && row.RecipientSub == nil && row.Category != nil {
-			gated.category = *row.Category
-		}
-		switch m.consentNeedOf(consentFacts{
-			promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, toForm: row.ToForm, news: row.News, purpose: row.Purpose,
-			hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
-		}) {
+		gated, need := m.gatedRowOf(row)
+		gated.task = tasks[row.ID]
+		switch need {
 		case consentPromotional:
 			promotional = append(promotional, gated)
 		case consentAnnouncement:
@@ -444,6 +441,25 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		kept = append(kept, row)
 	}
 	return kept, v.persons, nil
+}
+
+// gatedRowOf is row as the gate decides about it, and which consent it needs.
+func (m *mailerImpl) gatedRowOf(row database.GetConsentGateClaimedRowsRow) (gatedRow, consentNeed) {
+	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.consentCache.now()}
+	if row.CreatedAt != nil {
+		gated.queued = *row.CreatedAt
+	}
+	gated.respondent, gated.news = row.ToForm, row.News
+	if row.ToForm && row.Category != nil {
+		gated.sendCategory = *row.Category
+	}
+	if row.News && row.RecipientSub == nil && row.Category != nil {
+		gated.category = *row.Category
+	}
+	return gated, m.consentNeedOf(consentFacts{
+		promotional: row.Promotional, key: row.Key, system: row.System, toList: row.ToList, toForm: row.ToForm, news: row.News, purpose: row.Purpose,
+		hasAccount: row.RecipientSub != nil, ownEvent: row.OwnEvent, test: row.SelfTest || row.TestSend, priority: Priority(row.Priority),
+	})
 }
 
 // consentNeed is which contact consent a row's mail needs.
@@ -785,16 +801,17 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 		c.mu.Unlock()
 		return
 	}
-	needs := c.needs
+	needs, next := c.needs, c.next
 	c.needs = consentNeeds{}
 	c.fetching = true
 	c.mu.Unlock()
 	m.consentFetches.Add(1)
 	go func() {
 		defer m.consentFetches.Done()
-		err := m.fetch(ctx, needs)
+		m.addNextAddresses(ctx, logger, needs, next)
+		err := m.fetchInto(ctx, c, needs)
 		c.mu.Lock()
-		c.fetching = false
+		c.fetching, c.next = false, nextRows(next, err)
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -807,13 +824,40 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 	}()
 }
 
-// fetch reads what needs names from core, within consentRoundTimeout, and
-// keeps it in the cache.
-func (m *mailerImpl) fetch(ctx context.Context, needs consentNeeds) error {
-	return m.fetchInto(ctx, m.consentCache, needs)
+// addNextAddresses adds to the addresses needs asks about, in the same
+// categories, those of the next rows the lane takes (ask_together.go). The
+// waiting rows are asked about without them when they cannot be read.
+func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logger, needs consentNeeds, next int) {
+	if len(needs.addresses) == 0 || next == 0 {
+		return
+	}
+	reading, cancel := context.WithTimeout(ctx, m.consentCache.roundTimeout)
+	defer cancel()
+	rows, err := m.db.GetConsentGateNextRows(reading, next)
+	if err != nil {
+		logger.Warn().Err(err).Msg("Contact consents: the next rows not read, core is asked about the waiting ones alone")
+		return
+	}
+	room := make(map[string]int, len(needs.addresses))
+	for category, named := range needs.addresses {
+		room[category] = roomToAsk(len(named))
+	}
+	for _, row := range rows {
+		gated, need := m.gatedRowOf(database.GetConsentGateClaimedRowsRow(row))
+		if need == consentNone || (need == consentPromotional && !gated.respondent) {
+			continue
+		}
+		for category, asked := range needs.addresses {
+			if room[category] > 0 && !asked[gated.address] && gated.asksIn(category) {
+				asked[gated.address] = true
+				room[category]--
+			}
+		}
+	}
 }
 
-// fetchInto is fetch keeping the answers in c: the dispatcher's cache, or a
+// fetchInto reads what needs names from core, within consentRoundTimeout, and
+// keeps it in c: the dispatcher's cache, or a
 // count's own (skip_count.go).
 func (m *mailerImpl) fetchInto(ctx context.Context, c *consentCache, needs consentNeeds) error {
 	if m.consents.Core == nil {
