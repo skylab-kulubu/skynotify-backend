@@ -12238,8 +12238,7 @@ WITH next AS (SELECT due.id,
      taken AS MATERIALIZED (SELECT q.id, next.send_created_at, next.place
                             FROM next
                                      JOIN mail_queue q ON q.id = next.id
-                            WHERE q.status = 'pending'
-                              AND q.priority <= 0
+                            WHERE q.status::text = 'pending'
                               AND q.next_attempt_at <= NOW()
                             ORDER BY next.place
                             LIMIT $3::int FOR UPDATE OF q SKIP LOCKED)
@@ -12277,7 +12276,10 @@ type ProcessBulkQueueItemsRow struct {
 // oldest due first; they are due at one instant, so the id orders them.
 // GetConsentGateNextRows and GetPreferenceGateNextRows foresee this order: the
 // three change together. Every due row is read to order them, and only those
-// taken are locked. The process asks for no more rows than the
+// taken are locked: read again by their id, in case another take had them. The
+// status is compared as text there so that no index of the pending rows fits:
+// the statistics know nothing of a send just queued, and with them the planner
+// would go through all its rows again for each one. The process asks for no more rows than the
 // send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 // paused send's pending rows are parked (ParkPendingRows) and never due; a
 // row of a paused or cancelled send taken all the same is handed to

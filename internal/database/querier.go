@@ -1094,7 +1094,10 @@ type Querier interface {
 	// oldest due first; they are due at one instant, so the id orders them.
 	// GetConsentGateNextRows and GetPreferenceGateNextRows foresee this order: the
 	// three change together. Every due row is read to order them, and only those
-	// taken are locked. The process asks for no more rows than the
+	// taken are locked: read again by their id, in case another take had them. The
+	// status is compared as text there so that no index of the pending rows fits:
+	// the statistics know nothing of a send just queued, and with them the planner
+	// would go through all its rows again for each one. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
