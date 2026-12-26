@@ -10,6 +10,8 @@
 --
 -- Expand only: a new function, no table is touched; an image from before does
 -- not call it.
+SET lock_timeout = '5s';
+
 CREATE FUNCTION mail_task_list_status(for_task UUID) RETURNS TEXT
     LANGUAGE sql
     STABLE
@@ -32,3 +34,5 @@ SELECT CASE
            END
 FROM (SELECT mail_task_status(for_task) AS status) s
 $$;
+
+RESET lock_timeout;
