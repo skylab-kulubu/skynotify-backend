@@ -513,7 +513,7 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 		}
 	}
 
-	expect("queued", "lider", `{"sent":0,"skipped":0,"failed":0,"pending":12,"undelivered":null,"tracking":null,"tracking_withheld":false}`)
+	expect("queued", "lider", `{"sent":0,"skipped":0,"failed":0,"pending":12,"undelivered":null,"returned":null,"tracking":null,"tracking_withheld":false}`)
 
 	// Ten of them tracked: seven opened it, one of those clicked, one mail
 	// came back.
@@ -528,7 +528,7 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 		SELECT q.id, q.task_id, 'click', l.id, 'browser', false, 1 FROM mail_queue q JOIN mail_task_links l ON l.task_id = q.task_id WHERE q.task_id = $1 AND q.recipient_email < 'alici01'`, task)
 	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code, recipient_matched, ndr_id_sha256, received_at)
 		SELECT id, 'dsn', 'hard', 'failed', '5.1.10', 550, true, encode(sha256(id::text::bytea), 'hex'), now() FROM mail_queue WHERE task_id = $1 AND recipient_email LIKE 'alici11%'`, task)
-	ten := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
+	ten := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"returned":1,"tracking":{"tracked_recipients":10,"opened":7,"clicked":1},"tracking_withheld":false}`
 	expect("ten tracked", "lider", ten)
 
 	// The ten are who the mail went out to and are still tracked, as in a News
@@ -541,13 +541,13 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 	}
 	for _, stage := range []struct{ name, sql, counts string }{
 		{"one failed", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
-			`{"sent":11,"skipped":0,"failed":1,"pending":0,"undelivered":1,`},
+			`{"sent":11,"skipped":0,"failed":1,"pending":0,"undelivered":1,"returned":1,`},
 		{"one waits", `UPDATE mail_queue SET status = 'pending' WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
-			`{"sent":11,"skipped":0,"failed":0,"pending":1,"undelivered":1,`},
+			`{"sent":11,"skipped":0,"failed":0,"pending":1,"undelivered":1,"returned":1,`},
 		{"four never went out", `UPDATE mail_queue SET status = 'failed' WHERE task_id = $1 AND recipient_email BETWEEN 'alici06' AND 'alici10'`,
-			`{"sent":8,"skipped":0,"failed":4,"pending":0,"undelivered":1,`},
+			`{"sent":8,"skipped":0,"failed":4,"pending":0,"undelivered":1,"returned":1,`},
 		{"one erased since", `UPDATE mail_queue SET tracking_disabled_at = now(), tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`,
-			`{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`},
+			`{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"returned":1,`},
 	} {
 		exec(stage.sql, task)
 		expect(stage.name, "lider", stage.counts+few)
@@ -568,7 +568,7 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 	exec(`INSERT INTO mail_task_tracking_totals (task_id, tracked_recipients, unique_opens, unique_likely_human_opens, unique_clickers) VALUES ($1, 10, 7, 7, 1)`, task)
 	expect("retained", "lider", ten)
 	exec(`UPDATE mail_task_tracking_totals SET tracked_recipients = 9 WHERE task_id = $1`, task)
-	expect("nine retained", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,`+few)
+	expect("nine retained", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"returned":1,`+few)
 	exec(`DELETE FROM mail_task_tracking_totals WHERE task_id = $1`, task)
 	exec(`UPDATE mail_tasks SET tracking_closed_at = NULL WHERE id = $1`, task)
 	restore()
@@ -576,8 +576,8 @@ func TestALeaderReadsWhatCameOfTheirOwnTeamMail(t *testing.T) {
 	// Nine: withheld from the Leader's seat. An approver, a reader of every
 	// send and the sender with skynotify:access read what they did.
 	exec(`UPDATE mail_queue SET tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'alici09%'`, task)
-	nine := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":{"tracked_recipients":9,"opened":7,"clicked":1},"tracking_withheld":false}`
-	expect("nine tracked", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"tracking":null,"tracking_withheld":true}`)
+	nine := `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"returned":1,"tracking":{"tracked_recipients":9,"opened":7,"clicked":1},"tracking_withheld":false}`
+	expect("nine tracked", "lider", `{"sent":12,"skipped":0,"failed":0,"pending":0,"undelivered":1,"returned":1,"tracking":null,"tracking_withheld":true}`)
 	for _, who := range []string{"yusuf", "dk", "lider-rollu"} {
 		expect("nine tracked", who, nine)
 	}

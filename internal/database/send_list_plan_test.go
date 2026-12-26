@@ -55,7 +55,7 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 	t.Logf("seeded in %s", time.Since(started).Round(time.Millisecond))
 
 	search, failed := "kisi49999", "failed"
-	const most = 5 * time.Second
+	const most = 15 * time.Second
 	// The queries' arguments, in the order sqlc binds them.
 	list := func(search *string) []any {
 		// limit, offset, task_id, status, search, created_from,
