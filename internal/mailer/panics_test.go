@@ -101,6 +101,11 @@ func TestAPanicInABulkRowsSendIsNotTriedAgain(t *testing.T) {
 		t.Errorf("%s %q %s, tried %d times; want failed at once, uncertain", status, failure, class, tried())
 	}
 	expectPanicLogged(t, logs, id.String())
+	hasLines(t, m.Prometheus(), `skynotify_panics_total{during="send"} 1`, `skynotify_panics_total{during="bulk_take"} 0`,
+		`skynotify_send_failures_total{lane="bulk",class="uncertain"} 1`)
+	if state := engineStateOf(t, m); state.Last24Hours.Uncertain != 1 {
+		t.Errorf("%d uncertain rows in the last 24 hours, want this one", state.Last24Hours.Uncertain)
+	}
 }
 
 // A panic while the bulk rows are taken takes none and gives back the database
@@ -177,4 +182,64 @@ func TestAPanicWhileCoreIsAskedIsAFailureOfCore(t *testing.T) {
 			t.Errorf("core asked about %v, want fewer after the panic", asked)
 		}
 	})
+}
+
+// aPoisonRow is a send to 21 of whom one row makes the gates panic wherever they
+// read it: the row is due after from the others. The other twenty are mailed,
+// each once, soon; the poison row waits, and none is closed for it.
+func aPoisonRow(t *testing.T, from time.Duration, taken bool) {
+	const healthy = 20
+	manyWorlds(t, healthy+1, 4, func(t *testing.T, w manyWorld) {
+		mailer.SetPreferenceTiming(w.m, time.Minute, 2*time.Second, 30*time.Second, time.Second, w.clock.now)
+		mailer.SetConsentTiming(w.m, time.Minute, 2*time.Second, 30*time.Second, time.Second, w.clock.now)
+		w.later(t, time.Second)
+		var poison uuid.UUID
+		if err := w.db.Conn.QueryRow(context.Background(), `
+			UPDATE mail_queue SET next_attempt_at = next_attempt_at + $1 * INTERVAL '1 millisecond' WHERE recipient_email = $2 RETURNING id`,
+			int(from/time.Millisecond), manyAddress(healthy)).Scan(&poison); err != nil {
+			t.Fatal(err)
+		}
+		mailer.SetRowCheck(w.m, func(id uuid.UUID) {
+			if id == poison {
+				panic("no rule for " + manyAddress(healthy))
+			}
+		})
+		var mailed []string
+		for range 40 {
+			for _, row := range w.timedTurn() {
+				mailed = append(mailed, row.RecipientEmail)
+			}
+			w.later(t, 10*time.Second)
+		}
+		slices.Sort(mailed)
+		expectEveryoneOnce(t, mailed, healthy)
+		if waiting := w.pending(t); !slices.Equal(waiting, []string{manyAddress(healthy)}) {
+			t.Errorf("%v wait, want the poison row alone", waiting)
+		}
+		var closed int
+		if err := w.db.Conn.QueryRow(context.Background(), `SELECT count(*) FROM mail_queue WHERE status = 'failed'`).Scan(&closed); err != nil || closed != 0 {
+			t.Errorf("%d rows closed (%v), want none", closed, err)
+		}
+		expectPanicLogged(t, w.logs, "")
+		w.logs.mu.Lock()
+		defer w.logs.mu.Unlock()
+		if !strings.Contains(w.logs.buf.String(), poison.String()) {
+			t.Error("the log does not name the poison row")
+		}
+		during := `skynotify_panics_total{during="next_rows"} 0`
+		if taken {
+			during = `skynotify_panics_total{during="bulk_take"} 0`
+		}
+		if strings.Contains(w.m.Prometheus(), during) {
+			t.Errorf("not counted: %s", during)
+		}
+	})
+}
+
+// A row that makes the bulk take panic does not stand at the head of the lane.
+func TestARowThatCannotBeTakenHoldsNobodyBack(t *testing.T) { aPoisonRow(t, -time.Minute, true) }
+
+// Nor does it keep core from being asked about the others while it is only next.
+func TestARowThatCannotBeAskedAboutHoldsNobodyBack(t *testing.T) {
+	aPoisonRow(t, 50*time.Second, false)
 }

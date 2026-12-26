@@ -390,6 +390,8 @@ type mailerImpl struct {
 	// database's clock.
 	budget RateBudget
 	clock  func() time.Time
+	// checkRow is a test's: called with each row the gates read, taken or next.
+	checkRow func(id uuid.UUID)
 	// guard is the bulk lane's guards (WithBulkGuard; bulk_guard.go): the
 	// throttling hold and the failure rate pause, off by default.
 	guard BulkGuard

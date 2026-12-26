@@ -463,6 +463,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 
 // gatedRowOf is row as the gate decides about it, and which consent it needs.
 func (m *mailerImpl) gatedRowOf(row database.GetConsentGateClaimedRowsRow) (gatedRow, consentNeed) {
+	if m.checkRow != nil {
+		m.checkRow(row.ID)
+	}
 	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.consentCache.now()}
 	if row.CreatedAt != nil {
 		gated.queued = *row.CreatedAt

@@ -676,6 +676,9 @@ func (m *mailerImpl) checkedRowOf(row database.GetPreferenceGateClaimedRowsRow) 
 	if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || category == nil {
 		return checkedRow{}, false
 	}
+	if m.checkRow != nil {
+		m.checkRow(row.ID)
+	}
 	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
 	if row.CreatedAt != nil {
 		gated.queued = *row.CreatedAt
