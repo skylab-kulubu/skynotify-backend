@@ -522,6 +522,13 @@ func (c *preferenceCache) decide(rows []checkedRow, closures []database.ListClos
 			v.held[row.id] = preferenceCategoryGoneError
 			continue
 		}
+		// Read before the row's own answer, so that what is not known of both is
+		// fetched at once.
+		if _, ok := people[row.category]; !ok && row.closable {
+			people[row.category] = unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
+				return c.holder(row.category, address)
+			})
+		}
 		verdict, ok := c.verdicts[verdictKey(row.category, row.key)]
 		switch {
 		case !ok || !c.fresh(verdict.at):
@@ -534,11 +541,6 @@ func (c *preferenceCache) decide(rows []checkedRow, closures []database.ListClos
 				v.held[row.id] = unsubscribedError
 			}
 		case verdict.result.Allowed:
-			if _, ok := people[row.category]; !ok && row.closable {
-				people[row.category] = unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
-					return c.holder(row.category, address)
-				})
-			}
 			switch closed, known := c.closed(row, verdict.result, people[row.category]); {
 			case closed:
 				v.held[row.id] = unsubscribedError
