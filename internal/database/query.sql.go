@@ -12239,6 +12239,7 @@ WITH next AS (SELECT due.id,
                             FROM next
                                      JOIN mail_queue q ON q.id = next.id
                             WHERE q.status = 'pending'
+                              AND q.priority <= 0
                               AND q.next_attempt_at <= NOW()
                             ORDER BY next.place
                             LIMIT $3::int FOR UPDATE OF q SKIP LOCKED)
