@@ -14090,7 +14090,7 @@ const docTemplate = `{
         },
         "/news_sends/address-closure": {
             "post": {
-                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). core asks with the caller's own verified addresses, to show their communication preferences as the next News send would apply them: closed_at is when the person last closed the announcements from a mail's own link, for the address their mail goes to, or for another of theirs a News mail went to before they opened the account. A category they turned on themselves after that is open again. A bounced address is not in it: that is no choice of the person. Nothing is written and no address is logged.",
+                "description": "Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). core asks with the caller's own verified addresses, to show their communication preferences as the next send would apply them: closed_at is when the person last closed the announcements from a mail's own link, at any of these addresses. A category they turned on themselves after that is open again. A bounced address is not in it: that is no choice of the person. Nothing is written and no address is logged.",
                 "operationId": "getNewsAddressClosure",
                 "requestBody": {
                     "content": {

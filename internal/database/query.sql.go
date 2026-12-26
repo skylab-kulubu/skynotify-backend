@@ -5324,28 +5324,16 @@ const getNewsAddressClosure = `-- name: GetNewsAddressClosure :one
 SELECT u.created_at
 FROM mail_unsubscribes u
 WHERE u.stream = 'duyuru'
-  AND (u.address = $1::text
-    OR (u.address = ANY ($2::text[])
-        AND EXISTS (SELECT 1
-                    FROM mail_queue q
-                    WHERE lower(q.recipient_email) = u.address
-                      AND q.source_ref IS NOT NULL
-                      AND q.recipient_sub IS NULL)))
+  AND u.address = ANY ($1::text[])
 ORDER BY u.created_at DESC
 LIMIT 1
 `
 
-type GetNewsAddressClosureParams struct {
-	Address        string   `json:"address"`
-	OtherAddresses []string `json:"other_addresses"`
-}
-
-// When News mail was last closed to an account, by the rule a News send leaves
-// them out with: the record of the account's own address, and of another
-// address of theirs a News mail went to before the account was opened
-// (ListNewsAddressesWithoutAccount). No row: it is open.
-func (q *Queries) GetNewsAddressClosure(ctx context.Context, arg GetNewsAddressClosureParams) (time.Time, error) {
-	row := q.db.QueryRow(ctx, getNewsAddressClosure, arg.Address, arg.OtherAddresses)
+// When the announcements were last closed to an account: the latest record of
+// any of its verified addresses, whatever mail it was closed from. No row: they
+// are open.
+func (q *Queries) GetNewsAddressClosure(ctx context.Context, addresses []string) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getNewsAddressClosure, addresses)
 	var created_at time.Time
 	err := row.Scan(&created_at)
 	return created_at, err
