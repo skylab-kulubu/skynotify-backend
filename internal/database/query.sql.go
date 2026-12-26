@@ -1132,15 +1132,26 @@ WHERE task_id = $1
            AND (COALESCE(error, '') LIKE 'reserved\_domain:%'
                 OR COALESCE(error, '') LIKE 'suppressed:%'
                 OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
-  AND ($4::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($4::text)) > 0
-       OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($4::text)) > 0)
+  AND ($4::boolean IS FALSE
+       OR (status = 'failed'
+           AND NOT (COALESCE(error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(error, '') LIKE 'suppressed:%'
+                OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = mail_queue.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
+  AND ($5::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($5::text)) > 0
+       OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($5::text)) > 0)
 `
 
 type CountMailQueueItemsByTaskIdParams struct {
-	TaskID  uuid.UUID           `json:"task_id"`
-	Status  NullMailQueueStatus `json:"status"`
-	Skipped bool                `json:"skipped"`
-	Search  *string             `json:"search"`
+	TaskID     uuid.UUID           `json:"task_id"`
+	Status     NullMailQueueStatus `json:"status"`
+	Skipped    bool                `json:"skipped"`
+	NotReached bool                `json:"not_reached"`
+	Search     *string             `json:"search"`
 }
 
 func (q *Queries) CountMailQueueItemsByTaskId(ctx context.Context, arg CountMailQueueItemsByTaskIdParams) (int64, error) {
@@ -1148,6 +1159,7 @@ func (q *Queries) CountMailQueueItemsByTaskId(ctx context.Context, arg CountMail
 		arg.TaskID,
 		arg.Status,
 		arg.Skipped,
+		arg.NotReached,
 		arg.Search,
 	)
 	var count int64
@@ -1233,7 +1245,7 @@ FROM mail_tasks mt
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
 WHERE NOT mt.test_send
-  AND ($1::text IS NULL OR mail_task_status(mt.id) = $1::text)
+  AND ($1::text IS NULL OR mail_task_list_status(mt.id) = $1::text)
   AND ($2::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold($2::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold($2::text)) > 0
@@ -1323,8 +1335,9 @@ SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'sent')        AS sent,
        count(*) FILTER (WHERE s.status = 'scheduled')   AS scheduled,
        count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed,
-       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
-FROM (SELECT mail_task_status(mt.id) AS status
+       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled,
+       count(*) FILTER (WHERE s.status = 'skipped')     AS skipped
+FROM (SELECT mail_task_list_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE NOT mt.test_send
         AND ($1::text[] IS NULL
@@ -1338,9 +1351,10 @@ type CountMailTasksByStatusRow struct {
 	Scheduled  int64 `json:"scheduled"`
 	FireFailed int64 `json:"fire_failed"`
 	Cancelled  int64 `json:"cancelled"`
+	Skipped    int64 `json:"skipped"`
 }
 
-// Sends by the status mail_task_status derives, over every send whose
+// Sends by the status they are listed under (mail_task_list_status), over every send whose
 // mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 // numbers CountMailTaskSends gives for each status filter with those kinds.
 func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error) {
@@ -1353,6 +1367,7 @@ func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (C
 		&i.Scheduled,
 		&i.FireFailed,
 		&i.Cancelled,
+		&i.Skipped,
 	)
 	return i, err
 }
@@ -4687,19 +4702,30 @@ WHERE task_id = $1
            AND (COALESCE(error, '') LIKE 'reserved\_domain:%'
                 OR COALESCE(error, '') LIKE 'suppressed:%'
                 OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
-  AND ($6::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($6::text)) > 0
-       OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($6::text)) > 0)
+  AND ($6::boolean IS FALSE
+       OR (status = 'failed'
+           AND NOT (COALESCE(error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(error, '') LIKE 'suppressed:%'
+                OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = mail_queue.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
+  AND ($7::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($7::text)) > 0
+       OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($7::text)) > 0)
 ORDER BY created_at DESC, id DESC
 LIMIT $2 OFFSET $3
 `
 
 type GetMailQueueItemsByTaskIdParams struct {
-	TaskID  uuid.UUID           `json:"task_id"`
-	Limit   int32               `json:"limit"`
-	Offset  int32               `json:"offset"`
-	Status  NullMailQueueStatus `json:"status"`
-	Skipped bool                `json:"skipped"`
-	Search  *string             `json:"search"`
+	TaskID     uuid.UUID           `json:"task_id"`
+	Limit      int32               `json:"limit"`
+	Offset     int32               `json:"offset"`
+	Status     NullMailQueueStatus `json:"status"`
+	Skipped    bool                `json:"skipped"`
+	NotReached bool                `json:"not_reached"`
+	Search     *string             `json:"search"`
 }
 
 type GetMailQueueItemsByTaskIdRow struct {
@@ -4724,7 +4750,9 @@ type GetMailQueueItemsByTaskIdRow struct {
 // skip a recipient. A NULL status lists every recipient. skipped keeps the
 // failed rows that were not sent on purpose, as mail_task_status() reads them
 // (a reserved domain, a suppressed or unsubscribed address, a preference, a
-// cancelled send). A NULL search lists every recipient; else those whose
+// cancelled send). not_reached keeps the mail that was tried and did not reach:
+// the other failed rows, and those a hard bounce came back for (undelivered).
+// A NULL search lists every recipient; else those whose
 // address or name contains it, as skynotify_search_fold() compares them.
 // suppressed_but_sent: account mail sent to a suppressed address, flagged.
 // undelivered: a report said the address does not exist (a hard bounce of
@@ -4738,6 +4766,7 @@ func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueu
 		arg.Offset,
 		arg.Status,
 		arg.Skipped,
+		arg.NotReached,
 		arg.Search,
 	)
 	if err != nil {
@@ -8604,7 +8633,7 @@ WITH page AS (SELECT mt.id
               FROM mail_tasks mt
               WHERE NOT mt.test_send
                 AND ($3::uuid IS NULL OR mt.id = $3::uuid)
-                AND ($4::text IS NULL OR mail_task_status(mt.id) = $4::text)
+                AND ($4::text IS NULL OR mail_task_list_status(mt.id) = $4::text)
                 AND ($5::text IS NULL
                     OR EXISTS (SELECT 1
                                FROM templates t
@@ -8668,6 +8697,8 @@ SELECT mt.id,
        rc.processing,
        rc.sent,
        rc.failed,
+       rc.skipped,
+       rc.reserved,
        rc.suppressed,
        rc.opted_out,
        rc.unsubscribed,
@@ -8723,6 +8754,10 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'processing') AS processing,
                                     count(*) FILTER (WHERE q.status = 'sent')       AS sent,
                                     count(*) FILTER (WHERE q.status = 'failed')     AS failed,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                        OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                        OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))) AS skipped,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'reserved\_domain:%') AS reserved,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'suppressed:%') AS suppressed,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: opted_out') AS opted_out,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'suppressed: unsubscribed') AS unsubscribed,
@@ -8789,6 +8824,8 @@ type ListMailTaskSendsRow struct {
 	Processing              int64      `json:"processing"`
 	Sent                    int64      `json:"sent"`
 	Failed                  int64      `json:"failed"`
+	Skipped                 int64      `json:"skipped"`
+	Reserved                int64      `json:"reserved"`
 	Suppressed              int64      `json:"suppressed"`
 	OptedOut                int64      `json:"opted_out"`
 	Unsubscribed            int64      `json:"unsubscribed"`
@@ -8840,7 +8877,9 @@ type ListMailTaskSendsRow struct {
 // A send as every screen shows it — the home screen, the send list and a
 // send's own page: the task, the template it used, who it went to, its status
 // as mail_task_status derives it, and its recipients by status. A NULL task_id
-// lists every send and a NULL filter keeps every send (GET /mail_tasks):
+// lists every send and a NULL filter keeps every send (GET /mail_tasks);
+// status is the one the send is listed under (mail_task_list_status), which
+// keeps a send whose every recipient was skipped apart from the failed ones:
 // search matches the template's name, key or subject, the list's name, the
 // Forms form's title, a News send's audience by its name, an approved send's
 // requester, or, on a send to people (no list, no Forms source, not a News
@@ -8901,6 +8940,8 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.Processing,
 			&i.Sent,
 			&i.Failed,
+			&i.Skipped,
+			&i.Reserved,
 			&i.Suppressed,
 			&i.OptedOut,
 			&i.Unsubscribed,
@@ -8969,7 +9010,7 @@ WITH matching AS (SELECT mt.id,
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
                   WHERE NOT mt.test_send
                     AND ($4::uuid IS NULL OR mt.id = $4::uuid)
-                    AND ($5::text IS NULL OR mail_task_status(mt.id) = $5::text)
+                    AND ($5::text IS NULL OR mail_task_list_status(mt.id) = $5::text)
   AND ($6::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold($6::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold($6::text)) > 0
@@ -9066,6 +9107,8 @@ SELECT mt.id,
        rc.processing,
        rc.sent,
        rc.failed,
+       rc.skipped,
+       rc.reserved,
        rc.suppressed,
        rc.opted_out,
        rc.unsubscribed,
@@ -9121,6 +9164,10 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'processing') AS processing,
                                     count(*) FILTER (WHERE q.status = 'sent')       AS sent,
                                     count(*) FILTER (WHERE q.status = 'failed')     AS failed,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                        OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                        OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))) AS skipped,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'reserved\_domain:%') AS reserved,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'suppressed:%') AS suppressed,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: opted_out') AS opted_out,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'suppressed: unsubscribed') AS unsubscribed,
@@ -9193,6 +9240,8 @@ type ListMailTaskSendsSortedRow struct {
 	Processing              int64      `json:"processing"`
 	Sent                    int64      `json:"sent"`
 	Failed                  int64      `json:"failed"`
+	Skipped                 int64      `json:"skipped"`
+	Reserved                int64      `json:"reserved"`
 	Suppressed              int64      `json:"suppressed"`
 	OptedOut                int64      `json:"opted_out"`
 	Unsubscribed            int64      `json:"unsubscribed"`
@@ -9293,6 +9342,8 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.Processing,
 			&i.Sent,
 			&i.Failed,
+			&i.Skipped,
+			&i.Reserved,
 			&i.Suppressed,
 			&i.OptedOut,
 			&i.Unsubscribed,
@@ -10113,6 +10164,10 @@ SELECT q.id,
        (CASE
             WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
             ELSE '' END)::text AS failure_class,
+       -- Why a preference kept the mail back: SkyNotify's own fixed words, never the relay's reply.
+       (CASE
+            WHEN q.status = 'failed' AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'preference' THEN COALESCE(q.error, '')
+            ELSE '' END)::text AS preference_error,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = q.id
@@ -10153,6 +10208,7 @@ type ListSendRecipientsCSVRow struct {
 	Status            string    `json:"status"`
 	SuppressedButSent bool      `json:"suppressed_but_sent"`
 	FailureClass      string    `json:"failure_class"`
+	PreferenceError   string    `json:"preference_error"`
 	Undelivered       bool      `json:"undelivered"`
 	OpensKnown        bool      `json:"opens_known"`
 	Opened            bool      `json:"opened"`
@@ -10185,6 +10241,7 @@ func (q *Queries) ListSendRecipientsCSV(ctx context.Context, arg ListSendRecipie
 			&i.Status,
 			&i.SuppressedButSent,
 			&i.FailureClass,
+			&i.PreferenceError,
 			&i.Undelivered,
 			&i.OpensKnown,
 			&i.Opened,

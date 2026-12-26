@@ -130,7 +130,7 @@ type Querier interface {
 	// past jit_above_cost, and JIT compiling took longer than the count.
 	CountMailTaskSends(ctx context.Context, arg CountMailTaskSendsParams) (int64, error)
 	CountMailTasks(ctx context.Context) (int64, error)
-	// Sends by the status mail_task_status derives, over every send whose
+	// Sends by the status they are listed under (mail_task_list_status), over every send whose
 	// mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 	// numbers CountMailTaskSends gives for each status filter with those kinds.
 	CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error)
@@ -454,7 +454,9 @@ type Querier interface {
 	// skip a recipient. A NULL status lists every recipient. skipped keeps the
 	// failed rows that were not sent on purpose, as mail_task_status() reads them
 	// (a reserved domain, a suppressed or unsubscribed address, a preference, a
-	// cancelled send). A NULL search lists every recipient; else those whose
+	// cancelled send). not_reached keeps the mail that was tried and did not reach:
+	// the other failed rows, and those a hard bounce came back for (undelivered).
+	// A NULL search lists every recipient; else those whose
 	// address or name contains it, as skynotify_search_fold() compares them.
 	// suppressed_but_sent: account mail sent to a suppressed address, flagged.
 	// undelivered: a report said the address does not exist (a hard bounce of
@@ -785,7 +787,9 @@ type Querier interface {
 	// A send as every screen shows it — the home screen, the send list and a
 	// send's own page: the task, the template it used, who it went to, its status
 	// as mail_task_status derives it, and its recipients by status. A NULL task_id
-	// lists every send and a NULL filter keeps every send (GET /mail_tasks):
+	// lists every send and a NULL filter keeps every send (GET /mail_tasks);
+	// status is the one the send is listed under (mail_task_list_status), which
+	// keeps a send whose every recipient was skipped apart from the failed ones:
 	// search matches the template's name, key or subject, the list's name, the
 	// Forms form's title, a News send's audience by its name, an approved send's
 	// requester, or, on a send to people (no list, no Forms source, not a News

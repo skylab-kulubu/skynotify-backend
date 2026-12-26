@@ -115,6 +115,23 @@ func TestRecipientsCSV(t *testing.T) {
 		t.Errorf("a refused recipient: %q, want %q", got, want)
 	}
 
+	// A preference's note says which: only who said no does not want the mail.
+	for reason, want := range map[string]string{
+		"preference: opted_out":               "Almak istemiyor",
+		"suppressed: unsubscribed":            "Almak istemiyor",
+		"suppressed: no_announcement_consent": "Duyuru izni yok",
+		"suppressed: no_promotional_consent":  "Tanıtım izni yok",
+		"preference: inactive":                "Hesabı kapalı",
+		"preference: ambiguous":               "Adres birden çok hesapta",
+	} {
+		exec(`UPDATE mail_queue SET error = $2, failure_class = 'preference' WHERE task_id = $1 AND recipient_full_name = 'Zeynep Ak'`, searchSendD, reason)
+		for _, row := range download(t, app, searchReader, "/v1/mail_tasks/"+searchSendD+"/recipients.csv")[1:] {
+			if row[0] == "Zeynep Ak" && (row[2] != "Gönderilmedi" || row[5] != want) {
+				t.Errorf("%s: %q, want Gönderilmedi and %q", reason, row[2:], want)
+			}
+		}
+	}
+
 	// 91 days on, openings and clicks are no longer known.
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '91 days' WHERE task_id = $1`, searchSendA)
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/recipients.csv")[1:] {

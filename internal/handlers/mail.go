@@ -608,7 +608,7 @@ type SendPurposeFields struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index (at most 100 rows a page: a longer range is not refused, it is cut to 100)"
-//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
+//	@Param			status		query		string		false	"Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; such a send's status field still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)"	Enums(failed,skipped,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time (encode + as %2B; a space where + was is read as +)"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time (encode + as %2B)"
@@ -791,13 +791,13 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 // GetTaskQueueItems godoc
 //
 //	@Summary		Get mail queue items for a task
-//	@Description	Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); failed still lists every failed row. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.
+//	@Description	Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one a hard bounce came back for); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id		path		string	true	"Task ID"
 //	@Param			_start	query		int		false	"Start index"
 //	@Param			_end	query		int		false	"End index"
-//	@Param			status	query		string	false	"Recipient queue status, or skipped"	Enums(pending,processing,sent,failed,skipped)
+//	@Param			status	query		string	false	"Recipient queue status, skipped or not_reached"	Enums(pending,processing,sent,failed,skipped,not_reached)
 //	@Param			q		query		string	false	"Part of an address or a name (at most 200 characters)"
 //	@Success		200		{array}		handlers.QueueItem
 //	@Header			200		{integer}	X-Total-Count		"Number of recipients matching the filter"
@@ -813,7 +813,7 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 		return err
 	}
 
-	status, skipped, err := parseRecipientListFilter(c.Query("status"))
+	filter, err := parseRecipientListFilter(c.Query("status"))
 	if err != nil {
 		return err
 	}
@@ -825,22 +825,24 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 	limit, offset := getPaginationParams(c)
 
 	items, err := h.db.GetMailQueueItemsByTaskId(c.Context(), database.GetMailQueueItemsByTaskIdParams{
-		TaskID:  id,
-		Limit:   limit,
-		Offset:  offset,
-		Status:  status,
-		Skipped: skipped,
-		Search:  search,
+		TaskID:     id,
+		Limit:      limit,
+		Offset:     offset,
+		Status:     filter.status,
+		Skipped:    filter.skipped,
+		NotReached: filter.notReached,
+		Search:     search,
 	})
 	if err != nil {
 		return err
 	}
 
 	count, err := h.db.CountMailQueueItemsByTaskId(c.Context(), database.CountMailQueueItemsByTaskIdParams{
-		TaskID:  id,
-		Status:  status,
-		Skipped: skipped,
-		Search:  search,
+		TaskID:     id,
+		Status:     filter.status,
+		Skipped:    filter.skipped,
+		NotReached: filter.notReached,
+		Search:     search,
 	})
 	if err != nil {
 		return err
