@@ -37,6 +37,10 @@ type SendReportItem struct {
 	Sent int64 `json:"sent"`
 	// The recipients whose mail has not gone out yet: waiting in the queue or being sent. 0 once the send is done, and for a scheduled send that has not gone out.
 	Pending int64 `json:"pending"`
+	// While set, the pending recipients wait until the send is resumed, as the send list says; null otherwise.
+	PausedAt *time.Time `json:"paused_at" extensions:"x-nullable"`
+	// operator (paused by hand) or failure_rate (it paused itself, too many of its recipients failed); null when not paused.
+	PausedReason *string `json:"paused_reason" enums:"operator,failure_rate" extensions:"x-nullable"`
 	// When the send was cancelled, as the send list says: its pending recipients were skipped, what had gone out stays counted. Null otherwise.
 	CancelledAt *time.Time `json:"cancelled_at" extensions:"x-nullable"`
 	// sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
@@ -69,7 +73,7 @@ type SendReportTracking struct {
 // GetSendReport godoc
 //
 //	@Summary		Compare sends: what came of each
-//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
+//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait, paused_at since when they wait for the send to be resumed, and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
@@ -158,6 +162,8 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 			Skipped:           send.Skipped,
 			Sent:              send.Sent,
 			Pending:           send.Pending + send.Processing,
+			PausedAt:          send.PausedAt,
+			PausedReason:      send.PausedReason,
 			CancelledAt:       send.CancelledAt,
 			TrackingRequested: send.TrackingRequested,
 			Delivered:         knownCount(bouncesKnown, total.Delivered),

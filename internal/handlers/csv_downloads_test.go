@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
@@ -66,6 +67,31 @@ func TestACSVDownloadPastTheLimitIsRefused(t *testing.T) {
 	}
 	if response.StatusCode != fiber.StatusTooManyRequests || response.Header.Get(fiber.HeaderRetryAfter) == "" {
 		t.Errorf("status %d, Retry-After %q", response.StatusCode, response.Header.Get(fiber.HeaderRetryAfter))
+	}
+}
+
+// The status cell reads as the send list's row does: a paused send that still
+// has mail waiting is not going out, and one the failed filter gives is not
+// named otherwise.
+func TestASendsStatusCell(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		item SendReportItem
+		want string
+	}{
+		"going out":                       {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 4}, "Gönderiliyor"},
+		"going out, one failed":           {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3}, "Sorunlu"},
+		"paused":                          {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 4, PausedAt: &now}, "Duraklatıldı"},
+		"paused by its failures":          {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3, PausedAt: &now}, "Duraklatıldı"},
+		"paused, nobody waits":            {SendReportItem{Status: SendStatusSent, Recipients: 5, Sent: 5, PausedAt: &now}, "Gönderildi"},
+		"cancelled while paused":          {SendReportItem{Status: SendStatusSent, Recipients: 5, Sent: 1, Skipped: 4, PausedAt: &now, CancelledAt: &now}, "İptal edildi"},
+		"a cancel's last mails going out": {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 1, CancelledAt: &now}, "İptal edildi"},
+		"everyone skipped":                {SendReportItem{Status: SendStatusFailed, Recipients: 5, Skipped: 5}, "Gönderilmedi"},
+		"to the inbox alone":              {SendReportItem{Status: SendStatusSent, InboxWritten: 5}, "Gönderildi"},
+	} {
+		if got := sendStatusCells[shownStatus(tc.item)]; got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

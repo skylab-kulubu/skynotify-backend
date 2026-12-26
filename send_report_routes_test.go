@@ -257,6 +257,26 @@ func TestSendReportSaysWhatIsStillPending(t *testing.T) {
 	}
 }
 
+// A paused send says so on the report as on the send list, and in the file.
+func TestSendReportSaysASendIsPaused(t *testing.T) {
+	app, _, exec := csvApp(t)
+	setQueue(exec, searchSendD, map[string]int{"sent": 3, "pending": 6, "failed": 1})
+	exec(`UPDATE mail_tasks SET paused_at = '2026-11-16 09:00+03', paused_reason = 'failure_rate' WHERE id = $1`, searchSendD)
+
+	rows := readReport(t, app, "?_end=50")
+	if row := rows["D"]; row.PausedAt == nil || row.PausedReason == nil || *row.PausedReason != "failure_rate" {
+		t.Errorf("paused send: paused_at %v, paused_reason %v", row.PausedAt, row.PausedReason)
+	}
+	if row := rows["A"]; row.PausedAt != nil || row.PausedReason != nil {
+		t.Errorf("a send not paused: paused_at %v, paused_reason %v", row.PausedAt, row.PausedReason)
+	}
+	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv?status=failed")[1:] {
+		if row[0] == "15.11.2026 23:30" && row[4] != "Duraklatıldı" {
+			t.Errorf("status %q, want Duraklatıldı", row[4])
+		}
+	}
+}
+
 // The report lists the send list's sends: the same filters, order and count.
 func TestSendReportListsTheSendListsSends(t *testing.T) {
 	app, _, _ := reportApp(t)
