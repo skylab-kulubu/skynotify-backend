@@ -15,7 +15,7 @@ both from a mail that may have gone out.
 | `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
 | `same_person` | The send mails the same person at another of their addresses (a form's respondent, `suppressed: same_person`). | the dispatcher (`one_mail_a_person.go`) | No |
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
-| `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
+| `render` | The recipient's mail did not render (a template that slices an empty name, or cuts one inside a letter: `slice` counts bytes). | queueing | No |
 | `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
 | `uncertain` | A bulk row whose send began and whose process went away before writing the outcome: the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`) | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
 
