@@ -303,3 +303,25 @@ func TestACoreTooSlowForAPageIsAskedLess(t *testing.T) {
 	clock.advance(time.Minute)
 	expectEveryoneOnce(t, w.finish(t, 10*time.Second, 200), people)
 }
+
+// A team's send is asked about in its own category from the start: a respondent
+// who left the announcements and turned the team's on since waits for one
+// answer of core, as everyone else.
+func TestWhoTurnedATeamsMailBackOnWaitsForOneAnswer(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	team, left := "team:9b1f6c1e-0000-4000-8000-0000000000aa:duyuru", time.Now().Add(-2*time.Hour)
+	if _, err := db.Conn.Exec(context.Background(),
+		`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ($1, 'duyuru', 'link', $2)`, denizPrimary, left); err != nil {
+		t.Fatal(err)
+	}
+	core := denizCore()
+	core.turnedOn = map[string]time.Time{team + " " + denizSub: left.Add(time.Hour)}
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+	purpose := duyuruSend(true)
+	purpose.Category = &team
+	enqueueToForm(t, db, m, initialTemplate, purpose, answeredWith(denizSchool)...)
+	if taken := takenTo(gatedTurn(t, m)); taken[denizSchool].ID == uuid.Nil {
+		t.Errorf("not taken after one round of questions: %v", core.calls())
+	}
+}
