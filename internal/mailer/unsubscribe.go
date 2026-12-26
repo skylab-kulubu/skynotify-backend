@@ -31,7 +31,8 @@ import (
 const unsubscribedError = suppressedErrorPrefix + "unsubscribed"
 
 // unsubscribed says whether the row's address is out of the duyuru stream, by
-// when each address left it (unsubscribesOf). It is not once its account's
+// when each address, or its person at another of theirs, left it
+// (unsubscribesOf). It is not once its account's
 // person turned the send's category on themselves after that
 // (unsubscribe.Closed), for that category alone.
 func (row commonMailRow) unsubscribed(left map[string]time.Time) bool {
@@ -75,7 +76,17 @@ func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("read the unsubscribe record: %w", err)
 	}
-	if len(found) == 0 {
+	left := make(map[string]time.Time, len(found))
+	for _, f := range found {
+		left[f.Address] = f.CreatedAt
+	}
+	// A closure is its person's, whichever address of theirs is mailed.
+	for i, row := range rows {
+		if at := q.verdicts.closedAt(row.RecipientSub, row.RecipientEmail); at.After(left[addresses[i]]) {
+			left[addresses[i]] = at
+		}
+	}
+	if len(left) == 0 {
 		return nil, nil
 	}
 	template, err := q.q.GetMailTaskTemplateKey(ctx, rows[0].TaskID)
@@ -84,10 +95,6 @@ func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[s
 	}
 	if LaneOf(purpose, template.Key, template.System, q.priority) != LaneDuyuru {
 		return nil, nil
-	}
-	left := make(map[string]time.Time, len(found))
-	for _, f := range found {
-		left[f.Address] = f.CreatedAt
 	}
 	return left, nil
 }

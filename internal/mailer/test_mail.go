@@ -344,7 +344,10 @@ func (m *mailerImpl) testSkips(ctx context.Context, q *database.Queries, address
 	skipped, seen := make([]string, len(addresses)), map[string]bool{}
 	for i, address := range addresses {
 		answer, _ := verdicts.of(nil, address)
-		closedAt, left := leftAt[keys[i]]
+		closedAt := leftAt[keys[i]]
+		if at := verdicts.closedAt(nil, address); at.After(closedAt) {
+			closedAt = at
+		}
 		switch {
 		case seen[keys[i]]:
 			skipped[i] = TestSkipDuplicate
@@ -352,7 +355,7 @@ func (m *mailerImpl) testSkips(ctx context.Context, q *database.Queries, address
 			skipped[i] = TestSkipReserved
 		case suppressed[keys[i]]:
 			skipped[i] = TestSkipSuppressed
-		case left && unsubscribe.Closed(closedAt, answer.TurnedOnAt):
+		case !closedAt.IsZero() && unsubscribe.Closed(closedAt, answer.TurnedOnAt):
 			skipped[i] = TestSkipUnsubscribed
 		case answer.Matched && !answer.Allowed:
 			skipped[i] = answer.Reason

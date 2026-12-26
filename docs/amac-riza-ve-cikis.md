@@ -358,6 +358,29 @@ Hesap Merkezi'nin anahtarı da bunu gösterir: core kaydın zamanını
 `POST /v1/news_sends/address-closure` ile sorar, kişi sonradan açmadıysa anahtar
 kapalı görünür ([Kapalı adres](gonderim-kaynaklari.md)).
 
+**Kapatma kişinindir.** Kişinin doğrulanmış adreslerinden herhangi biri
+duyurudan çıktıysa hiçbir adresine duyuru ya da haber gitmez, ta ki o türü
+Hesap Merkezi'nde kendisi açana kadar. Hangi postadan çıktığı ve o sırada
+hesabı olup olmadığı fark etmez. Örnek: Ayşe'nin hesabı yokken okul adresine
+bir liste duyurusu gitti, ondan çıktı, sonra Gmail'iyle hesap açtı; okul
+adresini hesabına ekleyince Gmail'ine de gitmez. Kural tek işlevdir
+(`unsubscribe.PeopleWhoClosed`): haber, liste, grup, ekip postası, form, tek
+kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
+
+- Adreslerin şimdi kimin olduğunu core söyler (`recipients/resolve`). İki
+  hesabın doğruladığı adres kimsenin sayılmaz: yalnız o adres kapalıdır.
+- Kapalı adreslerin hepsi sorulur; bir istek 1000 adres taşır. Kuyruğa
+  alırken alıcılarla aynı soruda ve işlemden önce (toplam en çok 30 saniye),
+  haberde ayrı soruda (toplam en çok 30 saniye), dağıtıcıda tür başına en çok
+  dakikada bir, işlemden sonra ve arka planda (tur başına 5 saniye). core cevap
+  vermezse gönderim kuyruğa girmez (503), kuyruktaki satır bekler.
+- `SKYNOTIFY_BULK_PREFERENCE=off` iken haber dışındaki gönderimde core'a
+  sorulmaz; yalnız postanın gittiği adresin kaydı geçerlidir.
+- Sınır: kuyruğa alınırken hesabı olmayan adres giderken yeniden sorulmaz,
+  yoksa hesapsız herkesin postası core'u beklerdi. Adres kuyrukta beklerken
+  birinin hesabına eklenir ve o kişi başka bir adresinden çıkmış olursa bu tek
+  posta gider.
+
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
 - **Kuyruğa alırken**: gönderen şeridi `duyuru` olan gönderimde (`LaneOf`:
@@ -368,8 +391,10 @@ kapalı görünür ([Kapalı adres](gonderim-kaynaklari.md)).
 - **Göndermeden hemen önce**: dağıtıcı bulk satırlarını aldığı işlemde kaydı
   yeniden okur (alınan satırlar üzerinde tek indeksli sorgu); kuyruğa
   alındıktan sonra çıkan adresin satırı aynı hatayla `failed` olur, gönderilmez
-  ve bütçeye sayılmaz. core'a sorulmuş hesaplı satır için yalnız satırdan yeni
-  kayıt sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
+  ve bütçeye sayılmaz. core'a sorulmuş hesaplı satırda karar tercihle birlikte
+  yeniden verilir: kişinin adreslerinin kaydı, core'un o anki açma zamanı ve
+  adresin o anki hesabıyla. Seçimini geri alan ya da bu arada öteki adresinden
+  çıkan kişiye bekleyen posta gitmez.
 - `hesap` (hesap postaları, liste olarak gönderilse de) ve `bilgi` (Forms
   onayı, bildirimler) kayda bakmaz. Bounce kuralları değişmez: iki kayıt
   birden olan adreste ikisi de geçerlidir.

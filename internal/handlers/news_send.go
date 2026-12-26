@@ -94,6 +94,10 @@ type NewsSources interface {
 	Get(ctx context.Context, slug string) (news.Record, error)
 }
 
+// newsOwnersTimeout bounds all the questions of one News send about whose the
+// addresses of earlier mail are now.
+const newsOwnersTimeout = 30 * time.Second
+
 // NewsAudiences asks core who a record goes to (news.Core).
 type NewsAudiences interface {
 	Resolve(ctx context.Context, asked news.AudienceRequest) (news.Audience, error)
@@ -130,7 +134,7 @@ type NewsSendOptions struct {
 	// account. Without it, or without its link, none of them is mailed.
 	AddressLink func(address string) (string, bool)
 	// Owners says whose the addresses of earlier mail to members without an
-	// account are now.
+	// account, and those closed to the announcements, are now.
 	Owners AddressOwners
 }
 
@@ -381,15 +385,9 @@ func (h *newsSendHandlerImpl) resolve(ctx context.Context, asked news.AudienceRe
 	if err != nil {
 		return news.Audience{}, joinedSince{}, err
 	}
-	if len(off) > 0 {
-		all := len(audience.People)
-		audience.People = slices.DeleteFunc(audience.People, func(p news.Person) bool {
-			sub, err := uuid.Parse(p.UserID)
-			closed, left := off[sub]
-			return err == nil && left && unsubscribe.Closed(closed, p.TurnedOnAt)
-		})
-		audience.Skipped.OptedOut += all - len(audience.People)
-	}
+	all := len(audience.People)
+	audience.People = slices.DeleteFunc(audience.People, func(p news.Person) bool { return off.Closed(p.UserID, p.TurnedOnAt) })
+	audience.Skipped.OptedOut += all - len(audience.People)
 	return audience, joined, nil
 }
 
@@ -401,45 +399,57 @@ type joinedSince struct {
 	subs      []uuid.UUID
 }
 
-// sinceJoined reads the mail News sends went out with to members who had no
-// account, and asks core whose those addresses are now: joined are the accounts
-// with a row of the record of sourceRef from before they were opened, off when
-// the ones that turned the announcements off from such a mail last did. The account's own
-// address may be another one, so neither shows at it. Asked before the
-// transaction, as the audience is; core not answering is no audience.
-func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind string) (joined joinedSince, off map[uuid.UUID]time.Time, err error) {
+// sinceJoined asks core whose two kinds of address are now: those a row of the
+// record of sourceRef went to while they were nobody's (joined are the accounts
+// opened at them since), and those closed to the announcements (off is who closed
+// them, unsubscribe.PeopleWhoClosed). The account's own address may be another
+// one, so neither shows at it. Asked before the transaction, as the audience is,
+// consent.ResolveBatch addresses a call, all within newsOwnersTimeout; core not
+// answering is no audience.
+func (h *newsSendHandlerImpl) sinceJoined(ctx context.Context, sourceRef, kind string) (joined joinedSince, off unsubscribe.People, err error) {
 	earlier, err := h.db.ListNewsAddressesWithoutAccount(ctx, sourceRef)
-	if err != nil || len(earlier) == 0 {
-		return joinedSince{}, nil, err
+	if err != nil {
+		return joinedSince{}, unsubscribe.People{}, err
+	}
+	closed, err := h.db.ListClosedAddresses(ctx)
+	if err != nil {
+		return joinedSince{}, unsubscribe.People{}, err
+	}
+	addresses := slices.Clone(earlier)
+	for _, closure := range closed {
+		addresses = append(addresses, closure.Address)
+	}
+	slices.Sort(addresses)
+	addresses = slices.Compact(addresses)
+	if len(addresses) == 0 {
+		return joinedSince{}, unsubscribe.People{}, nil
 	}
 	if h.options.Owners == nil {
-		return joinedSince{}, nil, newsAudienceError(ctx, errors.New("news send: there is no core to ask whose an address is"))
+		return joinedSince{}, unsubscribe.People{}, newsAudienceError(ctx, errors.New("news send: there is no core to ask whose an address is"))
 	}
-	off = map[uuid.UUID]time.Time{}
-	for batch := range slices.Chunk(earlier, consent.ResolveBatch) {
+	asking, cancel := context.WithTimeout(ctx, newsOwnersTimeout)
+	defer cancel()
+	// owners: address → its account; empty for nobody's, or two accounts'.
+	owners := make(map[string]string, len(addresses))
+	for batch := range slices.Chunk(addresses, consent.ResolveBatch) {
 		asked := make([]consent.Recipient, len(batch))
-		for i, row := range batch {
-			asked[i] = consent.Recipient{Email: row.Address}
+		for i, address := range batch {
+			asked[i] = consent.Recipient{Email: address}
 		}
-		owners, err := h.options.Owners.Resolve(ctx, "club:"+kind, asked)
+		results, err := h.options.Owners.Resolve(asking, "club:"+kind, asked)
 		if err != nil {
-			return joinedSince{}, nil, newsAudienceError(ctx, err)
+			return joinedSince{}, unsubscribe.People{}, newsAudienceError(ctx, err)
 		}
-		for i, owner := range owners {
-			sub, err := uuid.Parse(owner.Sub)
-			if err != nil {
-				// Still nobody's, or two accounts'.
-				continue
-			}
-			if batch[i].OfRecord {
-				joined.addresses, joined.subs = append(joined.addresses, batch[i].Address), append(joined.subs, sub)
-			}
-			if closed := batch[i].ClosedAt; closed != nil && closed.After(off[sub]) {
-				off[sub] = *closed
-			}
+		for i, result := range results {
+			owners[batch[i]] = result.Sub
 		}
 	}
-	return joined, off, nil
+	for _, address := range earlier {
+		if sub, err := uuid.Parse(owners[address]); err == nil {
+			joined.addresses, joined.subs = append(joined.addresses, address), append(joined.subs, sub)
+		}
+	}
+	return joined, unsubscribe.PeopleWhoClosed(closed, func(address string) (string, bool) { return owners[address], true }), nil
 }
 
 // newsQueueing is a News send about to be queued.

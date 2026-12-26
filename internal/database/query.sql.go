@@ -5891,6 +5891,7 @@ SELECT q.id,
        q.created_at,
        q.preference_checked_at,
        (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
+       (mt.notification_id IS NOT NULL)::boolean AS notification,
        t.key,
        coalesce(t.system, false)::boolean AS system,
        mt.purpose,
@@ -5922,6 +5923,7 @@ type GetPreferenceGateClaimedRowsRow struct {
 	CreatedAt            *time.Time `json:"created_at"`
 	PreferenceCheckedAt  *time.Time `json:"preference_checked_at"`
 	HasLink              bool       `json:"has_link"`
+	Notification         bool       `json:"notification"`
 	Key                  *string    `json:"key"`
 	System               bool       `json:"system"`
 	Purpose              *string    `json:"purpose"`
@@ -5953,6 +5955,7 @@ func (q *Queries) GetPreferenceGateClaimedRows(ctx context.Context, arg GetPrefe
 			&i.CreatedAt,
 			&i.PreferenceCheckedAt,
 			&i.HasLink,
+			&i.Notification,
 			&i.Key,
 			&i.System,
 			&i.Purpose,
@@ -6563,8 +6566,8 @@ type GetUnsubscribedClaimedRowsRow struct {
 // or one with preference_checked_at) is no reason: it was read as the row was
 // queued, and the row went past it because the person turned the category on
 // themselves since (commonMailRow.unsubscribed); any other was written failed
-// then. One written within a minute of that still counts: the queueing may have
-// missed it.
+// then. The preference check decides it again (preferenceCache.closed). One
+// written within a minute of that still counts: the queueing may have missed it.
 func (q *Queries) GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error) {
 	rows, err := q.db.Query(ctx, getUnsubscribedClaimedRows, arg.Ids, arg.ClaimedBy)
 	if err != nil {
@@ -7441,6 +7444,40 @@ func (q *Queries) ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsPara
 			&i.ActorName,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listClosedAddresses = `-- name: ListClosedAddresses :many
+SELECT u.address, u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+ORDER BY u.address
+`
+
+type ListClosedAddressesRow struct {
+	Address   string    `json:"address"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// The addresses closed to the duyuru stream, and when: each closes it to
+// whoever's it is now (unsubscribe.PeopleWhoClosed).
+func (q *Queries) ListClosedAddresses(ctx context.Context) ([]ListClosedAddressesRow, error) {
+	rows, err := q.db.Query(ctx, listClosedAddresses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClosedAddressesRow
+	for rows.Next() {
+		var i ListClosedAddressesRow
+		if err := rows.Scan(&i.Address, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -9110,44 +9147,30 @@ func (q *Queries) ListMailingListAudience(ctx context.Context, mailListID uuid.U
 }
 
 const listNewsAddressesWithoutAccount = `-- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.of_record, u.created_at AS closed_at
-FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
-             COALESCE(bool_or(q.source_ref = $1::text), false)::boolean AS of_record
-      FROM mail_queue q
-      WHERE q.source_ref IS NOT NULL
-        AND q.recipient_sub IS NULL
-      GROUP BY 1) g
-         LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
-WHERE g.of_record
-   OR u.address IS NOT NULL
-ORDER BY g.address
+SELECT DISTINCT lower(btrim(q.recipient_email))::text AS address
+FROM mail_queue q
+WHERE q.source_ref = $1::text
+  AND q.recipient_sub IS NULL
+ORDER BY 1
 `
 
-type ListNewsAddressesWithoutAccountRow struct {
-	Address  string     `json:"address"`
-	OfRecord bool       `json:"of_record"`
-	ClosedAt *time.Time `json:"closed_at"`
-}
-
-// The mailboxes a News send went to as those of members who had no account
-// (their rows name none), for core to say whose they are now: of_record says
-// this record has a row there (whether it counts as received is
-// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
-// when the announcements were last turned off there. An address that says
-// neither is left out.
-func (q *Queries) ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error) {
+// The mailboxes the News record of source_ref has a row to as those of members
+// who had no account (their rows name none), for core to say whose they are now.
+// Whether the record counts as received there is ListNewsSourcePeople's to say,
+// once ReleaseNewsFailedRows ran.
+func (q *Queries) ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listNewsAddressesWithoutAccount, sourceRef)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListNewsAddressesWithoutAccountRow
+	var items []string
 	for rows.Next() {
-		var i ListNewsAddressesWithoutAccountRow
-		if err := rows.Scan(&i.Address, &i.OfRecord, &i.ClosedAt); err != nil {
+		var address string
+		if err := rows.Scan(&address); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, address)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
