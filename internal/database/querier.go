@@ -395,8 +395,10 @@ type Querier interface {
 	// The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
 	// core is asked about them together with the rows that wait for its answer
 	// (internal/mailer/consent_gate.go). Those due within the minute an answer
-	// lasts, in the order ProcessBulkQueueItems takes them; it takes none.
-	GetConsentGateNextRows(ctx context.Context, maxRows int) ([]GetConsentGateNextRowsRow, error)
+	// lasts, in the order ProcessBulkQueueItems takes them; it takes none. A row due
+	// only within that minute has its place here too, which a take before its time
+	// does not give it: all that does is ask core about a row it need not yet.
+	GetConsentGateNextRows(ctx context.Context, arg GetConsentGateNextRowsParams) ([]GetConsentGateNextRowsRow, error)
 	// A queue row has no sent time of its own. created_at — when that recipient's
 	// mail was queued — stands in for it: the dispatcher is woken on enqueue, so a
 	// mail that goes through on its first attempt leaves within seconds, and only a
@@ -599,7 +601,7 @@ type Querier interface {
 	GetPreferenceGateClaimedRows(ctx context.Context, arg GetPreferenceGateClaimedRowsParams) ([]GetPreferenceGateClaimedRowsRow, error)
 	// The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
 	// them (GetConsentGateNextRows).
-	GetPreferenceGateNextRows(ctx context.Context, maxRows int) ([]GetPreferenceGateNextRowsRow, error)
+	GetPreferenceGateNextRows(ctx context.Context, arg GetPreferenceGateNextRowsParams) ([]GetPreferenceGateNextRowsRow, error)
 	GetRecipientByEmail(ctx context.Context, email string) (Recipient, error)
 	GetRecipients(ctx context.Context, arg GetRecipientsParams) ([]Recipient, error)
 	GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error)
@@ -1083,15 +1085,28 @@ type Querier interface {
 	// transaction. Skip a busy registration rather than race a change of owner.
 	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
-	// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
-	// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
+	// idx_mail_queue_pending_bulk. The sends that wait share the lane: each gives
+	// one row in turn, so a small send does not wait for a large one queued before
+	// it to end, and a send alone has the whole lane. The rows of one operation are
+	// one send, by their mail_tasks.created_at: an approved send to named people is
+	// a mail_tasks row a person, written together. The turn goes from after, the
+	// created_at of the send that gave the last row (mailer, budget.go), to the
+	// older sends and then from the newest again: a send queued meanwhile waits for
+	// the next round, so none is passed over for ever. Within a send the rows go
+	// oldest due first; they are due at one instant, so the id orders them.
+	// GetConsentGateNextRows and GetPreferenceGateNextRows foresee this order: the
+	// three change together. Every due row is read to order them, and only those
+	// taken are locked: read again by their id, in case another take had them. The
+	// status is compared as text there so that no index of the pending rows fits:
+	// the statistics know nothing of a send just queued, and with them the planner
+	// would go through all its rows again for each one. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
 	// GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
 	// (send_started_at): one an earlier claim or an image left behind never makes
 	// this claim's row uncertain before its own send begins.
-	ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]MailQueue, error)
+	ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]ProcessBulkQueueItemsRow, error)
 	// Takes up to max_rows due rows of the system lane (priority above 0: single
 	// mail a person is waiting for) for one process, leased to it: claimed_by
 	// names the process, claimed_at starts the lease. The process asks for as

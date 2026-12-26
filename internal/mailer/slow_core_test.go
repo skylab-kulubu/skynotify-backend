@@ -237,43 +237,63 @@ func TestAQuestionIsNeverCutToAFew(t *testing.T) {
 	})
 }
 
-// The next rows asked about are those the lane takes next, in its order, also
-// among the rows of a send, all due at one instant.
+// The next rows asked about are those the lane takes next, in its order: the
+// sends in turn, from wherever the turn stands and however many rows a take
+// has, also among the rows of a send, all due at one instant.
 func TestTheNextRowsAreReadInTheOrderTheLaneTakesThem(t *testing.T) {
 	manyWorlds(t, 40, 10, func(t *testing.T, w manyWorld) {
 		ctx := context.Background()
 		if _, err := w.db.Conn.Exec(ctx, `UPDATE mail_queue SET next_attempt_at = NOW() - INTERVAL '1 hour' WHERE recipient_email > $1`, manyAddress(19)); err != nil {
 			t.Fatal(err)
 		}
-		preferences, err := w.db.GetPreferenceGateNextRows(ctx, 100)
-		if err != nil {
-			t.Fatal(err)
+		// Two more sends behind it, of the same purpose, so both gates read them.
+		for _, n := range []int{3, 12} {
+			recipients := make([]mailer.RecipientInfo, n)
+			for i := range recipients {
+				address := fmt.Sprintf("oteki%d-%02d@example.com", n, i)
+				w.verdicts.set(func(f *fakeVerdicts) { f.accounts[address] = uuid.NewString() })
+				recipients[i] = mailer.RecipientInfo{FullName: "Uye", Email: address}
+			}
+			enqueuePurposed(t, w.m, duyuruSend(true), recipients...)
 		}
-		consents, err := w.db.GetConsentGateNextRows(ctx, 100)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var byPreference, byConsent, taken []uuid.UUID
-		for _, row := range preferences {
-			byPreference = append(byPreference, row.ID)
-		}
-		for _, row := range consents {
-			byConsent = append(byConsent, row.ID)
-		}
-		for range 4 {
-			rows, err := w.db.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{ClaimedBy: "sira", MaxRows: 10})
+		foreseen := func(after time.Time) (byPreference, byConsent []uuid.UUID) {
+			preferences, err := w.db.GetPreferenceGateNextRows(ctx, database.GetPreferenceGateNextRowsParams{After: after, MaxRows: 100})
 			if err != nil {
 				t.Fatal(err)
 			}
+			consents, err := w.db.GetConsentGateNextRows(ctx, database.GetConsentGateNextRowsParams{After: after, MaxRows: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range preferences {
+				byPreference = append(byPreference, row.ID)
+			}
+			for _, row := range consents {
+				byConsent = append(byConsent, row.ID)
+			}
+			return byPreference, byConsent
+		}
+		var after time.Time
+		byPreference, byConsent := foreseen(after)
+		var taken []uuid.UUID
+		for _, size := range []int{1, 1, 2, 3, 1, 5, 10, 10, 10, 10, 10} {
+			// Foreseen from here, too: the turn stands where the last take ended.
+			fromHere, _ := foreseen(after)
+			rows, err := w.db.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{ClaimedBy: "sira", After: after, MaxRows: size})
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.SortFunc(rows, func(a, b database.ProcessBulkQueueItemsRow) int { return int(a.Place - b.Place) })
 			ids := make([]uuid.UUID, 0, len(rows))
 			for _, row := range rows {
-				ids = append(ids, row.ID)
+				ids, after = append(ids, row.MailQueue.ID), row.SendCreatedAt
 			}
-			// A take says which rows, not in which order.
-			slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+			if len(ids) > len(fromHere) || !slices.Equal(ids, fromHere[:len(ids)]) {
+				t.Errorf("a take of %d gave %v, foreseen %v", size, ids, fromHere)
+			}
 			taken = append(taken, ids...)
 		}
-		if len(taken) != 40 || !slices.Equal(byPreference, taken) || !slices.Equal(byConsent, taken) {
+		if len(taken) != 55 || !slices.Equal(byPreference, taken) || !slices.Equal(byConsent, taken) {
 			t.Errorf("read in another order than taken:\n%v\n%v\n%v", byPreference, byConsent, taken)
 		}
 	})

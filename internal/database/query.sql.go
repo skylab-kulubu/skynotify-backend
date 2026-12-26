@@ -3987,21 +3987,33 @@ SELECT q.id,
        (q.source_ref IS NOT NULL)::boolean AS news,
        mt.self_test,
        mt.test_send
-FROM mail_queue q
+FROM (SELECT due.id,
+             due.send_created_at,
+             row_number() OVER (ORDER BY due.turn, due.send_created_at >= $1::timestamptz,
+                 due.send_created_at DESC) AS place
+      FROM (SELECT d.id,
+                   mt.created_at AS send_created_at,
+                   row_number() OVER (PARTITION BY mt.created_at
+                       ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+            FROM mail_queue d
+                     JOIN mail_tasks mt ON mt.id = d.task_id
+            WHERE d.status = 'pending'
+              AND d.priority <= 0
+              AND d.next_attempt_at <= NOW() + INTERVAL '1 minute') due) next
+         JOIN mail_queue q ON q.id = next.id
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
-WHERE q.id IN (SELECT id
-               FROM mail_queue
-               WHERE status = 'pending'
-                 AND priority <= 0
-                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at, id
-               LIMIT $1::int)
+WHERE next.place <= $2::int
   AND q.channel = 'email'
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
-ORDER BY q.next_attempt_at, q.created_at, q.id
+ORDER BY next.place
 `
+
+type GetConsentGateNextRowsParams struct {
+	After   time.Time `json:"after"`
+	MaxRows int       `json:"max_rows"`
+}
 
 type GetConsentGateNextRowsRow struct {
 	ID             uuid.UUID  `json:"id"`
@@ -4025,9 +4037,11 @@ type GetConsentGateNextRowsRow struct {
 // The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
 // core is asked about them together with the rows that wait for its answer
 // (internal/mailer/consent_gate.go). Those due within the minute an answer
-// lasts, in the order ProcessBulkQueueItems takes them; it takes none.
-func (q *Queries) GetConsentGateNextRows(ctx context.Context, maxRows int) ([]GetConsentGateNextRowsRow, error) {
-	rows, err := q.db.Query(ctx, getConsentGateNextRows, maxRows)
+// lasts, in the order ProcessBulkQueueItems takes them; it takes none. A row due
+// only within that minute has its place here too, which a take before its time
+// does not give it: all that does is ask core about a row it need not yet.
+func (q *Queries) GetConsentGateNextRows(ctx context.Context, arg GetConsentGateNextRowsParams) ([]GetConsentGateNextRowsRow, error) {
+	rows, err := q.db.Query(ctx, getConsentGateNextRows, arg.After, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -6120,21 +6134,33 @@ SELECT q.id,
        mt.self_test,
        mt.test_send,
        (nt.required IS TRUE)::boolean AS required_notification
-FROM mail_queue q
+FROM (SELECT due.id,
+             due.send_created_at,
+             row_number() OVER (ORDER BY due.turn, due.send_created_at >= $1::timestamptz,
+                 due.send_created_at DESC) AS place
+      FROM (SELECT d.id,
+                   mt.created_at AS send_created_at,
+                   row_number() OVER (PARTITION BY mt.created_at
+                       ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+            FROM mail_queue d
+                     JOIN mail_tasks mt ON mt.id = d.task_id
+            WHERE d.status = 'pending'
+              AND d.priority <= 0
+              AND d.next_attempt_at <= NOW() + INTERVAL '1 minute') due) next
+         JOIN mail_queue q ON q.id = next.id
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN notifications n ON n.id = mt.notification_id
          LEFT JOIN notification_types nt ON nt.key = n.type
-WHERE q.id IN (SELECT id
-               FROM mail_queue
-               WHERE status = 'pending'
-                 AND priority <= 0
-                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at, id
-               LIMIT $1::int)
+WHERE next.place <= $2::int
   AND q.channel = 'email'
-ORDER BY q.next_attempt_at, q.created_at, q.id
+ORDER BY next.place
 `
+
+type GetPreferenceGateNextRowsParams struct {
+	After   time.Time `json:"after"`
+	MaxRows int       `json:"max_rows"`
+}
 
 type GetPreferenceGateNextRowsRow struct {
 	ID                   uuid.UUID  `json:"id"`
@@ -6157,8 +6183,8 @@ type GetPreferenceGateNextRowsRow struct {
 
 // The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
 // them (GetConsentGateNextRows).
-func (q *Queries) GetPreferenceGateNextRows(ctx context.Context, maxRows int) ([]GetPreferenceGateNextRowsRow, error) {
-	rows, err := q.db.Query(ctx, getPreferenceGateNextRows, maxRows)
+func (q *Queries) GetPreferenceGateNextRows(ctx context.Context, arg GetPreferenceGateNextRowsParams) ([]GetPreferenceGateNextRowsRow, error) {
+	rows, err := q.db.Query(ctx, getPreferenceGateNextRows, arg.After, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -12198,77 +12224,114 @@ func (q *Queries) PreparePushDelivery(ctx context.Context, arg PreparePushDelive
 }
 
 const processBulkQueueItems = `-- name: ProcessBulkQueueItems :many
+WITH next AS (SELECT due.id,
+                     due.send_created_at,
+                     row_number() OVER (ORDER BY due.turn, due.send_created_at >= $2::timestamptz,
+                         due.send_created_at DESC) AS place
+              FROM (SELECT d.id,
+                           mt.created_at AS send_created_at,
+                           row_number() OVER (PARTITION BY mt.created_at
+                               ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+                    FROM mail_queue d
+                             JOIN mail_tasks mt ON mt.id = d.task_id
+                    WHERE d.status = 'pending'
+                      AND d.priority <= 0
+                      AND d.next_attempt_at <= NOW()) due),
+     taken AS MATERIALIZED (SELECT q.id, next.send_created_at, next.place
+                            FROM next
+                                     JOIN mail_queue q ON q.id = next.id
+                            WHERE q.status::text = 'pending'
+                              AND q.next_attempt_at <= NOW()
+                            ORDER BY next.place
+                            LIMIT $3::int FOR UPDATE OF q SKIP LOCKED)
 UPDATE mail_queue
 SET status          = 'processing',
     claimed_at      = NOW(),
     claimed_by      = $1::text,
     send_started_at = NULL
-WHERE id IN (SELECT id
-             FROM mail_queue
-             WHERE status = 'pending'
-               AND priority <= 0
-               AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at, id
-             LIMIT $2::int FOR UPDATE SKIP LOCKED)
-RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure, person_sub
+FROM taken
+WHERE mail_queue.id = taken.id
+RETURNING mail_queue.id, mail_queue.task_id, mail_queue.recipient_full_name, mail_queue.recipient_email, mail_queue.subject, mail_queue.body, mail_queue.body_html, mail_queue.status, mail_queue.error, mail_queue.created_at, mail_queue.attempts, mail_queue.next_attempt_at, mail_queue.claimed_at, mail_queue.claimed_by, mail_queue.priority, mail_queue.channel, mail_queue.recipient_sub, mail_queue.tracking_token, mail_queue.tracking_disabled_at, mail_queue.tracking_skip_reason, mail_queue.sent_at, mail_queue.suppressed_but_sent, mail_queue.list_unsubscribe_url, mail_queue.source_ref, mail_queue.preference_checked_at, mail_queue.throttles, mail_queue.recipient_account_at, mail_queue.failure_class, mail_queue.send_started_at, mail_queue.manual_retries, mail_queue.last_failure, mail_queue.person_sub, taken.send_created_at, taken.place
 `
 
 type ProcessBulkQueueItemsParams struct {
-	ClaimedBy string `json:"claimed_by"`
-	MaxRows   int    `json:"max_rows"`
+	ClaimedBy string    `json:"claimed_by"`
+	After     time.Time `json:"after"`
+	MaxRows   int       `json:"max_rows"`
+}
+
+type ProcessBulkQueueItemsRow struct {
+	MailQueue     MailQueue `json:"mail_queue"`
+	SendCreatedAt time.Time `json:"send_created_at"`
+	Place         int64     `json:"place"`
 }
 
 // The same for the bulk lane (lists, groups, approved sends), which reads
-// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
-// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
+// idx_mail_queue_pending_bulk. The sends that wait share the lane: each gives
+// one row in turn, so a small send does not wait for a large one queued before
+// it to end, and a send alone has the whole lane. The rows of one operation are
+// one send, by their mail_tasks.created_at: an approved send to named people is
+// a mail_tasks row a person, written together. The turn goes from after, the
+// created_at of the send that gave the last row (mailer, budget.go), to the
+// older sends and then from the newest again: a send queued meanwhile waits for
+// the next round, so none is passed over for ever. Within a send the rows go
+// oldest due first; they are due at one instant, so the id orders them.
+// GetConsentGateNextRows and GetPreferenceGateNextRows foresee this order: the
+// three change together. Every due row is read to order them, and only those
+// taken are locked: read again by their id, in case another take had them. The
+// status is compared as text there so that no index of the pending rows fits:
+// the statistics know nothing of a send just queued, and with them the planner
+// would go through all its rows again for each one. The process asks for no more rows than the
 // send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 // paused send's pending rows are parked (ParkPendingRows) and never due; a
 // row of a paused or cancelled send taken all the same is handed to
 // GetHeldTasks (mailer, bulk_guard.go). A claim starts with no send start
 // (send_started_at): one an earlier claim or an image left behind never makes
 // this claim's row uncertain before its own send begins.
-func (q *Queries) ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]MailQueue, error) {
-	rows, err := q.db.Query(ctx, processBulkQueueItems, arg.ClaimedBy, arg.MaxRows)
+func (q *Queries) ProcessBulkQueueItems(ctx context.Context, arg ProcessBulkQueueItemsParams) ([]ProcessBulkQueueItemsRow, error) {
+	rows, err := q.db.Query(ctx, processBulkQueueItems, arg.ClaimedBy, arg.After, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []MailQueue
+	var items []ProcessBulkQueueItemsRow
 	for rows.Next() {
-		var i MailQueue
+		var i ProcessBulkQueueItemsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.TaskID,
-			&i.RecipientFullName,
-			&i.RecipientEmail,
-			&i.Subject,
-			&i.Body,
-			&i.BodyHtml,
-			&i.Status,
-			&i.Error,
-			&i.CreatedAt,
-			&i.Attempts,
-			&i.NextAttemptAt,
-			&i.ClaimedAt,
-			&i.ClaimedBy,
-			&i.Priority,
-			&i.Channel,
-			&i.RecipientSub,
-			&i.TrackingToken,
-			&i.TrackingDisabledAt,
-			&i.TrackingSkipReason,
-			&i.SentAt,
-			&i.SuppressedButSent,
-			&i.ListUnsubscribeUrl,
-			&i.SourceRef,
-			&i.PreferenceCheckedAt,
-			&i.Throttles,
-			&i.RecipientAccountAt,
-			&i.FailureClass,
-			&i.SendStartedAt,
-			&i.ManualRetries,
-			&i.LastFailure,
-			&i.PersonSub,
+			&i.MailQueue.ID,
+			&i.MailQueue.TaskID,
+			&i.MailQueue.RecipientFullName,
+			&i.MailQueue.RecipientEmail,
+			&i.MailQueue.Subject,
+			&i.MailQueue.Body,
+			&i.MailQueue.BodyHtml,
+			&i.MailQueue.Status,
+			&i.MailQueue.Error,
+			&i.MailQueue.CreatedAt,
+			&i.MailQueue.Attempts,
+			&i.MailQueue.NextAttemptAt,
+			&i.MailQueue.ClaimedAt,
+			&i.MailQueue.ClaimedBy,
+			&i.MailQueue.Priority,
+			&i.MailQueue.Channel,
+			&i.MailQueue.RecipientSub,
+			&i.MailQueue.TrackingToken,
+			&i.MailQueue.TrackingDisabledAt,
+			&i.MailQueue.TrackingSkipReason,
+			&i.MailQueue.SentAt,
+			&i.MailQueue.SuppressedButSent,
+			&i.MailQueue.ListUnsubscribeUrl,
+			&i.MailQueue.SourceRef,
+			&i.MailQueue.PreferenceCheckedAt,
+			&i.MailQueue.Throttles,
+			&i.MailQueue.RecipientAccountAt,
+			&i.MailQueue.FailureClass,
+			&i.MailQueue.SendStartedAt,
+			&i.MailQueue.ManualRetries,
+			&i.MailQueue.LastFailure,
+			&i.MailQueue.PersonSub,
+			&i.SendCreatedAt,
+			&i.Place,
 		); err != nil {
 			return nil, err
 		}

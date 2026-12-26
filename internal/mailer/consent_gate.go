@@ -877,7 +877,7 @@ func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logge
 	c := m.consentCache
 	reading, cancel := context.WithTimeout(ctx, c.roundTimeout)
 	defer cancel()
-	rows, err := m.db.GetConsentGateNextRows(reading, nextRowsRead)
+	rows, err := m.db.GetConsentGateNextRows(reading, database.GetConsentGateNextRowsParams{After: m.lastSend(), MaxRows: nextRowsRead})
 	if err != nil {
 		logger.Warn().Err(err).Msg("Contact consents: the next rows not read, core is asked about the waiting ones alone")
 		return

@@ -292,9 +292,36 @@ geride kalamaz. Çoklu replikada her süreç kendi işçilerini ayrı ayırır.
 Kısma ve görev düzeyinde duraklatma: aşağıda "Kısma ve görev düzeyinde işlemler".
 
 Her şeridin bekleyen satırlarının kendi kısmi indeksi var
-(`idx_mail_queue_pending_system`, `idx_mail_queue_pending_bulk`): bir tur
-yalnız alacağı satırları okur, binlerce toplu satır sistem şeridinin turunu
-yavaşlatmaz.
+(`idx_mail_queue_pending_system`, `idx_mail_queue_pending_bulk`): sistem
+şeridinin turu yalnız alacağı satırları okur, binlerce toplu satır onu
+yavaşlatmaz. Toplu şeridin turu sırayı kurmak için o an zamanı gelmiş toplu
+satırların hepsini okur, yalnız aldıklarını kilitler. Bu yüzden süresi bekleyen
+satırla artar: CI'daki PostgreSQL 17'de 2.000 satırda 19–29 ms, 10.000 satırda
+82–112 ms (`TestTheBulkTakeOverManyDueRows`).
+
+### Bekleyen gönderimler toplu şeridi paylaşır
+
+Toplu şeritte bekleyen gönderimler sırayla birer satır verir. 2.000 kişilik bir
+gönderim sürerken 50 kişilik bir gönderim girerse ikisi dakikadaki 17 postayı
+yarı yarıya alır: küçük olan yaklaşık 6 dakikada biter, büyük olan durmaz. Tek
+gönderim bekliyorsa bütün pay onundur.
+
+- Bir işlemde kuyruğa giren her şey tek gönderim sayılır. Adla yazılan 30 kişiye
+  onaylı gönderim `mail_tasks`'ta 30 satırdır ama tek pay alır; birkaç ekibe tek
+  istekle giden posta da öyle. Ayıran, `mail_tasks.created_at`'tir. Core'un aynı
+  anda gelen her tekil bildirimi ise ayrı bir işlemdir ve ayrı pay alır: toplu
+  şeritte bekleyen 100 bildirim 100 paydır.
+- Bir gönderimin içinde sıra eskisi gibidir: zamanı önce gelen önce gider.
+- Süreç, son satırı hangi gönderimin verdiğini bellekte tutar (`nextBulk`) ve
+  sonraki turda ondan eski gönderime geçer, en eskiden sonra en yeniye döner.
+  Bütçe doluyken bir tur çoğu zaman tek satır alır; sıra turlar arasında
+  sürmezse o tek satırı hep aynı gönderim verirdi.
+- Yeni giren gönderim bir sonraki dönüşü bekler, bu yüzden arka arkaya giren
+  küçük gönderimler eskisini aç bırakmaz.
+- Satırları core'un yanıtını bekleyen gönderim de sırasını kullanmış sayılır;
+  ötekileri tutmaz.
+- Core'a birlikte sorulan sıradaki satırlar (`GetConsentGateNextRows`,
+  `GetPreferenceGateNextRows`) aynı sırayla okunur; üç sorgu birlikte değişir.
 
 ## Gönderim bütçesi (`SKYNOTIFY_RATE_PER_MINUTE`, `SKYNOTIFY_DAILY_RECIPIENT_BUDGET`)
 

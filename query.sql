@@ -769,8 +769,21 @@ WHERE id IN (SELECT id
 RETURNING *;
 
 -- The same for the bulk lane (lists, groups, approved sends), which reads
--- idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
--- orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
+-- idx_mail_queue_pending_bulk. The sends that wait share the lane: each gives
+-- one row in turn, so a small send does not wait for a large one queued before
+-- it to end, and a send alone has the whole lane. The rows of one operation are
+-- one send, by their mail_tasks.created_at: an approved send to named people is
+-- a mail_tasks row a person, written together. The turn goes from after, the
+-- created_at of the send that gave the last row (mailer, budget.go), to the
+-- older sends and then from the newest again: a send queued meanwhile waits for
+-- the next round, so none is passed over for ever. Within a send the rows go
+-- oldest due first; they are due at one instant, so the id orders them.
+-- GetConsentGateNextRows and GetPreferenceGateNextRows foresee this order: the
+-- three change together. Every due row is read to order them, and only those
+-- taken are locked: read again by their id, in case another take had them. The
+-- status is compared as text there so that no index of the pending rows fits:
+-- the statistics know nothing of a send just queued, and with them the planner
+-- would go through all its rows again for each one. The process asks for no more rows than the
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
@@ -778,19 +791,34 @@ RETURNING *;
 -- (send_started_at): one an earlier claim or an image left behind never makes
 -- this claim's row uncertain before its own send begins.
 -- name: ProcessBulkQueueItems :many
+WITH next AS (SELECT due.id,
+                     due.send_created_at,
+                     row_number() OVER (ORDER BY due.turn, due.send_created_at >= sqlc.arg(after)::timestamptz,
+                         due.send_created_at DESC) AS place
+              FROM (SELECT d.id,
+                           mt.created_at AS send_created_at,
+                           row_number() OVER (PARTITION BY mt.created_at
+                               ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+                    FROM mail_queue d
+                             JOIN mail_tasks mt ON mt.id = d.task_id
+                    WHERE d.status = 'pending'
+                      AND d.priority <= 0
+                      AND d.next_attempt_at <= NOW()) due),
+     taken AS MATERIALIZED (SELECT q.id, next.send_created_at, next.place
+                            FROM next
+                                     JOIN mail_queue q ON q.id = next.id
+                            WHERE q.status::text = 'pending'
+                              AND q.next_attempt_at <= NOW()
+                            ORDER BY next.place
+                            LIMIT sqlc.arg(max_rows)::int FOR UPDATE OF q SKIP LOCKED)
 UPDATE mail_queue
 SET status          = 'processing',
     claimed_at      = NOW(),
     claimed_by      = sqlc.arg(claimed_by)::text,
     send_started_at = NULL
-WHERE id IN (SELECT id
-             FROM mail_queue
-             WHERE status = 'pending'
-               AND priority <= 0
-               AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at, id
-             LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
-RETURNING *;
+FROM taken
+WHERE mail_queue.id = taken.id
+RETURNING sqlc.embed(mail_queue), taken.send_created_at, taken.place;
 
 -- The instant until which the bulk lane takes nothing: a throttling reply of
 -- the relay held it (HoldBulkLane). No row: never held.
@@ -4619,7 +4647,9 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
 -- The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
 -- core is asked about them together with the rows that wait for its answer
 -- (internal/mailer/consent_gate.go). Those due within the minute an answer
--- lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+-- lasts, in the order ProcessBulkQueueItems takes them; it takes none. A row due
+-- only within that minute has its place here too, which a take before its time
+-- does not give it: all that does is ask core about a row it need not yet.
 -- name: GetConsentGateNextRows :many
 SELECT q.id,
        q.recipient_email,
@@ -4637,20 +4667,27 @@ SELECT q.id,
        (q.source_ref IS NOT NULL)::boolean AS news,
        mt.self_test,
        mt.test_send
-FROM mail_queue q
+FROM (SELECT due.id,
+             due.send_created_at,
+             row_number() OVER (ORDER BY due.turn, due.send_created_at >= sqlc.arg(after)::timestamptz,
+                 due.send_created_at DESC) AS place
+      FROM (SELECT d.id,
+                   mt.created_at AS send_created_at,
+                   row_number() OVER (PARTITION BY mt.created_at
+                       ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+            FROM mail_queue d
+                     JOIN mail_tasks mt ON mt.id = d.task_id
+            WHERE d.status = 'pending'
+              AND d.priority <= 0
+              AND d.next_attempt_at <= NOW() + INTERVAL '1 minute') due) next
+         JOIN mail_queue q ON q.id = next.id
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
-WHERE q.id IN (SELECT id
-               FROM mail_queue
-               WHERE status = 'pending'
-                 AND priority <= 0
-                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at, id
-               LIMIT sqlc.arg(max_rows)::int)
+WHERE next.place <= sqlc.arg(max_rows)::int
   AND q.channel = 'email'
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
-ORDER BY q.next_attempt_at, q.created_at, q.id;
+ORDER BY next.place;
 
 -- Which of addresses the sends' mail goes, went or may have gone to, and whether
 -- (mailed) it is the one that went or was let go: a mail that goes by an
@@ -4746,20 +4783,27 @@ SELECT q.id,
        mt.self_test,
        mt.test_send,
        (nt.required IS TRUE)::boolean AS required_notification
-FROM mail_queue q
+FROM (SELECT due.id,
+             due.send_created_at,
+             row_number() OVER (ORDER BY due.turn, due.send_created_at >= sqlc.arg(after)::timestamptz,
+                 due.send_created_at DESC) AS place
+      FROM (SELECT d.id,
+                   mt.created_at AS send_created_at,
+                   row_number() OVER (PARTITION BY mt.created_at
+                       ORDER BY d.next_attempt_at, d.created_at, d.id) AS turn
+            FROM mail_queue d
+                     JOIN mail_tasks mt ON mt.id = d.task_id
+            WHERE d.status = 'pending'
+              AND d.priority <= 0
+              AND d.next_attempt_at <= NOW() + INTERVAL '1 minute') due) next
+         JOIN mail_queue q ON q.id = next.id
          JOIN mail_tasks mt ON mt.id = q.task_id
          LEFT JOIN templates t ON t.id = mt.template_id
          LEFT JOIN notifications n ON n.id = mt.notification_id
          LEFT JOIN notification_types nt ON nt.key = n.type
-WHERE q.id IN (SELECT id
-               FROM mail_queue
-               WHERE status = 'pending'
-                 AND priority <= 0
-                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at, id
-               LIMIT sqlc.arg(max_rows)::int)
+WHERE next.place <= sqlc.arg(max_rows)::int
   AND q.channel = 'email'
-ORDER BY q.next_attempt_at, q.created_at, q.id;
+ORDER BY next.place;
 
 -- name: SetClaimedRowsPreferenceCheckedAt :execrows
 UPDATE mail_queue

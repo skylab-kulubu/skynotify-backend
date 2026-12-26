@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// The priority lanes: a claim takes due rows of one lane only, oldest due
-// first, so the dispatcher can take the system lane before the bulk one.
+// The priority lanes: a claim takes due rows of one lane only, a send's oldest
+// due first, so the dispatcher can take the system lane before the bulk one.
 func TestClaimTakesOnlyTheLaneItAsksFor(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -28,9 +28,13 @@ func TestClaimTakesOnlyTheLaneItAsksFor(t *testing.T) {
 		t.Fatalf("system lane took %v, want only the system row %s", ids(taken), system)
 	}
 
-	taken, err = db.ProcessBulkQueueItems(ctx, ProcessBulkQueueItemsParams{ClaimedBy: "skynotify-a-1", MaxRows: 2})
+	bulkTaken, err := db.ProcessBulkQueueItems(ctx, ProcessBulkQueueItemsParams{ClaimedBy: "skynotify-a-1", MaxRows: 2})
 	if err != nil {
 		t.Fatal(err)
+	}
+	taken = nil
+	for _, row := range bulkTaken {
+		taken = append(taken, row.MailQueue)
 	}
 	// RETURNING has no order of its own: compare as a set.
 	got := map[uuid.UUID]bool{}
@@ -44,6 +48,48 @@ func TestClaimTakesOnlyTheLaneItAsksFor(t *testing.T) {
 		if row.Priority != 0 {
 			t.Fatalf("bulk lane took row %s of priority %d", row.ID, row.Priority)
 		}
+	}
+}
+
+// Two takes at once, neither committed: the second leaves the rows the first
+// took and takes the next ones, as many as it asked for.
+func TestTwoBulkTakesAtOnceShareNoRow(t *testing.T) {
+	db := lifecycleStore(t)
+	ctx := context.Background()
+	queueOf(t, db, 6)
+	queueOf(t, db, 4)
+	if _, err := db.Conn.Exec(ctx, `UPDATE mail_queue SET priority = 0`); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[uuid.UUID]string{}
+	take := func(q *Queries, claimant string, want int) error {
+		rows, err := q.ProcessBulkQueueItems(ctx, ProcessBulkQueueItemsParams{ClaimedBy: claimant, MaxRows: 4})
+		if err != nil {
+			return err
+		}
+		if len(rows) != want {
+			t.Errorf("%s took %d rows, want %d", claimant, len(rows), want)
+		}
+		for _, row := range rows {
+			if by, taken := seen[row.MailQueue.ID]; taken {
+				t.Errorf("row %s taken by %s and %s", row.MailQueue.ID, by, claimant)
+			}
+			seen[row.MailQueue.ID] = claimant
+		}
+		return nil
+	}
+	if err := db.InTx(ctx, func(first *Queries) error {
+		if err := take(first, "a", 4); err != nil {
+			return err
+		}
+		return db.InTx(ctx, func(second *Queries) error {
+			if err := take(second, "b", 4); err != nil {
+				return err
+			}
+			return db.InTx(ctx, func(third *Queries) error { return take(third, "c", 2) })
+		})
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
