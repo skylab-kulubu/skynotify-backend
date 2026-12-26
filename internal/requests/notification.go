@@ -31,8 +31,8 @@ type SendNotification struct {
 
 // NotificationRecipient is one person a notification goes to.
 type NotificationRecipient struct {
-	// The person's Keycloak subject.
-	Sub uuid.UUID `json:"sub" validate:"required" example:"31ef736f-72da-4a40-8791-d523199cf9f0"`
+	// The person's Keycloak subject. Left out only for somebody without an account, known by email alone: for an optional type of the bulk lane that goes by e-mail (else 400 notification.sub_required); they get the e-mail and nothing else (skipped unknown_person on the other channels). Their mail carries SkyNotify's own unsubscribe link.
+	Sub uuid.UUID `json:"sub" validate:"required_without=Email" example:"31ef736f-72da-4a40-8791-d523199cf9f0"`
 	// The address to e-mail, when the caller knows it; left out, SkyNotify reads the person's primary e-mail from Keycloak.
 	Email string `json:"email" validate:"omitempty,email,max=254" example:"ayse@example.com"`
 	// The name the mail greets; left out, the name in Keycloak.
@@ -41,6 +41,10 @@ type NotificationRecipient struct {
 	AllowedChannels *[]string `json:"allowed_channels" validate:"omitempty,dive,oneof=email inbox push sms" example:"email"`
 	// The person's one-click unsubscribe link as core signed it (core's /v1/communication-preferences/unsubscribe?t=…), for an optional type of the bulk lane only: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post from the duyuru mailbox. An https URL of visible ASCII, at most 960 characters, without < > , or ".
 	UnsubscribeURL string `json:"unsubscribe_url,omitempty" validate:"omitempty,max=960" example:"https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB"`
+	// The account's verified addresses, for an optional type of the bulk lane: the person gets no e-mail (skipped unsubscribed) once one of them left the duyuru stream through SkyNotify's link, as before they had the account, unless turned_on_at is later.
+	AccountAddresses []string `json:"account_addresses,omitempty" validate:"omitempty,max=10,dive,email,max=254" example:"ayse@example.com"`
+	// When the person last turned the notification's category on themselves in the Account Center, as core keeps it: an address that left before then gets the e-mail again.
+	TurnedOnAt *time.Time `json:"turned_on_at,omitempty" example:"2027-09-20T09:00:00Z"`
 }
 
 // NotificationSource is where a notification came from.

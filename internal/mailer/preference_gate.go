@@ -65,6 +65,9 @@ import (
 // also when unset) or on.
 const PreferenceEnv = "SKYNOTIFY_BULK_PREFERENCE"
 
+// announcementsType is how a notification type names clubAnnouncements.
+const announcementsType = "club.duyuru"
+
 const (
 	// preferencePageTimeout bounds one recipients:resolve call when a send is
 	// queued, preferenceSendTimeout all of them for one send.
@@ -454,7 +457,7 @@ type checkedRow struct {
 	key       string
 	recipient consent.Recipient
 	// closable: the closures apply (a notification has its own category, which
-	// they do not close). own is when the row's own address was closed, zero
+	// they do not close unless it is the club's announcements). own is when the row's own address was closed, zero
 	// while it is open.
 	closable bool
 	own      time.Time
@@ -590,14 +593,20 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 		// Asked about again: a row core gave a verdict about when it was
 		// queued, and one that knows its person (a news send's, whose link
 		// came from core's audience).
-		if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || row.Category == nil {
+		// A notification's send names no category: its type does.
+		category, announcement := row.Category, !row.Notification
+		if row.NotificationCategory != nil && *row.NotificationCategory == announcementsType && !row.RequiredNotification {
+			asked := clubAnnouncements
+			category, announcement = &asked, true
+		}
+		if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || category == nil {
 			continue
 		}
 		gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
 		if row.CreatedAt != nil {
 			gated.queued = *row.CreatedAt
 		}
-		checked = append(checked, checkedRow{gatedRow: gated, category: *row.Category, closable: !row.Notification,
+		checked = append(checked, checkedRow{gatedRow: gated, category: *category, closable: announcement,
 			key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)})
 	}
 	if len(missing) == 0 && len(checked) == 0 {

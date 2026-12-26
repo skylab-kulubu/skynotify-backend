@@ -191,7 +191,10 @@ izni olan kişiye gider:
   da yenileme sorusu bekliyorsa (`renewalDue`) sayılmaz. Hesaplı alıcı
   tercih kuralıyla ("Toplu postada tercih") gider. Keycloak grubu üyeleri ve
   haber gönderiminin öteki alıcıları hesaptır; satırında hesap (`recipient_sub`)
-  olan alıcı bu kurala girmez. `islem` postası (servis hesabının
+  olan alıcı bu kurala girmez. [Bildirimin](notifications.md#post-v1notifications)
+  hesapsız alıcısı da (üyelik yenileme postası) girmez: bildirim amaç
+  bildirmez, core onu üyelik kaydındaki adrese yazar. Postası yine `duyuru`
+  akışındadır; o akıştan çıkmış adrese gitmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
   (`self_test`) ile [test postası](test-postasi.md) de girmez. Gönderen liste ya da grup postasının listenin
@@ -292,7 +295,8 @@ saniye. SkyNotify core'u işlem ya da kilit tutarken beklemez.
   güvenlik ağı onu göndermez.
 - SkyNotify'ın çıkış kaydı ve bastırma listesi bugünkü gibi ayrıca uygulanır.
 - Bildirimler (`POST /v1/notifications`) kuyruğa alırken sorulmaz: bağlantıyı
-  core verir.
+  core verir. Türü kulüp duyurusuysa (`club.duyuru`: üyelik yenileme postası)
+  hesaplı satırı giderken `club:duyuru` ile yeniden sorulur.
 
 **Her dağıtım turunda.** Dağıtıcı toplu satırları alırken, aynı işlemde,
 çıkış kaydından ve rıza kapısından sonra, gönderim bütçesi saymadan önce,
@@ -400,7 +404,7 @@ hesabı olup olmadığı fark etmez. Örnek: Ayşe'nin hesabı yokken okul adres
 bir liste duyurusu gitti, ondan çıktı, sonra Gmail'iyle hesap açtı; okul
 adresini hesabına ekleyince Gmail'ine de gitmez. Kural tek işlevdir
 (`unsubscribe.PeopleWhoClosed`): haber, liste, grup, ekip postası, form, tek
-kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
+kişi ve deneme postası, bir de kulüp duyurusu olan bildirim ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
 
 - Adreslerin şimdi kimin olduğunu core söyler (`recipients/resolve`). İki
   hesabın doğruladığı adres kimsenin sayılmaz: yalnız o adres kapalıdır.
@@ -409,6 +413,11 @@ kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösteri
   haberde ayrı soruda (toplam en çok 30 saniye), dağıtıcıda tür başına en çok
   dakikada bir, işlemden sonra ve arka planda (tur başına 5 saniye). core cevap
   vermezse gönderim kuyruğa girmez (503), kuyruktaki satır bekler.
+- Kulüp duyurusu olan bildirimde (`club.duyuru`) core kişinin adreslerini
+  istekte verir (`account_addresses`), kuyruğa alırken ayrıca sorulmaz;
+  giderken yeniden bakılır. Öteki isteğe bağlı bildirimlerin kendi kategorisi
+  vardır: istekte `account_addresses` varsa kuyruğa alırken yine hepsine
+  bakılır, giderken yalnız postanın gittiği adresin kaydına.
 - `SKYNOTIFY_BULK_PREFERENCE=off` iken haber ve form dışındaki gönderimde core'a
   sorulmaz; yalnız postanın gittiği adresin kaydı geçerlidir.
 - Sınır: kuyruğa alınırken hesabı olmayan adres giderken yeniden sorulmaz,

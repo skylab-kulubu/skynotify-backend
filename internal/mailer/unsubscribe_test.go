@@ -228,3 +228,34 @@ func TestANewsMailPassesARecordOlderThanThePersonsOwnChoice(t *testing.T) {
 		}
 	}
 }
+
+// So does a notification's: core said with it when the person turned the
+// category on.
+func TestANotificationsMailPassesARecordOlderThanThePersonsOwnChoice(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	ctx := context.Background()
+	if _, err := db.Conn.Exec(ctx, `
+		INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ('zeynep@example.com', 'duyuru', 'link', now() - interval '2 hours');
+		INSERT INTO notification_types (key, required, default_channels, lane) VALUES ('club.membership-renewal', false, '{email}', 'bulk')`); err != nil {
+		t.Fatal(err)
+	}
+	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn, purposesOn())
+	mailer.PrepareTurns(m, 10)
+	sub := uuid.New()
+	task, err := m.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
+		SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{}`),
+		Recipients: []mailer.RecipientInfo{{FullName: "Zeynep", Email: "zeynep@example.com", Sub: &sub, TurnedOnAt: time.Now().Add(-time.Hour)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Conn.Exec(ctx, `
+		WITH n AS (INSERT INTO notifications (type, sent_by, idempotency_key, request_sha256) VALUES ('club.membership-renewal', $1, 'k', repeat('0', 64)) RETURNING id)
+		UPDATE mail_tasks SET notification_id = n.id FROM n WHERE mail_tasks.id = $2`, laneSender, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := mailer.Turn(ctx, m); len(taken) != 1 {
+		t.Errorf("taken %d, want Zeynep's", len(taken))
+	}
+}

@@ -727,7 +727,7 @@
                         "additionalProperties": {
                             "type": "integer"
                         },
-                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.",
+                        "description": "Recipients left out, by reason: not_allowed, unknown_person, disabled, no_address, unverified, unsubscribed; for push also push_off, no_device, permission_denied, type_unsupported, directory_unavailable.",
                         "type": "object"
                     },
                     "task_id": {
@@ -6069,6 +6069,18 @@
             },
             "requests.NotificationRecipient": {
                 "properties": {
+                    "account_addresses": {
+                        "description": "The account's verified addresses, for an optional type of the bulk lane: the person gets no e-mail (skipped unsubscribed) once one of them left the duyuru stream through SkyNotify's link, as before they had the account, unless turned_on_at is later.",
+                        "example": [
+                            "ayse@example.com"
+                        ],
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 10,
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "allowed_channels": {
                         "description": "The channels the person's preferences allow for this notification, as core resolved them. Required for an optional type (a person with [] gets nothing); a required type ignores it for email and inbox. push goes only to a person whose list holds push, for a required type too.",
                         "example": [
@@ -6093,8 +6105,13 @@
                         "type": "string"
                     },
                     "sub": {
-                        "description": "The person's Keycloak subject.",
+                        "description": "The person's Keycloak subject. Left out only for somebody without an account, known by email alone: for an optional type of the bulk lane that goes by e-mail (else 400 notification.sub_required); they get the e-mail and nothing else (skipped unknown_person on the other channels). Their mail carries SkyNotify's own unsubscribe link.",
                         "example": "31ef736f-72da-4a40-8791-d523199cf9f0",
+                        "type": "string"
+                    },
+                    "turned_on_at": {
+                        "description": "When the person last turned the notification's category on themselves in the Account Center, as core keeps it: an address that left before then gets the e-mail again.",
+                        "example": "2027-09-20T09:00:00Z",
                         "type": "string"
                     },
                     "unsubscribe_url": {
@@ -6104,9 +6121,6 @@
                         "type": "string"
                     }
                 },
-                "required": [
-                    "sub"
-                ],
                 "type": "object"
             },
             "requests.NotificationSource": {
@@ -15473,7 +15487,7 @@
         },
         "/notifications": {
             "post": {
-                "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
+                "description": "core says what happened (type) and to whom (recipients, by Keycloak sub); SkyNotify picks each person's channels: the type's default channels, for an optional type only those in the person's allowed_channels (a required type ignores them), and only where the person has an address. E-mail goes to the request's address or, without one, to the person's primary e-mail in Keycloak; a person Keycloak does not know, a disabled account and an unverified address are skipped and counted. The e-mail is the template of the type's key, queued in the type's lane. The inbox does not look at allowed_channels: every recipient gets an item, the type's inbox text rendered with the variables, kept 90 days or until expires_at. Push (SKYNOTIFY_PUSH, off by default) goes to the person's registered phones, only where allowed_channels hold push, for a required type too: the inbox item's title and at most 240 characters of its summary, with the type, the item's id and its link; an event.message push carries no link. When Keycloak does not answer a lookup only push needs, that person's push is left out (directory_unavailable) and the rest goes. An optional type of the bulk lane may give a recipient core's unsubscribe_url: the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058) from the duyuru mailbox; any other type refuses it. Such a type with e-mail among its channels also takes somebody without an account, by email and without a sub: they get the e-mail and nothing on the other channels (skipped unknown_person), and it carries SkyNotify's own unsubscribe link. The Idempotency-Key header is required: the same key from the same caller answers the first answer again (Idempotent-Replayed: true) and queues nothing; a different request with it is 422. A notification to exactly one recipient may carry Mail attachments (ADR 0082), by the rules of POST /mail_tasks/single: only its e-mail carries them, the inbox ignores them; they are not part of the Idempotency-Key's digest. Only a service account's token with skynotify:notifications:send may call it.",
                 "operationId": "sendNotification",
                 "parameters": [
                     {
@@ -15526,7 +15540,7 @@
                                 }
                             }
                         },
-                        "description": "validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
+                        "description": "validation.error; notification.idempotency_key_required; notification.allowed_channels_required, notification.sub_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid, notification.unsubscribe_url_required (an optional bulk-lane type's e-mail recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient: its index); notification.expires_at_past; attachment.single_recipient_only, attachment.too_many, attachment.type_not_allowed, attachment.content_invalid, attachment.content_type_mismatch, attachment.too_large (params.index: which file)"
                     },
                     "403": {
                         "content": {
@@ -15566,7 +15580,7 @@
                                 }
                             }
                         },
-                        "description": "notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; nothing was queued"
+                        "description": "notification.directory_unavailable: Keycloak did not answer a lookup the e-mail needs; notification.unsubscribe_link_unavailable: a recipient without a sub while SkyNotify's own link is off; nothing was queued"
                     }
                 },
                 "security": [

@@ -636,8 +636,8 @@ type Querier interface {
 	// The e-mail rows among ids, claimed by claimed_by, whose address left the
 	// duyuru stream, with their send's template's key and whether it is a system
 	// template (mailer.LaneOf: account mail is never in the duyuru stream). A
-	// record older than the row of an account core was asked about (a News send's,
-	// or one with preference_checked_at) is no reason: it was read as the row was
+	// record older than the row of an account that was asked about (a News send's, a
+	// notification's, or one with preference_checked_at) is no reason: it was read as the row was
 	// queued, and the row went past it because the person turned the category on
 	// themselves since (commonMailRow.unsubscribed); any other was written failed
 	// then. The preference check decides it again (preferenceCache.closed). One
