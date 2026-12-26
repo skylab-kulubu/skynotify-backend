@@ -569,6 +569,8 @@ type MailTaskItem struct {
 	// Why the send is never tracked, whatever SkyNotify's tracking settings: erase_after_send, it keeps no record of its recipient (a mail about an account's deletion, or a test mail), so there is nothing to record an opening on. Null for every other send, tracked or not.
 	TrackingSkipReason *string `json:"tracking_skip_reason" enums:"erase_after_send" extensions:"x-nullable"`
 	SendPurposeFields
+	// Whether it is Team mail: an approved request to the Teams its Leader picked (team_ids), one send per Team; mail_list_id is then the Team's Keycloak group. false for every other send, one to the same group too.
+	TeamMail bool `json:"team_mail"`
 	// While set, the bulk lane takes none of the send's rows (POST /mail_tasks/{id}/pause, or its failure rate); null otherwise.
 	PausedAt *time.Time `json:"paused_at"`
 	// operator (paused by hand) or failure_rate (its recipients failed past SKYNOTIFY_FAILURE_PAUSE_COUNT and SKYNOTIFY_FAILURE_PAUSE_PERCENT); null when not paused.

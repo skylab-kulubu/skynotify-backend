@@ -562,6 +562,7 @@ func (h *mailHandlerImpl) mailTaskItems(ctx context.Context, sends []database.Li
 				CommercialContentAbsent: send.CommercialContentAbsent,
 				OwnEventStatement:       send.OwnEventStatement,
 			},
+			TeamMail:           send.TeamMail,
 			TrackingSkipReason: trackingSkipReason(send.EraseAfterSend),
 			Schedule:           sendSchedule(send),
 			PausedAt:           send.PausedAt,

@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -310,6 +311,24 @@ func TestApprovedTeamMailIsOneSendPerTeamAndOneMailPerPerson(t *testing.T) {
 		}
 		if category != "team:"+list.String()+":duyuru" {
 			t.Errorf("send to %s has category %s", list, category)
+		}
+	}
+	// Each send says it is Team mail; one to a Team's group that no Team
+	// request made does not, though the rest of it reads the same.
+	var toGroup uuid.UUID
+	if err := w.store.Conn.QueryRow(context.Background(), `INSERT INTO mail_tasks (sent_by, template_id, mail_list_id, body_variables, purpose, category)
+		SELECT sent_by, template_id, mail_list_id, body_variables, purpose, category FROM mail_tasks WHERE id = $1 RETURNING id`, approved.TaskIDs[0]).Scan(&toGroup); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range append(slices.Clone(approved.TaskIDs), toGroup) {
+		want := id != toGroup
+		sends, err := w.store.ListMailTaskSends(context.Background(), database.ListMailTaskSendsParams{TaskID: &id, Limit: 1})
+		if err != nil || len(sends) != 1 || sends[0].TeamMail != want {
+			t.Errorf("send %s: %+v (%v), want team_mail %v", id, sends, err, want)
+		}
+		sorted, err := w.store.ListMailTaskSendsSorted(context.Background(), database.ListMailTaskSendsSortedParams{TaskID: &id, Limit: 1, Ascending: true})
+		if err != nil || len(sorted) != 1 || sorted[0].TeamMail != want {
+			t.Errorf("send %s, sorted: %+v (%v), want team_mail %v", id, sorted, err, want)
 		}
 	}
 

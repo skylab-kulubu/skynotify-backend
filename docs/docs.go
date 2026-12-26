@@ -2124,6 +2124,10 @@ const docTemplate = `{
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus"
                     },
+                    "team_mail": {
+                        "description": "Whether it is Team mail: an approved request to the Teams its Leader picked (team_ids), one send per Team; mail_list_id is then the Team's Keycloak group. false for every other send, one to the same group too.",
+                        "type": "boolean"
+                    },
                     "template_id": {
                         "type": "string"
                     },
@@ -2619,6 +2623,10 @@ const docTemplate = `{
                     },
                     "status": {
                         "$ref": "#/components/schemas/handlers.SendStatus"
+                    },
+                    "team_mail": {
+                        "description": "Whether it is Team mail: an approved request to the Teams its Leader picked (team_ids), one send per Team; mail_list_id is then the Team's Keycloak group. false for every other send, one to the same group too.",
+                        "type": "boolean"
                     },
                     "template_id": {
                         "type": "string"
