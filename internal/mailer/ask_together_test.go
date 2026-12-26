@@ -38,6 +38,9 @@ type manyWorld struct {
 	clock *handClock
 	logs  *mailerLogs
 	task  uuid.UUID
+	// verdicts and consents are core, as each gate asks it.
+	verdicts *fakeVerdicts
+	consents *fakeConsents
 	// asked is how many recipients each question to core named.
 	asked func() []int
 	// leave: the people at addresses may not get the mail from now on.
@@ -91,6 +94,7 @@ func manyWorlds(t *testing.T, people, slots int, run func(t *testing.T, w manyWo
 			} else {
 				w.task = enqueuePurposed(t, m, duyuruSend(true), recipients...)
 			}
+			w.verdicts, w.consents = verdicts, consents
 			queueing := len(verdicts.calls())
 			w.asked = func() []int {
 				return append(namedIn(verdicts.calls()[queueing:], "club:duyuru "), namedIn(consents.calls(), "resolve ")...)

@@ -3974,10 +3974,11 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT $1::int)
   AND q.channel = 'email'
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+ORDER BY q.next_attempt_at, q.created_at, q.id
 `
 
 type GetConsentGateNextRowsRow struct {
@@ -6093,9 +6094,10 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT $1::int)
   AND q.channel = 'email'
+ORDER BY q.next_attempt_at, q.created_at, q.id
 `
 
 type GetPreferenceGateNextRowsRow struct {
@@ -12117,7 +12119,7 @@ WHERE id IN (SELECT id
              WHERE status = 'pending'
                AND priority <= 0
                AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at
+             ORDER BY next_attempt_at, created_at, id
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
 RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure, person_sub
 `
@@ -12128,7 +12130,8 @@ type ProcessBulkQueueItemsParams struct {
 }
 
 // The same for the bulk lane (lists, groups, approved sends), which reads
-// idx_mail_queue_pending_bulk. The process asks for no more rows than the
+// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 // send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 // paused send's pending rows are parked (ParkPendingRows) and never due; a
 // row of a paused or cancelled send taken all the same is handed to

@@ -25,6 +25,8 @@ type fakeVerdicts struct {
 	// turnedOn: sub → when they turned the category on themselves.
 	turnedOn map[string]time.Time
 	unknown  map[string]bool
+	// atMost: a question about more recipients fails, as at a slow core.
+	atMost int
 	// ambiguous: the addresses two accounts have verified.
 	ambiguous map[string]bool
 	down      bool
@@ -48,6 +50,9 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 		return nil, errors.New("core answered 503")
 	case f.unknown[category]:
 		return nil, consent.ErrCategoryUnknown
+	}
+	if f.atMost > 0 && len(recipients) > f.atMost {
+		return nil, errors.New("core answered 503")
 	}
 	results := make([]consent.Result, len(recipients))
 	for i, r := range recipients {

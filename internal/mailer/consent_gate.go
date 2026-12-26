@@ -79,10 +79,9 @@ import (
 //     with a backoff by its age while core does not answer (a circuit
 //     breaker keeps core unasked for consentBreakerOpen after a failure).
 //     Not knowing a consent is not its absence: a list's member is never
-//     held because core was down. A row that core, failing (its breaker
-//     open), still has not answered for consentUndecidedAfter after it was
-//     queued is written failed, consent: unavailable (no suppressed: prefix:
-//     it was never decided). A respondent's row waits the same way, breaker
+//     held because core was down. A row that waited consentUndecidedAfter of
+//     core's failure, from its first (its breaker open), is written failed,
+//     consent: unavailable (no suppressed: prefix: it was never decided). A respondent's row waits the same way, breaker
 //     open or not, while core knows their account and does not say whether it
 //     is a Member's, unless they consented. A core that says nothing of the
 //     membership year holds nothing up: nobody is its member then.
@@ -225,16 +224,16 @@ type consentCache struct {
 	grants    map[string]string
 	invitedAt time.Time
 	accounts  map[string]cachedAccount
-	// openUntil: core failed, and is not asked again before then.
-	openUntil time.Time
+	// openUntil: core failed, and is not asked again before then; failing is
+	// since when it has (failingSince).
+	openUntil, failing time.Time
 	// needs is what the dispatcher's last turns found unknown, for its next
 	// fetch; a caller that asks at once keeps its own (consentsNow).
 	needs consentNeeds
 	// fetching: a fetch is under way.
 	fetching bool
-	// most is how many recipients a question of the next fetch holds
-	// (mostToAsk).
-	most int
+	// size is how many recipients a question of the next fetch holds.
+	size askSize
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -264,12 +263,14 @@ type consentNeeds struct {
 	promotional, invited bool
 	// addresses: category → the addresses to ask about in it.
 	addresses map[string]map[string]bool
+	// closed are those among them that closed a stream (verdictKey).
+	closed map[string]bool
 }
 
 func (n consentNeeds) empty() bool { return !n.promotional && !n.invited && len(n.addresses) == 0 }
 
 func newConsentCache() *consentCache {
-	return &consentCache{accounts: map[string]cachedAccount{}, most: consent.ResolveBatch, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
+	return &consentCache{accounts: map[string]cachedAccount{}, size: askSize{most: consent.ResolveBatch}, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
 		breakerOpen: consentBreakerOpen, fetchDelay: consentFetchDelay, now: time.Now}
 }
 
@@ -666,6 +667,12 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *
 	defer c.mu.Unlock()
 	people := unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
 		account, known := c.ownerOf(needs, clubAnnouncements, address)
+		if !known {
+			if needs.closed == nil {
+				needs.closed = map[string]bool{}
+			}
+			needs.closed[verdictKey(clubAnnouncements, consent.NormalizeAddress(address))] = true
+		}
 		return account.Sub, known
 	})
 	for _, row := range v.persons {
@@ -708,13 +715,13 @@ func (c *consentCache) ownerOf(needs *consentNeeds, category, address string) (a
 }
 
 // writeWaiting puts the waiting rows back to pending, nothing tried: at once
-// while core may be asked, with a backoff by their age while its breaker is
-// open or core's answer does not say what the row needs; a row waiting past
-// consentUndecidedAfter is written failed, undecided.
+// while core may be asked, with a backoff by how long they have waited while its
+// breaker is open or core's answer does not say what the row needs; a row
+// waiting past consentUndecidedAfter is written failed, undecided.
 func (m *mailerImpl) writeWaiting(ctx context.Context, q *database.Queries, logger *zerolog.Logger, rows []gatedRow) error {
 	c := m.consentCache
 	c.mu.Lock()
-	now, open, fetchDelay := c.now(), c.now().Before(c.openUntil), c.fetchDelay
+	now, open, failing, fetchDelay := c.now(), c.now().Before(c.openUntil), c.failing, c.fetchDelay
 	c.mu.Unlock()
 	unsaid := 0
 	for _, row := range rows {
@@ -727,19 +734,20 @@ func (m *mailerImpl) writeWaiting(ctx context.Context, q *database.Queries, logg
 			Msg("Core does not say whether respondents with an account are Members (recipients:resolve, member): without a consent their duyuru mail waits")
 	}
 	return m.deferWaiting(ctx, q, logger, rows, waitingRule{
-		now: now, open: open, fetchDelay: fetchDelay, undecidedAfter: consentUndecidedAfter, undecidedError: consentUndecidedError,
+		now: now, open: open, failing: failing, fetchDelay: fetchDelay, undecidedAfter: consentUndecidedAfter, undecidedError: consentUndecidedError,
 		undecidedMessage: "Core never said whether recipients consented: written failed, undecided, never sent",
 		waitingMessage:   "Recipients wait for core's consent answer: put back, nothing tried",
 	})
 }
 
 // waitingRule is how rows waiting for core are put back at now: open says
-// core's breaker is open, fetchDelay how soon a row is taken again while core may
-// be asked, and a row waiting undecidedAfter (zero: however long) while core
-// fails is written failed with undecidedError. A row core answered about without saying what
-// it needs (gatedRow.unsaid) waits as while the breaker is open.
+// core's breaker is open and failing since when core has failed, fetchDelay how
+// soon a row is taken again while core may be asked, and a row that waited
+// undecidedAfter (zero: however long) of core's failure is written failed with
+// undecidedError. A row core answered about without saying what it needs
+// (gatedRow.unsaid) waits as while the breaker is open, from when it was queued.
 type waitingRule struct {
-	now                              time.Time
+	now, failing                     time.Time
 	open                             bool
 	fetchDelay, undecidedAfter       time.Duration
 	undecidedError                   string
@@ -757,16 +765,20 @@ func (m *mailerImpl) deferWaiting(ctx context.Context, q *database.Queries, logg
 	byDelay := map[time.Duration][]uuid.UUID{}
 	var undecided []uuid.UUID
 	for _, row := range rows {
-		age := now.Sub(row.queued)
+		// A row queued before core began to fail (a full day's budget, a
+		// paused sender) has waited for core only since then.
+		waited := now.Sub(row.queued)
+		if !row.unsaid && rule.failing.After(row.queued) {
+			waited = now.Sub(rule.failing)
+		}
 		open := rule.open || row.unsaid
 		switch {
 		// Only while core really fails: a cold or stale cache is no
-		// failure, and an old row (a full day's budget, a paused sender)
-		// is asked about like any other.
-		case open && rule.undecidedAfter > 0 && age >= rule.undecidedAfter:
+		// failure, and an old row is asked about like any other.
+		case open && rule.undecidedAfter > 0 && waited >= rule.undecidedAfter:
 			undecided = append(undecided, row.id)
 		case open:
-			byDelay[consentBackoff(age)] = append(byDelay[consentBackoff(age)], row.id)
+			byDelay[consentBackoff(waited)] = append(byDelay[consentBackoff(waited)], row.id)
 		default:
 			byDelay[rule.fetchDelay] = append(byDelay[rule.fetchDelay], row.id)
 		}
@@ -792,17 +804,17 @@ func (m *mailerImpl) deferWaiting(ctx context.Context, q *database.Queries, logg
 	return nil
 }
 
-// consentBackoff is how long a row of age waits while core does not answer:
-// 1, 2, 5, 10, then 15 minutes, as it grows older.
-func consentBackoff(age time.Duration) time.Duration {
+// consentBackoff is how long a row that waited so long waits on while core does
+// not answer: 1, 2, 5, 10, then 15 minutes.
+func consentBackoff(waited time.Duration) time.Duration {
 	switch {
-	case age < 2*time.Minute:
+	case waited < 2*time.Minute:
 		return time.Minute
-	case age < 5*time.Minute:
+	case waited < 5*time.Minute:
 		return 2 * time.Minute
-	case age < 15*time.Minute:
+	case waited < 15*time.Minute:
 		return 5 * time.Minute
-	case age < 30*time.Minute:
+	case waited < 30*time.Minute:
 		return 10 * time.Minute
 	default:
 		return 15 * time.Minute
@@ -819,7 +831,7 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 		c.mu.Unlock()
 		return
 	}
-	needs, most := c.needs, c.most
+	needs, most := c.needs, c.size.most
 	c.needs = consentNeeds{}
 	c.fetching = true
 	c.mu.Unlock()
@@ -831,7 +843,7 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 			return m.fetchInto(ctx, c, needs)
 		})
 		c.mu.Lock()
-		c.fetching, c.most = false, mostToAsk(most, err)
+		c.fetching, c.size, c.failing = false, c.size.after(err), failingSince(c.failing, c.openUntil, err, c.now())
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -851,7 +863,8 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logger, needs consentNeeds, most int) {
 	room := map[string]int{}
 	for category, named := range needs.addresses {
-		if left := roomToAsk(named, most); left > 0 {
+		closed := func(address string) bool { return needs.closed[verdictKey(category, address)] }
+		if left := roomToAsk(named, closed, most); left > 0 {
 			room[category] = left
 		}
 	}

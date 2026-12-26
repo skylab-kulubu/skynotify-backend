@@ -2,14 +2,17 @@ package database
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 // Each lane's take, the query as sqlc generated it from query.sql, reads its
-// own pending index in the order it takes rows (no sort): a lane's turn never
-// walks the other lane's rows (idx_mail_queue_pending_system,
-// idx_mail_queue_pending_bulk).
+// own pending index: a lane's turn never walks the other lane's rows
+// (idx_mail_queue_pending_system, idx_mail_queue_pending_bulk). The system
+// lane's gives the order it takes rows in (no sort); the bulk lane's all of it
+// but the id, which its index does not hold: only the rows due at one instant
+// are sorted, never the whole lane (an incremental sort, its keys presorted).
 func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -27,10 +30,12 @@ func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 	if _, err := conn.Exec(ctx, `ANALYZE mail_queue`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(ctx, `SET enable_seqscan = off`); err != nil {
+	// So is a full sort, as cheap here as an incremental one.
+	if _, err := conn.Exec(ctx, `SET enable_seqscan = off; SET enable_sort = off`); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = conn.Exec(context.Background(), `RESET enable_seqscan`) }()
+	defer func() { _, _ = conn.Exec(context.Background(), `RESET enable_seqscan; RESET enable_sort`) }()
+	presorted := regexp.MustCompile(`Presorted Key: \S*next_attempt_at, \S*created_at\n`)
 	for query, index := range map[string]string{
 		processSystemQueueItems: "idx_mail_queue_pending_system",
 		processBulkQueueItems:   "idx_mail_queue_pending_bulk",
@@ -51,7 +56,11 @@ func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(plan.String(), "Index Scan using "+index) || strings.Contains(plan.String(), "Sort") {
+		ordered := !strings.Contains(plan.String(), "Sort")
+		if query == processBulkQueueItems {
+			ordered = presorted.MatchString(plan.String())
+		}
+		if !strings.Contains(plan.String(), "Index Scan using "+index) || !ordered {
 			t.Errorf("the take does not read %s in order:\n%s", index, plan.String())
 		}
 	}

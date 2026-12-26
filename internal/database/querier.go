@@ -1072,7 +1072,8 @@ type Querier interface {
 	// transaction. Skip a busy registration rather than race a change of owner.
 	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
-	// idx_mail_queue_pending_bulk. The process asks for no more rows than the
+	// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+	// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
