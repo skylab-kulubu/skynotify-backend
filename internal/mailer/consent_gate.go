@@ -231,8 +231,9 @@ type consentCache struct {
 	needs consentNeeds
 	// fetching: a fetch is under way.
 	fetching bool
-	// next is how many of the next rows the next fetch reads (nextRows).
-	next int
+	// most is how many recipients a question of the next fetch holds
+	// (mostToAsk).
+	most int
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -267,11 +268,15 @@ type consentNeeds struct {
 func (n consentNeeds) empty() bool { return !n.promotional && !n.invited && len(n.addresses) == 0 }
 
 func newConsentCache() *consentCache {
-	return &consentCache{accounts: map[string]cachedAccount{}, next: consent.ResolveBatch, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
+	return &consentCache{accounts: map[string]cachedAccount{}, most: consent.ResolveBatch, ttl: consentCacheTTL, roundTimeout: consentRoundTimeout,
 		breakerOpen: consentBreakerOpen, fetchDelay: consentFetchDelay, now: time.Now}
 }
 
 func (c *consentCache) fresh(at time.Time) bool { return !at.IsZero() && c.now().Sub(at) < c.ttl }
+
+// lately says an answer read at at is good for a while yet: a round asking about
+// others leaves it.
+func (c *consentCache) lately(at time.Time) bool { return !at.IsZero() && c.now().Sub(at) < c.ttl/2 }
 
 // ask notes that whose address is is not known in category, for the next fetch.
 func (c *consentCache) ask(category, address string) {
@@ -282,6 +287,16 @@ func (c *consentCache) ask(category, address string) {
 		c.needs.addresses[category] = map[string]bool{}
 	}
 	c.needs.addresses[category][address] = true
+}
+
+// askAbout notes row's address for the next fetch in every category its
+// decision may need: whose it is, and a respondent's send's own at once, so that
+// one who left and turned it on since does not wait for a second answer.
+func (c *consentCache) askAbout(row gatedRow) {
+	c.ask(row.asked(), row.address)
+	if row.respondent {
+		c.ask(cmp.Or(row.sendCategory, clubAnnouncements), row.address)
+	}
 }
 
 // gatedRow is a claimed row the gate decides about.
@@ -550,7 +565,7 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 		// Whose a respondent's address is decides whether another of theirs
 		// goes.
 		if !accountKnown && row.respondent {
-			c.ask(row.asked(), row.address)
+			c.askAbout(row)
 		}
 		if !promotionalKnown || (!accountKnown && row.respondent) {
 			v.waiting = append(v.waiting, row)
@@ -589,7 +604,7 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 			v.held[row.id] = noAnnouncementConsentError
 		default:
 			if !accountKnown {
-				c.ask(row.asked(), row.address)
+				c.askAbout(row)
 			}
 			if !invitedKnown {
 				c.needs.invited = true
@@ -801,17 +816,17 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 		c.mu.Unlock()
 		return
 	}
-	needs, next := c.needs, c.next
+	needs, most := c.needs, c.most
 	c.needs = consentNeeds{}
 	c.fetching = true
 	c.mu.Unlock()
 	m.consentFetches.Add(1)
 	go func() {
 		defer m.consentFetches.Done()
-		m.addNextAddresses(ctx, logger, needs, next)
+		m.addNextAddresses(ctx, logger, needs, most)
 		err := m.fetchInto(ctx, c, needs)
 		c.mu.Lock()
-		c.fetching, c.next = false, nextRows(next, err)
+		c.fetching, c.most = false, mostToAsk(most, err)
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -825,30 +840,39 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 }
 
 // addNextAddresses adds to the addresses needs asks about, in the same
-// categories, those of the next rows the lane takes (ask_together.go). The
-// waiting rows are asked about without them when they cannot be read.
-func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logger, needs consentNeeds, next int) {
-	if len(needs.addresses) == 0 || next == 0 {
+// categories, those of the next rows the lane takes (ask_together.go), at most
+// most in all. The waiting rows are asked about without them when they cannot
+// be read.
+func (m *mailerImpl) addNextAddresses(ctx context.Context, logger *zerolog.Logger, needs consentNeeds, most int) {
+	room := map[string]int{}
+	for category, named := range needs.addresses {
+		if left := roomToAsk(named, most); left > 0 {
+			room[category] = left
+		}
+	}
+	if len(room) == 0 {
 		return
 	}
-	reading, cancel := context.WithTimeout(ctx, m.consentCache.roundTimeout)
+	c := m.consentCache
+	reading, cancel := context.WithTimeout(ctx, c.roundTimeout)
 	defer cancel()
-	rows, err := m.db.GetConsentGateNextRows(reading, next)
+	rows, err := m.db.GetConsentGateNextRows(reading, nextRowsRead)
 	if err != nil {
 		logger.Warn().Err(err).Msg("Contact consents: the next rows not read, core is asked about the waiting ones alone")
 		return
 	}
-	room := make(map[string]int, len(needs.addresses))
-	for category, named := range needs.addresses {
-		room[category] = roomToAsk(len(named))
-	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, row := range rows {
 		gated, need := m.gatedRowOf(database.GetConsentGateClaimedRowsRow(row))
 		if need == consentNone || (need == consentPromotional && !gated.respondent) {
 			continue
 		}
-		for category, asked := range needs.addresses {
-			if room[category] > 0 && !asked[gated.address] && gated.asksIn(category) {
+		for category, left := range room {
+			if left == 0 || !gated.asksIn(category) || c.lately(c.accounts[verdictKey(category, gated.address)].at) {
+				continue
+			}
+			if asked := needs.addresses[category]; !asked[gated.address] {
 				asked[gated.address] = true
 				room[category]--
 			}

@@ -414,8 +414,9 @@ type preferenceCache struct {
 	// gone: the categories core called no team in the last fetch.
 	gone     map[string]time.Time
 	fetching bool
-	// next is how many of the next rows the next fetch reads (nextRows).
-	next int
+	// most is how many recipients a question of the next fetch holds
+	// (mostToAsk).
+	most int
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -427,11 +428,16 @@ type cachedVerdict struct {
 }
 
 func newPreferenceCache() *preferenceCache {
-	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, next: consent.ResolveBatch, ttl: preferenceCacheTTL,
+	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, most: consent.ResolveBatch, ttl: preferenceCacheTTL,
 		roundTimeout: preferenceRoundTimeout, breakerOpen: preferenceBreakerOpen, fetchDelay: preferenceFetchDelay, now: time.Now}
 }
 
 func (c *preferenceCache) fresh(at time.Time) bool { return !at.IsZero() && c.now().Sub(at) < c.ttl }
+
+// lately is consentCache.lately.
+func (c *preferenceCache) lately(at time.Time) bool {
+	return !at.IsZero() && c.now().Sub(at) < c.ttl/2
+}
 
 func verdictKey(category, recipient string) string { return category + "\x00" + recipient }
 
@@ -716,7 +722,7 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 		c.mu.Unlock()
 		return
 	}
-	needs, next := c.needs, c.next
+	needs, most := c.needs, c.most
 	c.needs = nil
 	c.fetching = true
 	c.mu.Unlock()
@@ -724,10 +730,10 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 	go func() {
 		defer m.preferenceFetches.Done()
 		started := time.Now()
-		m.addNextRecipients(ctx, logger, needs, next)
+		m.addNextRecipients(ctx, logger, needs, most)
 		asked, err := m.fetchVerdicts(ctx, needs)
 		c.mu.Lock()
-		c.fetching, c.next = false, nextRows(next, err)
+		c.fetching, c.most = false, mostToAsk(most, err)
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -743,33 +749,40 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 }
 
 // addNextRecipients adds to the recipients needs asks about, in the same
-// categories, those of the next rows the lane takes (ask_together.go). The
-// waiting rows are asked about without them when they cannot be read.
-func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logger, needs map[string]map[string]consent.Recipient, next int) {
-	if next == 0 {
+// categories, those of the next rows the lane takes (ask_together.go), at most
+// most in all. The waiting rows are asked about without them when they cannot
+// be read.
+func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logger, needs map[string]map[string]consent.Recipient, most int) {
+	room := map[string]int{}
+	for category, named := range needs {
+		if left := roomToAsk(named, most); left > 0 {
+			room[category] = left
+		}
+	}
+	if len(room) == 0 {
 		return
 	}
-	reading, cancel := context.WithTimeout(ctx, m.preferenceCache.roundTimeout)
+	c := m.preferenceCache
+	reading, cancel := context.WithTimeout(ctx, c.roundTimeout)
 	defer cancel()
-	rows, err := m.db.GetPreferenceGateNextRows(reading, next)
+	rows, err := m.db.GetPreferenceGateNextRows(reading, nextRowsRead)
 	if err != nil {
 		logger.Warn().Err(err).Msg("Bulk preference check: the next rows not read, core is asked about the waiting ones alone")
 		return
 	}
-	room := make(map[string]int, len(needs))
-	for category, named := range needs {
-		room[category] = roomToAsk(len(named))
-	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, next := range rows {
 		row := database.GetPreferenceGateClaimedRowsRow(next)
 		if !m.preferenceChecked(row) || !askedAgain(row) || room[*row.Category] == 0 {
 			continue
 		}
 		checked, asked := m.checkedRowOf(row), needs[*row.Category]
-		if _, ok := asked[checked.key]; !ok {
-			asked[checked.key] = checked.recipient
-			room[*row.Category]--
+		if _, ok := asked[checked.key]; ok || c.lately(c.verdicts[verdictKey(checked.category, checked.key)].at) {
+			continue
 		}
+		asked[checked.key] = checked.recipient
+		room[checked.category]--
 	}
 }
 

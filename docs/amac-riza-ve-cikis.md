@@ -212,10 +212,12 @@ satırları (giriş kodları) toplu şerit alınmadan önce işçilere verilir.
 yaşar. Yalnız turda alınan birkaç satır sorulsaydı sırası bir dakikadan uzun
 süren gönderimde her satır döndüğünde cevabı eskimiş olurdu ve gönderim hiç
 bitmezdi. Bu yüzden core'a, bekleyen satırlarla birlikte aynı kategoride
-sıradaki satırlar da sorulur: kategori başına bir istek, en çok 1000 alıcı,
-hangi gönderimden olurlarsa olsunlar. Dakikası dolan cevaplar da böyle toplu
-tazelenir. core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250,
-62, … yalnız bekleyenler), cevap verdikçe yeniden büyür.
+sıradaki satırlardan son 30 saniyede sorulmamış olanlar da sorulur: kategori
+başına bir istek, en çok 1000 alıcı, hangi gönderimden olurlarsa olsunlar.
+Dakikası dolan cevaplar da böyle toplu tazelenir. Ekibin form duyurusunda
+yanıtlayan, `club:duyuru` ile birlikte ekibin kendi kategorisinde de sorulur.
+core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250, 62, …),
+cevap verdikçe yeniden büyür.
 
 | Sonuç | |
 |---|---|
