@@ -582,7 +582,7 @@ components:
             type: integer
           description: 'Recipients left out, by reason: not_allowed, unknown_person,
             disabled, no_address, unverified, unsubscribed; for push also push_off,
-            no_device, permission_denied, type_unsupported, directory_unavailable.'
+            no_device, permission_denied, type_unsupported, text_not_allowed, directory_unavailable.'
           type: object
         task_id:
           description: The send its deliveries on this channel belong to (GET /mail_tasks/{id}
@@ -12575,16 +12575,19 @@ paths:
         kept in its history, and the Template seed does not write over it unless forced.
         revision is the one the change was made from: if the type was written since,
         nothing is written (409). A required type keeps e-mail; email is added only
-        while a template in use has the type''s key; push needs inbox. An inbox text
-        may use only the names in the type''s sample_variables and must render with
-        them; without sample_variables its syntax and link are checked and warnings
-        says no_sample. It may not define or call templates, nor call a function that
-        builds text (print, html, ...), and range goes over a named variable''s list,
-        not inside another range. While the channels do not hold inbox, a text is
-        kept and not used. The category, whether the type is required and the lane
-        are the Template seed''s. Notifications accepted from then on use the new
-        text; items already written stay. A change that leaves the type as it is writes
-        nothing.'
+        while a template in use has the type''s key; push needs inbox, and an inbox
+        text, the one the type has too, that reads only what a lock screen may show:
+        the event''s name, times and place, its teams, what changed, and an item''s
+        title; not a ticket code or link, a reason or a person''s name (inbox_variant_invalid,
+        not_allowed). Push can always be closed. An inbox text may use only the names
+        in the type''s sample_variables and must render with them; without sample_variables
+        its syntax and link are checked and warnings says no_sample. It may not define
+        or call templates, nor call a function that builds text (print, html, ...),
+        and range goes over a named variable''s list, not inside another range. While
+        the channels do not hold inbox, a text is kept and not used. The category,
+        whether the type is required and the lane are the Template seed''s. Notifications
+        accepted from then on use the new text; items already written stay. A change
+        that leaves the type as it is writes nothing.'
       operationId: patchNotificationType
       parameters:
       - description: The type's key
@@ -12651,20 +12654,20 @@ paths:
     put:
       description: 'Writes the type of the key as the Template seed states it: its
         preference category (null: none), whether it is required (preferences not
-        looked at), its default channels (email, inbox, push; push needs inbox), its
-        queue lane and, when it goes to the inbox, its inbox text (title, summary,
-        link: Go text/template over the notification''s variables; the link an in-app
-        path starting with one /, or an https address on yildizskylab.com or one of
-        its subdomains with the scheme and host written out). A type that exists is
-        written over, its inbox text with it (left out, its inbox text goes); its
-        archive stays as it is. Every write is a new revision; a seed that asks for
-        what the type already is writes nothing. What an operator changed since the
-        last seed, the text a closed inbox keeps too, is not written over unless force=true:
-        409, and only sample_variables is written, with no new revision; forced, the
-        operator''s revision stays in the history and can be restored. sample_variables,
-        one notification''s variables as an example, are what an operator''s text
-        is checked and previewed with. The type''s e-mail variant is the template
-        of the same key (PUT /templates/by-key/{key}).'
+        looked at), its default channels (email, inbox, push; push needs inbox, and
+        an inbox text that reads only what a lock screen may show), its queue lane
+        and, when it goes to the inbox, its inbox text (title, summary, link: Go text/template
+        over the notification''s variables; the link an in-app path starting with
+        one /, or an https address on yildizskylab.com or one of its subdomains with
+        the scheme and host written out). A type that exists is written over, its
+        inbox text with it (left out, its inbox text goes); its archive stays as it
+        is. Every write is a new revision; a seed that asks for what the type already
+        is writes nothing. What an operator changed since the last seed, the text
+        a closed inbox keeps too, is not written over unless force=true: 409, and
+        only sample_variables is written, with no new revision; forced, the operator''s
+        revision stays in the history and can be restored. sample_variables, one notification''s
+        variables as an example, are what an operator''s text is checked and previewed
+        with. The type''s e-mail variant is the template of the same key (PUT /templates/by-key/{key}).'
       operationId: putNotificationType
       parameters:
       - description: The type's key, the Template key's alphabet
@@ -12703,7 +12706,8 @@ paths:
           description: 'validation.error; notification_type.invalid_category; notification_type.push_requires_inbox;
             notification_type.inbox_variant_required; notification_type.inbox_variant_unused;
             notification_type.inbox_variant_invalid (params.part; params.name: the
-            action or function an inbox text may not use)'
+            action, function or, for a type with push, field an inbox text may not
+            use)'
         "403":
           content:
             application/json:
@@ -12931,6 +12935,7 @@ paths:
         of its summary, with the type, the item''s id and its link; an event.message
         push carries no link. When Keycloak does not answer a lookup only push needs,
         that person''s push is left out (directory_unavailable) and the rest goes.
+        A type whose inbox text reads what a phone may not show gets no push (text_not_allowed).
         An optional type of the bulk lane may give a recipient core''s unsubscribe_url:
         the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE
         is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)

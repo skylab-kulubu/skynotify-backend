@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	textt "text/template"
@@ -195,8 +196,9 @@ func validLink(link string) bool {
 // checkInboxVariant is PUT /notification_types/{key}'s rule for the inbox
 // text: there exactly when the channels hold inbox, parsing, using nothing an
 // inbox text may not (checkInboxTextActions), its link an in-app path or an
-// https address on the club's domain.
-func checkInboxVariant(channels []string, variant *requests.InboxVariant) error {
+// https address on the club's domain and, when the channels hold push, reading
+// only what a phone may show (lockScreenProblems).
+func checkInboxVariant(key string, channels []string, variant *requests.InboxVariant) error {
 	hasInbox := false
 	for _, channel := range channels {
 		hasInbox = hasInbox || channel == ChannelInbox
@@ -223,6 +225,11 @@ func checkInboxVariant(channels []string, variant *requests.InboxVariant) error 
 	}
 	if !allowedLinkPrefix(variant.Link) {
 		return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": "link"})
+	}
+	if slices.Contains(channels, ChannelPush) {
+		if problems := lockScreenProblems(key, *inboxTextOf(variant)); len(problems) > 0 {
+			return errInboxVariantInvalid.WithParams(map[string]interface{}{"part": problems[0].Field, "name": problems[0].Name})
+		}
 	}
 	return nil
 }

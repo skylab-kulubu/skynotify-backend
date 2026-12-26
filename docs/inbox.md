@@ -96,7 +96,9 @@ yukarıdaki kurallarla denetler, ama `422` ile: metin
 - `not_allowed` (`name`: ne olduğu): `define`, `block`, `template`; metin
   üreten fonksiyonlar (`print`, `printf`, `html`…); bir değişkenin adı dışında
   bir şey üzerinde `range` (sayı, `$n`, `.`) ve iç içe `range`. `range .Items`
-  ve `range $i, $x := .Items` serbesttir.
+  ve `range $i, $x := .Items` serbesttir. Push alan türde telefonda
+  görünmemesi gereken alan da `not_allowed`'dır
+  ([`push.md`](push.md#kutu-metni-telefonda)).
 - Render 64 KB'ta kesilir (`too_long`).
 - Türün `sample_variables`'ı yoksa yalnız söz dizimi ve bağlantı denetlenir;
   yanıtta `warnings: ["no_sample"]` vardır.

@@ -86,9 +86,9 @@ type NotificationTypeRevision struct {
 // InboxTextProblem is why one field of an inbox text does not render.
 type InboxTextProblem struct {
 	Field string `json:"field" enums:"title,summary,link"`
-	// syntax: not a Go text/template; unknown_variable: name is not among the variables; not_allowed: name is an action or function an inbox text may not use, or a range over anything but a named variable's list, or inside another range; render: it does not render with them; empty: the title renders empty; too_long; link_not_allowed: not an in-app path or an https address on the club's domain.
+	// syntax: not a Go text/template; unknown_variable: name is not among the variables; not_allowed: name is an action or function an inbox text may not use, or a range over anything but a named variable's list, or inside another range, or, while the type goes by push, a field or value a phone may not show; render: it does not render with them; empty: the title renders empty; too_long; link_not_allowed: not an in-app path or an https address on the club's domain.
 	Code string `json:"code" enums:"syntax,not_allowed,unknown_variable,render,empty,too_long,link_not_allowed"`
-	// The variable, with unknown_variable; range, define, template or the function, with not_allowed.
+	// The variable, with unknown_variable; range, define, template, the function or what a phone may not show, with not_allowed.
 	Name string `json:"name,omitempty"`
 }
 
@@ -296,9 +296,9 @@ func checkOperatorInboxText(kind database.NotificationTypeSnapshot) ([]string, e
 	return []string{}, nil
 }
 
-// operatorChange is a type with the channels and inbox text an operator asks
-// for; nil leaves either as it is.
-func operatorChange(now database.NotificationTypeSnapshot, channels []string, inbox *database.NotificationTypeInbox) (database.NotificationTypeSnapshot, []string, error) {
+// operatorChange is the type of the key with the channels and inbox text an
+// operator asks for; nil leaves either as it is.
+func operatorChange(key string, now database.NotificationTypeSnapshot, channels []string, inbox *database.NotificationTypeInbox) (database.NotificationTypeSnapshot, []string, error) {
 	next := now
 	if channels != nil {
 		next.DefaultChannels = channels
@@ -315,11 +315,20 @@ func operatorChange(now database.NotificationTypeSnapshot, channels []string, in
 	if next.GoesTo(ChannelInbox) && next.Inbox == nil {
 		return next, nil, errInboxVariantRequired
 	}
-	if inbox == nil && (now.GoesTo(ChannelInbox) || !next.GoesTo(ChannelInbox)) {
-		return next, []string{}, nil
+	warnings := []string{}
+	if inbox != nil || (next.GoesTo(ChannelInbox) && !now.GoesTo(ChannelInbox)) {
+		var err error
+		if warnings, err = checkOperatorInboxText(next); err != nil {
+			return next, nil, err
+		}
 	}
-	warnings, err := checkOperatorInboxText(next)
-	return next, warnings, err
+	// The text the type already has too: with push it goes to the phones.
+	if next.GoesTo(ChannelPush) {
+		if problems := lockScreenProblems(key, *next.Inbox); len(problems) > 0 {
+			return next, nil, errInboxTextInvalid.WithParams(map[string]interface{}{"errors": problems})
+		}
+	}
+	return next, warnings, nil
 }
 
 // notificationTypeError is the API error for what refused a write, or err.
@@ -355,7 +364,7 @@ func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision int, channels []str
 		return notificationTypeError(&database.NotificationTypeRevisionConflict{Revision: state.Revision})
 	}
 	now := state.Snapshot()
-	next, warnings, err := operatorChange(now, channels, inbox)
+	next, warnings, err := operatorChange(key, now, channels, inbox)
 	if err != nil {
 		return err
 	}
@@ -378,7 +387,7 @@ func (h *notificationHandlerImpl) edit(c fiber.Ctx, revision int, channels []str
 // PatchType godoc
 //
 //	@Summary		Change a notification type's channels or inbox text
-//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key; push needs inbox. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
+//	@Description	An operator's change of the channels the type goes by and of its inbox text; what is left out stays as it is. It is the type's next revision, kept in its history, and the Template seed does not write over it unless forced. revision is the one the change was made from: if the type was written since, nothing is written (409). A required type keeps e-mail; email is added only while a template in use has the type's key; push needs inbox, and an inbox text, the one the type has too, that reads only what a lock screen may show: the event's name, times and place, its teams, what changed, and an item's title; not a ticket code or link, a reason or a person's name (inbox_variant_invalid, not_allowed). Push can always be closed. An inbox text may use only the names in the type's sample_variables and must render with them; without sample_variables its syntax and link are checked and warnings says no_sample. It may not define or call templates, nor call a function that builds text (print, html, ...), and range goes over a named variable's list, not inside another range. While the channels do not hold inbox, a text is kept and not used. The category, whether the type is required and the lane are the Template seed's. Notifications accepted from then on use the new text; items already written stay. A change that leaves the type as it is writes nothing.
 //	@Tags			Bildirimler
 //	@Accept			json
 //	@Produce		json

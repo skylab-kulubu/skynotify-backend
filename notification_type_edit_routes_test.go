@@ -109,8 +109,8 @@ const cancelled = "event.cancelled"
 func cancelledSeed() map[string]any {
 	return map[string]any{
 		"category": "events", "required": false, "default_channels": []string{"email", "inbox"}, "lane": "bulk",
-		"inbox":            map[string]any{"title": "{{.EventName}} iptal", "summary": "", "link": "/events/{{.EventID}}"},
-		"sample_variables": map[string]any{"EventName": "Kodlama Gecesi", "EventID": "evt-1", "Reason": ""},
+		"inbox":            map[string]any{"title": "{{.EventName}} iptal", "summary": "", "link": "/events/{{.EventId}}"},
+		"sample_variables": map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-1", "Reason": ""},
 	}
 }
 
@@ -127,7 +127,7 @@ func TestAnOperatorsInboxTextGoesWithWhatIsSentAfterwards(t *testing.T) {
 	}
 	send := func(key string) {
 		body := notification(cancelled, recipient(personAyse, "", "email"))
-		body["variables"] = map[string]any{"EventName": "Kodlama Gecesi", "EventID": "evt-1", "Reason": "Hava"}
+		body["variables"] = map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-1", "Reason": "Hava"}
 		if s := w.post(bearer(t, coreService, true, coreRoles...), key, body); s.status != fiber.StatusCreated || s.result.Channels["inbox"].Queued != 1 {
 			t.Fatalf("send: %d %s", s.status, s.raw)
 		}
@@ -135,7 +135,7 @@ func TestAnOperatorsInboxTextGoesWithWhatIsSentAfterwards(t *testing.T) {
 	send("once")
 
 	edited := e.must("Ada Operatör", http.MethodPatch, cancelled, map[string]any{
-		"revision": seeded.Revision, "inbox": text("İptal: {{.EventName}}", "{{if .Reason}}{{.Reason}}{{end}}", "/events/{{.EventID}}")})
+		"revision": seeded.Revision, "inbox": text("İptal: {{.EventName}}", "{{if .Reason}}{{.Reason}}{{end}}", "/events/{{.EventId}}")})
 	if edited.Revision != 3 || edited.OperatorChangedAt == nil || edited.OperatorChangedByName == nil || *edited.OperatorChangedByName != "Ada Operatör" ||
 		edited.Inbox == nil || edited.Inbox.Title != "İptal: {{.EventName}}" || len(edited.Warnings) != 0 || !slices.Equal(edited.DefaultChannels, []string{"email", "inbox"}) {
 		t.Fatalf("PATCH: %s", edited.raw)
@@ -170,7 +170,7 @@ func TestTheSeedDoesNotWriteOverAnOperatorsChange(t *testing.T) {
 		t.Fatalf("an unchanged seed made a revision: %s", again.raw)
 	}
 	e.must("Ada Operatör", http.MethodPatch, cancelled, map[string]any{
-		"revision": 2, "default_channels": []string{"inbox"}, "inbox": text("İptal: {{.EventName}}", "", "/events/{{.EventID}}")})
+		"revision": 2, "default_channels": []string{"inbox"}, "inbox": text("İptal: {{.EventName}}", "", "/events/{{.EventId}}")})
 
 	conflict := e.refused(fiber.StatusConflict, "notification_type.seed_conflict", "Seed", http.MethodPut, cancelled, cancelledSeed())
 	if conflict.Params["changed_by_name"] != "Ada Operatör" || conflict.Params["changed_at"] == nil ||
@@ -182,7 +182,7 @@ func TestTheSeedDoesNotWriteOverAnOperatorsChange(t *testing.T) {
 	}
 	// The sample variables are the seed's own: a refused seed writes them.
 	sampled := cancelledSeed()
-	sampled["category"], sampled["sample_variables"] = "activities", map[string]any{"EventName": "Kodlama Gecesi", "EventID": "evt-1", "Place": "Davutpaşa"}
+	sampled["category"], sampled["sample_variables"] = "activities", map[string]any{"EventName": "Kodlama Gecesi", "EventId": "evt-1", "Place": "Davutpaşa"}
 	e.refused(fiber.StatusConflict, "notification_type.seed_conflict", "Seed", http.MethodPut, cancelled, sampled)
 	if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != 3 || !strings.Contains(string(now.SampleVariables), "Davutpaşa") ||
 		now.Inbox.Title != "İptal: {{.EventName}}" || now.OperatorChangedByName == nil || now.Category == nil || *now.Category != "events" {
@@ -223,7 +223,7 @@ func TestTheSeedDoesNotWriteOverAnOperatorsChange(t *testing.T) {
 	// A seed that takes the operator's change in is not refused, and the next
 	// one is free again; so is one that changes only what is the seed's.
 	taken := cancelledSeed()
-	taken["default_channels"], taken["inbox"] = []string{"inbox"}, text("İptal: {{.EventName}}", "", "/events/{{.EventID}}")
+	taken["default_channels"], taken["inbox"] = []string{"inbox"}, text("İptal: {{.EventName}}", "", "/events/{{.EventId}}")
 	taken["category"] = "activities"
 	if got := e.must("Seed", http.MethodPut, cancelled, taken); got.Revision != 6 || got.OperatorChangedAt != nil || got.Category == nil || *got.Category != "activities" {
 		t.Errorf("the seed took the change in: %s", got.raw)
@@ -256,8 +256,8 @@ func TestAnOperatorsChangeIsChecked(t *testing.T) {
 		text  map[string]any
 		error string
 	}{
-		{text("x", "", "https://evil.example/{{.EventID}}"), `{"field":"link","code":"link_not_allowed"}`},
-		{text("x", "", "{{.EventID}}"), `{"field":"link","code":"link_not_allowed"}`},
+		{text("x", "", "https://evil.example/{{.EventId}}"), `{"field":"link","code":"link_not_allowed"}`},
+		{text("x", "", "{{.EventId}}"), `{"field":"link","code":"link_not_allowed"}`},
 		{text("{{.EventName", "", ""), `{"field":"title","code":"syntax"}`},
 		{text("{{.Reason}}", "", ""), `{"field":"title","code":"empty"}`},
 		{text(strings.Repeat("a", 201), "", ""), `{"field":"title","code":"too_long"}`},
@@ -321,6 +321,52 @@ func TestAnOperatorAddsPushNextToTheInbox(t *testing.T) {
 	}
 }
 
+// Push is not opened over a stored text a phone may not show, by a change, a
+// restore or the seed, and the type stays as it was; it can always be closed.
+func TestPushIsOpenedOnlyWithATextAPhoneMayShow(t *testing.T) {
+	w := newNotificationWorld(t)
+	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
+	seed := cancelledSeed()
+	seed["inbox"] = text("{{.EventName}} iptal", "{{.Reason}}", "/events/{{.EventId}}")
+	e.must("Seed", http.MethodPut, cancelled, seed)
+	const problem = `{"field":"summary","code":"not_allowed","name":"Reason"}`
+	all := []string{"email", "inbox", "push"}
+	unchanged := func(revision int) {
+		t.Helper()
+		if now := e.must("Okur", http.MethodGet, cancelled, nil); now.Revision != revision {
+			t.Errorf("a refused change wrote: %s", now.raw)
+		}
+	}
+
+	if a := e.refused(fiber.StatusUnprocessableEntity, "notification_type.inbox_variant_invalid", "Ada", http.MethodPatch, cancelled,
+		map[string]any{"revision": 2, "default_channels": all}); !strings.Contains(a.raw, problem) {
+		t.Errorf("opened over the stored text: %s", a.raw)
+	}
+	pushed := cancelledSeed()
+	pushed["default_channels"], pushed["inbox"] = all, seed["inbox"]
+	for _, path := range []string{cancelled, cancelled + "?force=true", "event.new"} {
+		if a := e.refused(fiber.StatusBadRequest, "notification_type.inbox_variant_invalid", "Seed", http.MethodPut, path, pushed); a.Params["part"] != "summary" || a.Params["name"] != "Reason" {
+			t.Errorf("seeded %s: %s", path, a.raw)
+		}
+	}
+	e.refused(fiber.StatusNotFound, "server.not_found", "Okur", http.MethodGet, "event.new", nil)
+	unchanged(2)
+
+	// A type from before the rule: closed as it is, and not opened again.
+	w.exec(`UPDATE notification_types SET default_channels = '{email,inbox,push}' WHERE key = 'event.cancelled'`)
+	w.exec(`UPDATE notification_type_revisions SET snapshot = jsonb_set(snapshot, '{default_channels}', '["email","inbox","push"]') WHERE type = 'event.cancelled' AND revision = 2`)
+	closed := e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 2, "default_channels": []string{"email", "inbox"}})
+	if closed.Revision != 3 || closed.Inbox.Summary != "{{.Reason}}" {
+		t.Fatalf("push closed: %s", closed.raw)
+	}
+	if a := e.refused(fiber.StatusUnprocessableEntity, "notification_type.inbox_variant_invalid", "Ada", http.MethodPost, cancelled+"/revisions/2/restore",
+		map[string]any{"revision": 3}); !strings.Contains(a.raw, problem) {
+		t.Errorf("restored: %s", a.raw)
+	}
+	unchanged(3)
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 3, "default_channels": all, "inbox": text("{{.EventName}} iptal", "", "/events/{{.EventId}}")})
+}
+
 func TestARequiredTypeKeepsEmailAndMayDropItsInbox(t *testing.T) {
 	w := newNotificationWorld(t)
 	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
@@ -379,7 +425,7 @@ func TestAnInboxTextIsPreviewedWithoutBeingWritten(t *testing.T) {
 		want string
 	}{
 		{map[string]any{}, `{"title":"Kodlama Gecesi iptal","summary":"","link":"/events/evt-1"}`},
-		{map[string]any{"variables": map[string]any{"EventName": "Bahar Şenliği", "EventID": "7"}}, `{"title":"Bahar Şenliği iptal","summary":"","link":"/events/7"}`},
+		{map[string]any{"variables": map[string]any{"EventName": "Bahar Şenliği", "EventId": "7"}}, `{"title":"Bahar Şenliği iptal","summary":"","link":"/events/7"}`},
 		{map[string]any{"inbox": text("Dikkat: {{.EventName}}", "", "")}, `{"title":"Dikkat: Kodlama Gecesi","summary":"","link":""}`},
 	} {
 		if a := e.must("Okur", http.MethodPost, cancelled+"/inbox/preview", c.body); a.raw != c.want {
@@ -449,7 +495,7 @@ func TestAnInboxTextCannotRunAway(t *testing.T) {
 	w := newNotificationWorld(t)
 	e := newTypeEditor(t, w, "skynotify:templates:read", "skynotify:templates:write")
 	seed := cancelledSeed()
-	seed["sample_variables"] = map[string]any{"EventName": "Gece", "EventID": "evt-1", "Count": 1000000000,
+	seed["sample_variables"] = map[string]any{"EventName": "Gece", "EventId": "evt-1", "Count": 1000000000,
 		"Items": []any{map[string]any{"Title": "Bir"}, map[string]any{"Title": "İki"}}}
 	e.must("Seed", http.MethodPut, cancelled, seed)
 	preview := cancelled + "/inbox/preview"
@@ -556,7 +602,7 @@ func TestTheSeedDoesNotDropAClosedInboxsText(t *testing.T) {
 		t.Fatalf("the seed closed it too: %s", got.raw)
 	}
 
-	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 4, "inbox": text("Taslak: {{.EventName}}", "", "/events/{{.EventID}}")})
+	e.must("Ada", http.MethodPatch, cancelled, map[string]any{"revision": 4, "inbox": text("Taslak: {{.EventName}}", "", "/events/{{.EventId}}")})
 	if conflict := e.refused(fiber.StatusConflict, "notification_type.seed_conflict", "Seed", http.MethodPut, cancelled, closed); !strings.Contains(conflict.raw, `"fields":["inbox.title","inbox.link"]`) {
 		t.Errorf("conflict: %s", conflict.raw)
 	}

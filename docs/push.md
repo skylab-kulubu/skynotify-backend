@@ -57,6 +57,31 @@ anahtar SkyNotify'a verilmez.
   (`400 notification_type.push_requires_inbox`; `PUT` ve `PATCH`): push, kutu
   öğesinin söylediğini söyler.
 
+### Kutu metni telefonda
+
+Push alan türün kutu metni kilit ekranında da görünür. Başlık, özet ve bağlantı
+yalnız şu alanları okur; liste kodda sabittir (`lockScreenFields`,
+`internal/handlers/lock_screen_text.go`), türün `sample_variables`'ına bakmaz:
+
+`EventId`, `EventName`, `EventDate`, `EventStart`, `StartsAt`, `EndsAt`, `Venue`,
+`NewStartsAt`, `NewEndsAt`, `NewVenue`, `ChangeSummary`, `ChangedFields`,
+`CancelledBy`, `TeamName`, `OwnerTeam`, `Items` ve öğenin `Title`'ı;
+`event.message`'da ayrıca `Message`.
+
+- Bilet kodu ve bağlantısı, neden, not, kişi adı ve kişiye özel bağlantı
+  geçmez. Alan adı yazmadan bütün veriyi ya da bir öğeyi basan biçim de geçmez:
+  `{{.}}`, `{{$}}`, `{{.Items}}`, `{{range .Items}}{{.}}{{end}}`,
+  `{{index . "TicketCode"}}`.
+- Türün sonraki hali `push` taşıyorsa her yazımda denetlenir: metin yazılırken,
+  yalnız kanal değişirken (duran metin), sürüme dönerken ve seed'de. Uymazsa
+  hiçbir şey yazılmaz: `notification_type.inbox_variant_invalid`; `PATCH` ve
+  geri yüklemede `422`, `params.errors`'ta `not_allowed` ve `name`; seed'de
+  `400`, `params.part` ve `params.name`.
+- `push`'u kapatmak her zaman mümkündür. `push`'suz türün metni ve e-posta
+  bu kurala bağlı değildir.
+- Gönderimde de aynı denetim yapılır: kuraldan önce yazılmış bir metin uymuyorsa
+  push yazılmaz (`text_not_allowed`), kutu ve e-posta gider.
+
 `channels.push`: `queued` en az bir telefonuna satır yazılan kişiler, `failed`
 kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 
@@ -67,6 +92,7 @@ kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 | `no_device` | Kayıtlı telefonu yok |
 | `permission_denied` | Telefonlarının hiçbirinde bildirim izni yok |
 | `type_unsupported` | Uygulamada bu türün bildirim kanalı yok: yalnız etkinlik türleri push taşır |
+| `text_not_allowed` | Türün kutu metni telefonda görünmemesi gereken bir şey okuyor ([kural](#kutu-metni-telefonda)) |
 | `unknown_person` | Keycloak'ta kişi yok |
 | `disabled` | Hesabı kapalı ya da core hesabı siliyor |
 | `directory_unavailable` | Yalnız push için sorulan kişide Keycloak yanıt vermedi |
