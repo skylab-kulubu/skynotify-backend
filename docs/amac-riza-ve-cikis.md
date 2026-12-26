@@ -260,7 +260,8 @@ saniye. SkyNotify core'u işlem ya da kilit tutarken beklemez.
   güvenlik ağı onu göndermez.
 - SkyNotify'ın çıkış kaydı ve bastırma listesi bugünkü gibi ayrıca uygulanır.
 - Bildirimler (`POST /v1/notifications`) kuyruğa alırken sorulmaz: bağlantıyı
-  core verir.
+  core verir. Türü kulüp duyurusuysa (`club.duyuru`: üyelik yenileme postası)
+  hesaplı satırı giderken `club:duyuru` ile yeniden sorulur.
 
 **Her dağıtım turunda.** Dağıtıcı toplu satırları alırken, aynı işlemde,
 çıkış kaydından ve rıza kapısından sonra, gönderim bütçesi saymadan önce,
@@ -368,7 +369,7 @@ hesabı olup olmadığı fark etmez. Örnek: Ayşe'nin hesabı yokken okul adres
 bir liste duyurusu gitti, ondan çıktı, sonra Gmail'iyle hesap açtı; okul
 adresini hesabına ekleyince Gmail'ine de gitmez. Kural tek işlevdir
 (`unsubscribe.PeopleWhoClosed`): haber, liste, grup, ekip postası, form, tek
-kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
+kişi ve deneme postası, bir de kulüp duyurusu olan bildirim ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
 
 - Adreslerin şimdi kimin olduğunu core söyler (`recipients/resolve`). İki
   hesabın doğruladığı adres kimsenin sayılmaz: yalnız o adres kapalıdır.
@@ -377,6 +378,10 @@ kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösteri
   haberde ayrı soruda (toplam en çok 30 saniye), dağıtıcıda tür başına en çok
   dakikada bir, işlemden sonra ve arka planda (tur başına 5 saniye). core cevap
   vermezse gönderim kuyruğa girmez (503), kuyruktaki satır bekler.
+- Kulüp duyurusu olan bildirimde (`club.duyuru`) core kişinin adreslerini
+  istekte verir (`account_addresses`), kuyruğa alırken ayrıca sorulmaz. Öteki
+  bildirimlerin kendi kategorisi vardır; onlarda yalnız postanın gittiği
+  adresin kaydı geçerlidir.
 - `SKYNOTIFY_BULK_PREFERENCE=off` iken haber dışındaki gönderimde core'a
   sorulmaz; yalnız postanın gittiği adresin kaydı geçerlidir.
 - Sınır: kuyruğa alınırken hesabı olmayan adres giderken yeniden sorulmaz,

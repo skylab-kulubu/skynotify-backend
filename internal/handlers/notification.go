@@ -284,6 +284,14 @@ func (h *notificationHandlerImpl) userOf(ctx context.Context, p *person) (*goclo
 	return p.user, nil
 }
 
+// turnedOnAt is the request's turned_on_at; zero without one.
+func turnedOnAt(p *person) time.Time {
+	if at := p.recipient.TurnedOnAt; at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
 // emailOf is the person's address and name for e-mail, or why there is none:
 // the request's address when it has one; else Keycloak's primary e-mail,
 // for an enabled account whose address is verified.
@@ -293,9 +301,7 @@ func (h *notificationHandlerImpl) emailOf(ctx context.Context, p *person) (maile
 	if sub := p.recipient.Sub; sub != uuid.Nil {
 		info.Sub = &sub
 	}
-	if at := p.recipient.TurnedOnAt; at != nil {
-		info.TurnedOnAt = *at
-	}
+	info.TurnedOnAt = turnedOnAt(p)
 	if info.Email == "" {
 		user, err := h.userOf(ctx, p)
 		if err != nil {
@@ -347,36 +353,23 @@ func (h *notificationHandlerImpl) addressLinks(kind database.NotificationType, r
 	return nil
 }
 
-// leftElsewhere are the people one of whose account_addresses left the duyuru
-// stream after they last turned the category on themselves.
-func (h *notificationHandlerImpl) leftElsewhere(ctx context.Context, people []*person) (map[*person]bool, error) {
-	var addresses []string
+// whoClosed is who of people closed the duyuru stream, whose account's
+// addresses are the request's account_addresses: core is not asked again.
+func (h *notificationHandlerImpl) whoClosed(ctx context.Context, people []*person) (unsubscribe.People, error) {
+	owners := map[string]string{}
 	for _, p := range people {
 		for _, address := range p.recipient.AccountAddresses {
-			addresses = append(addresses, consent.NormalizeAddress(address))
+			owners[consent.NormalizeAddress(address)] = p.recipient.Sub.String()
 		}
 	}
-	if len(addresses) == 0 {
-		return nil, nil
+	if len(owners) == 0 {
+		return unsubscribe.People{}, nil
 	}
-	found, err := h.db.GetUnsubscribedAddresses(ctx, database.GetUnsubscribedAddressesParams{Stream: unsubscribe.StreamDuyuru, Addresses: addresses})
+	closed, err := h.db.ListClosedAddresses(ctx)
 	if err != nil {
-		return nil, err
+		return unsubscribe.People{}, err
 	}
-	closed := make(map[string]time.Time, len(found))
-	for _, f := range found {
-		closed[f.Address] = f.CreatedAt
-	}
-	left := map[*person]bool{}
-	for _, p := range people {
-		for _, address := range p.recipient.AccountAddresses {
-			at, ok := closed[consent.NormalizeAddress(address)]
-			if on := p.recipient.TurnedOnAt; ok && (on == nil || !on.After(at)) {
-				left[p] = true
-			}
-		}
-	}
-	return left, nil
+	return unsubscribe.PeopleWhoClosed(closed, func(address string) (string, bool) { return owners[address], true }), nil
 }
 
 // channelAllowed is the rule: a required
@@ -707,9 +700,9 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 		erased[sub] = true
 	}
 
-	var left map[*person]bool
+	var off unsubscribe.People
 	if !kind.Required && kind.Lane == "bulk" {
-		if left, err = h.leftElsewhere(ctx, people); err != nil {
+		if off, err = h.whoClosed(ctx, people); err != nil {
 			return err
 		}
 	}
@@ -759,7 +752,7 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 				continue
 			}
 			// E-mail: the other channels splitChannels lets in are above.
-			if left[p] {
+			if off.Closed(p.recipient.Sub.String(), turnedOnAt(p)) {
 				outcome.Skipped[SkipUnsubscribed]++
 				continue
 			}

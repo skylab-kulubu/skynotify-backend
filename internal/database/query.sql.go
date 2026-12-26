@@ -5880,6 +5880,7 @@ SELECT q.id,
        q.preference_checked_at,
        (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
        (mt.notification_id IS NOT NULL)::boolean AS notification,
+       nt.category AS notification_category,
        t.key,
        coalesce(t.system, false)::boolean AS system,
        mt.purpose,
@@ -5912,6 +5913,7 @@ type GetPreferenceGateClaimedRowsRow struct {
 	PreferenceCheckedAt  *time.Time `json:"preference_checked_at"`
 	HasLink              bool       `json:"has_link"`
 	Notification         bool       `json:"notification"`
+	NotificationCategory *string    `json:"notification_category"`
 	Key                  *string    `json:"key"`
 	System               bool       `json:"system"`
 	Purpose              *string    `json:"purpose"`
@@ -5944,6 +5946,7 @@ func (q *Queries) GetPreferenceGateClaimedRows(ctx context.Context, arg GetPrefe
 			&i.PreferenceCheckedAt,
 			&i.HasLink,
 			&i.Notification,
+			&i.NotificationCategory,
 			&i.Key,
 			&i.System,
 			&i.Purpose,
