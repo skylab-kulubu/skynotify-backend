@@ -24,7 +24,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -396,10 +395,7 @@ func newApprovalWorldWithPool(t *testing.T, poolSize int, opts ...mailer.Option)
 // handlerOpts too (SKYNOTIFY_SENDER_SEES_RECIPIENTS, for one).
 func newApprovalWorldWith(t *testing.T, poolSize int, handlerOpts []handlers.MailHandlerOption, opts ...mailer.Option) *approvalWorld {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	pool := postgres.Pool
 	if poolSize > 0 {
 		var err error

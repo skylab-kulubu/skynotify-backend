@@ -231,7 +231,7 @@ func embeddedBefore(t *testing.T, version uint) fs.FS {
 // its version: that image starts with nothing to migrate, and this one then
 // migrates forward again. It runs only at the rename's version.
 func TestSchemaRollbackFileLeavesTheOldImagesSchema(t *testing.T) {
-	db := testpostgres.StartDatabase(t)
+	db := testpostgres.StartServer(t)
 	ctx := context.Background()
 
 	// The old image's schema as it builds it, in a database of its own.
@@ -486,7 +486,7 @@ func lastLine(lines []string) string {
 // Each refuses to run twice, without -1, or on rows it could not move back
 // exactly, and then changes nothing. veri-olcum.sql counts what they move.
 func TestDataMigrationGoesForwardBackAndForward(t *testing.T) {
-	db := testpostgres.StartDatabase(t)
+	db := testpostgres.StartServer(t)
 	ctx := context.Background()
 	if _, err := migrations.Run(ctx, db.URL, 0); err != nil {
 		t.Fatalf("up: %v", err)

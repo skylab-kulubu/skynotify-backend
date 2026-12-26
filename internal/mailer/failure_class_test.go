@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -318,10 +317,7 @@ func TestALateSentResolvesAnUncertainRow(t *testing.T) {
 // SkyNotify writes, and the prefixes of the replies, the same way; a reason
 // no rule knows is permanent.
 func TestFailureClassOfMatchesSQL(t *testing.T) {
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	for _, tc := range []struct{ reason, class string }{
 		{"cancelled", "cancelled"},
 		{"uncertain: lease_expired", "uncertain"},

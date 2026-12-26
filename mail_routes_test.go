@@ -14,7 +14,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -89,10 +88,7 @@ func (noGroups) GetUser(context.Context, string) (*gocloak.User, error) { return
 // only Keycloak's token check replaced by the roles under test.
 func mailRoutesApp(t *testing.T, roles ...string) *fiber.App {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})

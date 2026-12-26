@@ -3,10 +3,6 @@ package database
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
-	"sort"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -15,27 +11,7 @@ import (
 
 func lifecycleStore(t *testing.T) *Store {
 	t.Helper()
-	pool := testpostgres.Start(t)
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate lifecycle test")
-	}
-	migrationsDir := filepath.Join(filepath.Dir(filename), "..", "..", "db", "migrations")
-	files, err := filepath.Glob(filepath.Join(migrationsDir, "*.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(files)
-	for _, file := range files {
-		migration, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(context.Background(), string(migration)); err != nil {
-			t.Fatalf("apply %s: %v", filepath.Base(file), err)
-		}
-	}
-	return NewStore(pool)
+	return NewStore(testpostgres.StartMigrated(t).Pool)
 }
 
 func TestTemplateAndMailingListLifecyclePreservesMailHistory(t *testing.T) {

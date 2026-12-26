@@ -17,7 +17,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bouncereader"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -45,10 +44,7 @@ var addresses = []string{"yok@", "mezun@", "uye@", "dolu@", "takma-ad@", "std.ex
 func store(t *testing.T) *database.Store {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	if _, err := postgres.Pool.Exec(ctx, `
 		INSERT INTO mail_tasks (id, sent_by, body_variables) VALUES ('`+task+`', 'service-account-keycloak-mailer', '{}');
 		INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, status, sent_at) VALUES

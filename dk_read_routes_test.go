@@ -9,7 +9,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -49,11 +48,8 @@ func TestDKReadsTemplatesAndWritesNone(t *testing.T) {
 
 // DK reads the mailing lists and their recipients, and changes none.
 func TestDKReadsListsAndWritesNone(t *testing.T) {
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartMigrated(t)
 	ctx := context.Background()
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
 	store := database.NewStore(postgres.Pool)
 	list, err := store.CreateMailingList(ctx, "WebLab")
 	if err != nil {

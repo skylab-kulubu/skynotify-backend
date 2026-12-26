@@ -21,7 +21,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -37,10 +36,7 @@ type deviceWorld struct {
 
 func newDeviceWorld(t *testing.T) *deviceWorld {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	app := fiber.New(newFiberConfig(validator.NewStructValidator(), nil))
 	auth := middlewares.NewAuthMiddleware("skynotify", claimsUserinfo(t), middlewares.AudienceOff)

@@ -25,7 +25,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
@@ -105,10 +104,7 @@ func newNotificationWorld(t *testing.T, opts ...mailer.Option) *notificationWorl
 func newNotificationWorldWithPush(t *testing.T, pushMode push.Mode, opts ...mailer.Option) *notificationWorld {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	for _, statement := range []string{
 		`INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)

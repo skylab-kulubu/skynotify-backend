@@ -18,7 +18,7 @@ import (
 // `skynotify-backend healthcheck` (GET /ready?gate=skip) fails and /ready
 // answers 503; when it takes them again, both pass again without a restart.
 func TestHealthcheckFollowsThePostgresDatabase(t *testing.T) {
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartServer(t)
 	database, err := openReadinessDatabase(postgres.URL)
 	if err != nil {
 		t.Fatal(err)

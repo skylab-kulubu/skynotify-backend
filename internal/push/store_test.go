@@ -12,7 +12,6 @@ import (
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -24,10 +23,7 @@ type queueFixture struct {
 
 func newQueueFixture(t *testing.T) queueFixture {
 	t.Helper()
-	db := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(t.Context(), db.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	db := testpostgres.StartMigrated(t)
 	f := queueFixture{deliveryQueue{database.NewStore(db.Pool)}, t, uuid.New(), uuid.New()}
 	f.exec(`INSERT INTO notification_types (key, default_channels)
 		VALUES ('event.message', '{inbox,push}'), ('event.reminder', '{inbox,push}')`)
