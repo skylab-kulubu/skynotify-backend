@@ -3419,12 +3419,13 @@
                         "type": "string"
                     },
                     "failure_class": {
-                        "description": "A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
+                        "description": "A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, same_person, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.",
                         "enum": [
                             "transient",
                             "permanent",
                             "suppressed",
                             "preference",
+                            "same_person",
                             "reserved",
                             "render",
                             "cancelled",
@@ -3792,6 +3793,7 @@
                             "permanent",
                             "suppressed",
                             "preference",
+                            "same_person",
                             "reserved",
                             "render",
                             "cancelled",
@@ -3929,7 +3931,7 @@
                         "type": "string"
                     },
                     "reason": {
-                        "description": "skipped: the row's failure class (suppressed, preference, reserved or cancelled).",
+                        "description": "skipped: the row's failure class (suppressed, preference, same_person, reserved or cancelled).",
                         "type": "string"
                     },
                     "reason_code": {
@@ -10431,7 +10433,7 @@
         },
         "/mail_tasks/form-source": {
             "post": {
-                "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry. A duyuru send goes to a respondent who is neither a Member nor a member of the current membership year (as core says), with an account or without, only with their announcement consent; the others are written failed, suppressed: no_announcement_consent, and counted skipped. An islem send goes to every respondent.",
+                "description": "The source owner holding current skynotify:mails:write permission queues one bulk task for the fixed source recipients. Source consumption, task and queue rows commit together. The browser supplies no recipients or form metadata. An exact retry of the same source, template, canonical body variables and requested tracking returns the same task, including after preparation TTL; changed payload or target is refused. The send is untracked, and the answer says tracking false, unless SkyNotify tracks every person's send (SKYNOTIFY_TRACKING_OPERATOR; summary tracking_always): then it is tracked whatever it asks, each respondent's account looked up in Keycloak by address before the transaction (none is tracked without an account) and core deciding, and the answer says tracking true. Purposes (SKYNOTIFY_MAIL_PURPOSE; tracking-mode purpose_available): while they are on the send is written with purpose and category (README, \"Gönderim amacı ve kategori\"): duyuru with a category by default; islem with transactional_statement true when the mail is about each respondent's own application: tracked as any Forms source send, queued in the bulk lane, sent from bilgi@ without List-Unsubscribe. The purpose is part of an exact retry. A duyuru send goes to a respondent who is neither a Member nor a member of the current membership year (as core says), with an account or without, only with their announcement consent; the others are written failed, suppressed: no_announcement_consent, and counted skipped. A person who answered with several of their account's verified addresses gets one mail of it: the other rows are written failed, suppressed: same_person, and counted skipped; one who left the announcements at any of those addresses gets none, suppressed: unsubscribed. An islem send goes to every respondent.",
                 "operationId": "sendFormMailSource",
                 "requestBody": {
                     "content": {
