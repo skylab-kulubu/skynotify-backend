@@ -79,7 +79,10 @@ kalıcı hatayla düşer, işçi sıradakine geçer.
 grubuna (doğrudan ya da onaylı) gönderimde her üyenin id'si. Yalnız adres
 bilinen gönderimlerde (liste, adla yazılan kişiler, `POST /mail_tasks/single`)
 boştur. Hesap silme kişinin satırlarını adresleriyle ve `sub`'ıyla bulur;
-silinen satırda `recipient_sub` da boşalır. `GET /v1/mail_tasks/{id}/queue`
+silinen satırda `recipient_sub` da boşalır. `person_sub` başkadır: form
+yanıtlayanının adresinin hangi hesabın olduğudur, posta giderken core'un
+söylediği haliyle yazılır ve kişiye gönderim başına tek posta bırakır
+([amac-riza-ve-cikis.md](amac-riza-ve-cikis.md)). `GET /v1/mail_tasks/{id}/queue`
 her satırın `channel`'ını döner.
 
 ## Gönderen şeritleri (`SKYNOTIFY_SEND_HESAP`, `SKYNOTIFY_SEND_BILGI`, `SKYNOTIFY_SEND_DUYURU`, `SKYNOTIFY_LIST_UNSUBSCRIBE`)
@@ -588,6 +591,7 @@ Son 24 saatin sayıları `mail_engine_events`'ten gelir: tür ve zaman, başka b
 | `skynotify_send_failures_total{lane,class}` (`transient`, `permanent`, `uncertain`) | sayaç | süreç |
 | `skynotify_throttle_events_total` | sayaç | süreç |
 | `skynotify_schedule_fire_failures_total` (vazgeçilen zamanlanmış gönderim) | sayaç | süreç |
+| `skynotify_panics_total{during}` (`send`, `bulk_take`, `consents`, `preferences`, `next_rows`; [her biri bir hatadır](delivery-failures.md#a-panic), yığını günlüktedir) | sayaç | süreç |
 | `skynotify_inbox_items_written_total{source}` (`notification`, `approval`, `send`) | sayaç | süreç |
 | `skynotify_queue_pending{lane}`, `skynotify_queue_processing{lane}`, `skynotify_queue_oldest_pending_seconds{lane}` | gösterge | veritabanı |
 | `skynotify_budget_used{window}`, `skynotify_budget_limit{window}`, `skynotify_bulk_budget_used{window}`, `skynotify_bulk_budget_limit{window}` (`minute`, `day`) | gösterge | veritabanı |

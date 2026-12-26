@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 )
@@ -197,9 +198,31 @@ func (m *mailerImpl) budgetNow(ctx context.Context, q *database.Queries) (time.T
 // room for and counts what it took, all in one transaction: another process
 // takes its bulk rows only after, against this count. When another process
 // holds the lock it takes nothing and does not wait. A failure takes
-// nothing. A row whose address left the duyuru stream is written failed in
+// nothing, a panic too: its transaction is rolled back, the lock with it, its
+// rows are put off (postponeRows), and both lanes go on. A row whose address left the duyuru stream is written failed in
 // the same transaction and not taken (skipUnsubscribed).
-func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxRows int) []database.MailQueue {
+func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxRows int) (rows []database.MailQueue) {
+	var claimed []uuid.UUID
+	if err := m.withoutPanic(logger, duringBulkTake, func() error {
+		rows = m.takeBulk(ctx, logger, maxRows, &claimed)
+		return nil
+	}); err != nil {
+		m.postponeRows(ctx, logger, claimed)
+		return nil
+	}
+	return rows
+}
+
+func rowIDs(rows []database.MailQueue) []uuid.UUID {
+	ids := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	return ids
+}
+
+// takeBulk is claimBulk's take; claimed is told the rows it claims.
+func (m *mailerImpl) takeBulk(ctx context.Context, logger *zerolog.Logger, maxRows int, claimed *[]uuid.UUID) []database.MailQueue {
 	var taken []database.MailQueue
 	if m.budget.Off() {
 		err := m.db.InTx(ctx, func(q *database.Queries) error {
@@ -219,16 +242,21 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 			if err != nil {
 				return err
 			}
+			*claimed = rowIDs(rows)
 			if rows, err = m.skipHeldTasks(ctx, q, logger, rows); err != nil {
 				return err
 			}
 			if taken, err = m.skipUnsubscribed(ctx, q, logger, rows); err != nil {
 				return err
 			}
-			if taken, err = m.gateConsents(ctx, q, logger, taken); err != nil {
+			var persons []gatedRow
+			if taken, persons, err = m.gateConsents(ctx, q, logger, taken); err != nil {
 				return err
 			}
-			taken, err = m.gatePreferences(ctx, q, logger, taken)
+			if taken, err = m.gatePreferences(ctx, q, logger, taken); err != nil {
+				return err
+			}
+			taken, err = m.oneMailAPerson(ctx, q, logger, taken, persons)
 			return err
 		})
 		if err != nil {
@@ -278,6 +306,7 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 		if err != nil || len(rows) == 0 {
 			return err
 		}
+		*claimed = rowIDs(rows)
 		// A row of a paused or cancelled send goes back, before the count.
 		if rows, err = m.skipHeldTasks(ctx, q, logger, rows); err != nil || len(rows) == 0 {
 			return err
@@ -288,12 +317,17 @@ func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxR
 			return err
 		}
 		// So is a mail a contact consent holds back (consent_gate.go).
-		if rows, err = m.gateConsents(ctx, q, logger, rows); err != nil || len(rows) == 0 {
+		var persons []gatedRow
+		if rows, persons, err = m.gateConsents(ctx, q, logger, rows); err != nil || len(rows) == 0 {
 			return err
 		}
 		// And a duyuru mail the bulk preference check holds back
 		// (preference_gate.go).
 		if rows, err = m.gatePreferences(ctx, q, logger, rows); err != nil || len(rows) == 0 {
+			return err
+		}
+		// Of a respondent's addresses one goes (one_mail_a_person.go).
+		if rows, err = m.oneMailAPerson(ctx, q, logger, rows, persons); err != nil || len(rows) == 0 {
 			return err
 		}
 		if err := countSends(ctx, q, at, PriorityBulk, len(rows)); err != nil {

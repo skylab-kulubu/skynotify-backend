@@ -902,7 +902,7 @@ var sendRecipientRules = []recipientRetentionRule{
 		// source_ref as in Account erasure: emptied rows share one address, and
 		// idx_mail_queue_news_once takes a record's address once.
 		sql: `UPDATE mail_queue q
-		      SET recipient_email = '', recipient_full_name = '', source_ref = NULL,
+		      SET recipient_email = '', recipient_full_name = '', source_ref = NULL, person_sub = NULL,
 		          error = regexp_replace(q.error, @address_pattern::text, '••••••', 'gi'),
 		          last_failure = regexp_replace(q.last_failure, @address_pattern::text, '••••••', 'gi')
 		      WHERE q.task_id = @task AND ` + undecidedQueueRow + `

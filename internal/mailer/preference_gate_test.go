@@ -22,9 +22,17 @@ type fakeVerdicts struct {
 	// accounts: address → sub; opted: sub → the reason the mail is held.
 	accounts map[string]string
 	opted    map[string]string
+	// turnedOn: sub → when they turned the category on themselves.
+	turnedOn map[string]time.Time
 	unknown  map[string]bool
-	down     bool
-	asked    []string
+	// atMost: a question about more recipients fails, as at a slow core.
+	atMost int
+	// ambiguous: the addresses two accounts have verified.
+	ambiguous map[string]bool
+	down      bool
+	// panics: asking panics, with a recipient's address in the value.
+	panics bool
+	asked  []string
 }
 
 func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []consent.Recipient) ([]consent.Result, error) {
@@ -36,13 +44,22 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 	}
 	f.asked = append(f.asked, category+" "+strings.Join(names, ","))
 	switch {
+	case f.panics:
+		panic("no rule for " + strings.Join(names, ","))
 	case f.down:
 		return nil, errors.New("core answered 503")
 	case f.unknown[category]:
 		return nil, consent.ErrCategoryUnknown
 	}
+	if f.atMost > 0 && len(recipients) > f.atMost {
+		return nil, errors.New("core answered 503")
+	}
 	results := make([]consent.Result, len(recipients))
 	for i, r := range recipients {
+		if f.ambiguous[r.Email] {
+			results[i] = consent.Result{Matched: true, Reason: consent.ReasonAmbiguous}
+			continue
+		}
 		sub := r.Sub
 		if sub == "" {
 			sub = f.accounts[r.Email]
@@ -54,7 +71,7 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 			results[i] = consent.Result{Matched: true, Sub: sub, Reason: reason}
 			continue
 		}
-		results[i] = consent.Result{Matched: true, Sub: sub, Allowed: true, UnsubscribeURL: personLink(sub)}
+		results[i] = consent.Result{Matched: true, Sub: sub, Allowed: true, UnsubscribeURL: personLink(sub), TurnedOnAt: f.turnedOn[sub]}
 	}
 	return results, nil
 }
@@ -140,7 +157,7 @@ func islemSend() mailer.SendPurpose {
 // address core matches to an account is asked by address and gets that
 // person's link; one core matches to none gets SkyNotify's own link; an
 // address that left through SkyNotify's link stays out. One question for the
-// whole send, by sub where the send knows it.
+// whole send, by sub where the send knows it, the addresses that left with it.
 func TestADuyuruSendObeysCoreWhenItIsQueued(t *testing.T) {
 	logs := captureMailerLogs(t)
 	db := unsubscribeQueue(t)
@@ -155,8 +172,8 @@ func TestADuyuruSendObeysCoreWhenItIsQueued(t *testing.T) {
 		mailer.RecipientInfo{FullName: "Zeynep", Email: "zeynep@example.com"},
 	)
 	asked := core.calls()
-	if len(asked) != 1 || asked[0] != "club:duyuru "+ayseSub.String()+","+barisSub.String()+",uye@example.com,misafir@example.com,zeynep@example.com" {
-		t.Fatalf("core asked %v, want one question by sub and by address", asked)
+	if len(asked) != 1 || asked[0] != "club:duyuru "+ayseSub.String()+","+barisSub.String()+",uye@example.com,misafir@example.com,zeynep@example.com,mehmet@example.com" {
+		t.Fatalf("core asked %v, want one question by sub and by address, and whose the closed address is", asked)
 	}
 	if link := storedLink(t, db, task, "ayse@example.com"); link != personLink(ayseSub.String()) || checkedAt(t, db, task, "ayse@example.com") == nil {
 		t.Errorf("Ayşe: link %q, checked %v; want core's link, checked", link, checkedAt(t, db, task, "ayse@example.com"))

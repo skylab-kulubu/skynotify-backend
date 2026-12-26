@@ -78,7 +78,8 @@ type mailHandlerImpl struct {
 	// Edits the scheduled News sends; nil edits none.
 	newsSchedules NewsSchedules
 	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
-	manualInbox bool
+	manualInbox  bool
+	inboxMetrics *InboxMetrics
 	// Whether a Mail onayı request may ask for a time
 	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
 	approvalSchedule bool
@@ -748,6 +749,8 @@ type FailureCounts struct {
 	Suppressed int64 `json:"suppressed"`
 	// The person said no: a category turned off, an inactive or ambiguous account, the address left the duyuru stream, no contact consent; never sent.
 	Preference int64 `json:"preference"`
+	// The send mails the same person at another of their addresses (a Forms source's respondent); never sent.
+	SamePerson int64 `json:"same_person"`
 	// An address in a domain reserved for examples and tests; never sent.
 	Reserved int64 `json:"reserved"`
 	// The recipient's mail did not render; never sent.
@@ -770,6 +773,8 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 			counts.Suppressed += row.Count
 		case "preference":
 			counts.Preference += row.Count
+		case "same_person":
+			counts.SamePerson += row.Count
 		case "reserved":
 			counts.Reserved += row.Count
 		case "render":
@@ -855,8 +860,8 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 // not kept past the send.
 type QueueItem struct {
 	database.GetMailQueueItemsByTaskIdRow
-	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
-	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
+	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, same_person, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
+	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,same_person,reserved,render,cancelled,uncertain"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`
 }

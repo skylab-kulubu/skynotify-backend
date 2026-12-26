@@ -297,6 +297,38 @@ func TestWhoTurnedNewsOffWithoutAnAccountStaysOut(t *testing.T) {
 	}
 }
 
+// Closed from an announcement to a list while the person had no account, and no
+// News ever went there: once they open one, whichever address it mails, no News
+// goes either, until they turn it on themselves.
+func TestAnAnnouncementClosedBeforeTheAccountStopsNewsToo(t *testing.T) {
+	const ayse = "1a000000-0000-4000-8000-000000000071"
+	w := newNewsWorld(t, true)
+	w.seedTemplate()
+	token := bearer(t, yk, false, announcerRoles...)
+	w.exec(`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ('ayse.okul@example.net', 'duyuru', 'link', now() - interval '2 hours')`)
+	closed := time.Now().Add(-2 * time.Hour)
+	w.opened("ayse.okul@example.net", ayse)
+	for _, step := range []struct {
+		slug     string
+		turnedOn time.Time
+		goes     int
+	}{{"hesap-acti", time.Time{}, 0}, {"kendisi-acti", closed.Add(time.Hour), 1}} {
+		w.newRecord(step.slug)
+		w.audience("members", func([]news.Person) []news.Person {
+			person := member(ayse, "ayse@example.org", "SKY LAB üyesi olduğun için", "club:duyuru")
+			person.TurnedOnAt = step.turnedOn
+			return []news.Person{person, newMember("72")}
+		})
+		s := w.post(token, newsSend(step.slug, "members"))
+		if s.status != fiber.StatusCreated || s.result.Queued != 1+step.goes {
+			t.Fatalf("%s: %d %s", step.slug, s.status, s.raw)
+		}
+		if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_sub = $2`, s.result.ID, ayse); n != step.goes {
+			t.Errorf("%s: %d mails, want %d", step.slug, n, step.goes)
+		}
+	}
+}
+
 // The person's last word stands: who turned the announcement on themselves in
 // the Account Center after their address was closed gets the next record there
 // and in the inbox, whether the closed address is the account's own or one it

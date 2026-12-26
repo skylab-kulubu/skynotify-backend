@@ -368,7 +368,7 @@ type TrackingMode struct {
 	PromotionalAvailable bool `json:"promotional_available"`
 	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, one person, an approved send); islem mail is not held. On or off, a duyuru to a Forms source goes to a respondent who is neither a Member nor a member of the current membership year, with an account or without, only with that consent. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
 	ListConsentAvailable bool `json:"list_consent_available"`
-	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
+	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group or a Forms source, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
 	InboxAvailable bool `json:"inbox_available"`
 	// True while SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send submitted for approval may ask for a time (scheduled_at), and its approver may set one. False: a time is refused (409 schedule.not_supported). A direct send is scheduled whatever this says.
 	ApprovalScheduleAvailable bool `json:"approval_schedule_available"`

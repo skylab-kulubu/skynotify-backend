@@ -254,6 +254,7 @@ ona dokunmayın (düşerse sürüm geri çekildiği için bir daha kurulmaz).
 | `20261223180200` | `idx_inbox_items_once_per_send` | `20261223180100` |
 | `20261224110000` | `idx_mail_tasks_news_audience_live` | `20261224100100` |
 | `20261224110100` | `idx_mail_tasks_news_audience_open` | `20261224110000` |
+| `20261226020100` | `idx_mail_queue_task_person` | `20261226020000` |
 
 `20261031120200` ve `20261224110100` indeksi kurmaz, düşürür: aşağıdaki sonuç
 ne olursa olsun yalnız sürümü çekin, dosya yeniden koşunca düşürür.
@@ -267,6 +268,7 @@ SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass
   'idx_mail_queue_pending_bulk',
   'idx_mail_queue_pending_system',
   'idx_mail_queue_recipient_address',
+  'idx_mail_queue_task_person',
   'idx_mail_queue_tracking_subject',
   'idx_mail_queue_tracking_token',
   'idx_mail_tasks_content_kept',

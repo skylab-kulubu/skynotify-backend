@@ -83,3 +83,31 @@ func TestEraseAccountSearchesForTheNameOnARowFoundBySubject(t *testing.T) {
 		t.Errorf("Ayşe's mail naming Deniz by the name on their subject's row = (%q, %q), want it cleared", subject, body)
 	}
 }
+
+// A form respondent's row records whose the address is as their mail goes
+// (mail_queue.person_sub): it is mail to that person, though the send named no
+// account and core no longer lists the address.
+func TestEraseAccountFindsAFormRespondentsMailByPerson(t *testing.T) {
+	store := erasureStore(t)
+	ctx := context.Background()
+	if _, err := store.Conn.Exec(ctx, `
+		INSERT INTO mail_tasks (id, sent_by, template_id, body_variables) VALUES
+		    ('40000000-0000-4000-8000-00000000e301', '`+otherSub+`', '10000000-0000-4000-8000-000000000001', '{}');
+		INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, status, person_sub) VALUES
+		    ('50000000-0000-4000-8000-00000000e301', '40000000-0000-4000-8000-00000000e301', 'D. Y.', 'eski@example.org', 'Konu', 'Gövde', 'sent', '`+erasedSub+`'),
+		    ('50000000-0000-4000-8000-00000000e302', '40000000-0000-4000-8000-00000000e301', 'Ayşe Kaya', 'ayse@example.com', 'Konu', 'Gövde', 'sent', '`+otherSub+`');`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.EraseAccount(ctx, eraseDeniz(uuid.New())); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := queryCount(t, store, `SELECT count(*) FROM mail_queue
+		WHERE id = '50000000-0000-4000-8000-00000000e301' AND person_sub IS NULL AND recipient_email = '' AND subject = ''`); n != 1 {
+		t.Error("the row to Deniz still names them")
+	}
+	if got := queryString(t, store, `SELECT person_sub::text FROM mail_queue WHERE id = '50000000-0000-4000-8000-00000000e302'`); got == nil || *got != otherSub {
+		t.Errorf("Ayşe's row's person = %v, want hers kept", shown(got))
+	}
+}

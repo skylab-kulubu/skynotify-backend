@@ -3,6 +3,7 @@ package mailer
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,20 +31,54 @@ import (
 // (20261021090100): it never makes a send read failed.
 const unsubscribedError = suppressedErrorPrefix + "unsubscribed"
 
-// unsubscribed says whether the row's address is out of the duyuru stream, by
-// when each address left it (unsubscribesOf). It is not once its account's
-// person turned the send's category on themselves after that: their last word
-// stands, for that category alone.
-func (row commonMailRow) unsubscribed(left map[string]time.Time) bool {
-	at, ok := left[suppressionAddress(row.RecipientEmail)]
-	return ok && !(row.RecipientSub != nil && row.TurnedOnAt.After(at))
+// streamLeft is when the duyuru stream was left (unsubscribesOf): at an address,
+// and by a person at any of theirs, whichever address of theirs is mailed, or
+// none. Nil says nothing of a send that is not in the stream.
+type streamLeft struct {
+	addresses map[string]time.Time
+	people    *PreferenceVerdicts
+}
+
+// at is when the row's address or its person last left the stream; zero when
+// neither did.
+func (l *streamLeft) at(row commonMailRow) time.Time {
+	at := l.addresses[suppressionAddress(row.RecipientEmail)]
+	if person := l.people.closedAt(row.RecipientSub, row.RecipientEmail); person.After(at) {
+		return person
+	}
+	return at
+}
+
+// unsubscribed says whether the row's address or person is out of the duyuru
+// stream. They are not once the person turned the send's category on themselves
+// after that (unsubscribe.Closed), for that category alone.
+func (row commonMailRow) unsubscribed(left *streamLeft) bool {
+	if left == nil {
+		return false
+	}
+	at := left.at(row)
+	return !at.IsZero() && unsubscribe.Closed(at, row.TurnedOnAt)
+}
+
+// turnedOnAt is when the person of r's row, whose account is sub, last turned
+// the send's category on themselves: as core answered about the recipient before
+// the transaction, or as its audience gave it for a News send. Zero without an
+// account.
+func (q *queue) turnedOnAt(sub *uuid.UUID, r RecipientInfo) time.Time {
+	if result, _ := q.verdicts.of(sub, r.Email); !result.TurnedOnAt.IsZero() {
+		return result.TurnedOnAt
+	}
+	if r.Sub == nil {
+		return time.Time{}
+	}
+	return r.TurnedOnAt
 }
 
 // unsubscribesOf reads the unsubscribed among rows' recipients, and when they
 // left, when their send is in the duyuru stream: nil for any other send. An islem send is
 // never looked up, nor one without a purpose in the system lane (a login
 // code waits for no lookup); a duyuru send always is, whatever its lane.
-func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[string]time.Time, error) {
+func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (*streamLeft, error) {
 	purpose := q.lanes.purposeOf(rows[0].Purpose)
 	switch {
 	case purpose != nil && *purpose == PurposeIslem:
@@ -61,7 +96,11 @@ func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("read the unsubscribe record: %w", err)
 	}
-	if len(found) == 0 {
+	left := &streamLeft{addresses: make(map[string]time.Time, len(found)), people: q.verdicts}
+	for _, f := range found {
+		left.addresses[f.Address] = f.CreatedAt
+	}
+	if !slices.ContainsFunc(rows, func(row commonMailRow) bool { return !left.at(row).IsZero() }) {
 		return nil, nil
 	}
 	template, err := q.q.GetMailTaskTemplateKey(ctx, rows[0].TaskID)
@@ -70,10 +109,6 @@ func (q *queue) unsubscribesOf(ctx context.Context, rows []commonMailRow) (map[s
 	}
 	if LaneOf(purpose, template.Key, template.System, q.priority) != LaneDuyuru {
 		return nil, nil
-	}
-	left := make(map[string]time.Time, len(found))
-	for _, f := range found {
-		left[f.Address] = f.CreatedAt
 	}
 	return left, nil
 }

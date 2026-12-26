@@ -3,6 +3,7 @@ package mailer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,8 @@ type fakeConsents struct {
 	mu        sync.Mutex
 	audiences map[string][]consent.Item
 	accounts  map[string]bool
+	// subs are the accounts' subjects: address → sub.
+	subs map[string]string
 	// members are the accounts core says are a Member's; memberUnsaid is a
 	// core from before it says so.
 	members      map[string]bool
@@ -30,14 +33,25 @@ type fakeConsents struct {
 	// the category.
 	refused map[string]string
 	down    bool
+	// panics: recipients:resolve panics, with the addresses in the value.
+	panics bool
 	// resolveDown fails recipients:resolve alone.
 	resolveDown bool
 	// slow: core takes its time, until the caller gives up.
 	slow  bool
 	asked []string
+	// turnedOn: "category sub" → when the person last turned that category on
+	// themselves; goneCategory is one core does not know any more.
+	turnedOn     map[string]time.Time
+	goneCategory string
+	// pause is how long an answer takes.
+	pause time.Duration
+	// atMost: a question about more addresses fails, as at a slow core.
+	atMost int
 }
 
 func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.Item, error) {
+	time.Sleep(f.pause)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "audience "+purpose)
@@ -54,19 +68,40 @@ func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.
 }
 
 func (f *fakeConsents) Matched(_ context.Context, category string, addresses []string) (map[string]consent.Match, error) {
+	time.Sleep(f.pause)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "resolve "+category+" "+strings.Join(addresses, ","))
+	if f.panics {
+		panic("no rule for " + strings.Join(addresses, ","))
+	}
 	if f.down || f.resolveDown {
+		return nil, errors.New("core answered 503")
+	}
+	if f.goneCategory != "" && category == f.goneCategory {
+		return nil, consent.ErrCategoryUnknown
+	}
+	if f.atMost > 0 && len(addresses) > f.atMost {
 		return nil, errors.New("core answered 503")
 	}
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
+		// The client asks nothing about no address, and answers nothing.
+		if address == "" {
+			continue
+		}
 		account, refused := f.accounts[address], f.refused[category+" "+address]
-		matched[address] = consent.Match{Matched: account, Member: account && !f.memberUnsaid && f.members[address],
-			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused}
+		matched[address] = consent.Match{Matched: account, Sub: f.subs[address], Member: account && !f.memberUnsaid && f.members[address],
+			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused,
+			TurnedOnAt: f.turnedOn[category+" "+f.subs[address]]}
 	}
 	return matched, nil
+}
+
+func (f *fakeConsents) set(change func(f *fakeConsents)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
 }
 
 func (f *fakeConsents) calls() []string {
@@ -263,7 +298,7 @@ func TestTheAudienceIsCachedForAMinute(t *testing.T) {
 
 // Core not answering is not the consent's absence: the mail waits, nothing
 // tried and nothing counted; core's breaker keeps it unasked a while, and the
-// row backs off. Still unanswered 48 hours after it was queued, it is closed
+// row backs off. Still unanswered 48 hours after core first failed, it is closed
 // undecided (consent: unavailable, not skipped). Without CORE_URL too.
 func TestAPromotionalMailWaitsForCore(t *testing.T) {
 	captureMailerLogs(t)
@@ -275,6 +310,8 @@ func TestAPromotionalMailWaitsForCore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db := suppressionQueue(t)
 			m := gatedMailer(t, db, gate)
+			clock := newHandClock()
+			mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
 			promo := enqueuePurposed(t, m, duyuruSend(false), mailer.RecipientInfo{FullName: "Ayşe", Email: "ayse@example.com"})
 			if taken := gatedTurn(t, m); len(taken) != 0 {
 				t.Errorf("taken %d rows", len(taken))
@@ -284,13 +321,11 @@ func TestAPromotionalMailWaitsForCore(t *testing.T) {
 				t.Errorf("core asked %v, want once: the breaker is open", core.calls())
 			}
 
-			if _, err := db.Conn.Exec(context.Background(),
-				`UPDATE mail_queue SET created_at = NOW() - INTERVAL '49 hours', next_attempt_at = NOW() WHERE task_id = $1`, promo); err != nil {
-				t.Fatal(err)
-			}
-			if taken := mailer.Turn(context.Background(), m); len(taken) != 0 {
-				t.Errorf("after 48 hours: taken %d rows", len(taken))
-			}
+			askedInVain(t, db, clock, 49*time.Hour, func() {
+				if taken := gatedTurn(t, m); len(taken) != 0 {
+					t.Errorf("taken %d rows while core failed", len(taken))
+				}
+			})
 			if got := rowTo(t, db, promo, "ayse@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 				t.Errorf("after 48 hours: %+v, want failed, consent: unavailable", got)
 			}
@@ -469,6 +504,26 @@ func TestAListAnnouncementToAnAddressWithoutAnAccountNeedsTheConsent(t *testing.
 	}
 }
 
+// A notification states no purpose, so the consent of an address without an
+// account is not asked: core sent it to somebody who is, or was, a member, and
+// who closed the stream is held by the unsubscribe record.
+func TestANotificationToAnAddressWithoutAnAccountNeedsNoConsent(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := announcementCore()
+	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: core}, purposesOn())
+	task := enqueuePurposed(t, m, mailer.SendPurpose{}, mailer.RecipientInfo{FullName: "Misafir", Email: "misafir@example.com"})
+	if taken := gatedTurn(t, m); len(taken) != 1 {
+		t.Errorf("taken %d, want the notification's mail", len(taken))
+	}
+	if got := rowTo(t, db, task, "misafir@example.com"); got.error != "" {
+		t.Errorf("%+v, want it sent", got)
+	}
+	if asked := core.calls(); len(asked) != 0 {
+		t.Errorf("core asked %v", asked)
+	}
+}
+
 // purposesOn is SKYNOTIFY_MAIL_PURPOSE on, every lane off: what
 // SKYNOTIFY_LIST_CONSENT=on needs, as production runs it.
 func purposesOn() mailer.Option { return mailer.WithSendLanes(mailer.SendLanes{Purpose: true}) }
@@ -628,24 +683,24 @@ func TestTheOwnEventStatementCountsOnAListAlone(t *testing.T) {
 
 // Core not answering holds no duyuru to one address back for good: it
 // waits, as a list's does, and is written "consent: unavailable" (never
-// sent) once it has waited 48 hours while core fails.
+// sent) once core has failed for 48 hours.
 func TestAnAnnouncementToOneAddressWaitsForCore(t *testing.T) {
 	captureMailerLogs(t)
 	db := suppressionQueue(t)
 	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: &fakeConsents{down: true}}, purposesOn())
+	clock := newHandClock()
+	mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
 	task := queueToOne(t, m, initialTemplate, duyuruSend(true), true, "Misafir", "misafir@example.com")
 	if taken := gatedTurn(t, m); len(taken) != 0 {
 		t.Errorf("taken %d, want none", len(taken))
 	}
 	waitingRow(t, db, task, "misafir@example.com", 0)
 
-	if _, err := db.Conn.Exec(context.Background(),
-		`UPDATE mail_queue SET created_at = NOW() - INTERVAL '49 hours', next_attempt_at = NOW() WHERE task_id = $1`, task); err != nil {
-		t.Fatal(err)
-	}
-	if taken := gatedTurn(t, m); len(taken) != 0 {
-		t.Errorf("taken %d, want none", len(taken))
-	}
+	askedInVain(t, db, clock, 49*time.Hour, func() {
+		if taken := gatedTurn(t, m); len(taken) != 0 {
+			t.Errorf("taken %d, want none", len(taken))
+		}
+	})
 	if got := rowTo(t, db, task, "misafir@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 		t.Errorf("%+v, want failed, consent: unavailable, nothing tried", got)
 	}
@@ -679,6 +734,11 @@ func respondents() []mailer.RecipientInfo {
 // enqueueToForm queues a send to a Forms source of recipients.
 func enqueueToForm(t *testing.T, db *database.Store, m mailer.Transactional, template uuid.UUID, purpose mailer.SendPurpose, recipients ...mailer.RecipientInfo) uuid.UUID {
 	t.Helper()
+	return enqueueToFormWithInbox(t, db, m, template, purpose, nil, recipients...)
+}
+
+func enqueueToFormWithInbox(t *testing.T, db *database.Store, m mailer.Transactional, template uuid.UUID, purpose mailer.SendPurpose, inbox *mailer.InboxSend, recipients ...mailer.RecipientInfo) uuid.UUID {
+	t.Helper()
 	source := uuid.New()
 	emails, names := make([]string, len(recipients)), make([]string, len(recipients))
 	for i, r := range recipients {
@@ -696,10 +756,14 @@ func enqueueToForm(t *testing.T, db *database.Store, m mailer.Transactional, tem
 		FROM source, unnest($2::text[], $3::text[]) WITH ORDINALITY AS person(email, name, position)`, source, emails, names); err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+	params := mailer.EnqueueWithRecipientsParams{
 		SentBy: laneSender, TemplateID: template, FormSourceID: &source, BodyVariables: []byte(`{"code":"123456"}`),
-		Recipients: recipients, Purpose: purpose,
-	})
+		Recipients: recipients, Purpose: purpose, Inbox: inbox,
+	}
+	if m.OperatorTrackingAlways() {
+		params.Tracking, params.Preferences = true, m.ResolvePeopleTracking(context.Background(), recipients)
+	}
+	task, err := m.EnqueueWithRecipients(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,6 +807,378 @@ func TestAFormsAnnouncementNeedsTheConsentOfWhoIsNoMember(t *testing.T) {
 			}
 		})
 	}
+}
+
+const denizSub = "7d3c1f6e-0000-4000-8000-000000000001"
+
+// denizCore knows Deniz, no Member, who consented to the announcements in
+// their account, by three verified addresses: the primary (deniz@), the School
+// e-mail and a personal one.
+func denizCore() *fakeConsents {
+	return &fakeConsents{
+		accounts: map[string]bool{"deniz@example.com": true, "deniz@std.example.edu": true, "deniz.kisisel@example.com": true},
+		subs:     map[string]string{"deniz@example.com": denizSub, "deniz@std.example.edu": denizSub, "deniz.kisisel@example.com": denizSub},
+		audiences: map[string][]consent.Item{consent.PurposeEventInvitations: {
+			{Email: "deniz@example.com", Sub: denizSub, TextVersion: "davet-v2", WithdrawURL: denizWithdraw},
+		}},
+	}
+}
+
+func answeredWith(addresses ...string) []mailer.RecipientInfo {
+	people := make([]mailer.RecipientInfo, len(addresses))
+	for i, address := range addresses {
+		people[i] = mailer.RecipientInfo{FullName: "Deniz", Email: address}
+	}
+	return people
+}
+
+// An account's own announcement consent covers the School e-mail a form was
+// answered with, and one mail goes to a person however many of their addresses
+// answered: to the consent's own address when it did, else to the first in
+// order.
+func TestAnAccountsConsentCoversTheirVerifiedAddresses(t *testing.T) {
+	captureMailerLogs(t)
+	for name, tc := range map[string]struct {
+		answered []string
+		goes     string
+	}{
+		"the School e-mail":                {[]string{"Deniz@std.example.edu"}, "Deniz@std.example.edu"},
+		"the primary and the School":       {[]string{"deniz@std.example.edu", "deniz@example.com"}, "deniz@example.com"},
+		"the School and a personal":        {[]string{"deniz@std.example.edu", "deniz.kisisel@example.com"}, "deniz.kisisel@example.com"},
+		"all three":                        {[]string{"deniz.kisisel@example.com", "deniz@std.example.edu", "deniz@example.com"}, "deniz@example.com"},
+		"the School beside someone else's": {[]string{"baska@example.com", "deniz@std.example.edu"}, "deniz@std.example.edu"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(tc.answered...)...)
+			taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...))
+			if len(taken) != 1 || taken[tc.goes].ID == uuid.Nil {
+				t.Errorf("taken %d, want %s alone", len(taken), tc.goes)
+			}
+			for _, email := range tc.answered {
+				if email == tc.goes {
+					continue
+				}
+				why := samePerson
+				if email == "baska@example.com" {
+					why = "suppressed: no_announcement_consent"
+				}
+				if got := rowTo(t, db, task, email); got.status != "failed" || got.error != why || got.attempts != 0 {
+					t.Errorf("%s: %+v, want failed with %s", email, got, why)
+				}
+			}
+		})
+	}
+}
+
+// The mail that went to one of the person's addresses keeps the one that comes
+// after it back, though it waits no more.
+func TestAPersonsAddressAfterTheirMailWentGetsNone(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("deniz@std.example.edu", "deniz.kisisel@example.com")...)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := db.Conn.Exec(context.Background(), sql, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE mail_queue SET next_attempt_at = NOW() + INTERVAL '1 hour' WHERE task_id = $1 AND recipient_email = 'deniz@std.example.edu'`)
+	if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken["deniz.kisisel@example.com"].ID == uuid.Nil {
+		t.Fatalf("the personal address: taken %d, want it alone", len(taken))
+	}
+	exec(`UPDATE mail_queue SET status = 'sent', sent_at = NOW() WHERE task_id = $1 AND recipient_email = 'deniz.kisisel@example.com'`)
+	exec(`UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1 AND recipient_email = 'deniz@std.example.edu'`)
+	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
+		t.Errorf("the School e-mail after it: taken %d, want none", len(taken))
+	}
+	if got := rowTo(t, db, task, "deniz@std.example.edu"); got.status != "failed" || got.error != samePerson {
+		t.Errorf("the School e-mail: %+v, want it held", got)
+	}
+}
+
+// Of the person's addresses of one turn, the one that goes without the
+// account's consent, by a consent of its own or by the year's fee recorded for
+// it, is the one that goes, whatever the order.
+func TestAPersonsAddressThatGoesByItselfIsTheirMail(t *testing.T) {
+	captureMailerLogs(t)
+	const school, personal = "deniz@std.example.edu", "deniz.kisisel@example.com"
+	for name, change := range map[string]func(core *fakeConsents){
+		"a consent of its own": func(core *fakeConsents) {
+			core.audiences[consent.PurposeEventInvitations] = append(core.audiences[consent.PurposeEventInvitations],
+				consent.Item{Email: school, TextVersion: "davet-v2", WithdrawURL: denizWithdraw})
+		},
+		"the year's fee": func(core *fakeConsents) { core.yearMembers = map[string]bool{school: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			core := denizCore()
+			change(core)
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(personal, school)...)
+			if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken[school].ID == uuid.Nil {
+				t.Errorf("taken %d, want the School e-mail alone", len(taken))
+			}
+		})
+	}
+}
+
+// A row Account erasure emptied has no address to ask core about: the person
+// beside it gets their mail and the send ends.
+func TestAnErasedRespondentsRowHoldsNoOneUp(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: denizCore()}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith("silinen@example.com", "deniz@std.example.edu")...)
+	if _, err := db.Conn.Exec(context.Background(),
+		`UPDATE mail_queue SET status = 'sent', sent_at = NOW(), recipient_email = '', subject = '', body = '' WHERE task_id = $1 AND recipient_email = 'silinen@example.com'`, task); err != nil {
+		t.Fatal(err)
+	}
+	if taken := takenTo(append(gatedTurn(t, m), gatedTurn(t, m)...)); len(taken) != 1 || taken["deniz@std.example.edu"].ID == uuid.Nil {
+		t.Errorf("taken %d, want the School e-mail", len(taken))
+	}
+	if n := count(t, db, `SELECT count(*)::int FROM mail_queue WHERE status = 'pending'`); n != 0 {
+		t.Errorf("%d rows still wait", n)
+	}
+}
+
+// Nothing else reaches the other address: not a consent that does not cover
+// the announcements or waits for its renewal, not one given for an address
+// alone, not a person who turned the announcements off, at core or at the
+// address their consent mails, and not an address core has not verified as
+// theirs.
+func TestAnAccountsConsentReachesNoFurther(t *testing.T) {
+	captureMailerLogs(t)
+	const school = "deniz@std.example.edu"
+	grant := func(core *fakeConsents) *consent.Item { return &core.audiences[consent.PurposeEventInvitations][0] }
+	for name, tc := range map[string]struct {
+		change func(core *fakeConsents)
+		closed string
+		error  string
+	}{
+		"invitations alone":           {change: func(core *fakeConsents) { grant(core).TextVersion = consent.TextInvitationsOnly }},
+		"due its renewal question":    {change: func(core *fakeConsents) { grant(core).RenewalDue = true }},
+		"given for the address alone": {change: func(core *fakeConsents) { grant(core).Sub = "" }},
+		"withdrawn":                   {change: func(core *fakeConsents) { core.audiences = nil }},
+		"turned off at core": {change: func(core *fakeConsents) {
+			core.refused = map[string]string{"club:duyuru " + school: consent.ReasonOptedOut}
+		}},
+		"another account's address":  {change: func(core *fakeConsents) { core.subs[school] = "7d3c1f6e-0000-4000-8000-000000000002" }},
+		"an unverified address":      {change: func(core *fakeConsents) { delete(core.accounts, school); delete(core.subs, school) }},
+		"the consent's address left": {closed: "deniz@example.com", error: "suppressed: unsubscribed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			core := denizCore()
+			if tc.change != nil {
+				tc.change(core)
+			}
+			if tc.closed != "" {
+				if _, err := db.Conn.Exec(context.Background(),
+					`INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, tc.closed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := tc.error
+			if want == "" {
+				want = "suppressed: no_announcement_consent"
+			}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(school)...)
+			if taken := gatedTurn(t, m); len(taken) != 0 {
+				t.Errorf("taken %d, want none", len(taken))
+			}
+			if got := rowTo(t, db, task, school); got.status != "failed" || got.error != want || got.attempts != 0 {
+				t.Errorf("%+v, want failed with %s", got, want)
+			}
+		})
+	}
+}
+
+// The person's last word decides: who left the stream at any of their verified
+// addresses, one they did not answer with among them, gets the send at none,
+// until they turn the send's own category on themselves after that. A team's
+// category is not the club's, and a team deleted since was turned on by nobody.
+func TestAPersonsLastWordDecidesAboutAFormsAnnouncement(t *testing.T) {
+	captureMailerLogs(t)
+	const club, team, gone = "club:duyuru", "team:9b1f6c1e-0000-4000-8000-0000000000aa:duyuru", "team:9b1f6c1e-0000-4000-8000-0000000000bb:duyuru"
+	closed := time.Now().Add(-2 * time.Hour)
+	before, since := closed.Add(-time.Hour), closed.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		closed, answered, category string
+		turnedOn                   map[string]time.Time
+		goes                       bool
+	}{
+		"left at the consent's address":          {closed: denizPrimary, answered: denizSchool, category: club},
+		"left at the School's":                   {closed: denizSchool, answered: denizPrimary, category: club},
+		"turned on, then left":                   {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{club: before}},
+		"left, then turned it on":                {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{club: since}, goes: true},
+		"left at the School's, then turned on":   {closed: denizSchool, answered: denizPrimary, category: club, turnedOn: map[string]time.Time{club: since}, goes: true},
+		"the club's turned on, a team's send":    {closed: denizPrimary, answered: denizSchool, category: team, turnedOn: map[string]time.Time{club: since}},
+		"the team's turned on, the team's send":  {closed: denizPrimary, answered: denizSchool, category: team, turnedOn: map[string]time.Time{team: since}, goes: true},
+		"the team's turned on, the club's send":  {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{team: since}},
+		"a team deleted since":                   {closed: denizPrimary, answered: denizSchool, category: gone, turnedOn: map[string]time.Time{club: since}},
+		"somebody else's address, a team's send": {closed: "baska@example.com", answered: denizSchool, category: team, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			if _, err := db.Conn.Exec(context.Background(),
+				`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ($1, 'duyuru', 'link', $2)`, tc.closed, closed); err != nil {
+				t.Fatal(err)
+			}
+			core := denizCore()
+			core.goneCategory = gone
+			core.turnedOn = map[string]time.Time{}
+			for category, at := range tc.turnedOn {
+				core.turnedOn[category+" "+denizSub] = at
+			}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+			purpose := duyuruSend(true)
+			purpose.Category = &tc.category
+			task := enqueueToForm(t, db, m, initialTemplate, purpose, answeredWith(tc.answered)...)
+			var rows []database.MailQueue
+			for range 4 { // whose the address is, whose the closed one, when it was turned on
+				rows = append(rows, gatedTurn(t, m)...)
+				mailer.WaitConsentFetches(m)
+			}
+			taken := takenTo(rows)
+			if !tc.goes {
+				if len(taken) != 0 {
+					t.Errorf("taken %d, want none", len(taken))
+				}
+				expectHeld(t, db, "the form", task, tc.answered, "suppressed: unsubscribed")
+				return
+			}
+			if len(taken) != 1 || taken[tc.answered].ID == uuid.Nil {
+				t.Errorf("taken %d, want %s", len(taken), tc.answered)
+			}
+		})
+	}
+}
+
+// Whoever left at one of the two addresses they answered with, and turned the
+// announcements on themselves since, gets one mail and one inbox item; whoever
+// only left gets neither. With the bulk preference check and without it.
+func TestTheLastWordHoldsForTheMailAndTheInboxItem(t *testing.T) {
+	captureMailerLogs(t)
+	left := time.Now().Add(-16 * 24 * time.Hour)
+	for name, tc := range map[string]struct {
+		since, preferences bool
+		// alone: they answered with the address they left at and no other.
+		alone bool
+		want  int
+	}{
+		"left":                                   {preferences: true},
+		"left, then turned it on":                {since: true, preferences: true, want: 1},
+		"left, no preference check":              {},
+		"left, then turned it on, without check": {since: true, want: 1},
+		"one address, left, then turned it on":   {since: true, preferences: true, alone: true, want: 1},
+		// Without the check nobody tells the queue it is on again.
+		"one address, left, then turned it on, without check": {since: true, alone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := suppressionQueue(t)
+			if _, err := db.Conn.Exec(context.Background(),
+				`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ($1, 'duyuru', 'link', $2)`, denizSchool, left); err != nil {
+				t.Fatal(err)
+			}
+			core, verdicts := denizCore(), preferenceCore()
+			verdicts.accounts = map[string]string{denizPrimary: denizSub, denizSchool: denizSub}
+			if tc.since {
+				at := left.Add(10 * 24 * time.Hour)
+				core.turnedOn = map[string]time.Time{"club:duyuru " + denizSub: at}
+				verdicts.turnedOn = map[string]time.Time{denizSub: at}
+			}
+			opts := []mailer.Option{purposesOn()}
+			if tc.preferences {
+				opts = append(opts, mailer.WithPreferenceGate(mailer.PreferenceGate{On: true, Core: verdicts, Links: skynotifyLinks(t)}))
+			}
+			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, opts...)
+			mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, nil)
+			people := answeredWith(denizSchool, denizPrimary)
+			if tc.alone {
+				people = people[:1]
+			}
+			accounts, err := m.ResolveInboxAccounts(context.Background(), duyuruSend(true), people)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := enqueueToFormWithInbox(t, db, m, initialTemplate, duyuruSend(true),
+				&mailer.InboxSend{Type: mailer.InboxTypeOperator, Message: mailer.InboxMessage{Title: "Buluşma"}, Accounts: accounts}, people...)
+			var taken []database.MailQueue
+			for range 3 {
+				taken = append(taken, gatedTurn(t, m)...)
+				mailer.WaitPreferenceFetches(m)
+				mailer.WaitConsentFetches(m)
+			}
+			if len(taken) != tc.want {
+				t.Errorf("%d mails, want %d", len(taken), tc.want)
+			}
+			if n := count(t, db, `SELECT count(*)::int FROM inbox_items WHERE task_id = '`+task.String()+`' AND user_id = '`+denizSub+`'`); n != tc.want {
+				t.Errorf("%d items, want %d", n, tc.want)
+			}
+			if n := count(t, db, `SELECT count(*)::int FROM mail_queue WHERE status = 'pending'`); n != 0 {
+				t.Errorf("%d rows still wait", n)
+			}
+		})
+	}
+}
+
+// Calls at the same time each get their own questions answered: none takes
+// another's away and leaves it with nothing asked.
+func TestInboxAccountsAreResolvedSideBySide(t *testing.T) {
+	db := suppressionQueue(t)
+	if _, err := db.Conn.Exec(context.Background(), `INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, denizSchool); err != nil {
+		t.Fatal(err)
+	}
+	core := denizCore()
+	core.pause = 20 * time.Millisecond
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+	start := make(chan struct{})
+	var calls sync.WaitGroup
+	for i := range 24 {
+		calls.Go(func() {
+			<-start
+			if _, err := m.ResolveInboxAccounts(context.Background(), duyuruSend(true), answeredWith(fmt.Sprintf("kisi%d@example.com", i))); err != nil {
+				t.Errorf("call %d: %v", i, err)
+			}
+		})
+	}
+	close(start)
+	calls.Wait()
+}
+
+// While core does not answer whose an address closed meanwhile is, the person's
+// other address waits, however the send stands; once it does, it is theirs.
+func TestAClosedAddressWaitsForWhoseItIs(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := denizCore()
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+	task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(denizPrimary)...)
+	if taken := mailer.Turn(context.Background(), m); len(taken) != 0 { // core is asked whose the primary is
+		t.Fatalf("taken %d before core answered", len(taken))
+	}
+	mailer.WaitConsentFetches(m)
+	if _, err := db.Conn.Exec(context.Background(), `INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, denizSchool); err != nil {
+		t.Fatal(err)
+	}
+	core.set(func(f *fakeConsents) { f.resolveDown = true })
+	mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 0, 0, nil)
+	for range 2 {
+		if taken := gatedTurn(t, m); len(taken) != 0 {
+			t.Errorf("taken %d while core is down, want none", len(taken))
+		}
+		mailer.WaitConsentFetches(m)
+		waitingRow(t, db, task, denizPrimary, -time.Minute) // due at once: core is asked again
+	}
+	core.set(func(f *fakeConsents) { f.resolveDown = false })
+	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
+		t.Errorf("taken %d, want none", len(taken))
+	}
+	expectHeld(t, db, "the form", task, denizPrimary, "suppressed: unsubscribed")
 }
 
 // The rule is a Forms source's duyuru's alone: its islem send goes to every

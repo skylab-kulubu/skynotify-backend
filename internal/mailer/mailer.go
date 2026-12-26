@@ -135,7 +135,8 @@ type RecipientInfo struct {
 	InboxOnly bool
 	// TurnedOnAt is when the account's person last turned the send's category on
 	// themselves (news.Person.TurnedOnAt): an address closed before then gets
-	// the send. Zero for none.
+	// the send. Zero for none; core's answer about the recipient, when it is
+	// asked, says it too (queue.turnedOnAt).
 	TurnedOnAt time.Time
 }
 
@@ -315,6 +316,12 @@ type Transactional interface {
 	// mail_task.preference_unavailable, 400 mail_task.category_unknown). Nil
 	// with no error when the check is off or the send is not duyuru.
 	ResolvePreferences(ctx context.Context, purpose SendPurpose, recipients []RecipientInfo) (*PreferenceVerdicts, error)
+	// ResolveInboxAccounts asks core whose addresses a Forms source's
+	// respondents' are, for the inbox channel of a send of purpose to them
+	// (inbox_accounts.go). Call it before the transaction and pass the answer
+	// as InboxSend.Accounts; its error refuses the send (503
+	// send.inbox_accounts_unavailable).
+	ResolveInboxAccounts(ctx context.Context, purpose SendPurpose, respondents []RecipientInfo) (*InboxAccounts, error)
 	// ClaimSchedule, FireSchedule, FireNewsSchedule, FailSchedule and ReleaseSchedule fire the
 	// scheduled sends (schedule.go; handlers.ScheduleRunner is their caller).
 	ClaimSchedule(ctx context.Context) (*ScheduleClaim, error)
@@ -383,6 +390,8 @@ type mailerImpl struct {
 	// database's clock.
 	budget RateBudget
 	clock  func() time.Time
+	// checkRow is a test's: called with each row the gates read, taken or next.
+	checkRow func(id uuid.UUID)
 	// guard is the bulk lane's guards (WithBulkGuard; bulk_guard.go): the
 	// throttling hold and the failure rate pause, off by default.
 	guard BulkGuard
@@ -746,7 +755,7 @@ type commonMailRow struct {
 	EraseAfterSend bool
 	// InboxOnly: RecipientInfo.InboxOnly, or no address.
 	InboxOnly bool
-	// TurnedOnAt: RecipientInfo.TurnedOnAt.
+	// TurnedOnAt: queue.turnedOnAt.
 	TurnedOnAt time.Time
 }
 
@@ -1579,12 +1588,16 @@ const outcomeTimeout = 5 * time.Second
 // relay took and the row not saying so would go out again after the lease. A
 // send cut off because ctx ended (the process going away) is no failed
 // attempt: the row keeps its claim and is put back when the lease runs out. A
-// row of a channel this process has no sender for fails for good.
+// row of a channel this process has no sender for fails for good. A send that
+// panics failed (errSendPanicked).
 func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender, logger *zerolog.Logger, job database.MailQueue) {
 	sender, known := senders[job.Channel]
 	var err error
 	if known {
-		err = sender.Send(ctx, job)
+		rowLogger := logger.With().Str("job_id", job.ID.String()).Logger()
+		if err = m.withoutPanic(&rowLogger, duringSend, func() error { return sender.Send(ctx, job) }); errors.Is(err, errPanicked) {
+			err = errSendPanicked
+		}
 	} else {
 		err = unknownChannel(job.Channel)
 	}
@@ -1701,9 +1714,14 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 
 	// The class says why (docs/delivery-failures.md): permanent when the
 	// relay or Graph refused the address (permanentError), else transient
-	// once the attempts ran out.
+	// once the attempts ran out, or uncertain.
 	class := sendFailureClass(sendErr)
-	givingUp := class == FailurePermanent || job.Attempts+1 >= maxSendAttempts
+	// A bulk row whose send panicked may have gone out: a second copy is worse
+	// than a missing one. A login code is tried again.
+	if errors.Is(sendErr, errSendPanicked) && Priority(job.Priority) <= PriorityBulk {
+		class = FailureUncertain
+	}
+	givingUp := class != FailureTransient || job.Attempts+1 >= maxSendAttempts
 
 	if givingUp {
 		logger.Err(sendErr).
@@ -1725,6 +1743,9 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 			m.lostLease(logger, job, "failed")
 		} else {
 			m.metrics.failed(Priority(job.Priority), class, 1)
+			if class == FailureUncertain {
+				m.recordEngineEvent(ctx, logger, EngineUncertain)
+			}
 			m.suppressRefused(ctx, logger, job, sendErr)
 			m.countSendFailure(ctx, logger, job)
 		}

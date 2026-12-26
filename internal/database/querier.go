@@ -389,6 +389,11 @@ type Querier interface {
 	// send without a purpose that goes to no list (queued before purposes) is not
 	// read.
 	GetConsentGateClaimedRows(ctx context.Context, arg GetConsentGateClaimedRowsParams) ([]GetConsentGateClaimedRowsRow, error)
+	// The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
+	// core is asked about them together with the rows that wait for its answer
+	// (internal/mailer/consent_gate.go). Those due within the minute an answer
+	// lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+	GetConsentGateNextRows(ctx context.Context, maxRows int) ([]GetConsentGateNextRowsRow, error)
 	// A queue row has no sent time of its own. created_at — when that recipient's
 	// mail was queued — stands in for it: the dispatcher is woken on enqueue, so a
 	// mail that goes through on its first attempt leaves within seconds, and only a
@@ -512,6 +517,10 @@ type Querier interface {
 	GetMailingListAddresses(ctx context.Context, mailListID uuid.UUID) ([]string, error)
 	GetMailingListById(ctx context.Context, id uuid.UUID) (MailingList, error)
 	GetMailingListByIdIncludingArchived(ctx context.Context, id uuid.UUID) (MailingList, error)
+	// When the announcements were last closed to an account: the latest record of
+	// any of its verified addresses, whatever mail it was closed from. No row: they
+	// are open.
+	GetNewsAddressClosure(ctx context.Context, addresses []string) (time.Time, error)
 	// The News send whose missing recipients are asked for (POST
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
 	// content is still kept, and whether it, or any of its rows, is still to go out.
@@ -583,6 +592,9 @@ type Querier interface {
 	// what picks the row's lane. A required notification type never carries a
 	// link (POST /v1/notifications refuses one), so the safety net leaves it be.
 	GetPreferenceGateClaimedRows(ctx context.Context, arg GetPreferenceGateClaimedRowsParams) ([]GetPreferenceGateClaimedRowsRow, error)
+	// The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
+	// them (GetConsentGateNextRows).
+	GetPreferenceGateNextRows(ctx context.Context, maxRows int) ([]GetPreferenceGateNextRowsRow, error)
 	GetRecipientByEmail(ctx context.Context, email string) (Recipient, error)
 	GetRecipients(ctx context.Context, arg GetRecipientsParams) ([]Recipient, error)
 	GetRecipientsByMailingListId(ctx context.Context, arg GetRecipientsByMailingListIdParams) ([]Recipient, error)
@@ -593,6 +605,14 @@ type Querier interface {
 	// unique_clickers is null, as GetTrackingReport has it, for a send with
 	// links none of which has a role: its totals were counted on every link.
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
+	// Which of addresses the sends' mail goes, went or may have gone to, and whether
+	// (mailed) it is the one that went or was let go: a mail that goes by an
+	// account's announcement consent alone waits for the row of the address the
+	// consent mails (internal/mailer/one_mail_a_person.go, consentedRows).
+	GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error)
+	// The people the sends let a mail go to already, whatever became of it, and by
+	// which row (internal/mailer/one_mail_a_person.go).
+	GetSendPeople(ctx context.Context, arg GetSendPeopleParams) ([]GetSendPeopleRow, error)
 	// The suppressed among a send's recipients (lower-cased addresses): what
 	// queueing writes failed, or sends flagged when the send is account mail.
 	GetSuppressedAddresses(ctx context.Context, addresses []string) ([]GetSuppressedAddressesRow, error)
@@ -624,11 +644,12 @@ type Querier interface {
 	// The e-mail rows among ids, claimed by claimed_by, whose address left the
 	// duyuru stream, with their send's template's key and whether it is a system
 	// template (mailer.LaneOf: account mail is never in the duyuru stream). A
-	// record older than a News send's row to an account is no reason: it was read
-	// as the row was queued, and the row went past it because the person turned the
-	// announcement on themselves since (commonMailRow.unsubscribed); any other was
-	// written failed then. One written within a minute of that still counts: the
-	// queueing may have missed it.
+	// record older than the row of an account that was asked about (a News send's, a
+	// notification's, or one with preference_checked_at) is no reason: it was read as the row was
+	// queued, and the row went past it because the person turned the category on
+	// themselves since (commonMailRow.unsubscribed); any other was written failed
+	// then. The preference check decides it again (preferenceCache.closed). One
+	// written within a minute of that still counts: the queueing may have missed it.
 	GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error)
 	// Gives the claimed send up: it will not go out, and no row was written.
 	GiveUpSchedule(ctx context.Context, arg GiveUpScheduleParams) (int64, error)
@@ -705,6 +726,9 @@ type Querier interface {
 	ListBounceReaderStates(ctx context.Context) ([]ListBounceReaderStatesRow, error)
 	// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
 	ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error)
+	// The addresses closed to the duyuru stream, and when: each closes it to
+	// whoever's it is now (unsubscribe.PeopleWhoClosed).
+	ListClosedAddresses(ctx context.Context) ([]ListClosedAddressesRow, error)
 	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
 	// The approved requests whose time has come, longest due first. Nothing is
 	// taken: whoever locks one and finds it still waiting sends it.
@@ -794,13 +818,11 @@ type Querier interface {
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
-	// The mailboxes a News send went to as those of members who had no account
-	// (their rows name none), for core to say whose they are now: of_record says
-	// this record has a row there (whether it counts as received is
-	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
-	// when the announcements were last turned off there. An address that says
-	// neither is left out.
-	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
+	// The mailboxes the News record of source_ref has a row to as those of members
+	// who had no account (their rows name none), for core to say whose they are now.
+	// Whether the record counts as received there is ListNewsSourcePeople's to say,
+	// once ReleaseNewsFailedRows ran.
+	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]string, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.
 	ListNewsInboxPeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)
@@ -1045,12 +1067,17 @@ type Querier interface {
 	// Pauses a send by an operator; a paused send stays paused, as it was. Its
 	// pending rows are parked: never due until it is resumed.
 	PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (int64, error)
+	// Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+	// delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+	// the rows still due: a paused send's parked ones stay parked.
+	PostponePendingRows(ctx context.Context, arg PostponePendingRowsParams) (int64, error)
 	// Read the current address and its registration time together, immediately
 	// before sending. The caller closes a refused delivery in the same short
 	// transaction. Skip a busy registration rather than race a change of owner.
 	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
-	// idx_mail_queue_pending_bulk. The process asks for no more rows than the
+	// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+	// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
@@ -1096,8 +1123,8 @@ type Querier interface {
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
 	// Writes one of the engine's events: throttle, failure_pause,
-	// retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
-	// writes uncertain).
+	// retry_requested, uncertain, schedule_fired or schedule_fire_failed
+	// (ResetDeadJobs writes uncertain itself too).
 	RecordMailEngineEvent(ctx context.Context, kind string) error
 	RecordMailTaskDraftSend(ctx context.Context, arg RecordMailTaskDraftSendParams) error
 	// Writes one of a send's own events (mail_task_events): a schedule set,
@@ -1263,6 +1290,9 @@ type Querier interface {
 	// after minute_since (the current minute and the one before it) and the
 	// hours starting at or after hour_since (every hour of the last 24).
 	SendWindowCounts(ctx context.Context, arg SendWindowCountsParams) ([]MailSendWindow, error)
+	// Writes on the claimed rows whose mail goes now who the person is: people[i]
+	// is ids[i]'s.
+	SetClaimedRowsPerson(ctx context.Context, arg SetClaimedRowsPersonParams) (int64, error)
 	SetClaimedRowsPreferenceCheckedAt(ctx context.Context, arg SetClaimedRowsPreferenceCheckedAtParams) (int64, error)
 	// Gives claimed rows the link their mail is sent with: a promotional mail's
 	// is the grant's withdraw link, which ends the promotional consent.

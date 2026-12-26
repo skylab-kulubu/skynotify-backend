@@ -185,6 +185,8 @@ type approvalSend struct {
 	freeAnnouncement bool
 	// The people it goes to, in order; none when it goes to a list.
 	recipients []mailer.RecipientInfo
+	// Forms' older transfer brought the recipients: never a duyuru.
+	fromForm bool
 	// A JSON object.
 	variables []byte
 	// The submitter asked for open and click tracking.
@@ -236,7 +238,7 @@ func approvalSendOf(params requests.SubmitMailApproval) (approvalSend, error) {
 	if err != nil {
 		return approvalSend{}, err
 	}
-	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs, scheduledAt: params.ScheduledAt}
+	send := approvalSend{formSourceID: params.FormSourceID, templateID: params.TemplateID, recipients: recipients, fromForm: params.FromForm && len(recipients) > 0, variables: raw, tracking: params.Tracking, askedPurpose: params.SendPurpose, teamIDs: teamIDs, scheduledAt: params.ScheduledAt}
 	if hasSource && send.scheduledAt != nil {
 		return approvalSend{}, errScheduleNotSupported
 	}
@@ -284,7 +286,11 @@ func (h *mailApprovalHandlerImpl) approvalPurpose(ctx context.Context, send appr
 	if err := refuseAccountPromotional(ctx, h.db, send.templateID, chosen); err != nil {
 		return mailer.SendPurpose{}, err
 	}
-	return purposeOrDefault(on, chosen, duyuruByDefault), nil
+	purpose := purposeOrDefault(on, chosen, duyuruByDefault)
+	if send.fromForm && isDuyuru(purpose) {
+		return mailer.SendPurpose{}, errPurposeNotAllowed
+	}
+	return purpose, nil
 }
 
 // storedPurpose is the purpose a request was written with.
@@ -574,8 +580,8 @@ type approvalPrepared struct {
 	// while the bulk preference check is on (mailer, preference_gate.go):
 	// the verdict is the approval's, not the submission's.
 	verdicts *mailer.PreferenceVerdicts
-	// The request goes to people with accounts (approvalToGroup).
-	toGroup bool
+	// The request goes to people with accounts (approvalToAccounts).
+	toAccounts bool
 	// The inbox channel all of the above was asked for, the approver's edit
 	// applied; the send is refused when the request, locked, has another.
 	inbox *mailer.InboxSend
@@ -645,7 +651,7 @@ func (h *mailApprovalHandlerImpl) act(c fiber.Ctx, action approvalAction) error 
 			return err
 		}
 	}
-	prepared.toGroup = approvalToGroup(view)
+	prepared.toAccounts = approvalToAccounts(view)
 	team := len(view.MailApproval.TeamIds) > 0
 	if action.check != nil {
 		if prepared.checked, err = action.check(ctx, view, caller); err != nil {
@@ -756,9 +762,9 @@ func (h *mailApprovalHandlerImpl) prepareSend(ctx context.Context, view database
 	// person's send it is tracked, whatever the request said when it was
 	// submitted (queue does the same under the lock).
 	tracked := a.TrackingRequested || h.mailer.OperatorTrackingAlways()
-	prepared := approvalPrepared{toGroup: approvalToGroup(view), wrote: new(int)}
+	prepared := approvalPrepared{toAccounts: approvalToAccounts(view), wrote: new(int)}
 	// Its refusal is told under the lock, after the request's state.
-	if inbox, err := h.inboxToSend(a, prepared.toGroup, channels); err == nil {
+	if inbox, err := h.inboxToSend(a, prepared.toAccounts, channels); err == nil {
 		prepared.inbox = inbox
 	}
 	tracked = tracked && (prepared.inbox == nil || !prepared.inbox.Only)
@@ -781,7 +787,14 @@ func (h *mailApprovalHandlerImpl) prepareSend(ctx context.Context, view database
 	case a.FormSourceID != nil:
 		// A Forms source's respondents, while SkyNotify tracks every person's
 		// send.
-		prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *a.FormSourceID, a.SubmitterSub, false)
+		if prepared.inbox == nil || !prepared.inbox.Only {
+			prepared.tracking = formSourceTracking(ctx, h.db, h.mailer, *a.FormSourceID, a.SubmitterSub, false)
+		}
+		if prepared.inbox != nil {
+			if prepared.inbox.Accounts, err = formSourceAccounts(ctx, h.db, h.mailer, *a.FormSourceID, a.SubmitterSub, h.queuedPurpose(a), false); err != nil {
+				return prepared, err
+			}
+		}
 	case a.MailListID == nil && tracked:
 		// People named one by one: their accounts are found by address.
 		prepared.tracking = h.mailer.ResolvePeopleTracking(ctx, recipientsOfView(view))
@@ -893,12 +906,12 @@ func (h *mailApprovalHandlerImpl) groupRecipients(ctx context.Context, groupID u
 // text to a request, locked: it is checked as a submission is, written, and
 // recorded with each thing it changed. Nothing, or the request's own, is no
 // edit.
-func (h *mailApprovalHandlerImpl) edit(ctx context.Context, q *database.Queries, a database.MailApproval, asked approvalEdit, toGroup bool, caller approvalCaller) (database.MailApproval, []MailApprovalChange, error) {
+func (h *mailApprovalHandlerImpl) edit(ctx context.Context, q *database.Queries, a database.MailApproval, asked approvalEdit, toAccounts bool, caller approvalCaller) (database.MailApproval, []MailApprovalChange, error) {
 	var changes []MailApprovalChange
-	channels := approvalChannels(a, toGroup)
+	channels := approvalChannels(a, toAccounts)
 	mailed := slices.Contains(channels, ChannelEmail)
 	if asked.channels.Asked() {
-		inbox, err := h.editedInbox(a, toGroup, asked.channels)
+		inbox, err := h.editedInbox(a, toAccounts, asked.channels)
 		if err != nil {
 			return a, nil, err
 		}
@@ -989,12 +1002,15 @@ func (h *mailApprovalHandlerImpl) checkEdited(ctx context.Context, q *database.Q
 // or archived between these checks and the queueing; the mailer reads the
 // template row, a copy of the pinned version.
 func (h *mailApprovalHandlerImpl) send(ctx context.Context, q *database.Queries, a database.MailApproval, prepared approvalPrepared) ([]uuid.UUID, error) {
-	inbox, err := h.inboxToSend(a, prepared.toGroup, requests.ChannelsEdit{})
+	inbox, err := h.inboxToSend(a, prepared.toAccounts, requests.ChannelsEdit{})
 	if err != nil {
 		return nil, err
 	}
 	if !sameInboxChannel(inbox, prepared.inbox) {
 		return nil, errApprovalChanged
+	}
+	if inbox != nil {
+		inbox.Accounts = prepared.inbox.Accounts
 	}
 	taskIDs, err := h.queue(ctx, q, a, prepared, inbox)
 	if err != nil {
@@ -1059,7 +1075,7 @@ func (h *mailApprovalHandlerImpl) queue(ctx context.Context, q *database.Queries
 		a.TrackingRequested = false
 	}
 	if a.FormSourceID != nil {
-		id, err := queueToFormSource(ctx, q, sends, a, prepared.tracking)
+		id, err := queueToFormSource(ctx, q, sends, a, prepared.tracking, inbox)
 		if err != nil {
 			return nil, err
 		}
@@ -1277,6 +1293,7 @@ func (h *mailApprovalHandlerImpl) resubmit(ctx context.Context, q *database.Quer
 		Channels:                channels,
 		Inbox:                   inboxText,
 		ScheduledAt:             send.scheduledAt,
+		FromForm:                send.fromForm,
 		At:                      now,
 		DeadlineAt:              now.Add(mailApprovalDeadline),
 		ID:                      a.ID,
@@ -1499,9 +1516,10 @@ func approvalItem(view database.GetMailApprovalRow, groupNames map[uuid.UUID]*st
 		},
 		Audience:      approvalAudience(view, groupNames),
 		Recipients:    approvalRecipients(recipientsOfView(view)),
+		FromForm:      view.MailApproval.FromForm,
 		BodyVariables: view.MailApproval.BodyVariables,
-		Channels:      approvalChannels(view.MailApproval, approvalToGroup(view)),
-		Inbox:         approvalInboxMessage(view.MailApproval, approvalToGroup(view)),
+		Channels:      approvalChannels(view.MailApproval, approvalToAccounts(view)),
+		Inbox:         approvalInboxMessage(view.MailApproval, approvalToAccounts(view)),
 		CreatedAt:     view.MailApproval.CreatedAt,
 		SubmittedAt:   view.MailApproval.SubmittedAt,
 		DeadlineAt:    view.MailApproval.DeadlineAt,
@@ -1617,12 +1635,15 @@ func (h *mailApprovalHandlerImpl) approvalGroupNames(ctx context.Context, views 
 // channel reaches.
 func (h *mailApprovalHandlerImpl) recipientCount(ctx context.Context, view database.GetMailApprovalRow) (*int64, *GroupSkipped, ChannelCounts) {
 	var count int64
-	channels := approvalChannels(view.MailApproval, approvalToGroup(view))
+	channels := approvalChannels(view.MailApproval, approvalToAccounts(view))
 	switch {
 	case len(view.MailApproval.TeamIds) > 0:
 		return h.teamRecipientCount(ctx, view.MailApproval.TeamIds, channels)
 	case view.MailApproval.MailListID == nil:
 		count = int64(len(view.RecipientEmails))
+		if view.MailApproval.FormSourceID != nil && slices.Contains(channels, ChannelInbox) {
+			return &count, nil, h.formSourceReach(ctx, view, channels, count)
+		}
 	case view.InternalMailList:
 		n, err := h.db.CountRecipientsByMailingListId(ctx, *view.MailApproval.MailListID)
 		if err != nil {

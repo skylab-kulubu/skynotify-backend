@@ -50,6 +50,23 @@ type InboxSend struct {
 	// Received are the people another send of the same News record wrote an
 	// item to; they get no second one.
 	Received map[uuid.UUID]bool
+	// Accounts is whose the addresses of a send to a Forms source's
+	// respondents are (ResolveInboxAccounts); nil for a send that knows its
+	// people's accounts itself.
+	Accounts *InboxAccounts
+}
+
+// personOf is whose item a row's is (uuid.Nil: no account is known), and why
+// the row gets none, as far as the send's inbox channel knows.
+func (s *InboxSend) personOf(row commonMailRow) (sub uuid.UUID, refused string) {
+	switch {
+	case s.Accounts != nil:
+		account := s.Accounts.of(row.RecipientEmail)
+		return account.sub, account.refused
+	case row.RecipientSub != nil:
+		return *row.RecipientSub, ""
+	}
+	return uuid.Nil, ""
 }
 
 func (s *InboxSend) only() bool { return s != nil && s.Only }
@@ -89,6 +106,8 @@ type InboxSkipped struct {
 	NoAccount int `json:"no_account"`
 	// The person turned the category off or left the duyuru stream.
 	Preference int `json:"preference"`
+	// A duyuru to a Forms source: the respondent's announcement consent is missing, and nothing exempts them from it.
+	NoConsent int `json:"no_consent"`
 	// The account is disabled or being erased.
 	Disabled int `json:"disabled"`
 	// Another send of the same News record wrote them its item.
@@ -138,25 +157,47 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 		if err != nil {
 			return nil, err
 		}
-		seen := make(map[uuid.UUID]bool, len(rows))
+		// Whoever answered a form with two addresses gets the item when the
+		// mail may go to one of them, and none when they left or turned the
+		// category off: that is the person's no, as it is for the mail.
+		type decision struct {
+			refused   string
+			personsNo bool
+		}
+		outcome := make(map[uuid.UUID]decision, len(rows))
+		var order []uuid.UUID
 		for _, row := range rows {
-			if row.RecipientSub == nil {
+			sub, refused := inbox.personOf(row)
+			if sub == uuid.Nil {
 				counts.Skipped.NoAccount++
 				continue
 			}
-			sub := *row.RecipientSub
-			if seen[sub] {
-				continue
+			if refused == "" && gated {
+				refused = q.preferenceOf(row.RecipientSub, row.RecipientEmail).skip
 			}
-			seen[sub] = true
-			var refused string
-			if gated {
-				refused = q.preferenceOf(&sub, row.RecipientEmail).skip
+			personsNo := refused != "" && refused != noAnnouncementConsentError
+			// Of a form's respondents Accounts says who left (settlePersons):
+			// a closed address of someone it lets through only gets no mail
+			// itself, as without the bulk preference check, which alone knows
+			// they turned the category on since.
+			if refused == "" && row.unsubscribed(unsubscribed) {
+				refused, personsNo = unsubscribedError, inbox.Accounts == nil
 			}
-			switch {
+			before, seen := outcome[sub]
+			if !seen {
+				order = append(order, sub)
+			}
+			if !seen || !before.personsNo && (personsNo || refused == "") {
+				outcome[sub] = decision{refused, personsNo}
+			}
+		}
+		for _, sub := range order {
+			switch refused := outcome[sub].refused; {
 			case refused == preferenceErrorPrefix+consent.ReasonInactive:
 				counts.Skipped.Disabled++
-			case refused != "" || row.unsubscribed(unsubscribed):
+			case refused == noAnnouncementConsentError:
+				counts.Skipped.NoConsent++
+			case refused != "":
 				counts.Skipped.Preference++
 			case inbox.Received[sub]:
 				counts.Skipped.AlreadyReceived++
@@ -185,7 +226,7 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 		return nil, err
 	}
 	q.logger.Info().Str("event", "send_inbox_written").Str("task_id", taskID.String()).Int("written", counts.Written).
-		Int("no_account", counts.Skipped.NoAccount).Int("preference", counts.Skipped.Preference).
+		Int("no_account", counts.Skipped.NoAccount).Int("preference", counts.Skipped.Preference).Int("no_consent", counts.Skipped.NoConsent).
 		Int("disabled", counts.Skipped.Disabled).Int("already_received", counts.Skipped.AlreadyReceived).
 		Msg("A send's inbox items are written")
 	return &counts, nil

@@ -13,10 +13,11 @@ both from a mail that may have gone out.
 | `permanent` | The same mail would be refused again: the relay's 5xx about the recipient's address (`smtp_rejected:`, `smtpReply.permanent`), Graph's `400 ErrorInvalidRecipients` or `413` (`graph_rejected:`), an address that cannot be parsed (`invalid_recipient:`), a channel this image cannot send, a team category that is gone, a duyuru mail without an unsubscribe link, a row a restore closed (`restore: gönderilmedi`). Also any reason no rule knows. | `recordSendFailure` (`permanentError`); the checks; `queue-close-restored` | No |
 | `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`); a retry, for an address suppressed since the row failed | No |
 | `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
+| `same_person` | The send mails the same person at another of their addresses (a form's respondent, `suppressed: same_person`). | the dispatcher (`one_mail_a_person.go`) | No |
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
 | `render` | The recipient's mail did not render (a template that slices an empty name). | queueing | No |
 | `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
-| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome: the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`) | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
+| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome, or whose send [panicked](#a-panic) (`send failed: internal error`): the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`); `recordSendFailure` for a panic | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
 
 Which SMTP replies and Graph statuses are permanent is decided in one place
 each: `smtpReply.permanent` (`internal/mailer/smtp_refusal.go`) and
@@ -27,10 +28,30 @@ reply holds the bulk lane and costs the row no attempt (`bulk_guard.go`); a row
 throttled past `maxRowThrottles` is retried like any failure, so it too ends
 `transient`.
 
-Cancelled, suppressed, preference and reserved rows are skipped, not failed:
+Cancelled, suppressed, preference, same_person and reserved rows are skipped, not failed:
 they never make a send read failed (`mail_task_status()`, unchanged). An
-`uncertain` row does, as its error (`uncertain: lease_expired`) is none of the
-skipped reasons: the sender sees the send needs a look.
+`uncertain` row does, as its error (`uncertain: lease_expired` or
+`send failed: internal error`) is none of the skipped reasons: the sender sees the send needs a look.
+
+### A panic
+
+A panic does not end the process, or the login codes would stop with it. It is
+logged with its stack (`event=mailer_panic`, `job_id` for a row), never with
+its value, which may name a person, and counted
+(`skynotify_panics_total{during}`).
+
+- While a row is sent: the attempt failed, `send failed: internal error`. A
+  system row is tried again like after any failure. A bulk row may have reached
+  the relay, so it is not tried again: `uncertain`, at once. Enough of them
+  pause the send, as other failures do.
+- While the bulk rows are taken: none is, and the system lane goes on. The rows
+  the turn had claimed, one of which is at fault, are due again 15 minutes
+  later, a minute apart (`event=mailer_rows_postponed`, `job_ids`), and the next
+  turn takes the ones behind them.
+- While the next rows are read, about whom core is asked too: the row is left
+  out (at most ten a round, then no more are read), and the question goes.
+- While core is asked about preferences or consents: as when core does not
+  answer. The rows wait and core is asked again half a minute later.
 
 ### Rows failed before the column
 
@@ -111,7 +132,7 @@ claim): what it sends may be a second copy, which
 whoever asked for `include_uncertain` accepted.
 
 **What never goes back,** whatever is asked: `permanent`, `suppressed`,
-`preference`, `reserved`, `render`, `cancelled`. Nor a row:
+`preference`, `same_person`, `reserved`, `render`, `cancelled`. Nor a row:
 
 - put back by hand 3 times (`manual_retries`, a `CHECK` holds it at 3):
   `left.exhausted`;

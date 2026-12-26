@@ -546,7 +546,8 @@ components:
         inbox:
           description: 'At most how many get an inbox item: those with an account,
             before the preferences read as it is sent. Null when the request does
-            not go to the inbox, or Keycloak did not say in time.'
+            not go to the inbox, or Keycloak (for a Forms source core) did not say
+            in time.'
           type: integer
       type: object
     handlers.ChannelResult:
@@ -567,8 +568,8 @@ components:
           additionalProperties:
             type: integer
           description: 'Recipients left out, by reason: not_allowed, unknown_person,
-            disabled, no_address, unverified; for push also push_off, no_device, permission_denied,
-            type_unsupported, directory_unavailable.'
+            disabled, no_address, unverified, unsubscribed; for push also push_off,
+            no_device, permission_denied, type_unsupported, directory_unavailable.'
           type: object
         task_id:
           description: The send its deliveries on this channel belong to (GET /mail_tasks/{id}
@@ -897,6 +898,10 @@ components:
           description: An address in a domain reserved for examples and tests; never
             sent.
           type: integer
+        same_person:
+          description: The send mails the same person at another of their addresses
+            (a Forms source's respondent); never sent.
+          type: integer
         suppressed:
           description: The address is suppressed (a hard bounce, a complaint, an operator's
             entry); never sent.
@@ -1053,6 +1058,11 @@ components:
         deadline_at:
           description: Pending or returned past this, it expires.
           type: string
+        from_form:
+          description: 'The people were brought from a form by Forms'' older transfer,
+            as the submitter''s client said: the request is islem only. False for
+            a request submitted before SkyNotify kept it.'
+          type: boolean
         group_skipped:
           $ref: '#/components/schemas/handlers.GroupSkipped'
         history:
@@ -1281,6 +1291,11 @@ components:
           description: No account is known for the recipient.
           type: integer
           x-nullable: true
+        no_consent:
+          description: 'A duyuru to a Forms source: the respondent''s announcement
+            consent is missing.'
+          type: integer
+          x-nullable: true
         preference:
           description: The person turned the category off or left the duyuru stream.
           type: integer
@@ -1322,6 +1337,11 @@ components:
         deadline_at:
           description: Pending or returned past this, it expires.
           type: string
+        from_form:
+          description: 'The people were brought from a form by Forms'' older transfer,
+            as the submitter''s client said: the request is islem only. False for
+            a request submitted before SkyNotify kept it.'
+          type: boolean
         id:
           type: string
         inbox:
@@ -2297,6 +2317,15 @@ components:
         updated_at:
           type: string
       type: object
+    handlers.NewsAddressClosure:
+      properties:
+        closed_at:
+          description: When the person last closed News mail from a mail's own link.
+            Null while it is open.
+          example: "2026-12-20T09:00:00Z"
+          type: string
+          x-nullable: true
+      type: object
     handlers.NewsResults:
       properties:
         clickers:
@@ -2825,14 +2854,15 @@ components:
           type: string
         failure_class:
           description: 'A failed recipient''s class (docs/delivery-failures.md): transient,
-            permanent, suppressed, preference, reserved, render, cancelled or uncertain
-            (the mail may have gone out; never sent again on its own). Null unless
-            status is failed.'
+            permanent, suppressed, preference, same_person, reserved, render, cancelled
+            or uncertain (the mail may have gone out; never sent again on its own).
+            Null unless status is failed.'
           enum:
           - transient
           - permanent
           - suppressed
           - preference
+          - same_person
           - reserved
           - render
           - cancelled
@@ -3138,6 +3168,7 @@ components:
           - permanent
           - suppressed
           - preference
+          - same_person
           - reserved
           - render
           - cancelled
@@ -3272,7 +3303,7 @@ components:
           type: string
         reason:
           description: 'skipped: the row''s failure class (suppressed, preference,
-            reserved or cancelled).'
+            same_person, reserved or cancelled).'
           type: string
         reason_code:
           description: 'suppressed: the codes of the failure (5.1.1, RCPT TO 550 5.1.1),
@@ -3405,6 +3436,9 @@ components:
           type: integer
         reserved:
           description: An address in a domain reserved for examples and tests.
+          type: integer
+        same_person:
+          description: The send mails the same person at another of their addresses.
           type: integer
         suppressed:
           description: 'The address is suppressed, also one suppressed since it failed
@@ -4597,10 +4631,10 @@ components:
             is scheduled whatever this says.'
           type: boolean
         inbox_available:
-          description: 'True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group,
-            and a News send, may name inbox among its channels. False: naming it is
-            refused (400 send.inbox_not_enabled). The send form shows its channels
-            only then.'
+          description: 'True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group
+            or a Forms source, and a News send, may name inbox among its channels.
+            False: naming it is refused (400 send.inbox_not_enabled). The send form
+            shows its channels only then.'
           type: boolean
         list_consent_available:
           description: 'True while SKYNOTIFY_LIST_CONSENT=on: an address without an
@@ -4832,6 +4866,10 @@ components:
         no_account:
           description: No account is known for the recipient.
           type: integer
+        no_consent:
+          description: 'A duyuru to a Forms source: the respondent''s announcement
+            consent is missing, and nothing exempts them from it.'
+          type: integer
         preference:
           description: The person turned the category off or left the duyuru stream.
           type: integer
@@ -5017,10 +5055,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -5243,6 +5282,26 @@ components:
           example: bilet-gecekodu-2026.pdf
           type: string
       type: object
+    requests.NewsAddressClosure:
+      properties:
+        email:
+          description: The address the account's mail goes to.
+          example: ayse@example.com
+          maxLength: 320
+          type: string
+        other_emails:
+          description: The account's other verified addresses, at most 5.
+          example:
+          - ayse@std.example.edu
+          items:
+            type: string
+          maxItems: 5
+          type: array
+          uniqueItems: false
+      required:
+      - email
+      - other_emails
+      type: object
     requests.NewsSendAudience:
       properties:
         season_id:
@@ -5276,6 +5335,18 @@ components:
       type: object
     requests.NotificationRecipient:
       properties:
+        account_addresses:
+          description: 'The account''s verified addresses, for an optional type of
+            the bulk lane: the person gets no e-mail (skipped unsubscribed) once one
+            of them left the duyuru stream through SkyNotify''s link, as before they
+            had the account, unless turned_on_at is later.'
+          example:
+          - ayse@example.com
+          items:
+            type: string
+          maxItems: 10
+          type: array
+          uniqueItems: false
         allowed_channels:
           description: The channels the person's preferences allow for this notification,
             as core resolved them. Required for an optional type (a person with []
@@ -5299,8 +5370,18 @@ components:
           maxLength: 200
           type: string
         sub:
-          description: The person's Keycloak subject.
+          description: 'The person''s Keycloak subject. Left out only for somebody
+            without an account, known by email alone: for an optional type of the
+            bulk lane that goes by e-mail (else 400 notification.sub_required); they
+            get the e-mail and nothing else (skipped unknown_person on the other channels).
+            Their mail carries SkyNotify''s own unsubscribe link.'
           example: 31ef736f-72da-4a40-8791-d523199cf9f0
+          type: string
+        turned_on_at:
+          description: 'When the person last turned the notification''s category on
+            themselves in the Account Center, as core keeps it: an address that left
+            before then gets the e-mail again.'
+          example: "2027-09-20T09:00:00Z"
           type: string
         unsubscribe_url:
           description: 'The person''s one-click unsubscribe link as core signed it
@@ -5312,8 +5393,6 @@ components:
           example: https://api.yildizskylab.com/v1/communication-preferences/unsubscribe?t=AQEB
           maxLength: 960
           type: string
-      required:
-      - sub
       type: object
     requests.NotificationSource:
       properties:
@@ -5561,10 +5640,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -5715,10 +5795,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -5799,10 +5880,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -5991,10 +6073,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -6079,9 +6162,18 @@ components:
           example: club:duyuru
           type: string
         channels:
-          description: 'Only ["email"], which is what leaving it out means: a send
-            here has no inbox channel, and asking for it is refused with 400.'
+          description: email, inbox, or both; left out, email. inbox writes one item
+            to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
+            whose account is known, by the mail's own rules about the person (a category
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
+            enum:
+            - email
+            - inbox
             type: string
           type: array
           uniqueItems: false
@@ -6100,7 +6192,7 @@ components:
           type: string
         inbox:
           $ref: '#/components/schemas/requests.InboxText'
-          description: 'Not supported here: refused with 400.'
+          description: What the items say; only with inbox among the channels.
           x-nullable: true
         own_event_statement:
           description: 'With duyuru to a list or a Keycloak group, while SkyNotify
@@ -6158,10 +6250,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -6486,10 +6579,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -6572,10 +6666,11 @@ components:
           description: email, inbox, or both; left out, email. inbox writes one item
             to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience
             whose account is known, by the mail's own rules about the person (a category
-            turned off, an unsubscribe, an inactive account), and to who has no usable
-            address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox
-            channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available);
-            off, asking for it is 400 send.inbox_not_enabled.
+            turned off, an unsubscribe, an inactive account, a Forms respondent's
+            missing announcement consent), and to who has no usable address too. ["inbox"]
+            alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL;
+            GET /mail_tasks/tracking-mode inbox_available); off, asking for it is
+            400 send.inbox_not_enabled.
           items:
             enum:
             - email
@@ -6599,6 +6694,12 @@ components:
             An immutable snapshot prepared by Forms for this caller. Never with a
             list or browser-supplied recipients. Manual recipients retain max=100.
           type: string
+        from_form:
+          description: 'The recipients were brought from a form by Forms'' older transfer,
+            which names them by address and has no form_source_id: the send is islem
+            only (400 mail_task.purpose_not_allowed), as is every later resubmission
+            to people. Ignored for any other audience.'
+          type: boolean
         inbox:
           $ref: '#/components/schemas/requests.InboxText'
           description: What the items say; only with inbox among the channels.
@@ -7272,11 +7373,11 @@ paths:
             in this order, while purposes are on (SKYNOTIFY_MAIL_PURPOSE): mail_task.purpose_required,
             mail_task.commercial_content_not_allowed, mail_task.purpose_invalid, then
             the purpose''s own: mail_task.purpose_not_allowed (islem to a list or
-            a group), mail_task.category_not_allowed, mail_task.transactional_statement_required
+            a group, duyuru with from_form), mail_task.category_not_allowed, mail_task.transactional_statement_required
             (islem); mail_task.category_required, mail_task.category_invalid (duyuru).
             The inbox channel: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused,
             send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
-            (not a Keycloak group or Teams), send.inbox_promotional'
+            (not a Keycloak group, Teams or a Forms source), send.inbox_promotional'
         "403":
           content:
             application/json:
@@ -7500,8 +7601,9 @@ paths:
             team is no team (SKYNOTIFY_BULK_PREFERENCE). The edit''s channels and
             inbox: send.inbox_not_enabled, send.channels_invalid, send.inbox_unused,
             send.inbox_invalid (params.part, params.reason), send.inbox_needs_accounts
-            (not a Keycloak group or Teams), send.inbox_promotional, which also says
-            that the request''s inbox text is gone (part title, reason empty)'
+            (not a Keycloak group, Teams or a Forms source), send.inbox_promotional,
+            which also says that the request''s inbox text is gone (part title, reason
+            empty)'
         "403":
           content:
             application/json:
@@ -7555,9 +7657,11 @@ paths:
           description: 'mail_task.preference_unavailable (Retry-After): while every
             duyuru send obeys the recipients'' preferences (SKYNOTIFY_BULK_PREFERENCE),
             core did not say whom the send may go to at the approval; nothing is queued
-            and the request stays as it was. team_mail.leadership_unavailable (Retry-After):
-            for Team mail, core did not say which Teams the submitter leads; the request
-            stays as it was'
+            and the request stays as it was. send.inbox_accounts_unavailable (Retry-After):
+            the request to a Forms source names the inbox, and core did not say whose
+            accounts the addresses are; the request stays as it was. team_mail.leadership_unavailable
+            (Retry-After): for Team mail, core did not say which Teams the submitter
+            leads; the request stays as it was'
       security:
       - keycloak: []
       summary: Approve a request and send it
@@ -9696,7 +9800,15 @@ paths:
         who is neither a Member nor a member of the current membership year (as core
         says), with an account or without, only with their announcement consent; the
         others are written failed, suppressed: no_announcement_consent, and counted
-        skipped. An islem send goes to every respondent.'
+        skipped. A person who answered with several of their account''s verified addresses
+        gets one mail of it: the other rows are written failed, suppressed: same_person,
+        and counted skipped; one who left the announcements at any of those addresses
+        gets none, suppressed: unsubscribed. An islem send goes to every respondent.
+        channels and inbox (MANUAL_INBOX_CHANNEL) also write one inbox item to each
+        respondent the mail may go to whose answer''s address is a verified address
+        of an account, as core says before the transaction; nobody gets one without
+        an account, nor a duyuru''s without that consent. They are part of an exact
+        retry.'
       operationId: sendFormMailSource
       requestBody:
         content:
@@ -9733,8 +9845,8 @@ paths:
             mail_task.category_invalid, mail_task.commercial_statement_required (duyuru,
             SKYNOTIFY_BULK_PREFERENCE); mail_task.category_unknown: core calls the
             team category no team. A retry whose purpose differs is not the same request:
-            409 form_source.consumed; send.inbox_not_enabled, send.inbox_needs_accounts:
-            a Forms source holds addresses only'
+            409 form_source.consumed; the inbox channel: send.inbox_not_enabled, send.channels_invalid,
+            send.inbox_unused, send.inbox_invalid (params.part, params.reason), send.inbox_promotional'
         "403":
           content:
             application/json:
@@ -9765,16 +9877,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: Template or variables unavailable or invalid
+          description: 'Template or variables unavailable or invalid; send.inbox_no_recipients
+            (params.counts): the inbox alone, and no respondent would get an item'
         "503":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-          description: 'Transactional sending unavailable; mail_task.preference_unavailable
-            (Retry-After): a duyuru send while every duyuru send obeys the recipients''
-            preferences (SKYNOTIFY_BULK_PREFERENCE), and core did not answer; nothing
-            is queued, the source is not consumed'
+          description: 'Transactional sending unavailable; send.inbox_accounts_unavailable
+            (Retry-After): the send names the inbox, and core did not say whose accounts
+            the addresses are; mail_task.preference_unavailable (Retry-After): a duyuru
+            send while every duyuru send obeys the recipients'' preferences (SKYNOTIFY_BULK_PREFERENCE),
+            and core did not answer; nothing is queued, the source is not consumed'
       security:
       - keycloak: []
       summary: Send to an immutable Forms audience
@@ -11816,6 +11930,66 @@ paths:
       summary: Send a finished News send to who was missing from it
       tags:
       - Haber gönderimleri
+  /news_sends/address-closure:
+    post:
+      description: 'Application permission: only core''s service account token (client
+        credentials; client_id = azp = core) with skynotify:news:send. A person''s
+        token and another service''s are refused with 403 whatever roles they hold
+        (Kişinin token''ı rolü taşısa da 403 alır). core asks with the caller''s own
+        verified addresses, to show their communication preferences as the next send
+        would apply them: closed_at is when the person last closed the announcements
+        from a mail''s own link, at any of these addresses. A category they turned
+        on themselves after that is open again. A bounced address is not in it: that
+        is no choice of the person. Nothing is written and no address is logged.'
+      operationId: getNewsAddressClosure
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/requests.NewsAddressClosure'
+              description: One account's verified addresses
+              summary: addresses
+        description: One account's verified addresses
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/handlers.NewsAddressClosure'
+          description: OK
+          headers:
+            Cache-Control:
+              description: no-store
+              schema:
+                type: string
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: validation.error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: 'server.forbidden: no skynotify:news:send, or not core''s service
+            account; auth.service_account_required: a person''s token'
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+          description: Internal Server Error
+        x-badges:
+        - name: Uygulama izni (yalnız servis hesabı)
+      security:
+      - keycloakApp:
+        - skynotify:news:send
+      summary: Since when News mail is closed to an account's addresses
+      tags:
+      - Servisler arası
   /news_sends/approved:
     post:
       description: 'Application permission: only core''s service account token (client
@@ -12657,7 +12831,10 @@ paths:
         An optional type of the bulk lane may give a recipient core''s unsubscribe_url:
         the e-mail renders it as .UnsubscribeUrl and, while SKYNOTIFY_LIST_UNSUBSCRIBE
         is on, carries it in List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)
-        from the duyuru mailbox; any other type refuses it. The Idempotency-Key header
+        from the duyuru mailbox; any other type refuses it. Such a type with e-mail
+        among its channels also takes somebody without an account, by email and without
+        a sub: they get the e-mail and nothing on the other channels (skipped unknown_person),
+        and it carries SkyNotify''s own unsubscribe link. The Idempotency-Key header
         is required: the same key from the same caller answers the first answer again
         (Idempotent-Replayed: true) and queues nothing; a different request with it
         is 422. A notification to exactly one recipient may carry Mail attachments
@@ -12701,7 +12878,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'validation.error; notification.idempotency_key_required; notification.allowed_channels_required,
-            notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid,
+            notification.sub_required, notification.unsubscribe_url_not_allowed, notification.unsubscribe_url_invalid,
             notification.unsubscribe_url_required (an optional bulk-lane type''s e-mail
             recipient without one while SKYNOTIFY_BULK_PREFERENCE is on) (params.recipient:
             its index); notification.expires_at_past; attachment.single_recipient_only,
@@ -12735,7 +12912,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
           description: 'notification.directory_unavailable: Keycloak did not answer
-            a lookup the e-mail needs; nothing was queued'
+            a lookup the e-mail needs; notification.unsubscribe_link_unavailable:
+            a recipient without a sub while SkyNotify''s own link is off; nothing
+            was queued'
       security:
       - keycloak: []
       summary: Send a notification to people
