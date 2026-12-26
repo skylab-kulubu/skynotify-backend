@@ -2845,14 +2845,15 @@ components:
           type: string
         failure_class:
           description: 'A failed recipient''s class (docs/delivery-failures.md): transient,
-            permanent, suppressed, preference, reserved, render, cancelled or uncertain
-            (the mail may have gone out; never sent again on its own). Null unless
-            status is failed.'
+            permanent, suppressed, preference, same_person, reserved, render, cancelled
+            or uncertain (the mail may have gone out; never sent again on its own).
+            Null unless status is failed.'
           enum:
           - transient
           - permanent
           - suppressed
           - preference
+          - same_person
           - reserved
           - render
           - cancelled
@@ -3158,6 +3159,7 @@ components:
           - permanent
           - suppressed
           - preference
+          - same_person
           - reserved
           - render
           - cancelled
@@ -3292,7 +3294,7 @@ components:
           type: string
         reason:
           description: 'skipped: the row''s failure class (suppressed, preference,
-            reserved or cancelled).'
+            same_person, reserved or cancelled).'
           type: string
         reason_code:
           description: 'suppressed: the codes of the failure (5.1.1, RCPT TO 550 5.1.1),
@@ -9747,11 +9749,15 @@ paths:
         who is neither a Member nor a member of the current membership year (as core
         says), with an account or without, only with their announcement consent; the
         others are written failed, suppressed: no_announcement_consent, and counted
-        skipped. An islem send goes to every respondent. channels and inbox (MANUAL_INBOX_CHANNEL)
-        also write one inbox item to each respondent the mail may go to whose answer''s
-        address is a verified address of an account, as core says before the transaction;
-        nobody gets one without an account, nor a duyuru''s without that consent.
-        They are part of an exact retry.'
+        skipped. A person who answered with several of their account''s verified addresses
+        gets one mail of it: the other rows are written failed, suppressed: same_person,
+        and counted skipped; one who left the announcements at any of those addresses
+        gets none, suppressed: unsubscribed. An islem send goes to every respondent.
+        channels and inbox (MANUAL_INBOX_CHANNEL) also write one inbox item to each
+        respondent the mail may go to whose answer''s address is a verified address
+        of an account, as core says before the transaction; nobody gets one without
+        an account, nor a duyuru''s without that consent. They are part of an exact
+        retry.'
       operationId: sendFormMailSource
       requestBody:
         content:

@@ -162,11 +162,15 @@ izni olan kişiye gider:
   üyeliği, hesabının rızası, adresin kendi rızası) aynı gönderimden bir posta
   alır; öteki adresleri `suppressed: same_person` ile atlanır. İlk alınan satır
   kazanır; aynı turda birden çok adres varsa önce rızanın kendi adresi, sonra
-  kendi başına geçen adres, sonra alfabetik ilki. Karar satırda saklanır
+  kendi başına geçen adres, sonra alfabetik ilki. Yalnız hesabının rızasıyla
+  geçen satır, rızanın kendi adresinin satırı daha sırada bekliyorsa onu bekler:
+  o giderse atlanır, gidemezse kendisi gider. Karar satırda saklanır
   (`mail_queue.person_sub`): gönderim yarıda kesilip başka bir süreçte sürse,
   kişinin izni ya da adresleri arada değişse de ikinci adrese gitmez. İlk posta
-  kalıcı hatayla düşse de öteki adres denenmez. Baştan gidemeyen (bastırılmış,
-  duyurudan çıkmış) adres kimseyi tutmaz. Hesabı olmayan ya da iki hesabın olan
+  kalıcı hatayla düşse de öteki adres denenmez. Daha önce geri dönmüş
+  (bastırılmış) adres kimseyi tutmaz, posta öteki adrese gider. Duyurudan çıkmak
+  ise kişinindir: cevap verdiği adreslerden birinden çıkmışsa posta ötekine de
+  gitmez (`suppressed: unsubscribed`). Hesabı olmayan ya da iki hesabın olan
   adresler ayrı kişilerdir; `islem` postası başvuru başına gider. core adresin
   kimin olduğunu söyleyene kadar rızası olan yanıtlayan da bekler.
 - **Hesabını açmamış üyeye haber** (bayrağa bağlı değildir, her zaman

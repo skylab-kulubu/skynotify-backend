@@ -6117,7 +6117,7 @@ func (q *Queries) GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUI
 }
 
 const getSendAddresses = `-- name: GetSendAddresses :many
-SELECT DISTINCT task_id, recipient_email
+SELECT DISTINCT task_id, recipient_email, (status = 'sent' OR person_sub IS NOT NULL)::boolean AS mailed
 FROM mail_queue
 WHERE task_id = ANY ($1::uuid[])
   AND channel = 'email'
@@ -6133,11 +6133,13 @@ type GetSendAddressesParams struct {
 type GetSendAddressesRow struct {
 	TaskID         uuid.UUID `json:"task_id"`
 	RecipientEmail string    `json:"recipient_email"`
+	Mailed         bool      `json:"mailed"`
 }
 
-// Which of addresses the sends' mail goes, went or may have gone to: an account's
-// announcement consent does not carry a mail to the person's other address when
-// its own is one of them (internal/mailer/consent_gate.go, settlePersons).
+// Which of addresses the sends' mail goes, went or may have gone to, and whether
+// (mailed) it is the one that went or was let go: a mail that goes by an
+// account's announcement consent alone waits for the row of the address the
+// consent mails (internal/mailer/one_mail_a_person.go, consentedRows).
 func (q *Queries) GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error) {
 	rows, err := q.db.Query(ctx, getSendAddresses, arg.TaskIds, arg.Addresses)
 	if err != nil {
@@ -6147,7 +6149,44 @@ func (q *Queries) GetSendAddresses(ctx context.Context, arg GetSendAddressesPara
 	var items []GetSendAddressesRow
 	for rows.Next() {
 		var i GetSendAddressesRow
-		if err := rows.Scan(&i.TaskID, &i.RecipientEmail); err != nil {
+		if err := rows.Scan(&i.TaskID, &i.RecipientEmail, &i.Mailed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getSendClosedAddresses = `-- name: GetSendClosedAddresses :many
+SELECT DISTINCT q.task_id, u.address
+FROM mail_unsubscribes u
+         JOIN mail_queue q ON lower(btrim(q.recipient_email)) = u.address
+WHERE u.stream = 'duyuru'
+  AND q.channel = 'email'
+  AND q.task_id = ANY ($1::uuid[])
+`
+
+type GetSendClosedAddressesRow struct {
+	TaskID  uuid.UUID `json:"task_id"`
+	Address string    `json:"address"`
+}
+
+// The sends' addresses that left the duyuru stream, whatever became of their
+// rows: whoever left at one address gets the send at no other
+// (internal/mailer/consent_gate.go, settlePersons).
+func (q *Queries) GetSendClosedAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendClosedAddressesRow, error) {
+	rows, err := q.db.Query(ctx, getSendClosedAddresses, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetSendClosedAddressesRow
+	for rows.Next() {
+		var i GetSendClosedAddressesRow
+		if err := rows.Scan(&i.TaskID, &i.Address); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

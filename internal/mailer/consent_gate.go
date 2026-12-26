@@ -323,8 +323,8 @@ type verdict struct {
 	links   map[uuid.UUID]string
 	waiting []gatedRow
 	// persons are the respondents' rows that go and whose account core names:
-	// settlePersons decides about those that go by the account's consent, and
-	// oneMailAPerson which of a person's rows goes.
+	// settlePersons holds those who left the stream at another address, and
+	// oneMailAPerson decides which of a person's rows goes.
 	persons []gatedRow
 	// members is how many respondents' rows passed this gate this turn without
 	// a consent, as Members; yearMembers how many of them, and of the News
@@ -597,34 +597,28 @@ func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
 	v.persons = append(v.persons, row)
 }
 
-// settlePersons decides (in q's transaction) about the respondents who go by
-// their account's consent: the mail goes as one to the address the consent
-// mails would. Not when that address left the duyuru stream, nor when the send
-// mails it.
+// personOfSend is a person (core's account) in one send.
+type personOfSend struct{ task, person uuid.UUID }
+
+// settlePersons decides (in q's transaction) about the respondents whose
+// account core names. Who left the duyuru stream at one of their addresses left
+// it, so the send mails them at no other: at an address the same form was
+// answered with, or at the one their consent mails. While core has not said
+// whose a closed address of the send is, its respondents wait. A bounce is an
+// address's alone and holds no other back.
 func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *verdict) error {
-	var tasks []uuid.UUID
-	var consented []string
-	for _, row := range v.persons {
-		if row.granted {
-			tasks = append(tasks, row.task)
-			consented = append(consented, row.consented)
-		}
-	}
-	if len(consented) == 0 {
+	if len(v.persons) == 0 {
 		return nil
 	}
-	found, err := q.GetSendAddresses(ctx, database.GetSendAddressesParams{TaskIds: tasks, Addresses: consented})
+	tasks, consented := make([]uuid.UUID, len(v.persons)), make([]string, len(v.persons))
+	for i, row := range v.persons {
+		tasks[i], consented[i] = row.task, row.consented
+	}
+	closures, err := q.GetSendClosedAddresses(ctx, tasks)
 	if err != nil {
-		return fmt.Errorf("read which consents' addresses the sends mail: %w", err)
+		return fmt.Errorf("read which of the sends' addresses left the duyuru stream: %w", err)
 	}
-	type mailed struct {
-		task    uuid.UUID
-		address string
-	}
-	mails := make(map[mailed]bool, len(found))
-	for _, row := range found {
-		mails[mailed{row.TaskID, consent.NormalizeAddress(row.RecipientEmail)}] = true
-	}
+	gone, unsaid := m.consentCache.closers(closures)
 	left, err := q.GetUnsubscribedAddresses(ctx, database.GetUnsubscribedAddressesParams{Stream: unsubscribe.StreamDuyuru, Addresses: consented})
 	if err != nil {
 		return fmt.Errorf("read the unsubscribe record: %w", err)
@@ -635,14 +629,34 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *
 	}
 	for _, row := range v.persons {
 		switch {
-		case !row.granted:
-		case closed[row.consented]:
+		case closed[row.consented], gone[personOfSend{row.task, row.person}]:
 			v.held[row.id] = unsubscribedError
-		case row.address != row.consented && mails[mailed{row.task, row.consented}]:
-			v.held[row.id] = samePersonError
+		case unsaid[row.task]:
+			v.waiting = append(v.waiting, row)
 		}
 	}
 	return nil
+}
+
+// closers says who left the stream at one of the sends' addresses, and in which
+// sends core has not said whose one is: that is noted for the next fetch.
+func (c *consentCache) closers(closures []database.GetSendClosedAddressesRow) (gone map[personOfSend]bool, unsaid map[uuid.UUID]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	gone, unsaid = map[personOfSend]bool{}, map[uuid.UUID]bool{}
+	for _, closure := range closures {
+		row := gatedRow{address: consent.NormalizeAddress(closure.Address)}
+		account, known := c.accountOf(row)
+		if !known {
+			c.ask(row.asked(), row.address)
+			unsaid[closure.TaskID] = true
+			continue
+		}
+		if person, err := uuid.Parse(account.Sub); err == nil {
+			gone[personOfSend{closure.TaskID, person}] = true
+		}
+	}
+	return gone, unsaid
 }
 
 // writeWaiting puts the waiting rows back to pending, nothing tried: at once
@@ -673,8 +687,8 @@ func (m *mailerImpl) writeWaiting(ctx context.Context, q *database.Queries, logg
 
 // waitingRule is how rows waiting for core are put back at now: open says
 // core's breaker is open, fetchDelay how soon a row is taken again while core may
-// be asked, and a row waiting undecidedAfter while core fails is written
-// failed with undecidedError. A row core answered about without saying what
+// be asked, and a row waiting undecidedAfter (zero: however long) while core
+// fails is written failed with undecidedError. A row core answered about without saying what
 // it needs (gatedRow.unsaid) waits as while the breaker is open.
 type waitingRule struct {
 	now                              time.Time
@@ -701,7 +715,7 @@ func (m *mailerImpl) deferWaiting(ctx context.Context, q *database.Queries, logg
 		// Only while core really fails: a cold or stale cache is no
 		// failure, and an old row (a full day's budget, a paused sender)
 		// is asked about like any other.
-		case open && age >= rule.undecidedAfter:
+		case open && rule.undecidedAfter > 0 && age >= rule.undecidedAfter:
 			undecided = append(undecided, row.id)
 		case open:
 			byDelay[consentBackoff(age)] = append(byDelay[consentBackoff(age)], row.id)
