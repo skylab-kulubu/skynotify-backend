@@ -289,6 +289,11 @@ func TestTheConsentsOwnAddressIsWaitedFor(t *testing.T) {
 			case name == "it still waits":
 				waitingRow(t, db, task, denizSchool, 50*time.Second)
 			case tc.goes != denizSchool:
+				// Put back while core was asked whose the other address is.
+				dueRow(t, db, task, denizSchool)
+				if taken := gatedTurn(t, m); len(taken) != 0 {
+					t.Errorf("taken %d after the consent's own address went, want none", len(taken))
+				}
 				expectSamePerson(t, db, task, denizSchool)
 			}
 		})
