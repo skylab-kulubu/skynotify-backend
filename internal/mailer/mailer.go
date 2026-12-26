@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	textt "text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -1148,6 +1149,10 @@ func Render(subject, plainText, html string, variables []byte, recipient Recipie
 	return parsed.render(vars, recipient)
 }
 
+// errHalfALetter is a part that is not UTF-8, which the queue cannot hold:
+// slice counts bytes, and a letter like Ş is two.
+var errHalfALetter = errors.New(`the text is not valid UTF-8: slice cuts by bytes, not letters; {{printf "%.1s" .FullName}} is the first letter`)
+
 // render executes the three parts for one recipient. It is the one place a
 // send and a preview render, so a preview is what the send would queue.
 func (t mailTemplates) render(vars map[string]interface{}, recipient RecipientInfo) (Rendered, error) {
@@ -1187,6 +1192,14 @@ func (t mailTemplates) renderWith(textVars, htmlVars map[string]interface{}, rec
 	}
 	if err := t.html.Execute(&html, htmlData); err != nil {
 		return Rendered{}, fmt.Errorf("render %s: %w", PartHTML, err)
+	}
+	for _, part := range []struct {
+		name MailPart
+		out  []byte
+	}{{PartSubject, subject.Bytes()}, {PartPlainText, text.Bytes()}, {PartHTML, html.Bytes()}} {
+		if !utf8.Valid(part.out) {
+			return Rendered{}, fmt.Errorf("render %s: %w", part.name, errHalfALetter)
+		}
 	}
 	return Rendered{Subject: subject.String(), SubjectEmpty: strings.TrimSpace(subject.String()) == "",
 		PlainText: text.String(), HTML: html.String()}, nil
