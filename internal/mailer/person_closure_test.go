@@ -219,3 +219,40 @@ func TestAWaitingMailObeysTheLastWordAsItGoes(t *testing.T) {
 		})
 	}
 }
+
+// An optional notification of the club's own announcements (the membership
+// renewal) is decided again as it goes too: by the person's other addresses, by
+// their choice in core and by its being turned on since. A notification with a
+// category of its own is not closed by the announcements.
+func TestANotificationOfTheAnnouncementsObeysTheLastWordAsItGoes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		category  string
+		meanwhile func(w *personWorld)
+		out       string
+	}{
+		"nothing changed":         {"club.duyuru", func(*personWorld) {}, ""},
+		"another address closed":  {"club.duyuru", func(w *personWorld) { w.closed("okul@example.com", time.Now()) }, leftTheStream},
+		"the category turned off": {"club.duyuru", func(w *personWorld) { w.core.set(func(f *fakeVerdicts) { f.opted[ayseSub.String()] = "opted_out" }) }, "preference: opted_out"},
+		"closed long ago, turned on now": {"club.duyuru", func(w *personWorld) {
+			w.closed("okul@example.com", time.Now().Add(-2*time.Hour))
+			w.turnedOn(ayseSub, time.Now())
+		}, ""},
+		"another category's": {"events", func(w *personWorld) { w.closed("okul@example.com", time.Now()) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPersonWorld(t)
+			task := enqueuePurposed(t, w.m, mailer.SendPurpose{}, mailer.RecipientInfo{FullName: "Uye", Email: "uye@example.com", Sub: &ayseSub, UnsubscribeURL: personLink(ayseSub.String())})
+			if _, err := w.db.Conn.Exec(context.Background(), `
+				WITH kind AS (INSERT INTO notification_types (key, category, required, default_channels, lane) VALUES ('club.sample', $2, false, '{email}', 'bulk') RETURNING key),
+				     sent AS (INSERT INTO notifications (type, sent_by, idempotency_key, request_sha256) SELECT key, 'core', 'k', repeat('0', 64) FROM kind RETURNING id)
+				UPDATE mail_tasks SET notification_id = (SELECT id FROM sent) WHERE id = $1`, task, tc.category); err != nil {
+				t.Fatal(err)
+			}
+			tc.meanwhile(w)
+			taken := preferenceTurn(t, w.m)
+			if got := rowTo(t, w.db, task, "uye@example.com"); got.error != tc.out || (len(taken) == 1) != (tc.out == "") {
+				t.Errorf("%d taken, %+v, want %q", len(taken), got, tc.out)
+			}
+		})
+	}
+}
