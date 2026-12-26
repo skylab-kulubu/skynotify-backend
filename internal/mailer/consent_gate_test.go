@@ -312,18 +312,15 @@ func TestAPromotionalMailWaitsForCore(t *testing.T) {
 				t.Errorf("taken %d rows", len(taken))
 			}
 			waitingRow(t, db, promo, "ayse@example.com", 50*time.Second)
-			clock.advance(49 * time.Hour)
 			if core, ok := gate.Core.(*fakeConsents); ok && len(core.calls()) != 1 {
 				t.Errorf("core asked %v, want once: the breaker is open", core.calls())
 			}
 
-			if _, err := db.Conn.Exec(context.Background(),
-				`UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1`, promo); err != nil {
-				t.Fatal(err)
-			}
-			if taken := gatedTurn(t, m); len(taken) != 0 {
-				t.Errorf("after 48 hours: taken %d rows", len(taken))
-			}
+			askedInVain(t, db, clock, 49*time.Hour, func() {
+				if taken := gatedTurn(t, m); len(taken) != 0 {
+					t.Errorf("taken %d rows while core failed", len(taken))
+				}
+			})
 			if got := rowTo(t, db, promo, "ayse@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 				t.Errorf("after 48 hours: %+v, want failed, consent: unavailable", got)
 			}
@@ -694,14 +691,11 @@ func TestAnAnnouncementToOneAddressWaitsForCore(t *testing.T) {
 	}
 	waitingRow(t, db, task, "misafir@example.com", 0)
 
-	clock.advance(49 * time.Hour)
-	if _, err := db.Conn.Exec(context.Background(),
-		`UPDATE mail_queue SET next_attempt_at = NOW() WHERE task_id = $1`, task); err != nil {
-		t.Fatal(err)
-	}
-	if taken := gatedTurn(t, m); len(taken) != 0 {
-		t.Errorf("taken %d, want none", len(taken))
-	}
+	askedInVain(t, db, clock, 49*time.Hour, func() {
+		if taken := gatedTurn(t, m); len(taken) != 0 {
+			t.Errorf("taken %d, want none", len(taken))
+		}
+	})
 	if got := rowTo(t, db, task, "misafir@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 		t.Errorf("%+v, want failed, consent: unavailable, nothing tried", got)
 	}

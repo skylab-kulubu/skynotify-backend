@@ -30,6 +30,21 @@ func (w manyWorld) later(t *testing.T, after time.Duration) {
 	w.clock.advance(after)
 }
 
+// askedInVain lets past go by while core fails, a question every twenty minutes,
+// as the rows' backoff has it: turn takes the rows, all due.
+func askedInVain(t *testing.T, db *database.Store, clock *handClock, past time.Duration, turn func()) {
+	t.Helper()
+	const every = 20 * time.Minute
+	for range past / every {
+		clock.advance(every)
+		if _, err := db.Conn.Exec(context.Background(),
+			`UPDATE mail_queue SET next_attempt_at = NOW() WHERE status = 'pending'`); err != nil {
+			t.Fatal(err)
+		}
+		turn()
+	}
+}
+
 // timedTurn is one turn of the rows due now, and the questions it began.
 func (w manyWorld) timedTurn() []database.MailQueue {
 	taken := mailer.Turn(context.Background(), w.m)
@@ -166,20 +181,58 @@ func TestOnlyRowsThatWaitedTwoDaysOfFailureAreClosed(t *testing.T) {
 	const people = 2
 	manyWorlds(t, people, 10, func(t *testing.T, w manyWorld) {
 		w.down(true)
-		w.turn(t)
-		w.clock.advance(49 * time.Hour)
+		again := func() { // asked again, in vain, and decided
+			w.turn(t)
+			w.turn(t)
+		}
+		again()
+		askedInVain(t, w.db, w.clock, 47*time.Hour, again)
+		if waiting := w.pending(t); len(waiting) != people {
+			t.Errorf("%d wait after 47 hours, want both", len(waiting))
+		}
 		old, young := manyAddress(0), manyAddress(1)
 		if _, err := w.db.Conn.Exec(context.Background(),
 			`UPDATE mail_queue SET created_at = $1 WHERE recipient_email = $2`, w.clock.now(), young); err != nil {
 			t.Fatal(err)
 		}
-		w.turn(t) // asked again, in vain
-		w.turn(t)
+		askedInVain(t, w.db, w.clock, 2*time.Hour, again)
 		if got := rowTo(t, w.db, w.task, old); got.status != "failed" || !strings.HasSuffix(got.error, ": unavailable") || got.attempts != 0 {
 			t.Errorf("the old row %+v, want it closed, undecided", got)
 		}
 		if got := rowTo(t, w.db, w.task, young); got.status != "pending" {
 			t.Errorf("the young row %+v, want it waiting", got)
+		}
+	})
+}
+
+// A failure of core days ago does not count when none was asked since (the send
+// was paused): the 48 hours begin again with the next failure.
+func TestAFailureDaysAgoIsNotCoreFailingSince(t *testing.T) {
+	const people = 4
+	manyWorlds(t, people, 10, func(t *testing.T, w manyWorld) {
+		w.down(true)
+		w.turn(t)
+		w.clock.advance(72 * time.Hour)
+		for range 3 {
+			w.turn(t)
+		}
+		if waiting := w.pending(t); len(waiting) != people {
+			t.Errorf("%d wait after core failed twice in three days, want all %d", len(waiting), people)
+		}
+	})
+}
+
+// However long core fails, a question names as many as a few turns take: fewer
+// would grow old before their rows come back.
+func TestAQuestionIsNeverCutToAFew(t *testing.T) {
+	manyWorlds(t, 40, 10, func(t *testing.T, w manyWorld) {
+		w.down(true)
+		for range 8 {
+			w.turn(t)
+			w.clock.advance(30 * time.Second)
+		}
+		if asked := w.asked(); len(asked) < 6 || slices.Min(asked) != 10 {
+			t.Errorf("core asked about %v, want ten at least", asked)
 		}
 	})
 }
