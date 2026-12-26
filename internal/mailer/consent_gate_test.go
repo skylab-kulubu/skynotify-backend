@@ -1108,7 +1108,7 @@ func TestAClosedAddressWaitsForWhoseItIs(t *testing.T) {
 			t.Errorf("taken %d while core is down, want none", len(taken))
 		}
 		mailer.WaitConsentFetches(m)
-		waitingRow(t, db, task, denizPrimary, 0)
+		waitingRow(t, db, task, denizPrimary, -time.Minute) // due at once: core is asked again
 	}
 	core.set(func(f *fakeConsents) { f.resolveDown = false })
 	if taken := append(gatedTurn(t, m), gatedTurn(t, m)...); len(taken) != 0 {
