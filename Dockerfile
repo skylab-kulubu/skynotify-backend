@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o skynotify-backend .
 # SkyNotify writes nothing to disk. Files mounted into the container (the
 # access gate's Redis client certificate and key, the RabbitMQ CA) must be
 # readable by uid 10001.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Install runtime dependencies and the user
 # The base image still has BusyBox 1.38.0-r9; the apk upgrade takes its security
