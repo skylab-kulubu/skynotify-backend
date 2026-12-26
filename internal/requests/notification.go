@@ -31,7 +31,7 @@ type SendNotification struct {
 
 // NotificationRecipient is one person a notification goes to.
 type NotificationRecipient struct {
-	// The person's Keycloak subject. Left out only for somebody without an account, known by email alone: for an optional type of the bulk lane that goes by e-mail and nothing else (else 400 notification.sub_required). Their mail carries SkyNotify's own unsubscribe link.
+	// The person's Keycloak subject. Left out only for somebody without an account, known by email alone: for an optional type of the bulk lane that goes by e-mail (else 400 notification.sub_required); they get the e-mail and nothing else (skipped unknown_person on the other channels). Their mail carries SkyNotify's own unsubscribe link.
 	Sub uuid.UUID `json:"sub" validate:"required_without=Email" example:"31ef736f-72da-4a40-8791-d523199cf9f0"`
 	// The address to e-mail, when the caller knows it; left out, SkyNotify reads the person's primary e-mail from Keycloak.
 	Email string `json:"email" validate:"omitempty,email,max=254" example:"ayse@example.com"`

@@ -109,8 +109,9 @@ Content-Type: application/json
 - `recipients`: 1–1000 kişi, Keycloak `sub`'ıyla. Aynı `sub` ikinci kez
   geçerse sayılır (`duplicates`) ve atlanır.
 - **Hesabı olmayan alıcı:** `sub` yazılmaz, `email` zorunludur. Yalnız isteğe
-  bağlı, `bulk` şeritli ve yalnız `email` ile giden türde kabul edilir, yoksa
-  `400 notification.sub_required`. Aynı adres ikinci kez geçerse atlanır.
+  bağlı, `bulk` şeritli ve `email` ile giden türde kabul edilir, yoksa
+  `400 notification.sub_required`. Türün öteki kanallarında (`inbox`, `push`)
+  `unknown_person` diye atlanır, yalnız e-posta alır. Aynı adres ikinci kez geçerse atlanır.
   Postası SkyNotify'ın kendi çıkış bağlantısını taşır; istekte
   `unsubscribe_url` verilmez (`400 notification.unsubscribe_url_not_allowed`).
   Bağlantı kapalıyken (`SKYNOTIFY_UNSUBSCRIBE_LINK`) hiçbir şey kuyruğa
@@ -185,7 +186,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | Neden | Ne zaman |
 |---|---|
 | `not_allowed` | İsteğe bağlı tür, kanal `allowed_channels`'ta yok |
-| `unknown_person` | Keycloak'ta bu `sub`'la kullanıcı yok |
+| `unknown_person` | Keycloak'ta bu `sub`'la kullanıcı yok; hesabı olmayan alıcı `inbox` ve `push`'ta |
 | `disabled` | Hesap devre dışı ya da core hesabı siliyor (zorunlu türde ve adres istekte verilmişken de, her kanalda) |
 | `no_address` | İstekte de Keycloak'ta da adres yok |
 | `unverified` | Keycloak'taki adres doğrulanmamış |

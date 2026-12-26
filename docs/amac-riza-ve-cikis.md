@@ -157,7 +157,10 @@ izni olan kişiye gider:
   da yenileme sorusu bekliyorsa (`renewalDue`) sayılmaz. Hesaplı alıcı
   tercih kuralıyla ("Toplu postada tercih") gider. Keycloak grubu üyeleri ve
   haber gönderiminin öteki alıcıları hesaptır; satırında hesap (`recipient_sub`)
-  olan alıcı bu kurala girmez. `islem` postası (servis hesabının
+  olan alıcı bu kurala girmez. [Bildirimin](notifications.md#post-v1notifications)
+  hesapsız alıcısı da (üyelik yenileme postası) girmez: bildirim amaç
+  bildirmez, core onu üyelik kaydındaki adrese yazar. Postası yine `duyuru`
+  akışındadır; o akıştan çıkmış adrese gitmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
   (`self_test`) ile [test postası](test-postasi.md) de girmez. Gönderen liste ya da grup postasının listenin

@@ -45,7 +45,8 @@ const (
 	// The person's allowed_channels do not hold the channel: for an optional
 	// type, and for push whatever the type.
 	SkipNotAllowed = "not_allowed"
-	// Keycloak has no user of that sub.
+	// Keycloak has no user of that sub, or the recipient has no account: the
+	// inbox and push are an account's.
 	SkipUnknownPerson = "unknown_person"
 	// The Keycloak account is disabled, or core is erasing it.
 	SkipDisabled = "disabled"
@@ -126,7 +127,7 @@ var (
 	)
 	errSubRequired = apperrors.New(
 		"notification.sub_required",
-		"A recipient without a sub is somebody without an account: only an optional notification type of the bulk lane that goes by e-mail alone takes one.",
+		"A recipient without a sub is somebody without an account: only an optional notification type of the bulk lane that goes by e-mail takes one.",
 		fiber.StatusBadRequest,
 	)
 	errUnsubscribeLinkUnavailable = apperrors.New(
@@ -329,7 +330,7 @@ func (h *notificationHandlerImpl) addressLinks(kind database.NotificationType, r
 			continue
 		}
 		at := map[string]interface{}{"recipient": i}
-		if kind.Required || kind.Lane != "bulk" || !slices.Equal(kind.DefaultChannels, []string{ChannelEmail}) {
+		if kind.Required || kind.Lane != "bulk" || !slices.Contains(kind.DefaultChannels, ChannelEmail) {
 			return errSubRequired.WithParams(at)
 		}
 		if r.UnsubscribeURL != "" {
@@ -412,6 +413,10 @@ func (h *notificationHandlerImpl) pushPeople(ctx context.Context, kind string, r
 	var allowed []*person
 	var subs []uuid.UUID
 	for _, p := range people {
+		if p.recipient.Sub == uuid.Nil {
+			outcome.Skipped[SkipUnknownPerson]++
+			continue
+		}
 		if erased[p.recipient.Sub] {
 			outcome.Skipped[SkipDisabled]++
 			continue
@@ -722,6 +727,10 @@ func (h *notificationHandlerImpl) Send(c fiber.Ctx) error {
 			// text is the same for everyone, so it renders once; when it does
 			// not, nobody gets an item and every recipient is counted failed.
 			for _, p := range people {
+				if p.recipient.Sub == uuid.Nil {
+					outcome.Skipped[SkipUnknownPerson]++
+					continue
+				}
 				if erased[p.recipient.Sub] {
 					outcome.Skipped[SkipDisabled]++
 					continue
