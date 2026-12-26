@@ -1,7 +1,6 @@
 package testpostgres
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,7 +33,8 @@ type server struct {
 	migrateTemplate func() error
 }
 
-// errNoDocker is a server that could not be started for want of Docker.
+// errNoDocker is a machine without Docker, or with Docker not running: the
+// tests skip. A server that does not start where Docker runs fails them.
 var errNoDocker = errors.New("docker not available")
 
 var startSharedOnce = sync.OnceValues(startShared)
@@ -55,10 +55,11 @@ func sharedServer(t testing.TB) *server {
 
 // startShared launches the server. No test owns it, so no t.Cleanup can stop
 // it: the container's main process is a cat on this process's pipe instead,
-// and ends with this process however that ends (a panic and go test's timeout
-// too). --rm then removes the container and its volume.
+// and ends when this process does. --rm then removes the container and its
+// volume.
 func startShared() (*server, error) {
-	if _, err := exec.LookPath("docker"); err != nil {
+	// The server's version, so it fails when no daemon answers too.
+	if err := exec.Command("docker", "version", "--format", "{{.Server.Version}}").Run(); err != nil {
 		return nil, errNoDocker
 	}
 	name := fmt.Sprintf("skynotify-postgres-test-%d", time.Now().UnixNano())
@@ -72,28 +73,28 @@ func startShared() (*server, error) {
 		"postgres:17-alpine",
 		"sh", "-c", "docker-entrypoint.sh postgres -c max_wal_size=128MB 2>&1 & exec cat",
 	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	var output logTail
+	cmd.Stdout, cmd.Stderr = &output, &output
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("%w: docker run postgres: %v", errNoDocker, err)
+		return nil, fmt.Errorf("docker run postgres: %w", err)
 	}
 	// running ends when docker run does: before the server answers, that is
 	// a container that could not start.
 	running, stopped := context.WithCancelCause(context.Background())
 	go func() {
 		err := cmd.Wait()
-		stopped(fmt.Errorf("%w: docker run postgres: %v %s", errNoDocker, err, strings.TrimSpace(stderr.String())))
+		stopped(fmt.Errorf("docker run postgres ended: %v", err))
 	}()
 	fail := func(err error) (*server, error) {
 		if running.Err() != nil {
 			err = context.Cause(running)
 		}
 		_ = stdin.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w\n%s", err, output.String())
 	}
 
 	hostport, err := publishedPort(running, name)
@@ -142,4 +143,26 @@ func (s *server) create(t testing.TB, template string) Database {
 	}
 	t.Cleanup(pool.Close)
 	return Database{Pool: pool, URL: databaseURL}
+}
+
+// logTail keeps the end of what docker run and the server in it wrote, to say
+// why a server did not start.
+type logTail struct {
+	mu  sync.Mutex
+	end []byte
+}
+
+func (l *logTail) Write(p []byte) (int, error) {
+	const keep = 4 << 10
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.end = append(l.end, p...)
+	l.end = l.end[max(0, len(l.end)-keep):]
+	return len(p), nil
+}
+
+func (l *logTail) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.TrimSpace(string(l.end))
 }

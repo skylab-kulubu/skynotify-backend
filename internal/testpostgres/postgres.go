@@ -89,8 +89,9 @@ func urlOf(hostport, database string) string {
 }
 
 // publishedPort waits for the host port Docker publishes container's 5432 on.
+// The wait covers pulling the image, which docker run does first.
 func publishedPort(ctx context.Context, container string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	return waitForPublishedPort(ctx, 100*time.Millisecond, func() ([]byte, error) {
 		return exec.Command("docker", "port", container, "5432/tcp").CombinedOutput()
