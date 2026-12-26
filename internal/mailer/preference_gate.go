@@ -747,7 +747,7 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 		m.addNextRecipients(ctx, logger, needs, closed, most)
 		asked, err := m.fetchVerdicts(ctx, needs)
 		c.mu.Lock()
-		c.fetching, c.size, c.failing = false, c.size.after(err), failingSince(c.failing, err, c.now())
+		c.fetching, c.size, c.failing = false, c.size.after(err), failingSince(c.failing, c.openUntil, err, c.now())
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}

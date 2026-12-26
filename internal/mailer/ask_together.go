@@ -48,6 +48,11 @@ func roomToAsk[V any](named map[string]V, closed func(recipient string) bool, mo
 // breaker's time and puts the rows taken meanwhile back for a minute.
 const ceilingRounds = 5
 
+// leastAsked is the smallest question: a few turns' rows. The answers to fewer
+// grow old before their rows come back from the end of the queue, so nobody
+// would be mailed on them.
+const leastAsked = 10
+
 // askSize is how many recipients a category's question holds: core failing to
 // answer so many is asked about fewer, and about more again as it answers.
 type askSize struct {
@@ -63,20 +68,26 @@ func (s askSize) after(err error) askSize {
 	case err != nil && s.answered > 0 && s.answered < s.most:
 		return askSize{most: s.answered, answered: s.answered, ceiling: ceilingRounds}
 	case err != nil:
-		return askSize{most: max(1, s.most/4)}
+		return askSize{most: max(leastAsked, s.most/4)}
 	case s.ceiling > 0:
 		return askSize{most: s.most, answered: s.most, ceiling: s.ceiling - 1}
 	}
 	return askSize{most: min(consent.ResolveBatch, 4*s.most+4), answered: s.most}
 }
 
+// failureGap is how long after its last failure core is no longer known to have
+// failed all along: nothing was asked meanwhile (a paused send), as a row that
+// waits for core is taken again within 15 minutes (consentBackoff).
+const failureGap = 30 * time.Minute
+
 // failingSince is when core's failures began, after a round that ended with err
-// at now, before being when they began until then: zero while core answers.
-func failingSince(before time.Time, err error, now time.Time) time.Time {
+// at now: zero while core answers. before is when they began until then, and
+// openUntil the breaker's end after the last.
+func failingSince(before, openUntil time.Time, err error, now time.Time) time.Time {
 	switch {
 	case err == nil:
 		return time.Time{}
-	case before.IsZero():
+	case before.IsZero(), now.Sub(openUntil) > failureGap:
 		return now
 	}
 	return before

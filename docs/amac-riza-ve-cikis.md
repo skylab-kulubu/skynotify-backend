@@ -219,7 +219,7 @@ sıradaki satırlardan son 30 saniyede sorulmamış olanlar da sorulur: kategori
 başına bir istek, en çok 1000 alıcı, hangi gönderimden olurlarsa olsunlar.
 Dakikası dolan cevaplar da böyle toplu tazelenir. Ekibin form duyurusunda
 yanıtlayan, `club:duyuru` ile birlikte ekibin kendi kategorisinde de sorulur.
-core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250, 62, …),
+core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250, 62, 15, 10),
 cevap verdikçe yeniden büyür. Büyüyen soru yine cevapsız kalırsa core'un son
 yetiştirdiği boya dönülür ve beş tur o boy geçilmez. Soru kırpılırken önce
 sıradakiler, sonra bekleyenler atılır; çıkmış adresler en son atılır, çünkü
@@ -232,7 +232,7 @@ kimin oldukları bilinmeden o akışın hiçbir satırı gitmez.
 | `suppressed: same_person` | form gönderimi aynı kişiye öteki adresinden gidiyor: `failed`, atlanmış sayılır |
 | `preference: opted_out`, `preference: inactive`, `preference: ambiguous` | haberde: adres artık bir hesabın ve core o hesaba bu kategoride gönderilemeyeceğini söylüyor: `failed`, atlanmış sayılır |
 | bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken beklediği süreye göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
-| `consent: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız (devre kesici açık): `failed`, belirsiz (atlanmış sayılmaz). Daha önce bütçe ya da duraklatma yüzünden beklediği süre sayılmaz; core cevap verince süre sıfırlanır, süreç yeniden başlayınca baştan sayılır. core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve kuyruğa alındıktan 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
+| `consent: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız (devre kesici açık): `failed`, belirsiz (atlanmış sayılmaz). Daha önce bütçe ya da duraklatma yüzünden beklediği süre sayılmaz; core cevap verince süre sıfırlanır; süreç yeniden başlayınca ya da son hatanın üstünden 30 dakikadan uzun süre hiç soru sorulmadıysa baştan sayılır. core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve kuyruğa alındıktan 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
 
 **core kapalıysa** bilinmeyen rıza yok sayılmaz: satır bekler, gönderilmez
 (kapalı yönde). core başarısız olunca 30 saniye sorulmaz (devre kesici).
