@@ -124,15 +124,21 @@ func newsInbox(on bool, asked requests.SendChannels, record news.Record, readMor
 	if err != nil || !inbox {
 		return nil, err
 	}
-	defaults := mailer.InboxMessage{Title: firstRunes(record.Title, inboxTitleMax), Summary: firstRunes(record.Summary, inboxSummaryMax)}
-	if link := news.ReadMoreURL(readMore, record); validLink(link) {
-		defaults.Link = &link
-	}
-	message, err := inboxMessage(asked.Inbox, defaults)
+	message, err := inboxMessage(asked.Inbox, newsInboxDefaults(record, readMore))
 	if err != nil {
 		return nil, err
 	}
 	return &mailer.InboxSend{Type: mailer.InboxTypeNews, Message: message, Only: only}, nil
+}
+
+// newsInboxDefaults is what a News send's inbox items say when its sender
+// writes nothing.
+func newsInboxDefaults(record news.Record, readMore string) mailer.InboxMessage {
+	defaults := mailer.InboxMessage{Title: firstRunes(record.Title, inboxTitleMax), Summary: firstRunes(record.Summary, inboxSummaryMax)}
+	if link := news.ReadMoreURL(readMore, record); validLink(link) {
+		defaults.Link = &link
+	}
+	return defaults
 }
 
 // inboxMessage is the text as it was asked, a part left empty taken from

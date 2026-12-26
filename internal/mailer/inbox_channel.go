@@ -156,7 +156,7 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 			switch {
 			case refused == preferenceErrorPrefix+consent.ReasonInactive:
 				counts.Skipped.Disabled++
-			case refused != "" || unsubscribed[suppressionAddress(row.RecipientEmail)]:
+			case refused != "" || row.unsubscribed(unsubscribed):
 				counts.Skipped.Preference++
 			case inbox.Received[sub]:
 				counts.Skipped.AlreadyReceived++

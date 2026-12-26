@@ -210,7 +210,7 @@ type SendAudience struct {
 	// The original snapshot count, fixed when Forms prepared the source.
 	RecipientCount *int       `json:"recipient_count,omitempty"`
 	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
-	// mailing_list, single, form, or — only on a Mail onayı request — people.
+	// mailing_list, single, form, or — only on a Mail onayı request — people. A News send is a mailing_list with a name alone, its audience's: "Kayıtlı herkes", "2026–2027 yılı üyeleri" or the teams; mail_list_id and source are null.
 	Kind              string     `json:"kind" enums:"mailing_list,single,people,form"`
 	MailListID        *uuid.UUID `json:"mail_list_id"`
 	Name              *string    `json:"name"`
@@ -366,16 +366,18 @@ type TrackingMode struct {
 	PurposeAvailable bool `json:"purpose_available"`
 	// True while SKYNOTIFY_PROMOTIONAL=on (with purpose_available): a duyuru send may say it is promotional (commercial_content_absent false: its main purpose is promoting a product or a service, such as a discount code, a company's job posting, a sale or a raffle), and then goes only to those who consented to promotional mail, each with the link that withdraws that consent. False: such a send is refused (400 mail_task.commercial_content_not_allowed).
 	PromotionalAvailable bool `json:"promotional_available"`
-	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, a Forms source's respondents, one person, an approved send); islem mail is not held. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
+	// True while SKYNOTIFY_LIST_CONSENT=on: an address without an account gets a duyuru only with its announcement consent, whatever the send (a list, one person, an approved send); islem mail is not held. On or off, a duyuru to a Forms source goes to a respondent who is neither a Member nor a member of the current membership year, with an account or without, only with that consent. A list or group send that states own_event_statement (the mail is about the list's own event or work) needs none. The list send form shows that box only then.
 	ListConsentAvailable bool `json:"list_consent_available"`
 	// True while MANUAL_INBOX_CHANNEL=on: a send to a Keycloak group, and a News send, may name inbox among its channels. False: naming it is refused (400 send.inbox_not_enabled). The send form shows its channels only then.
 	InboxAvailable bool `json:"inbox_available"`
+	// True while SKYNOTIFY_NEWS_APPROVAL_SCHEDULE=on: a send submitted for approval may ask for a time (scheduled_at), and its approver may set one. False: a time is refused (409 schedule.not_supported). A direct send is scheduled whatever this says.
+	ApprovalScheduleAvailable bool `json:"approval_schedule_available"`
 }
 
 // GetTrackingMode godoc
 //
 //	@Summary		How a person's send is tracked
-//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available and inbox_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
+//	@Description	tracking_available, tracking_always and purpose_available, as the summary says them, promotional_available, inbox_available and approval_schedule_available, for anyone who may use SkyNotify: someone who only submits a send for approval sees whether it will be tracked and whether it names a purpose. It is a setting of SkyNotify, not of any send.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Success		200	{object}	handlers.TrackingMode
@@ -384,7 +386,7 @@ type TrackingMode struct {
 //	@Security		keycloak
 //	@Router			/mail_tasks/tracking-mode [get]
 func (h *mailHandlerImpl) GetTrackingMode(c fiber.Ctx) error {
-	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox})
+	return c.JSON(TrackingMode{TrackingAvailable: h.mailer.TrackingAvailable(), TrackingAlways: h.mailer.OperatorTrackingAlways(), PurposeAvailable: h.mailer.PurposeAvailable(), PromotionalAvailable: h.mailer.PromotionalAvailable(), ListConsentAvailable: h.mailer.ListConsentAvailable(), InboxAvailable: h.manualInbox, ApprovalScheduleAvailable: h.approvalSchedule})
 }
 
 // GetSummary godoc
@@ -590,8 +592,13 @@ func orElse(a, b *string) *string {
 	return a
 }
 
+// sendAudience is who a send went to. A News send went to its audience, never
+// to a person: the rows of its people name none here.
 func sendAudience(send database.ListMailTaskSendsRow, groupNames map[uuid.UUID]*string) SendAudience {
 	switch {
+	case send.SourceRef != nil:
+		name := newsAudienceName(deref(send.SourceAudience), send.SourceCounts)
+		return SendAudience{Kind: audienceMailingList, Name: &name}
 	case send.FormSourceID != nil:
 		source := "forms"
 		return SendAudience{Kind: "form", Source: &source, Name: send.FormTitle, FormSourceID: send.FormSourceID,

@@ -335,8 +335,8 @@ func (m *mailerImpl) testSkips(ctx context.Context, q *database.Queries, address
 		return nil, err
 	}
 	unsubscribed := map[string]bool{}
-	for _, address := range left {
-		unsubscribed[address] = true
+	for _, l := range left {
+		unsubscribed[l.Address] = true
 	}
 	skipped, seen := make([]string, len(addresses)), map[string]bool{}
 	for i, address := range addresses {

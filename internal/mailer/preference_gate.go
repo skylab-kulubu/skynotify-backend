@@ -181,12 +181,17 @@ type PreferenceVerdicts struct {
 }
 
 // of is core's answer about the recipient with sub (nil: not known) and
-// address; false when it was not asked about.
+// address; false when it was not asked about. A row can carry the account
+// Keycloak found for an address core was asked about by the address alone
+// (openedSend.accountsByAddress): that answer is its.
 func (v *PreferenceVerdicts) of(sub *uuid.UUID, address string) (consent.Result, bool) {
 	if v == nil {
 		return consent.Result{}, false
 	}
 	result, ok := v.results[recipientKey(sub, address)]
+	if !ok && sub != nil {
+		result, ok = v.results[recipientKey(nil, address)]
+	}
 	return result, ok
 }
 

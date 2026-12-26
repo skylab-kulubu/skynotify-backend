@@ -26,6 +26,18 @@ type InboxText struct {
 	Link string `json:"link"`
 }
 
+// ChannelsEdit is an approver's edit of where a request goes and what its
+// inbox items say. A part left out stays as the request has it.
+type ChannelsEdit struct {
+	// Where the send goes, whole: email, inbox, or both, by the rules of a submission. Left out, the request's own. Adding inbox takes inbox too, unless the request has a text already; taking inbox out drops its text. Adding email to a request for the inbox alone takes a value for every Required variable.
+	Channels []string `json:"channels" enums:"email,inbox"`
+	// What the inbox items say, whole: it takes the place of the request's text. Only with inbox among the channels.
+	Inbox *InboxText `json:"inbox" extensions:"x-nullable"`
+}
+
+// Asked says the edit names a channel or a text at all.
+func (e ChannelsEdit) Asked() bool { return e.Channels != nil || e.Inbox != nil }
+
 // InboxUnsupported is a send that has no inbox channel. Its fields are read
 // only to refuse them: a caller who asked for the inbox must not have the
 // mail go out alone. Left out of the JSON when they are not set: the

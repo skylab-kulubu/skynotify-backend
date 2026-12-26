@@ -18,9 +18,10 @@ const maxSendPage = 100
 // SendReportItem is one send of the report: what it was and what came of it,
 // counts only. A count is null when SkyNotify no longer knows it, never 0.
 type SendReportItem struct {
-	ID           uuid.UUID    `json:"id"`
-	CreatedAt    time.Time    `json:"created_at"`
-	Kind         string       `json:"kind" enums:"bulk,single,system"`
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	Kind      string    `json:"kind" enums:"bulk,single,system"`
+	// The send list's status: failed as soon as one recipient failed, also while others are pending, and sent for a send cancelled after some of its mail went out. A rate over the send waits for pending 0 and no cancelled_at.
 	Status       SendStatus   `json:"status"`
 	Purpose      *string      `json:"purpose" enums:"islem,duyuru"`
 	TemplateID   *uuid.UUID   `json:"template_id"`
@@ -31,13 +32,19 @@ type SendReportItem struct {
 	Recipients int64 `json:"recipients"`
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
+	// The recipients whose mail has not gone out yet: waiting in the queue or being sent. 0 once the send is done, and for a scheduled send that has not gone out.
+	Pending int64 `json:"pending"`
+	// When the send was cancelled, as the send list says: its pending recipients were skipped, what had gone out stays counted. Null otherwise.
+	CancelledAt *time.Time `json:"cancelled_at" extensions:"x-nullable"`
 	// sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
 	Delivered *int64 `json:"delivered" extensions:"x-nullable"`
 	// The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// The recipients the relay refused for good while sending (in undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.
 	Refused *int64 `json:"refused" extensions:"x-nullable"`
-	// Null when the send was not tracked, or once its counts are gone (fewer than 10 tracked recipients, a year after the send).
+	// Whether the send was queued to be tracked, as GET /mail_tasks/{id}/tracking says: false with tracking null is a send never tracked, true one whose counts are gone.
+	TrackingRequested bool `json:"tracking_requested"`
+	// Null when the send was not tracked (tracking_requested false), or once its counts are gone (fewer than 10 tracked recipients, a year after the send).
 	Tracking *SendReportTracking `json:"tracking" extensions:"x-nullable"`
 	// The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.
 	Unsubscribed *int64 `json:"unsubscribed" extensions:"x-nullable"`
@@ -57,7 +64,7 @@ type SendReportTracking struct {
 // GetSendReport godoc
 //
 //	@Summary		Compare sends: what came of each
-//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
+//	@Description	The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
@@ -133,21 +140,24 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 		total := totals[send.ID]
 		bouncesKnown := reader.Known(send.FirstSentAt, send.LastSentAt, now)
 		items[i] = SendReportItem{
-			ID:           send.ID,
-			CreatedAt:    send.CreatedAt,
-			Kind:         send.Kind,
-			Status:       SendStatus(send.Status),
-			Purpose:      send.Purpose,
-			TemplateID:   send.TemplateID,
-			TemplateName: send.TemplateName,
-			TemplateKey:  send.TemplateKey,
-			Audience:     sendAudience(send, groupNames),
-			Recipients:   send.Pending + send.Processing + send.Sent + send.Failed,
-			Sent:         send.Sent,
-			Delivered:    knownCount(bouncesKnown, total.Delivered),
-			Undelivered:  knownCount(bouncesKnown, total.Undelivered),
-			Refused:      knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
-			Unsubscribed: knownCount(total.UnsubscribesKnown, total.Unsubscribed),
+			ID:                send.ID,
+			CreatedAt:         send.CreatedAt,
+			Kind:              send.Kind,
+			Status:            SendStatus(send.Status),
+			Purpose:           send.Purpose,
+			TemplateID:        send.TemplateID,
+			TemplateName:      send.TemplateName,
+			TemplateKey:       send.TemplateKey,
+			Audience:          sendAudience(send, groupNames),
+			Recipients:        send.Pending + send.Processing + send.Sent + send.Failed,
+			Sent:              send.Sent,
+			Pending:           send.Pending + send.Processing,
+			CancelledAt:       send.CancelledAt,
+			TrackingRequested: send.TrackingRequested,
+			Delivered:         knownCount(bouncesKnown, total.Delivered),
+			Undelivered:       knownCount(bouncesKnown, total.Undelivered),
+			Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
+			Unsubscribed:      knownCount(total.UnsubscribesKnown, total.Unsubscribed),
 		}
 		if total.TrackingKnown {
 			items[i].Tracking = &SendReportTracking{

@@ -261,7 +261,7 @@ func TestOutgoingClientsCarryTheRequestIDAndTheTrace(t *testing.T) {
 		"coremembers": func() { _, _ = coremembers.NewClient(server.URL, staticTokens{}, nil).Member(ctx, uuid.NewString()) },
 		"teams":       func() { _, _ = teams.NewCore(server.URL, staticTokens{}, nil).LedNow(ctx, uuid.NewString()) },
 		"news core": func() {
-			_, _, _ = news.NewCore(server.URL, staticTokens{}, nil).Count(ctx, news.AudienceRequest{Type: "all"})
+			_, _ = news.NewCore(server.URL, staticTokens{}, nil).Count(ctx, news.AudienceRequest{Type: "all"})
 		},
 		"news cms": func() { _, _ = news.NewCMS(server.URL, nil).Get(ctx, "haber") },
 		"tracking": func() {

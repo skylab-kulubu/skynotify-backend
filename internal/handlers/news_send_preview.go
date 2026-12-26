@@ -37,6 +37,8 @@ type NewsSendAvailability struct {
 	ReadMore string `json:"read_more" enums:"home,pages"`
 	// True while MANUAL_INBOX_CHANNEL=on: a News send may name inbox among its channels.
 	InboxAvailable bool `json:"inbox_available"`
+	// Whether a send may be scheduled (POST /news_sends/scheduled).
+	ScheduleAvailable bool `json:"schedule_available"`
 }
 
 // Availability godoc
@@ -51,7 +53,7 @@ type NewsSendAvailability struct {
 //	@Security		keycloak
 //	@Router			/news_sends/availability [get]
 func (h *newsSendHandlerImpl) Availability(c fiber.Ctx) error {
-	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox})
+	return c.JSON(NewsSendAvailability{Available: h.options.Enabled, ReadMore: h.options.ReadMore, InboxAvailable: h.options.Inbox, ScheduleAvailable: h.options.Enabled && h.options.Schedule})
 }
 
 // newsMail is a News send's mail before any recipient: the record, its
@@ -60,30 +62,43 @@ type newsMail struct {
 	record    news.Record
 	template  database.Template
 	variables map[string]any
+	// year is the name of year_members' year; empty for the other audiences.
+	year string
 }
 
 func (h *newsSendHandlerImpl) mailOf(c fiber.Ctx, params requests.SendNews) (newsMail, error) {
 	if !h.options.Enabled {
 		return newsMail{}, errNewsSendOff
 	}
-	if (params.Audience.Type == news.AudienceTypeMembers) != (len(params.Audience.Teams) == 0) {
-		return newsMail{}, errNewsTeams
+	asked, err := newsAudience(params.Audience, false)
+	if err != nil {
+		return newsMail{}, err
 	}
 	record, template, err := h.load(c.Context(), params.Slug)
 	if err != nil {
 		return newsMail{}, err
 	}
-	return newsMail{record: record, template: template,
-		variables: news.Variables(record, params.Format, params.Subject, params.Preheader, h.options.mail())}, nil
+	mail := newsMail{record: record, template: template,
+		variables: news.Variables(record, params.Format, params.Subject, params.Preheader, h.options.mail())}
+	if asked.Type == news.AudienceTypeYearMembers {
+		// The words name the year, which is core's to say.
+		asked.NewsKind, asked.Visibility = record.Kind, record.Audience
+		counted, err := h.audiences.Count(c.Context(), asked)
+		if err != nil || counted.Year == nil {
+			return newsMail{}, newsAudienceError(c.Context(), err)
+		}
+		mail.year = counted.Year.Label
+	}
+	return mail, nil
 }
 
 // sampleRecipient is the caller as a preview's and a test mail's reader: their
 // name and verified address from the token, the sample unsubscribe link and
 // core's kind of words for why they got it.
-func sampleRecipient(c fiber.Ctx, params requests.SendNews, kind string) mailer.RecipientInfo {
+func sampleRecipient(c fiber.Ctx, params requests.SendNews, mail newsMail) mailer.RecipientInfo {
 	name, _ := c.Locals("user_name").(string)
 	email, _ := c.Locals("user_email").(string)
-	reason, label := news.SampleAudience(params.Audience.Type, params.Audience.Teams, kind)
+	reason, label := news.SampleAudience(params.Audience.Type, params.Audience.Teams, mail.year, mail.record.Kind)
 	return mailer.RecipientInfo{FullName: strings.TrimSpace(name), Email: strings.TrimSpace(email), UnsubscribeURL: news.SampleUnsubscribeURL,
 		Variables: map[string]string{"AudienceReason": reason, "CategoryLabel": label}}
 }
@@ -97,11 +112,11 @@ func sampleRecipient(c fiber.Ctx, params requests.SendNews, kind string) mailer.
 //	@Produce		json
 //	@Param			send	body		requests.SendNews	true	"The record and the mail, as POST /news_sends takes them"
 //	@Success		200		{object}	mailer.Rendered
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid; news_send.year_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
+//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
 //	@ID				previewNewsSend
 //	@Security		keycloak
 //	@Router			/news_sends/preview [post]
@@ -119,7 +134,7 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 		return err
 	}
 	rendered, err := mailer.Render(mail.template.Subject, mail.template.PlainTextContent, mail.template.HtmlContent, variables,
-		sampleRecipient(c, params, mail.record.Kind))
+		sampleRecipient(c, params, mail))
 	if err != nil {
 		return err
 	}
@@ -135,12 +150,12 @@ func (h *newsSendHandlerImpl) Preview(c fiber.Ctx) error {
 //	@Produce		json
 //	@Param			send	body		requests.SendNews	true	"The record and the mail, as POST /news_sends takes them"
 //	@Success		201		{object}	handlers.CreatedMailTask
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid; news_send.year_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"server.forbidden: no skynotify:mails:write"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.no_test_address; news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
 //	@Failure		429		{object}	apperrors.Problem	"news_send.test_rate_limited; mail_test.rate_limited"
-//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable"
+//	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
 //	@ID				sendNewsTest
 //	@Security		keycloak
 //	@Router			/news_sends/test [post]
@@ -157,7 +172,7 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	recipient := sampleRecipient(c, params, mail.record.Kind)
+	recipient := sampleRecipient(c, params, mail)
 	if recipient.Email == "" {
 		return errNewsNoTestAddress
 	}
@@ -221,26 +236,26 @@ func (h *newsSendHandlerImpl) Test(c fiber.Ctx) error {
 type NewsSendCount struct {
 	// core's numbers for the audience (countOnly: no address is read). already_received is how many mailboxes this record's mail already went to, by any send of it: a send to this audience leaves out those among its people, so at most this many. no_unsubscribe_url is known only when sending (0 here).
 	Counts NewsSendCounts `json:"counts"`
-	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent. A cancelled send is none.
+	// The send of this record to this audience, when there is one: a send now would be 409 news_send.already_sent, or news_send.already_scheduled while it waits for its time. A cancelled send is none.
 	AlreadySentTaskID *uuid.UUID     `json:"already_sent_task_id"`
 	Source            NewsSendSource `json:"source"`
-	// Who the send would write an inbox item to, at most: core's people, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
+	// Who the send would write an inbox item to, at most: core's people with an account, less those an earlier send of the record wrote one to when it is sent. Null unless channels names the inbox.
 	Inbox *int `json:"inbox" extensions:"x-nullable"`
 }
 
 // Count godoc
 //
 //	@Summary		Count who a News send would reach
-//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. With inbox among the channels inbox is how many people may get an item.
+//	@Description	The live count of the send form: core counts the audience as the send would resolve it (members, followers, members of the year without an account, and who it leaves out: turned off, disabled, unverified, without an address) with countOnly, so no address is read and the form may ask often; already_received is how many mailboxes this record's mail already reached by any send of it. The exact number left out is the send's (counts.already_received of POST /news_sends). Nothing is queued. year_members needs no season_id here: the answer names the current year (counts.year), which the send must name, and counts.without_account its members without an account yet, whom the send mails at the address they gave; everyone registered (members) counts them too. With inbox among the channels inbox is how many people may get an item: those without an account get none.
 //	@Tags			Haber gönderimleri
 //	@Accept			json
 //	@Produce		json
 //	@Param			count	body		requests.CountNewsSend	true	"The record and the audience"
 //	@Success		200		{object}	handlers.NewsSendCount
-//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid; news_send.team_unknown"
+//	@Failure		400		{object}	apperrors.Problem	"validation.error; news_send.teams_invalid; news_send.team_unknown; news_send.year_invalid"
 //	@Failure		403		{object}	apperrors.Problem	"Forbidden"
 //	@Failure		404		{object}	apperrors.Problem	"news_send.not_found"
-//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing"
+//	@Failure		409		{object}	apperrors.Problem	"news_send.private_record; news_send.template_missing; news_send.year_not_set; news_send.year_changed"
 //	@Failure		503		{object}	apperrors.Problem	"news_send.not_enabled; news_send.cms_unavailable; news_send.audience_unavailable"
 //	@ID				countNewsSendRecipients
 //	@Security		keycloak
@@ -253,9 +268,9 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	if !h.options.Enabled {
 		return errNewsSendOff
 	}
-	teams := params.Audience.Teams
-	if (params.Audience.Type == news.AudienceTypeMembers) != (len(teams) == 0) {
-		return errNewsTeams
+	asked, err := newsAudience(params.Audience, false)
+	if err != nil {
+		return err
 	}
 	inbox, _, err := asksInbox(h.options.Inbox, requests.SendChannels{Channels: params.Channels})
 	if err != nil {
@@ -268,7 +283,17 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	}
 	sourceRef := "news:" + record.Slug
 	answer := NewsSendCount{Source: NewsSendSource{Ref: sourceRef, Slug: record.Slug, Version: record.Version, Kind: record.Kind}}
-	existing, err := h.db.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: sourceRef, SourceAudience: news.AudienceKey(params.Audience.Type, teams)})
+	asked.NewsKind, asked.Visibility = record.Kind, record.Audience
+	audience, err := h.audiences.Count(ctx, asked)
+	if err != nil {
+		return newsAudienceError(ctx, err)
+	}
+	if audience.Year != nil {
+		// Asked without a year it is the current one's: what a send of this
+		// count names.
+		asked.SeasonID = audience.Year.SeasonID
+	}
+	existing, err := h.db.GetNewsSendByAudience(ctx, database.GetNewsSendByAudienceParams{SourceRef: sourceRef, SourceAudience: news.AudienceKey(asked)})
 	switch {
 	case err == nil:
 		if !existing.Cancelled {
@@ -277,24 +302,15 @@ func (h *newsSendHandlerImpl) Count(c fiber.Ctx) error {
 	case !errors.Is(err, pgx.ErrNoRows):
 		return err
 	}
-	counts, skipped, err := h.audiences.Count(ctx, news.AudienceRequest{Type: params.Audience.Type, Teams: teams, NewsKind: record.Kind, Visibility: record.Audience})
-	switch {
-	case errors.Is(err, news.ErrTeamUnknown):
-		return errNewsTeamUnknown
-	case errors.Is(err, news.ErrVisibilityNotEnabled):
-		return errNewsPrivate
-	case err != nil:
-		log.Error().Ctx(c.Context()).Err(err).Msg("news send count: core did not answer the audience")
-		return errNewsAudienceUnavailable
-	}
-	answer.Counts = countsOf(news.Audience{Counts: counts, Skipped: skipped})
+	answer.Counts = countsOf(audience)
 	received, err := h.db.ListNewsSourceAddresses(ctx, database.ListNewsSourceAddressesParams{SourceRef: sourceRef, RetryWindowDays: retryWindowDays, MaybeSentPrefix: mailer.SendFailedPrefix})
 	if err != nil {
 		return err
 	}
 	answer.Counts.AlreadyReceived = len(received)
 	if inbox {
-		answer.Inbox = &answer.Counts.Total
+		accounts := answer.Counts.Total - answer.Counts.WithoutAccount
+		answer.Inbox = &accounts
 	}
 	return c.JSON(answer)
 }
