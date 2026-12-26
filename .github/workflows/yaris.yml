@@ -1,0 +1,101 @@
+name: Race detector
+
+# Every package's tests under the race detector, every night on main and by hand (gh workflow run
+# yaris.yml --ref <branch>). Pull requests do not wait for it: checks.yml runs only internal/oidc
+# with -race. A workflow of its own, so neither the required check (gate) nor the search for an
+# already tested tree in checks.yml, which the release relies on, ever sees these runs.
+on:
+  schedule:
+    # Every night at 03:17 UTC.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: race-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The shards of checks.yml's test job, with internal/mailer (the longest package) on its own.
+  # "rest" is every package the others do not name, so a new package is always tested; the root
+  # package's tests are dealt out in turn, in the order go test lists them.
+  race:
+    name: race (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [mailer, handlers, root-1, root-2, root-3, rest]
+    steps:
+      # The integration tests start these themselves (internal/testpostgres).
+      - name: Start fetching what the integration tests use
+        run: |
+          for image in postgres:17-alpine redis:7-alpine; do
+            nohup docker pull --quiet "$image" >/dev/null 2>&1 &
+          done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - name: go test -race
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          ROOT_PARTS: 3 # as many as the matrix has root-N
+        run: |
+          module=$(go list -m)
+          run=()
+          all=$(go list ./...)
+          case $SHARD in
+            mailer | handlers) packages=$(grep -xF "$module/internal/$SHARD" <<<"$all") ;;
+            root-*)
+              packages=$(grep -xF "$module" <<<"$all")
+              listed=$(go test -race -list . "$packages")
+              part=$(grep -E '^(Test|Example|Fuzz)' <<<"$listed" | awk -v parts="$ROOT_PARTS" -v part="${SHARD#root-}" 'NR % parts == part % parts')
+              test -n "$part"
+              run=(-run "^($(paste -sd '|' - <<<"$part"))\$") ;;
+            rest) packages=$(grep -vxF -e "$module/internal/mailer" -e "$module/internal/handlers" -e "$module" <<<"$all") ;;
+          esac
+          echo "$packages"
+          # shellcheck disable=SC2086 # one package per word
+          go test -race -count=1 -timeout 40m -v "${run[@]}" $packages 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      # A test that cannot reach Docker skips itself; without this the run would stay green.
+      - name: No test may skip
+        run: |
+          if grep -E '^\s*--- SKIP' "$RUNNER_TEMP/test.log"; then
+            echo "A test was skipped (often for want of Docker); see above."
+            exit 1
+          fi
+
+      - name: Count the races and the failed tests
+        if: failure()
+        run: |
+          {
+            echo "$(grep -c 'WARNING: DATA RACE' "$RUNNER_TEMP/test.log") data race reports; failed tests:"
+            echo '```'
+            grep -E '^\s*--- FAIL|^FAIL|^panic:' "$RUNNER_TEMP/test.log" || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: race-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test.log
+          retention-days: 7
