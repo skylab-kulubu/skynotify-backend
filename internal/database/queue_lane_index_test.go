@@ -65,9 +65,11 @@ func explained(t *testing.T, conn *pgxpool.Conn, query string, args ...any) stri
 }
 
 // The bulk take and the gates' look ahead order every due row. Over 50,000
-// rows sent, with 2,000 rows of one send due and then 10,000 of twenty: each
-// execution time is logged (go test -v). A CI runner's speed varies, so only a
-// limit far above them is asserted.
+// rows sent, with 2,000 rows of one send due and then 10,000 of twenty, just
+// queued (the statistics do not know them) and analyzed: each execution time is
+// logged (go test -v). A CI runner's speed varies, so only a limit far above
+// them is asserted, and that no plan goes through the due rows again for each
+// of them.
 func TestTheBulkTakeOverManyDueRows(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -105,10 +107,16 @@ func TestTheBulkTakeOverManyDueRows(t *testing.T) {
 	defer func() { _, _ = conn.Exec(context.Background(), `DEALLOCATE ALL; RESET plan_cache_mode`) }()
 	executionTime := regexp.MustCompile(`Execution Time: ([0-9.]+) ms`)
 	const most = 2 * time.Second
-	for _, due := range []struct{ sends, each int }{{1, 2000}, {20, 500}} {
+	for _, due := range []struct {
+		sends, each int
+		analyzed    bool
+	}{{1, 2000, false}, {1, 2000, true}, {20, 500, false}, {20, 500, true}} {
 		exec(`DELETE FROM mail_queue WHERE status = 'pending'`)
-		queue("pending", due.sends, due.each)
 		exec(`ANALYZE mail_tasks; ANALYZE mail_queue`)
+		queue("pending", due.sends, due.each)
+		if due.analyzed {
+			exec(`ANALYZE mail_tasks; ANALYZE mail_queue`)
+		}
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			exec(`SET plan_cache_mode = ` + mode)
 			for _, c := range takes {
@@ -119,7 +127,10 @@ func TestTheBulkTakeOverManyDueRows(t *testing.T) {
 				if took == nil {
 					t.Fatalf("no execution time:\n%s", plan)
 				}
-				t.Logf("PLAN %d sends of %d due, %s, %s: %s ms", due.sends, due.each, mode, c.name, took[1])
+				t.Logf("PLAN %d sends of %d due, analyzed %t, %s, %s: %s ms", due.sends, due.each, due.analyzed, mode, c.name, took[1])
+				if strings.Contains(plan, "Rows Removed by Join Filter") {
+					t.Errorf("the %s goes through the due rows for each of them:\n%s", c.name, plan)
+				}
 				if spent, err := time.ParseDuration(took[1] + "ms"); err != nil || spent > most {
 					t.Errorf("the %s took %s ms (%v), want at most %s:\n%s", c.name, took[1], err, most, plan)
 				}
