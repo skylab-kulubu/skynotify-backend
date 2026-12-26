@@ -407,7 +407,7 @@ var (
 	sendKindCells   = map[string]string{SendKindBulk: "Toplu", SendKindSingle: "Tekil", SendKindSystem: "Sistem"}
 	sendStatusCells = map[SendStatus]string{"sent": "Gönderildi", "sending": "Gönderiliyor", "failed": "Sorunlu",
 		"scheduled": "Zamanlandı", "fire_failed": "Gönderilemedi", "cancelled": "İptal edildi",
-		sendListedSkipped: "Gönderilmedi"}
+		sendListedSkipped: "Gönderilmedi", sendShownPaused: "Duraklatıldı"}
 )
 
 // sendCells is a send's row, in DownloadSends' columns.
@@ -426,16 +426,20 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	}
 }
 
-// shownStatus is the status a file names: a send's status is failed while the
-// rest of it still goes out once one recipient failed, and sent or failed when
-// it was cancelled on the way. One whose every recipient was skipped is named
-// as the list files it (mail_task_list_status).
+// sendShownPaused is what a file names a send whose recipients wait until it
+// is resumed. No SendStatus: the send list files it by its recipients.
+const sendShownPaused = "paused"
+
+// shownStatus is the status a file names. A send cancelled on the way has the
+// status its recipients leave it, and so has a paused one; the file says what
+// was done to it. One whose every recipient was skipped is named as the list
+// files it (mail_task_list_status).
 func shownStatus(item SendReportItem) SendStatus {
 	switch {
 	case item.CancelledAt != nil:
-		return "cancelled"
-	case item.Pending > 0:
-		return "sending"
+		return SendStatusCancelled
+	case item.PausedAt != nil && item.Pending > 0:
+		return sendShownPaused
 	case item.Recipients > 0 && item.Skipped == item.Recipients:
 		if item.InboxWritten > 0 {
 			return SendStatusSent

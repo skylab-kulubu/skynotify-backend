@@ -205,7 +205,7 @@ func TestSendsCSV(t *testing.T) {
 		states[row[0]] = row[4:9]
 	}
 	for date, want := range map[string][]string{
-		"15.11.2026 23:30": {"Gönderiliyor", "10", "3", "0", "6"},
+		"15.11.2026 23:30": {"Sorunlu", "10", "3", "0", "6"},
 		"05.11.2026 10:00": {"İptal edildi", "10", "4", "6", "0"},
 	} {
 		if !slices.Equal(states[date], want) {
