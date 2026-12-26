@@ -2963,6 +2963,8 @@ ORDER BY q.id;
 -- Sends by the status they are listed under (mail_task_list_status), over every send whose
 -- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 -- numbers CountMailTaskSends gives for each status filter with those kinds.
+-- OFFSET 0 keeps the planner from merging the inner query into the counts,
+-- which would call the function once for each of them.
 -- name: CountMailTasksByStatus :one
 SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'sending')     AS sending,
@@ -2975,7 +2977,8 @@ FROM (SELECT mail_task_list_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE NOT mt.test_send
         AND (sqlc.narg(kinds)::text[] IS NULL
-          OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))) s;
+          OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
+      OFFSET 0) s;
 
 -- The sends ListMailTaskSends lists under the same filters, every page. It
 -- joins the other tables rather than asking them through EXISTS, as the page
@@ -3079,7 +3082,8 @@ FROM unnest(sqlc.arg(task_ids)::uuid[]) WITH ORDINALITY AS t(task_id, position);
 -- mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 -- preference: opted_out, inactive or ambiguous, cancelled); failed is every
 -- other failed row; pending counts processing too. undelivered: a hard bounce
--- came, whatever the row says; first_sent_at and last_sent_at are for
+-- came, whatever the row says; returned is those among them whose mail had
+-- gone out, so in sent; first_sent_at and last_sent_at are for
 -- bounce.Reader.Known, now while none went out.
 -- name: CountMailTasksOutcomes :one
 WITH outcomes AS (SELECT q.status,
@@ -3100,6 +3104,7 @@ SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
        count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
        count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       count(*) FILTER (WHERE undelivered AND status = 'sent')     AS returned,
        COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
        COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes;

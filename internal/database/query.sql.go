@@ -1341,7 +1341,8 @@ FROM (SELECT mail_task_list_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE NOT mt.test_send
         AND ($1::text[] IS NULL
-          OR mail_task_kind(mt.id) = ANY ($1::text[]))) s
+          OR mail_task_kind(mt.id) = ANY ($1::text[]))
+      OFFSET 0) s
 `
 
 type CountMailTasksByStatusRow struct {
@@ -1357,6 +1358,8 @@ type CountMailTasksByStatusRow struct {
 // Sends by the status they are listed under (mail_task_list_status), over every send whose
 // mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 // numbers CountMailTaskSends gives for each status filter with those kinds.
+// OFFSET 0 keeps the planner from merging the inner query into the counts,
+// which would call the function once for each of them.
 func (q *Queries) CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error) {
 	row := q.db.QueryRow(ctx, countMailTasksByStatus, kinds)
 	var i CountMailTasksByStatusRow
@@ -1391,6 +1394,7 @@ SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
        count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
        count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       count(*) FILTER (WHERE undelivered AND status = 'sent')     AS returned,
        COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
        COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes
@@ -1402,6 +1406,7 @@ type CountMailTasksOutcomesRow struct {
 	Failed      int64     `json:"failed"`
 	Pending     int64     `json:"pending"`
 	Undelivered int64     `json:"undelivered"`
+	Returned    int64     `json:"returned"`
 	FirstSentAt time.Time `json:"first_sent_at"`
 	LastSentAt  time.Time `json:"last_sent_at"`
 }
@@ -1411,7 +1416,8 @@ type CountMailTasksOutcomesRow struct {
 // mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 // preference: opted_out, inactive or ambiguous, cancelled); failed is every
 // other failed row; pending counts processing too. undelivered: a hard bounce
-// came, whatever the row says; first_sent_at and last_sent_at are for
+// came, whatever the row says; returned is those among them whose mail had
+// gone out, so in sent; first_sent_at and last_sent_at are for
 // bounce.Reader.Known, now while none went out.
 func (q *Queries) CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error) {
 	row := q.db.QueryRow(ctx, countMailTasksOutcomes, taskIds)
@@ -1422,6 +1428,7 @@ func (q *Queries) CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUI
 		&i.Failed,
 		&i.Pending,
 		&i.Undelivered,
+		&i.Returned,
 		&i.FirstSentAt,
 		&i.LastSentAt,
 	)

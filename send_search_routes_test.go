@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -505,8 +506,24 @@ func TestASendWithOnlySkippedRecipientsIsNotAmongTheFailed(t *testing.T) {
 		t.Errorf("send_counts: %+v, want one failed and one skipped", got)
 	}
 
-	if rows := download(t, app, searchReader, "/v1/mail_tasks.csv?status=skipped")[1:]; len(rows) != 1 || rows[0][4] != "Gönderilmedi" {
-		t.Errorf("the file of the skipped sends: %q", rows)
+	// Cancelled before any mail went out it is a cancelled send, and one that
+	// wrote inbox items went out: the list, the count and the file agree.
+	for _, tc := range []struct{ change, status, cell string }{
+		{`SET cancelled_at = NULL`, "skipped", "Gönderilmedi"},
+		{`SET inbox_counts = '{"written": 40}'`, "sent", "Gönderildi"},
+		{`SET cancelled_at = now()`, "cancelled", "İptal edildi"},
+	} {
+		exec(`UPDATE mail_tasks `+tc.change+` WHERE id = $1`, searchSendN)
+		for _, listed := range []string{"skipped", "sent", "cancelled", "failed"} {
+			_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?status="+listed)
+			if in := strings.Contains(letters(t, raw), "N"); in != (listed == tc.status) {
+				t.Errorf("%s: listed under %s: %v", tc.change, listed, in)
+			}
+		}
+		rows := download(t, app, searchReader, "/v1/mail_tasks.csv?status="+tc.status)[1:]
+		if !slices.ContainsFunc(rows, func(row []string) bool { return slices.Equal(row[4:9], []string{tc.cell, "4", "0", "4", "0"}) }) {
+			t.Errorf("%s: no row %s, 4 recipients, 4 not sent in %q", tc.change, tc.cell, rows)
+		}
 	}
 }
 

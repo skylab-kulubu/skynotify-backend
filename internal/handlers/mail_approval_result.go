@@ -38,6 +38,8 @@ type MailApprovalResult struct {
 	Pending int64 `json:"pending"`
 	// Recipients whose mail was refused for good (a hard bounce), at the relay or later: in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
+	// Recipients whose mail went out and came back later with a hard bounce: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.
+	Returned *int64 `json:"returned" extensions:"x-nullable"`
 	// The inbox items its sends wrote, and who got none, by why; null when it does not go to the inbox, or the numbers could not be read in time.
 	Inbox    *MailApprovalInbox    `json:"inbox" extensions:"x-nullable"`
 	Tracking *MailApprovalTracking `json:"tracking"`
@@ -111,7 +113,9 @@ func (h *mailApprovalHandlerImpl) result(c fiber.Ctx, approvalID uuid.UUID, task
 	if err != nil {
 		log.Warn().Ctx(c.Context()).Err(err).Str("approval_id", approvalID.String()).Msg("could not read whether an approved request's bounces are known; result without them")
 	}
-	result.Undelivered = knownCount(reader.Known(counts.FirstSentAt, counts.LastSentAt, h.now()), counts.Undelivered)
+	bouncesKnown := reader.Known(counts.FirstSentAt, counts.LastSentAt, h.now())
+	result.Undelivered = knownCount(bouncesKnown, counts.Undelivered)
+	result.Returned = knownCount(bouncesKnown, counts.Returned)
 	ctx, cancel = context.WithTimeout(c.Context(), trackingReadBudget)
 	inbox, err := approvalInboxCounts(ctx, h.db.Queries, taskIDs)
 	cancel()

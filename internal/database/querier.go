@@ -133,13 +133,16 @@ type Querier interface {
 	// Sends by the status they are listed under (mail_task_list_status), over every send whose
 	// mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 	// numbers CountMailTaskSends gives for each status filter with those kinds.
+	// OFFSET 0 keeps the planner from merging the inner query into the counts,
+	// which would call the function once for each of them.
 	CountMailTasksByStatus(ctx context.Context, kinds []string) (CountMailTasksByStatusRow, error)
 	// How an approved request's sends went, in totals only (GET
 	// /mail_approvals/{id} result): one row per recipient. A skipped row is
 	// mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 	// preference: opted_out, inactive or ambiguous, cancelled); failed is every
 	// other failed row; pending counts processing too. undelivered: a hard bounce
-	// came, whatever the row says; first_sent_at and last_sent_at are for
+	// came, whatever the row says; returned is those among them whose mail had
+	// gone out, so in sent; first_sent_at and last_sent_at are for
 	// bounce.Reader.Known, now while none went out.
 	CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error)
 	CountMailingLists(ctx context.Context, search *string) (int64, error)

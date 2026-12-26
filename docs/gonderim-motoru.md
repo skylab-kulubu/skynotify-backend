@@ -63,7 +63,8 @@ gönderimin durumunu "Başarısız" yapmaz: gönderim öteki alıcıları neyse 
 gösterir (`mail_task_status()`, `20261020150000`). Bütün alıcıları atlanan
 gönderimin `status`'u `failed`'dir (hiçbir posta gitmedi), ama listede ve
 sayaçlarda sorunlular arasında değil, kendi süzgecinde (`status=skipped`) ve
-`send_counts.skipped`'te durur (`mail_task_list_status()`). Alıcı sayımlarında satır yine
+`send_counts.skipped`'te durur (`mail_task_list_status()`). Hiç posta çıkmadan
+iptal edilen `cancelled`, kutuya yazılan `sent` altında durur. Alıcı sayımlarında satır yine
 `failed` sayılır; `recipient_counts.skipped` ve `reserved` kaçının atlandığını söyler. Tek posta (`/single`) da reddedilmez,
 kabul edilir ve alıcısı `failed` olur. Bu kuralı `main.go`
 (`WithReservedDomainsRefused`) açar. Testler sahte relay ile `example.com`'a

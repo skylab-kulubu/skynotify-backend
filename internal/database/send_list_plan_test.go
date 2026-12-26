@@ -12,8 +12,10 @@ import (
 // 50,000 sends: 48,000 single
 // mails of one recipient each and 2,000 tracked
 // list sends of 20, 88,000 queue rows. Each plan's execution time is logged
-// (go test -v), for the pull request; nothing is asserted about it, a CI
-// runner's speed varies.
+// (go test -v), for the pull request. A CI runner's speed varies, so only a
+// limit far above what any of them takes is asserted: one that asks every
+// send's status passes it many times over when the function calls another,
+// which PostgreSQL then plans again on every call.
 func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -52,7 +54,8 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 	}
 	t.Logf("seeded in %s", time.Since(started).Round(time.Millisecond))
 
-	search := "kisi49999"
+	search, failed := "kisi49999", "failed"
+	const most = 5 * time.Second
 	// The queries' arguments, in the order sqlc binds them.
 	list := func(search *string) []any {
 		// limit, offset, task_id, status, search, created_from,
@@ -87,6 +90,11 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 		{"recipient history page", listRecipientHistory, []any{"Kisi49999@ornek.example.net", int32(20), int32(0)}, false, "idx_mail_queue_recipient_address"},
 		{"recipient history page, generic plan", listRecipientHistory, []any{"kisi49999@ornek.example.net", int32(20), int32(0)}, true, "idx_mail_queue_recipient_address"},
 		{"recipient history count", countRecipientHistory, []any{"kisi49999@ornek.example.net"}, false, "idx_mail_queue_recipient_address"},
+		// The summary's counts, which ask each send's status once (the
+		// inner query stays its own), and the list filtered by status.
+		{"sends by status", countMailTasksByStatus, []any{nil}, false, "Output: mail_task_list_status(mt.id)"},
+		{"sends by status, of two kinds", countMailTasksByStatus, []any{[]string{"bulk", "single"}}, false, "Output: mail_task_list_status(mt.id)"},
+		{"count, one status", countMailTaskSends, append([]any{&failed}, count(nil)[1:]...), false, ""},
 	} {
 		conn, err := db.Conn.Acquire(ctx)
 		if err != nil {
@@ -99,7 +107,7 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 		if _, err := conn.Exec(ctx, `SET plan_cache_mode = `+mode); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := conn.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) "+c.query, c.args...)
+		rows, err := conn.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS, VERBOSE) "+c.query, c.args...)
 		if err != nil {
 			conn.Release()
 			t.Fatalf("%s: %v", c.name, err)
@@ -124,6 +132,9 @@ func TestSendListPlansOverFiftyThousandSends(t *testing.T) {
 			took = m[1]
 		}
 		t.Logf("PLAN %s: %s\n%s", c.name, took, joined)
+		if spent, err := time.ParseDuration(strings.ReplaceAll(took, " ", "")); err != nil || spent > most {
+			t.Errorf("%s took %s (%v), want at most %s", c.name, took, err, most)
+		}
 		if c.uses != "" && !strings.Contains(joined, c.uses) {
 			t.Errorf("%s does not use %s:\n%s", c.name, c.uses, joined)
 		}

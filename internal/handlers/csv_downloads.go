@@ -304,7 +304,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	groupNames := map[uuid.UUID]*string{}
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
-		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Bekleyen", "Teslim", "Kalıcı ret",
+		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret",
 			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
@@ -421,14 +421,15 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	return []csvfile.Cell{
 		csvfile.Time(item.CreatedAt, zone), csvfile.Text(textOf(item.TemplateName)), csvfile.Text(audienceName(item)),
 		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[shownStatus(item)]),
-		csvfile.Number(item.Recipients), csvfile.Number(item.Sent), csvfile.Number(item.Pending),
+		csvfile.Number(item.Recipients), csvfile.Number(item.Sent), csvfile.Number(item.Skipped), csvfile.Number(item.Pending),
 		countCell(item.Delivered), countCell(item.Undelivered), countCell(item.Refused), tracked, opened, clicked, countCell(item.Unsubscribed),
 	}
 }
 
 // shownStatus is the status a file names: a send's status is failed while the
 // rest of it still goes out once one recipient failed, and sent or failed when
-// it was cancelled on the way.
+// it was cancelled on the way. One whose every recipient was skipped is named
+// as the list files it (mail_task_list_status).
 func shownStatus(item SendReportItem) SendStatus {
 	switch {
 	case item.CancelledAt != nil:
@@ -436,6 +437,9 @@ func shownStatus(item SendReportItem) SendStatus {
 	case item.Pending > 0:
 		return "sending"
 	case item.Recipients > 0 && item.Skipped == item.Recipients:
+		if item.inboxWritten > 0 {
+			return SendStatusSent
+		}
 		return sendListedSkipped
 	}
 	return item.Status

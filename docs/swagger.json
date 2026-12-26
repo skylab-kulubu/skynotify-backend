@@ -1819,6 +1819,11 @@
                         "description": "Recipients still queued or being sent.",
                         "type": "integer"
                     },
+                    "returned": {
+                        "description": "Recipients whose mail went out and came back later with a hard bounce: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
                     "sent": {
                         "description": "Recipients it went out to (one a delivery report later said does not exist included).",
                         "type": "integer"
@@ -4178,7 +4183,7 @@
                         "type": "integer"
                     },
                     "skipped": {
-                        "description": "Every recipient was skipped on purpose: nobody was tried.",
+                        "description": "Every recipient was skipped on purpose: nobody was tried. Not one cancelled before any mail went out (cancelled) or that wrote inbox items (sent).",
                         "type": "integer"
                     }
                 },
@@ -9721,7 +9726,7 @@
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; such a send's status field still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
+                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; cancelled instead for one cancelled before any mail went out, sent for one that wrote inbox items; the status field of all three still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
                         "in": "query",
                         "name": "status",
                         "schema": {

@@ -489,7 +489,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   (kuralla gönderilmeyen: bastırılmış ya da çıkmış adres, kapatılmış
   kategori, etkin olmayan hesap, ortak adres, ayrılmış alan adı, iptal),
   `failed`, `pending` (işlenen dahil), `undelivered` (kalıcı geri dönen;
-  bilinmiyorsa `null`, `GET /mail_tasks/report` ile aynı kural); kişi kişi gönderimde bütün
+  bilinmiyorsa `null`, `GET /mail_tasks/report` ile aynı kural), `returned`
+  (postası çıkıp sonra geri dönen; `sent` ve `undelivered` içinde de); kişi kişi gönderimde bütün
   gönderimlerin tek toplamı, gönderim başına satır yok; ad ve adres yok.
   Takipli gönderimlerin `tracking` toplamı (`tracked_recipients`,
   `opened` = `unique_likely_human_opens`, `clicked` = `unique_clickers`)

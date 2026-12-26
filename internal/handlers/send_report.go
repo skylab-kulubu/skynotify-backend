@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
 // maxSendPage bounds one page of the send list, of its report and of the CSV
@@ -50,6 +51,9 @@ type SendReportItem struct {
 	Tracking *SendReportTracking `json:"tracking" extensions:"x-nullable"`
 	// The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.
 	Unsubscribed *int64 `json:"unsubscribed" extensions:"x-nullable"`
+
+	// How many inbox items the send wrote, for the status a file names (shownStatus).
+	inboxWritten int
 }
 
 // SendReportTracking is a send's opening and click totals, as
@@ -162,6 +166,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 			Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
 			Unsubscribed:      knownCount(total.UnsubscribesKnown, total.Unsubscribed),
 		}
+		items[i].inboxWritten = inboxWritten(inboxOf[mailer.InboxCounts](send.InboxCounts))
 		if total.TrackingKnown {
 			items[i].Tracking = &SendReportTracking{
 				Retained:               total.Retained,

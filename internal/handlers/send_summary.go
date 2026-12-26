@@ -178,7 +178,7 @@ type QueueTotals struct {
 type SendCounts struct {
 	// A recipient failed, or none was queued a minute after the send. Not the sends in skipped, whose status field says failed too.
 	Failed int64 `json:"failed"`
-	// Every recipient was skipped on purpose: nobody was tried.
+	// Every recipient was skipped on purpose: nobody was tried. Not one cancelled before any mail went out (cancelled) or that wrote inbox items (sent).
 	Skipped int64 `json:"skipped"`
 	Sending int64 `json:"sending"`
 	Sent    int64 `json:"sent"`
