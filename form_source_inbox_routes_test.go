@@ -251,8 +251,7 @@ func TestAnApprovedFormRequestWritesItsInboxItems(t *testing.T) {
 }
 
 // Whoever left the announcements by mail gets no item either: at the address
-// their consent mails, or at each address they answered with. One address left
-// of two leaves the mail, and the item, to the other.
+// their consent mails, or at one of the two they answered with.
 func TestAFormSendWritesNoItemToWhoLeftTheAnnouncements(t *testing.T) {
 	w := formInboxWorld(t, &respondentsOfCore{}, true)
 	for _, left := range []string{"izinli@example.invalid", "source-0@example.invalid"} {
@@ -265,10 +264,10 @@ func TestAFormSendWritesNoItemToWhoLeftTheAnnouncements(t *testing.T) {
 	if status, raw := w.call("source-sender", http.MethodPost, formSourcePath, w.sourceInboxSend(source.ID, duyuruFields, "email", "inbox"), &created); status != fiber.StatusCreated {
 		t.Fatalf("send = %d %s", status, raw)
 	}
-	if got := inboxPeople(t, w.store, created.ID); !slices.Equal(got, []string{uyeSub}) {
-		t.Errorf("items to %v, want the member alone, at the address still in", got)
+	if got := inboxPeople(t, w.store, created.ID); len(got) != 0 {
+		t.Errorf("items to %v, want none", got)
 	}
-	if got := w.inboxCounts(created.ID).Skipped; got.Preference != 1 || got.NoConsent != 1 {
-		t.Errorf("skipped %+v, want one who left and one without a consent", got)
+	if got := w.inboxCounts(created.ID).Skipped; got.Preference != 2 || got.NoConsent != 1 {
+		t.Errorf("skipped %+v, want the two who left and one without a consent", got)
 	}
 }

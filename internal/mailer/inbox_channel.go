@@ -157,8 +157,9 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 		if err != nil {
 			return nil, err
 		}
-		// Whoever answered a form with two addresses gets the item when the
-		// mail may go to one of them.
+		// Whoever answered a form with two addresses gets the item when one of
+		// them has the consent, and none when they left or turned the category
+		// off at either: that is the person's no, as it is for the mail.
 		outcome := make(map[uuid.UUID]string, len(rows))
 		var order []uuid.UUID
 		for _, row := range rows {
@@ -177,7 +178,8 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 			if !seen {
 				order = append(order, sub)
 			}
-			if !seen || before != "" {
+			personsNo := refused != "" && refused != noAnnouncementConsentError
+			if !seen || before == noAnnouncementConsentError || before == "" && personsNo {
 				outcome[sub] = refused
 			}
 		}
