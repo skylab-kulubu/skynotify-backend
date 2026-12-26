@@ -461,6 +461,10 @@ Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
   `restore-keys` ile en yakınından başlar. Bir dalın yeni elle koşusu eskisini
   iptal eder (main ve production hariç).
 
+[`yaris.yml`](.github/workflows/yaris.yml) her gece main'de (ve elle) bütün
+paketlerin testlerini `go test -race` ile koşar; PR'lar onu beklemez, `gate`'e
+girmez. PR'da `-race` yalnız `internal/oidc` için koşar.
+
 ## Dağıtım
 
 - **Dal modeli:** iş `main`'e PR ile girer; yayın `main` → `production` tek squash
