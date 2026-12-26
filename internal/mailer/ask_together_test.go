@@ -325,3 +325,104 @@ func TestWhoTurnedATeamsMailBackOnWaitsForOneAnswer(t *testing.T) {
 		t.Errorf("not taken after one round of questions: %v", core.calls())
 	}
 }
+
+// asNotification makes the send of task a notification's, of a type of
+// category.
+func asNotification(t *testing.T, db *database.Store, task uuid.UUID, category string, required bool) {
+	t.Helper()
+	key := "ornek." + strings.ReplaceAll(task.String(), "-", "")
+	if _, err := db.Conn.Exec(context.Background(), `
+		WITH kind AS (INSERT INTO notification_types (key, category, required, default_channels, lane) VALUES ($2, $3, $4, '{email}', 'bulk') RETURNING key),
+		     sent AS (INSERT INTO notifications (type, sent_by, idempotency_key, request_sha256) SELECT key, 'core', key, repeat('0', 64) FROM kind RETURNING id)
+		UPDATE mail_tasks SET notification_id = (SELECT id FROM sent) WHERE id = $1`, task, key, category, required); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sendAndNext queues a duyuru send to one member and, after it, the rows next
+// queues; the lane takes one row a turn, and core's answers of the queueing are
+// too old.
+func sendAndNext(t *testing.T, next func(db *database.Store, m mailer.Transactional)) (manyWorld, *fakeVerdicts) {
+	t.Helper()
+	db, core, clock := suppressionQueue(t), preferenceCore(), newHandClock()
+	m := preferenceMailer(t, db, core, true)
+	mailer.PrepareTurns(m, 2)
+	mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
+	w := manyWorld{db: db, m: m, clock: clock}
+	w.task = enqueuePurposed(t, m, duyuruSend(true), mailer.RecipientInfo{FullName: "Uye", Email: "uye@example.com"})
+	next(db, m)
+	core.set(func(f *fakeVerdicts) { f.asked = nil })
+	clock.advance(time.Minute)
+	return w, core
+}
+
+// A notification of the club's announcements waits in the queue behind a duyuru
+// send: its send names no category, its type does, and core is asked about both
+// in one question.
+func TestANotificationOfTheAnnouncementsIsAskedWithTheNextRows(t *testing.T) {
+	captureMailerLogs(t)
+	zeynep := uuid.New()
+	w, core := sendAndNext(t, func(db *database.Store, m mailer.Transactional) {
+		task := enqueuePurposed(t, m, mailer.SendPurpose{}, mailer.RecipientInfo{FullName: "Zeynep", Email: "zeynep@example.com", Sub: &zeynep, UnsubscribeURL: personLink(zeynep.String())})
+		asNotification(t, db, task, "club.duyuru", false)
+	})
+	var taken []string
+	for range 4 {
+		taken = append(taken, w.turn(t)...)
+	}
+	slices.Sort(taken)
+	if !slices.Equal(taken, []string{"uye@example.com", "zeynep@example.com"}) {
+		t.Errorf("taken %v, want both", taken)
+	}
+	if asked := core.calls(); len(asked) != 1 || !strings.Contains(asked[0], "uye@example.com") || !strings.Contains(asked[0], zeynep.String()) {
+		t.Errorf("core asked %v, want one question about both", asked)
+	}
+}
+
+// Some rows of the lane have a send without a category. One waiting behind a
+// send core is asked about does not stop the question.
+func TestARowWithoutACategoryDoesNotStopTheQuestion(t *testing.T) {
+	captureMailerLogs(t)
+	for name, tc := range map[string]struct {
+		purpose  mailer.SendPurpose
+		category string // of the notification's type; empty is no notification
+		required bool
+		subless  bool
+	}{
+		"a send from before purposes":                 {},
+		"one to an address alone":                     {subless: true},
+		"an islem send":                               {purpose: islemSend()},
+		"a notification of the announcements":         {category: "club.duyuru"},
+		"one of them to an address alone":             {category: "club.duyuru", subless: true},
+		"a required notification of theirs":           {category: "club.duyuru", required: true},
+		"a notification with a category of its own":   {category: "events"},
+		"a required one with a category of its own":   {category: "events", required: true},
+		"a notification of its own, an address alone": {category: "events", subless: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, core := sendAndNext(t, func(db *database.Store, m mailer.Transactional) {
+				zeynep := uuid.New()
+				r := mailer.RecipientInfo{FullName: "Zeynep", Email: "zeynep@example.com", Sub: &zeynep, UnsubscribeURL: personLink(zeynep.String())}
+				if tc.subless {
+					r.Sub = nil
+				}
+				task := enqueuePurposed(t, m, tc.purpose, r)
+				if tc.category != "" {
+					asNotification(t, db, task, tc.category, tc.required)
+				}
+				var named int
+				if err := db.Conn.QueryRow(context.Background(), `SELECT count(category) FROM mail_tasks WHERE id = $1`, task).Scan(&named); err != nil || named != 0 {
+					t.Fatalf("the send names a category (%v): this test is about those that do not", err)
+				}
+			})
+			var taken []string
+			for range 4 {
+				taken = append(taken, w.turn(t)...)
+			}
+			slices.Sort(taken)
+			if !slices.Equal(taken, []string{"uye@example.com", "zeynep@example.com"}) || len(core.calls()) != 1 {
+				t.Errorf("taken %v, core asked %v; want both after one question", taken, core.calls())
+			}
+		})
+	}
+}
