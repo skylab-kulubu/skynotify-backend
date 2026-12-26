@@ -226,7 +226,7 @@ func TestAFailureDaysAgoIsNotCoreFailingSince(t *testing.T) {
 // would grow old before their rows come back.
 func TestAQuestionIsNeverCutToAFew(t *testing.T) {
 	manyWorlds(t, 40, 10, func(t *testing.T, w manyWorld) {
-		w.down(true)
+		w.answersAtMost(5)
 		for range 8 {
 			w.turn(t)
 			w.clock.advance(30 * time.Second)
