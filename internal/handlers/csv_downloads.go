@@ -209,7 +209,7 @@ var failureNotes = map[string]string{
 	mailer.FailurePermanent:  "Kalıcı ret",
 	mailer.FailureSuppressed: "Engellenen adres",
 	mailer.FailurePreference: "Almak istemiyor",
-	mailer.FailureSamePerson: "Aynı kişiye öteki adresinden gitti",
+	mailer.FailureSamePerson: "Aynı kişinin öteki adresi kullanıldı",
 	mailer.FailureReserved:   "Örnek adres",
 	mailer.FailureRender:     "Oluşturulamadı",
 	mailer.FailureCancelled:  "İptal",
