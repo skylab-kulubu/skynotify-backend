@@ -118,6 +118,9 @@ func TestAPanicInTheBulkTakeLeavesTheSystemLane(t *testing.T) {
 			logs := captureMailerLogs(t)
 			db, ids := pendingQueue(t, 1)
 			bulk := ids[0]
+			if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_queue SET priority = 0`); err != nil {
+				t.Fatal(err)
+			}
 			var system []uuid.UUID
 			if tc.system {
 				var id uuid.UUID
