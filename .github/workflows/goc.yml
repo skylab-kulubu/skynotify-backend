@@ -7,6 +7,10 @@ name: Migrations
 # "-- kilit: <tables>" header and verify file are well formed. The release train reads the report
 # (artifact goc-denetimi) of the main push run of the commit it ships.
 #
+# A pull request into another pull request's branch (a stacked one) is checked too, before it is
+# reviewed: only the migrations it brings itself make it red. It may not change its base's
+# migrations; those are changed in the base's own pull request.
+#
 # Their number against the branch the pull request goes into is the required check's (checks.yml,
 # sira). Checks does not run when only that branch changes, so it is compared again here then.
 on:
@@ -43,7 +47,6 @@ jobs:
         run: scripts/migration-order/check.sh HEAD^1
 
   goc:
-    if: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' }}
     permissions:
       contents: read
     uses: skylab-kulubu/e-skylab/.github/workflows/goc-denetimi.yml@c0dfba0da77b298373c419c6c9c5cafcbf79394f # v3.2.0
