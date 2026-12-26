@@ -17,6 +17,7 @@ SET lock_timeout = '5s';
 
 ALTER TABLE mail_queue
     ADD COLUMN person_sub UUID,
+    -- squawk-ignore ban-drop-constraint -- the same statement adds it back wider: every class it allowed still passes
     DROP CONSTRAINT mail_queue_failure_class_check,
     ADD CONSTRAINT mail_queue_failure_class_check CHECK (failure_class IN
         ('transient', 'permanent', 'suppressed', 'preference', 'same_person', 'reserved', 'render', 'cancelled', 'uncertain')) NOT VALID;
