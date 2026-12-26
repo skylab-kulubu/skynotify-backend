@@ -216,6 +216,15 @@ var failureNotes = map[string]string{
 	mailer.FailureUncertain:  "Gitmiş olabilir",
 }
 
+// preferenceNotes are FailurePreference's notes where the person did not say
+// no: no consent was given, or core cannot answer for the account.
+var preferenceNotes = map[string]string{
+	"suppressed: no_announcement_consent": "Duyuru izni yok",
+	"suppressed: no_promotional_consent":  "Tanıtım izni yok",
+	"preference: inactive":                "Hesabı kapalı",
+	"preference: ambiguous":               "Adres birden çok hesapta",
+}
+
 // recipientOutcome is a recipient's delivery and note cells.
 func recipientOutcome(row database.ListSendRecipientsCSVRow) (delivery, note string) {
 	switch row.Status {
@@ -239,6 +248,9 @@ func recipientOutcome(row database.ListSendRecipientsCSVRow) (delivery, note str
 	default:
 		delivery = "Gönderilemedi"
 	}
+	if note, ok := preferenceNotes[row.PreferenceError]; ok {
+		return delivery, note
+	}
 	return delivery, failureNotes[row.FailureClass]
 }
 
@@ -259,7 +271,7 @@ func yesNo(known, yes bool) string {
 //	@Description	The sends GET /mail_tasks lists with the same filters, every page, newest first, one a row with the totals GET /mail_tasks/report gives; a total SkyNotify no longer knows is an empty cell. _start, _end, _sort and _order are not read. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, how many rows, and the filters (of q and sent_by only that they were given). Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
-//	@Param			status		query		string				false	"Derived send status"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
+//	@Param			status		query		string				false	"Derived send status"	Enums(failed,skipped,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string				false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string				false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
 //	@Param			to			query		string				false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
@@ -292,7 +304,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	groupNames := map[uuid.UUID]*string{}
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
-		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Bekleyen", "Teslim", "Kalıcı ret",
+		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret",
 			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
@@ -394,7 +406,8 @@ func sendFiltersRecorded(filter database.CountMailTaskSendsParams) map[string]an
 var (
 	sendKindCells   = map[string]string{SendKindBulk: "Toplu", SendKindSingle: "Tekil", SendKindSystem: "Sistem"}
 	sendStatusCells = map[SendStatus]string{"sent": "Gönderildi", "sending": "Gönderiliyor", "failed": "Sorunlu",
-		"scheduled": "Zamanlandı", "fire_failed": "Gönderilemedi", "cancelled": "İptal edildi"}
+		"scheduled": "Zamanlandı", "fire_failed": "Gönderilemedi", "cancelled": "İptal edildi",
+		sendListedSkipped: "Gönderilmedi"}
 )
 
 // sendCells is a send's row, in DownloadSends' columns.
@@ -408,20 +421,26 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	return []csvfile.Cell{
 		csvfile.Time(item.CreatedAt, zone), csvfile.Text(textOf(item.TemplateName)), csvfile.Text(audienceName(item)),
 		csvfile.Text(sendKindCells[item.Kind]), csvfile.Text(sendStatusCells[shownStatus(item)]),
-		csvfile.Number(item.Recipients), csvfile.Number(item.Sent), csvfile.Number(item.Pending),
+		csvfile.Number(item.Recipients), csvfile.Number(item.Sent), csvfile.Number(item.Skipped), csvfile.Number(item.Pending),
 		countCell(item.Delivered), countCell(item.Undelivered), countCell(item.Refused), tracked, opened, clicked, countCell(item.Unsubscribed),
 	}
 }
 
 // shownStatus is the status a file names: a send's status is failed while the
 // rest of it still goes out once one recipient failed, and sent or failed when
-// it was cancelled on the way.
+// it was cancelled on the way. One whose every recipient was skipped is named
+// as the list files it (mail_task_list_status).
 func shownStatus(item SendReportItem) SendStatus {
 	switch {
 	case item.CancelledAt != nil:
 		return "cancelled"
 	case item.Pending > 0:
 		return "sending"
+	case item.Recipients > 0 && item.Skipped == item.Recipients:
+		if item.InboxWritten > 0 {
+			return SendStatusSent
+		}
+		return sendListedSkipped
 	}
 	return item.Status
 }
