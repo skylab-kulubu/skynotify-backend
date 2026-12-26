@@ -86,14 +86,13 @@ func TestNewsAddressClosure(t *testing.T) {
 	if at := closedAt(" Elif@Example.net "); at == nil || !at.Equal(elif) {
 		t.Errorf("the account's address: closed at %v, want %s", at, elif)
 	}
-	// Another address of theirs counts when a News mail went to it before the
-	// account was opened, as at a send; any other's record stops that address
-	// alone.
+	// Any other verified address of theirs counts alike, whatever mail it was
+	// closed from: Elif's a News mail, Deniz's none.
 	if at := closedAt("yeni@example.net", "elif@example.net"); at == nil || !at.Equal(elif) {
 		t.Errorf("the address before the account: closed at %v, want %s", at, elif)
 	}
-	if at := closedAt("yeni@example.net", "deniz@example.net"); at != nil {
-		t.Errorf("another address no News mail went to: closed at %s", at)
+	if at := closedAt("yeni@example.net", "deniz@example.net"); at == nil || !at.Equal(deniz) {
+		t.Errorf("another address no News mail went to: closed at %v, want %s", at, deniz)
 	}
 	if at := closedAt("deniz@example.net", "elif@example.net"); at == nil || !at.Equal(deniz) {
 		t.Errorf("two closed ones: closed at %v, want the later, %s", at, deniz)
@@ -135,6 +134,36 @@ func TestNewsAddressClosure(t *testing.T) {
 	})
 	if sent := w.post(bearer(t, yk, false, announcerRoles...), newsSend("ikinci", "members")); sent.status != fiber.StatusCreated || sent.result.Queued != 1 {
 		t.Errorf("turned on after closed_at: %d %s", sent.status, sent.raw)
+	}
+
+	// So do they about another address of theirs, one a News mail went to before
+	// they opened the account: the person's mail goes to another one meanwhile.
+	if err := w.store.Unsubscribe(ctx, "elif@example.net", unsubscribe.StreamDuyuru); err != nil {
+		t.Fatal(err)
+	}
+	const elifSub = "1a000000-0000-4000-8000-000000000061"
+	w.opened("elif@example.net", elifSub)
+	other := closedAt("yeni@example.net", "elif@example.net")
+	if other == nil {
+		t.Fatal("elif's other address is not closed")
+	}
+	for slug, step := range map[string]struct {
+		turnedOn time.Time
+		goes     int
+	}{"once-acmis": {other.Add(-time.Second), 0}, "sonra-acmis": {other.Add(time.Second), 1}} {
+		w.newRecord(slug)
+		w.audience("members", func([]news.Person) []news.Person {
+			elif := member(elifSub, "yeni@example.net", "SKY LAB hesabın olduğu için", "club:duyuru")
+			elif.TurnedOnAt = step.turnedOn
+			return []news.Person{elif, member("1a000000-0000-4000-8000-000000000002", "mehmet@example.org", "SKY LAB hesabın olduğu için", "club:duyuru")}
+		})
+		sent := w.post(bearer(t, yk, false, announcerRoles...), newsSend(slug, "members"))
+		if sent.status != fiber.StatusCreated {
+			t.Fatalf("%s: %d %s", slug, sent.status, sent.raw)
+		}
+		if n := w.count(`SELECT count(*) FROM mail_queue WHERE task_id = $1 AND recipient_sub = $2 AND status = 'pending'`, sent.result.ID, elifSub); n != step.goes {
+			t.Errorf("%s: %d mails, want %d", slug, n, step.goes)
+		}
 	}
 
 	// Core's service account alone: whether an address is closed is told to

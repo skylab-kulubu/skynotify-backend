@@ -4492,8 +4492,8 @@ WHERE stream = sqlc.arg(stream)::text
 -- or one with preference_checked_at) is no reason: it was read as the row was
 -- queued, and the row went past it because the person turned the category on
 -- themselves since (commonMailRow.unsubscribed); any other was written failed
--- then. One written within a minute of that still counts: the queueing may have
--- missed it.
+-- then. The preference check decides it again (preferenceCache.closed). One
+-- written within a minute of that still counts: the queueing may have missed it.
 -- name: GetUnsubscribedClaimedRows :many
 SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose, coalesce(mt.test_send, false)::boolean AS test_send
 FROM mail_queue q
@@ -4625,6 +4625,7 @@ SELECT q.id,
        q.created_at,
        q.preference_checked_at,
        (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
+       (mt.notification_id IS NOT NULL)::boolean AS notification,
        t.key,
        coalesce(t.system, false)::boolean AS system,
        mt.purpose,
@@ -4933,42 +4934,35 @@ FROM (SELECT COALESCE(q.recipient_sub,
           AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))) p
 WHERE p.recipient_sub IS NOT NULL;
 
--- The mailboxes a News send went to as those of members who had no account
--- (their rows name none), for core to say whose they are now: of_record says
--- this record has a row there (whether it counts as received is
--- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
--- when the announcements were last turned off there. An address that says
--- neither is left out.
+-- The mailboxes the News record of source_ref has a row to as those of members
+-- who had no account (their rows name none), for core to say whose they are now.
+-- Whether the record counts as received there is ListNewsSourcePeople's to say,
+-- once ReleaseNewsFailedRows ran.
 -- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.of_record, u.created_at AS closed_at
-FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
-             COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text), false)::boolean AS of_record
-      FROM mail_queue q
-      WHERE q.source_ref IS NOT NULL
-        AND q.recipient_sub IS NULL
-      GROUP BY 1) g
-         LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
-WHERE g.of_record
-   OR u.address IS NOT NULL
-ORDER BY g.address;
+SELECT DISTINCT lower(btrim(q.recipient_email))::text AS address
+FROM mail_queue q
+WHERE q.source_ref = sqlc.arg(source_ref)::text
+  AND q.recipient_sub IS NULL
+ORDER BY 1;
 
--- When News mail was last closed to an account, by the rule a News send leaves
--- them out with: the record of the account's own address, and of another
--- address of theirs a News mail went to before the account was opened
--- (ListNewsAddressesWithoutAccount). No row: it is open.
+-- When the announcements were last closed to an account: the latest record of
+-- any of its verified addresses, whatever mail it was closed from. No row: they
+-- are open.
 -- name: GetNewsAddressClosure :one
 SELECT u.created_at
 FROM mail_unsubscribes u
 WHERE u.stream = 'duyuru'
-  AND (u.address = sqlc.arg(address)::text
-    OR (u.address = ANY (sqlc.arg(other_addresses)::text[])
-        AND EXISTS (SELECT 1
-                    FROM mail_queue q
-                    WHERE lower(q.recipient_email) = u.address
-                      AND q.source_ref IS NOT NULL
-                      AND q.recipient_sub IS NULL)))
+  AND u.address = ANY (sqlc.arg(addresses)::text[])
 ORDER BY u.created_at DESC
 LIMIT 1;
+
+-- The addresses closed to the duyuru stream, and when: each closes it to
+-- whoever's it is now (unsubscribe.PeopleWhoClosed).
+-- name: ListClosedAddresses :many
+SELECT u.address, u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+ORDER BY u.address;
 
 -- The News send whose missing recipients are asked for (POST
 -- /v1/news_sends/{id}/resend-missing): what it was made of, whether its

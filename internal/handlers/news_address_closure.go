@@ -29,7 +29,7 @@ func NewNewsAddressClosureHandler(db *database.Store) *NewsAddressClosureHandler
 // Get godoc
 //
 //	@Summary		Since when News mail is closed to an account's addresses
-//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). core asks with the caller's own verified addresses, to show their communication preferences as the next News send would apply them: closed_at is when the person last closed the announcements from a mail's own link, for the address their mail goes to, or for another of theirs a News mail went to before they opened the account. A category they turned on themselves after that is open again. A bounced address is not in it: that is no choice of the person. Nothing is written and no address is logged.
+//	@Description	Application permission: only core's service account token (client credentials; client_id = azp = core) with skynotify:news:send. A person's token and another service's are refused with 403 whatever roles they hold (Kişinin token'ı rolü taşısa da 403 alır). core asks with the caller's own verified addresses, to show their communication preferences as the next send would apply them: closed_at is when the person last closed the announcements from a mail's own link, at any of these addresses. A category they turned on themselves after that is open again. A bounced address is not in it: that is no choice of the person. Nothing is written and no address is logged.
 //	@Tags			Servisler arası
 //	@Accept			json
 //	@Produce		json
@@ -48,14 +48,12 @@ func (h *NewsAddressClosureHandler) Get(c fiber.Ctx) error {
 	if err := c.Bind().Body(&params); err != nil {
 		return err
 	}
-	others := make([]string, len(params.OtherEmails))
-	for i, address := range params.OtherEmails {
-		others[i] = consent.NormalizeAddress(address)
+	addresses := []string{consent.NormalizeAddress(params.Email)}
+	for _, address := range params.OtherEmails {
+		addresses = append(addresses, consent.NormalizeAddress(address))
 	}
 	var answer NewsAddressClosure
-	closed, err := h.db.GetNewsAddressClosure(c.Context(), database.GetNewsAddressClosureParams{
-		Address: consent.NormalizeAddress(params.Email), OtherAddresses: others,
-	})
+	closed, err := h.db.GetNewsAddressClosure(c.Context(), addresses)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:

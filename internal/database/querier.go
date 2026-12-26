@@ -512,11 +512,10 @@ type Querier interface {
 	GetMailingListAddresses(ctx context.Context, mailListID uuid.UUID) ([]string, error)
 	GetMailingListById(ctx context.Context, id uuid.UUID) (MailingList, error)
 	GetMailingListByIdIncludingArchived(ctx context.Context, id uuid.UUID) (MailingList, error)
-	// When News mail was last closed to an account, by the rule a News send leaves
-	// them out with: the record of the account's own address, and of another
-	// address of theirs a News mail went to before the account was opened
-	// (ListNewsAddressesWithoutAccount). No row: it is open.
-	GetNewsAddressClosure(ctx context.Context, arg GetNewsAddressClosureParams) (time.Time, error)
+	// When the announcements were last closed to an account: the latest record of
+	// any of its verified addresses, whatever mail it was closed from. No row: they
+	// are open.
+	GetNewsAddressClosure(ctx context.Context, addresses []string) (time.Time, error)
 	// The News send whose missing recipients are asked for (POST
 	// /v1/news_sends/{id}/resend-missing): what it was made of, whether its
 	// content is still kept, and whether it, or any of its rows, is still to go out.
@@ -645,8 +644,8 @@ type Querier interface {
 	// or one with preference_checked_at) is no reason: it was read as the row was
 	// queued, and the row went past it because the person turned the category on
 	// themselves since (commonMailRow.unsubscribed); any other was written failed
-	// then. One written within a minute of that still counts: the queueing may have
-	// missed it.
+	// then. The preference check decides it again (preferenceCache.closed). One
+	// written within a minute of that still counts: the queueing may have missed it.
 	GetUnsubscribedClaimedRows(ctx context.Context, arg GetUnsubscribedClaimedRowsParams) ([]GetUnsubscribedClaimedRowsRow, error)
 	// Gives the claimed send up: it will not go out, and no row was written.
 	GiveUpSchedule(ctx context.Context, arg GiveUpScheduleParams) (int64, error)
@@ -723,6 +722,9 @@ type Querier interface {
 	ListBounceReaderStates(ctx context.Context) ([]ListBounceReaderStatesRow, error)
 	// Who downloaded a CSV file, newest first (idx_csv_downloads_created).
 	ListCSVDownloads(ctx context.Context, arg ListCSVDownloadsParams) ([]CsvDownload, error)
+	// The addresses closed to the duyuru stream, and when: each closes it to
+	// whoever's it is now (unsubscribe.PeopleWhoClosed).
+	ListClosedAddresses(ctx context.Context) ([]ListClosedAddressesRow, error)
 	ListDevices(ctx context.Context, userID uuid.UUID) ([]DeviceRegistration, error)
 	// The approved requests whose time has come, longest due first. Nothing is
 	// taken: whoever locks one and finds it still waiting sends it.
@@ -812,13 +814,11 @@ type Querier interface {
 	// Everyone on an internal list, as a send to it reads them when it queues
 	// its rows.
 	ListMailingListAudience(ctx context.Context, mailListID uuid.UUID) ([]ListMailingListAudienceRow, error)
-	// The mailboxes a News send went to as those of members who had no account
-	// (their rows name none), for core to say whose they are now: of_record says
-	// this record has a row there (whether it counts as received is
-	// ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
-	// when the announcements were last turned off there. An address that says
-	// neither is left out.
-	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]ListNewsAddressesWithoutAccountRow, error)
+	// The mailboxes the News record of source_ref has a row to as those of members
+	// who had no account (their rows name none), for core to say whose they are now.
+	// Whether the record counts as received there is ListNewsSourcePeople's to say,
+	// once ReleaseNewsFailedRows ran.
+	ListNewsAddressesWithoutAccount(ctx context.Context, sourceRef string) ([]string, error)
 	// The people an item of any send of a News record is in the inbox of: another
 	// send of the record writes them none. Read under LockNewsSource.
 	ListNewsInboxPeople(ctx context.Context, sourceRef string) ([]uuid.UUID, error)
