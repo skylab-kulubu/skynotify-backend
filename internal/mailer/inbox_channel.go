@@ -171,7 +171,9 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 			if refused == "" && gated {
 				refused = q.preferenceOf(row.RecipientSub, row.RecipientEmail).skip
 			}
-			if refused == "" && row.unsubscribed(unsubscribed) {
+			// Of a form's respondents Accounts says it, as the mail's own check
+			// does (settlePersons).
+			if refused == "" && inbox.Accounts == nil && row.unsubscribed(unsubscribed) {
 				refused = unsubscribedError
 			}
 			before, seen := outcome[sub]
