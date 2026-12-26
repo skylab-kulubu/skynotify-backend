@@ -769,7 +769,8 @@ WHERE id IN (SELECT id
 RETURNING *;
 
 -- The same for the bulk lane (lists, groups, approved sends), which reads
--- idx_mail_queue_pending_bulk. The process asks for no more rows than the
+-- idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+-- orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
@@ -787,7 +788,7 @@ WHERE id IN (SELECT id
              WHERE status = 'pending'
                AND priority <= 0
                AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at
+             ORDER BY next_attempt_at, created_at, id
              LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
 RETURNING *;
 
@@ -4588,10 +4589,11 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT sqlc.arg(max_rows)::int)
   AND q.channel = 'email'
-  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL);
+  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+ORDER BY q.next_attempt_at, q.created_at, q.id;
 
 -- Which of addresses the sends' mail goes, went or may have gone to, and whether
 -- (mailed) it is the one that went or was let go: a mail that goes by an
@@ -4697,9 +4699,10 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT sqlc.arg(max_rows)::int)
-  AND q.channel = 'email';
+  AND q.channel = 'email'
+ORDER BY q.next_attempt_at, q.created_at, q.id;
 
 -- name: SetClaimedRowsPreferenceCheckedAt :execrows
 UPDATE mail_queue

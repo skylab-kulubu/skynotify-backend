@@ -7,9 +7,10 @@ import (
 )
 
 // Each lane's take, the query as sqlc generated it from query.sql, reads its
-// own pending index in the order it takes rows (no sort): a lane's turn never
-// walks the other lane's rows (idx_mail_queue_pending_system,
-// idx_mail_queue_pending_bulk).
+// own pending index: a lane's turn never walks the other lane's rows
+// (idx_mail_queue_pending_system, idx_mail_queue_pending_bulk). The system
+// lane's gives the order it takes rows in (no sort); the bulk lane sorts the
+// rows due at one instant by their id, which its index does not hold.
 func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 	db := lifecycleStore(t)
 	ctx := context.Background()
@@ -32,7 +33,7 @@ func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 	}
 	defer func() { _, _ = conn.Exec(context.Background(), `RESET enable_seqscan`) }()
 	for query, index := range map[string]string{
-		processSystemQueueItems: "idx_mail_queue_pending_system",
+		processSystemQueueItems: "Index Scan using idx_mail_queue_pending_system",
 		processBulkQueueItems:   "idx_mail_queue_pending_bulk",
 	} {
 		rows, err := conn.Query(ctx, "EXPLAIN "+query, "skynotify-a-1", 3)
@@ -51,7 +52,8 @@ func TestEachLaneTakeReadsItsOwnIndex(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(plan.String(), "Index Scan using "+index) || strings.Contains(plan.String(), "Sort") {
+		sorts := strings.Contains(plan.String(), "Sort") && query == processSystemQueueItems
+		if !strings.Contains(plan.String(), index) || sorts {
 			t.Errorf("the take does not read %s in order:\n%s", index, plan.String())
 		}
 	}

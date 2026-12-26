@@ -220,7 +220,10 @@ başına bir istek, en çok 1000 alıcı, hangi gönderimden olurlarsa olsunlar.
 Dakikası dolan cevaplar da böyle toplu tazelenir. Ekibin form duyurusunda
 yanıtlayan, `club:duyuru` ile birlikte ekibin kendi kategorisinde de sorulur.
 core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250, 62, …),
-cevap verdikçe yeniden büyür.
+cevap verdikçe yeniden büyür. Büyüyen soru yine cevapsız kalırsa core'un son
+yetiştirdiği boya dönülür ve beş tur o boy geçilmez. Soru kırpılırken önce
+sıradakiler, sonra bekleyenler atılır; çıkmış adresler en son atılır, çünkü
+kimin oldukları bilinmeden o akışın hiçbir satırı gitmez.
 
 | Sonuç | |
 |---|---|
@@ -228,8 +231,8 @@ cevap verdikçe yeniden büyür.
 | `suppressed: no_announcement_consent` | hesapsız adres (haberde: artık yıl üyesinin olmayan adres) ya da kulüp üyesi de yıl üyesi de olmayan yanıtlayan, duyuru rızası yok: `failed`, atlanmış sayılır |
 | `suppressed: same_person` | form gönderimi aynı kişiye öteki adresinden gidiyor: `failed`, atlanmış sayılır |
 | `preference: opted_out`, `preference: inactive`, `preference: ambiguous` | haberde: adres artık bir hesabın ve core o hesaba bu kategoride gönderilemeyeceğini söylüyor: `failed`, atlanmış sayılır |
-| bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken yaşına göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
-| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
+| bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken beklediği süreye göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
+| `consent: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız (devre kesici açık): `failed`, belirsiz (atlanmış sayılmaz). Daha önce bütçe ya da duraklatma yüzünden beklediği süre sayılmaz; core cevap verince süre sıfırlanır, süreç yeniden başlayınca baştan sayılır. core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve kuyruğa alındıktan 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
 
 **core kapalıysa** bilinmeyen rıza yok sayılmaz: satır bekler, gönderilmez
 (kapalı yönde). core başarısız olunca 30 saniye sorulmaz (devre kesici).
@@ -323,7 +326,7 @@ en çok 5 saniyede sorulur ve satır bekler (rıza kapısının kalıbı). Kuyru
 | hâlâ `allowed` | gider; `preference_checked_at` turun hükmüyle güncellenir |
 | artık `allowed: false` | `failed`, `preference: <neden>`, gönderilmez |
 | bekler | hüküm henüz yok ya da core yanıt vermiyor: `pending`'e döner, deneme ve bütçe sayılmaz; core başarısızken (30 sn devre kesici) yaşına göre 1–15 dakika sonra |
-| `preference: unavailable` | core başarısızken satır 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz) |
+| `preference: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız: `failed`, belirsiz (atlanmış sayılmaz) |
 | `preference: category_unknown` | ekip kuyruğa alındıktan sonra silinmiş: `failed` (atlanmış sayılmaz) |
 
 Hesapsız satır (SkyNotify bağlantılı) core'u beklemez. Tur başına bir log
