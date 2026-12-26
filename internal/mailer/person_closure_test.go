@@ -14,7 +14,7 @@ import (
 )
 
 // personWorld is Ayşe with two verified addresses, uye@ (her mail goes there)
-// and okul@, both mailed News before she had an account; Deniz has one.
+// and okul@, neither of them ever mailed News; Deniz has one.
 type personWorld struct {
 	t       *testing.T
 	db      *database.Store
@@ -37,21 +37,7 @@ func newPersonWorld(t *testing.T) *personWorld {
 			"uye@example.com": ayseSub, "okul@example.com": ayseSub, "deniz@example.com": lastWordDeniz}}))
 	mailer.PrepareTurns(w.m, 50)
 	mailer.SetPreferenceTiming(w.m, time.Minute, 2*time.Second, 30*time.Second, 0, func() time.Time { return time.Now().Add(time.Duration(w.ahead.Load())) })
-	for _, address := range []string{"uye@example.com", "okul@example.com"} {
-		w.newsBeforeTheAccount(address)
-	}
 	return w
-}
-
-// newsBeforeTheAccount is a News mail that went to address while nobody's
-// account had it.
-func (w *personWorld) newsBeforeTheAccount(address string) {
-	w.t.Helper()
-	task := enqueuePurposed(w.t, w.m, islemSend(), mailer.RecipientInfo{FullName: "Uye", Email: address})
-	if _, err := w.db.Conn.Exec(context.Background(),
-		`UPDATE mail_queue SET status = 'sent', sent_at = now(), source_ref = 'news:eski' WHERE task_id = $1`, task); err != nil {
-		w.t.Fatal(err)
-	}
 }
 
 func (w *personWorld) closed(address string, at time.Time) {
@@ -59,13 +45,6 @@ func (w *personWorld) closed(address string, at time.Time) {
 	if _, err := w.db.Conn.Exec(context.Background(), `
 		INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ($1, 'duyuru', 'link', $2)
 		ON CONFLICT (address, stream) DO UPDATE SET created_at = excluded.created_at`, address, at); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-func (w *personWorld) open() {
-	w.t.Helper()
-	if _, err := w.db.Conn.Exec(context.Background(), `DELETE FROM mail_unsubscribes`); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -134,8 +113,10 @@ func (w *personWorld) expect(what, address string, queued map[string]uuid.UUID, 
 const leftTheStream = "suppressed: unsubscribed"
 
 // A person closes the announcements, not an address: closed at one of theirs,
-// every duyuru send stops at the others too, as a News send does and as the
-// Account Center shows it, until they turn the category on themselves.
+// from whatever mail and before they had an account or since, every duyuru send
+// stops at the others too, until they turn the category on themselves. So does
+// a News send (TestAnAnnouncementClosedBeforeTheAccountStopsNewsToo), and the
+// Account Center shows it.
 func TestAClosureIsThePersonsWhicheverAddressIsMailed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		closed, mailed string
@@ -159,30 +140,26 @@ func TestAClosureIsThePersonsWhicheverAddressIsMailed(t *testing.T) {
 			if taken := preferenceTurn(t, w.m); len(taken) != len(queued)+5 {
 				t.Errorf("sent %d, want the %d and Deniz's five", len(taken), len(queued))
 			}
-			test, err := w.m.SendTest(context.Background(), testMail(initialTemplate, duyuruSend(true), tc.mailed))
+			// The template cuts the name's first byte.
+			mail := testMail(initialTemplate, duyuruSend(true), tc.mailed)
+			mail.Sample.FullName = "Uye"
+			test, err := w.m.SendTest(context.Background(), mail)
 			if err != nil || test.Queued != 1 {
 				t.Errorf("a test mail once on: %+v %v", test, err)
 			}
 			w.turnedOn(ayseSub, time.Time{})
-			if test, err = w.m.SendTest(context.Background(), testMail(initialTemplate, duyuruSend(true), tc.mailed)); err != nil || test.Queued != 0 || test.Skipped[0] != mailer.TestSkipUnsubscribed {
+			if test, err = w.m.SendTest(context.Background(), mail); err != nil || test.Queued != 0 || test.Skipped[0] != mailer.TestSkipUnsubscribed {
 				t.Errorf("a test mail while closed: %+v %v", test, err)
 			}
 		})
 	}
 }
 
-// The two conditions a News send has hold here too: another address counts only
-// when a News mail went to it before the account, and one two accounts have is
-// nobody's.
-func TestAnotherAddressCountsAsInANewsSend(t *testing.T) {
+// An address two accounts have verified is nobody's: closed, it closes nothing at
+// another address of either.
+func TestTwoAccountsAddressClosesNobody(t *testing.T) {
 	w := newPersonWorld(t)
-	at := time.Now().Add(-2 * time.Hour)
-	w.core.set(func(f *fakeVerdicts) { f.accounts["kisisel@example.com"] = ayseSub.String() })
-	w.closed("kisisel@example.com", at)
-	w.expect("no News went there", "uye@example.com", w.sends("uye@example.com", &ayseSub), "pending", "")
-
-	w.open()
-	w.closed("okul@example.com", at)
+	w.closed("okul@example.com", time.Now().Add(-2*time.Hour))
 	w.core.set(func(f *fakeVerdicts) { f.ambiguous = map[string]bool{"okul@example.com": true} })
 	w.expect("two accounts'", "uye@example.com", w.sends("uye@example.com", &ayseSub), "pending", "")
 }
