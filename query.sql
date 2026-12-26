@@ -4902,21 +4902,14 @@ WHERE q.source_ref = sqlc.arg(source_ref)::text
   AND q.recipient_sub IS NULL
 ORDER BY 1;
 
--- When News mail was last closed to an account, by the rule a News send leaves
--- them out with: the record of the account's own address, and of another
--- address of theirs a News mail went to before the account was opened
--- (ListNewsAddressesWithoutAccount). No row: it is open.
+-- When the announcements were last closed to an account: the latest record of
+-- any of its verified addresses, whatever mail it was closed from. No row: they
+-- are open.
 -- name: GetNewsAddressClosure :one
 SELECT u.created_at
 FROM mail_unsubscribes u
 WHERE u.stream = 'duyuru'
-  AND (u.address = sqlc.arg(address)::text
-    OR (u.address = ANY (sqlc.arg(other_addresses)::text[])
-        AND EXISTS (SELECT 1
-                    FROM mail_queue q
-                    WHERE lower(q.recipient_email) = u.address
-                      AND q.source_ref IS NOT NULL
-                      AND q.recipient_sub IS NULL)))
+  AND u.address = ANY (sqlc.arg(addresses)::text[])
 ORDER BY u.created_at DESC
 LIMIT 1;
 
