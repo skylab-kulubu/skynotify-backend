@@ -185,8 +185,9 @@ func TestAPanicWhileCoreIsAskedIsAFailureOfCore(t *testing.T) {
 }
 
 // aPoisonRow is a send to 21 of whom one row makes the gates panic wherever they
-// read it: the row is due after from the others. The other twenty are mailed,
-// each once, soon; the poison row waits, and none is closed for it.
+// read it: the row is due from after the others. The other twenty are mailed,
+// each once: soon, but for the one taken along with it, a quarter of an hour
+// later. The poison row waits, and none is closed for it.
 func aPoisonRow(t *testing.T, from time.Duration, taken bool) {
 	const healthy = 20
 	manyWorlds(t, healthy+1, 4, func(t *testing.T, w manyWorld) {
@@ -205,7 +206,11 @@ func aPoisonRow(t *testing.T, from time.Duration, taken bool) {
 			}
 		})
 		var mailed []string
-		for range 40 {
+		// Twenty minutes: the poison row comes back once, and is put off again.
+		for turn := range 120 {
+			if turn == 40 && len(mailed) < healthy-1 {
+				t.Errorf("%d mailed in the first minutes, want all but the row taken with the poison one", len(mailed))
+			}
 			for _, row := range w.timedTurn() {
 				mailed = append(mailed, row.RecipientEmail)
 			}
