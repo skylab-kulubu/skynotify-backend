@@ -787,7 +787,7 @@ func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logg
 	c := m.preferenceCache
 	reading, cancel := context.WithTimeout(ctx, c.roundTimeout)
 	defer cancel()
-	rows, err := m.db.GetPreferenceGateNextRows(reading, nextRowsRead)
+	rows, err := m.db.GetPreferenceGateNextRows(reading, database.GetPreferenceGateNextRowsParams{After: m.lastSend(), MaxRows: nextRowsRead})
 	if err != nil {
 		logger.Warn().Err(err).Msg("Bulk preference check: the next rows not read, core is asked about the waiting ones alone")
 		return

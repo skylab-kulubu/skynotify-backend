@@ -384,6 +384,9 @@ type mailerImpl struct {
 	// (bulkSlotsFor), and takenBulk how many of taken are bulk rows.
 	bulkSlots int
 	takenBulk atomic.Int32
+	// bulkTurn is the created_at of the send that gave the last bulk row
+	// (nextBulk); the gates' fetches read it beside the dispatcher.
+	bulkTurn atomic.Pointer[time.Time]
 	// sendBudget bounds one SMTP send from dial to QUIT (SendBudget).
 	sendBudget time.Duration
 	// budget is the send budget all processes share (RateBudget); clock,
@@ -1471,7 +1474,7 @@ func (m *mailerImpl) drainQueue(ctx context.Context, logger *zerolog.Logger) boo
 
 	// The system lane's rows go to the workers before the bulk lane is
 	// taken: nothing the bulk lane waits for holds back a login code.
-	system := m.claim(ctx, logger, true, idle)
+	system := m.claimSystem(ctx, logger, idle)
 	if !m.dispatch(ctx, logger, system) {
 		return false
 	}
@@ -1516,25 +1519,15 @@ func (m *mailerImpl) dispatch(ctx context.Context, logger *zerolog.Logger, items
 	return true
 }
 
-// claim takes up to maxRows due rows of one lane for this process, outside
-// the send budget: the system lane always, the bulk lane when there is no
-// budget (claimBulk).
-func (m *mailerImpl) claim(ctx context.Context, logger *zerolog.Logger, systemLane bool, maxRows int) []database.MailQueue {
-	var items []database.MailQueue
-	var err error
-	if systemLane {
-		items, err = m.db.ProcessSystemQueueItems(ctx, database.ProcessSystemQueueItemsParams{
-			ClaimedBy: m.claimant,
-			MaxRows:   maxRows,
-		})
-	} else {
-		items, err = m.db.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{
-			ClaimedBy: m.claimant,
-			MaxRows:   maxRows,
-		})
-	}
+// claimSystem takes up to maxRows due rows of the system lane for this
+// process, outside the send budget.
+func (m *mailerImpl) claimSystem(ctx context.Context, logger *zerolog.Logger, maxRows int) []database.MailQueue {
+	items, err := m.db.ProcessSystemQueueItems(ctx, database.ProcessSystemQueueItemsParams{
+		ClaimedBy: m.claimant,
+		MaxRows:   maxRows,
+	})
 	if err != nil {
-		logger.Err(err).Bool("system_lane", systemLane).Msg("Failed to process queue items")
+		logger.Err(err).Bool("system_lane", true).Msg("Failed to process queue items")
 	}
 	return items
 }

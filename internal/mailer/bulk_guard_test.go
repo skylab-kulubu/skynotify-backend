@@ -618,10 +618,10 @@ func TestARowParkedAsItsSendIsResumedIsPutBackByTheReaper(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || rows[0].ID != retried {
+		if len(rows) != 1 || rows[0].MailQueue.ID != retried {
 			t.Fatalf("the take took %d rows, want the retried one", len(rows))
 		}
-		kept, err := mailer.SkipHeldTasks(ctx, m, q, rows)
+		kept, err := mailer.SkipHeldTasks(ctx, m, q, []database.MailQueue{rows[0].MailQueue})
 		if err != nil {
 			return err
 		}

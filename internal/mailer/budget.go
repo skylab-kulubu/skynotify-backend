@@ -221,6 +221,43 @@ func rowIDs(rows []database.MailQueue) []uuid.UUID {
 	return ids
 }
 
+// nextBulk takes up to maxRows due bulk rows, the sends that wait giving one in
+// turn. The turn goes on from the send that gave the last row, which this
+// process keeps in memory: at the send budget a take is often a single row, and
+// begun anew each time the turn would give every one of them to the same send.
+// Each process goes round on its own, and begins with the newest send. The turn
+// has gone on even if the take is rolled back or its rows wait for core: a send
+// none of whose rows can go does not hold up the others.
+func (m *mailerImpl) nextBulk(ctx context.Context, q *database.Queries, maxRows int) ([]database.MailQueue, error) {
+	taken, err := q.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{
+		ClaimedBy: m.claimant,
+		After:     m.lastSend(),
+		MaxRows:   maxRows,
+	})
+	if err != nil || len(taken) == 0 {
+		return nil, err
+	}
+	rows := make([]database.MailQueue, len(taken))
+	last := taken[0]
+	for i, row := range taken {
+		rows[i] = row.MailQueue
+		if row.Place > last.Place {
+			last = row
+		}
+	}
+	m.bulkTurn.Store(&last.SendCreatedAt)
+	return rows, nil
+}
+
+// lastSend is the send that gave this process its last bulk row, by its
+// created_at: the next turn goes on from it. Zero before the first.
+func (m *mailerImpl) lastSend() time.Time {
+	if at := m.bulkTurn.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
 // takeBulk is claimBulk's take; claimed is told the rows it claims.
 func (m *mailerImpl) takeBulk(ctx context.Context, logger *zerolog.Logger, maxRows int, claimed *[]uuid.UUID) []database.MailQueue {
 	var taken []database.MailQueue
@@ -235,10 +272,7 @@ func (m *mailerImpl) takeBulk(ctx context.Context, logger *zerolog.Logger, maxRo
 					return err
 				}
 			}
-			rows, err := q.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{
-				ClaimedBy: m.claimant,
-				MaxRows:   maxRows,
-			})
+			rows, err := m.nextBulk(ctx, q, maxRows)
 			if err != nil {
 				return err
 			}
@@ -299,10 +333,7 @@ func (m *mailerImpl) takeBulk(ctx context.Context, logger *zerolog.Logger, maxRo
 				Msg("Bulk lane at its send budget: its rows wait for room")
 			return nil
 		}
-		rows, err := q.ProcessBulkQueueItems(ctx, database.ProcessBulkQueueItemsParams{
-			ClaimedBy: m.claimant,
-			MaxRows:   room,
-		})
+		rows, err := m.nextBulk(ctx, q, room)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
