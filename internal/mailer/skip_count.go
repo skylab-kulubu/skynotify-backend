@@ -199,21 +199,14 @@ func (m *mailerImpl) CountSkips(ctx context.Context, p SkipCountParams) (SkipCou
 // answers went stale in between.
 func (m *mailerImpl) consentsNow(ctx context.Context, promotional, announcements []gatedRow) (verdict, error) {
 	cache := m.countConsents
-	v := cache.decide(promotional, announcements)
+	// The call's own: another one at the same time asks its own questions.
+	var needs consentNeeds
+	v := cache.decide(&needs, promotional, announcements)
 	if len(v.waiting) == 0 {
 		return v, nil
 	}
-	if err := m.fetchNeeds(ctx, cache); err != nil {
+	if err := m.fetchInto(ctx, cache, needs); err != nil {
 		return verdict{}, err
 	}
-	return cache.decide(promotional, announcements), nil
-}
-
-// fetchNeeds asks core at once for what cache noted.
-func (m *mailerImpl) fetchNeeds(ctx context.Context, cache *consentCache) error {
-	cache.mu.Lock()
-	needs := cache.needs
-	cache.needs = consentNeeds{}
-	cache.mu.Unlock()
-	return m.fetchInto(ctx, cache, needs)
+	return cache.decide(&consentNeeds{}, promotional, announcements), nil
 }

@@ -3,6 +3,7 @@ package mailer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -41,9 +42,12 @@ type fakeConsents struct {
 	// themselves; goneCategory is one core does not know any more.
 	turnedOn     map[string]time.Time
 	goneCategory string
+	// pause is how long an answer takes.
+	pause time.Duration
 }
 
 func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.Item, error) {
+	time.Sleep(f.pause)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "audience "+purpose)
@@ -60,6 +64,7 @@ func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.
 }
 
 func (f *fakeConsents) Matched(_ context.Context, category string, addresses []string) (map[string]consent.Match, error) {
+	time.Sleep(f.pause)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "resolve "+category+" "+strings.Join(addresses, ","))
@@ -486,6 +491,26 @@ func TestAListAnnouncementToAnAddressWithoutAnAccountNeedsTheConsent(t *testing.
 	}
 	if got := rowTo(t, db, group, "misafir@example.com"); got.error != "" {
 		t.Errorf("the group member: %+v", got)
+	}
+}
+
+// A notification states no purpose, so the consent of an address without an
+// account is not asked: core sent it to somebody who is, or was, a member, and
+// who closed the stream is held by the unsubscribe record.
+func TestANotificationToAnAddressWithoutAnAccountNeedsNoConsent(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := announcementCore()
+	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: core}, purposesOn())
+	task := enqueuePurposed(t, m, mailer.SendPurpose{}, mailer.RecipientInfo{FullName: "Misafir", Email: "misafir@example.com"})
+	if taken := gatedTurn(t, m); len(taken) != 1 {
+		t.Errorf("taken %d, want the notification's mail", len(taken))
+	}
+	if got := rowTo(t, db, task, "misafir@example.com"); got.error != "" {
+		t.Errorf("%+v, want it sent", got)
+	}
+	if asked := core.calls(); len(asked) != 0 {
+		t.Errorf("core asked %v", asked)
 	}
 }
 
@@ -1031,11 +1056,17 @@ func TestTheLastWordHoldsForTheMailAndTheInboxItem(t *testing.T) {
 	left := time.Now().Add(-16 * 24 * time.Hour)
 	for name, tc := range map[string]struct {
 		since, preferences bool
+		// alone: they answered with the address they left at and no other.
+		alone bool
+		want  int
 	}{
 		"left":                                   {preferences: true},
-		"left, then turned it on":                {since: true, preferences: true},
+		"left, then turned it on":                {since: true, preferences: true, want: 1},
 		"left, no preference check":              {},
-		"left, then turned it on, without check": {since: true},
+		"left, then turned it on, without check": {since: true, want: 1},
+		"one address, left, then turned it on":   {since: true, preferences: true, alone: true, want: 1},
+		// Without the check nobody tells the queue it is on again.
+		"one address, left, then turned it on, without check": {since: true, alone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := suppressionQueue(t)
@@ -1057,6 +1088,9 @@ func TestTheLastWordHoldsForTheMailAndTheInboxItem(t *testing.T) {
 			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, opts...)
 			mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, nil)
 			people := answeredWith(denizSchool, denizPrimary)
+			if tc.alone {
+				people = people[:1]
+			}
 			accounts, err := m.ResolveInboxAccounts(context.Background(), duyuruSend(true), people)
 			if err != nil {
 				t.Fatal(err)
@@ -1069,21 +1103,41 @@ func TestTheLastWordHoldsForTheMailAndTheInboxItem(t *testing.T) {
 				mailer.WaitPreferenceFetches(m)
 				mailer.WaitConsentFetches(m)
 			}
-			want := 0
-			if tc.since {
-				want = 1
+			if len(taken) != tc.want {
+				t.Errorf("%d mails, want %d", len(taken), tc.want)
 			}
-			if len(taken) != want {
-				t.Errorf("%d mails, want %d", len(taken), want)
-			}
-			if n := count(t, db, `SELECT count(*)::int FROM inbox_items WHERE task_id = '`+task.String()+`' AND user_id = '`+denizSub+`'`); n != want {
-				t.Errorf("%d items, want %d", n, want)
+			if n := count(t, db, `SELECT count(*)::int FROM inbox_items WHERE task_id = '`+task.String()+`' AND user_id = '`+denizSub+`'`); n != tc.want {
+				t.Errorf("%d items, want %d", n, tc.want)
 			}
 			if n := count(t, db, `SELECT count(*)::int FROM mail_queue WHERE status = 'pending'`); n != 0 {
 				t.Errorf("%d rows still wait", n)
 			}
 		})
 	}
+}
+
+// Calls at the same time each get their own questions answered: none takes
+// another's away and leaves it with nothing asked.
+func TestInboxAccountsAreResolvedSideBySide(t *testing.T) {
+	db := suppressionQueue(t)
+	if _, err := db.Conn.Exec(context.Background(), `INSERT INTO mail_unsubscribes (address, stream, source) VALUES ($1, 'duyuru', 'link')`, denizSchool); err != nil {
+		t.Fatal(err)
+	}
+	core := denizCore()
+	core.pause = 20 * time.Millisecond
+	m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
+	start := make(chan struct{})
+	var calls sync.WaitGroup
+	for i := range 24 {
+		calls.Go(func() {
+			<-start
+			if _, err := m.ResolveInboxAccounts(context.Background(), duyuruSend(true), answeredWith(fmt.Sprintf("kisi%d@example.com", i))); err != nil {
+				t.Errorf("call %d: %v", i, err)
+			}
+		})
+	}
+	close(start)
+	calls.Wait()
 }
 
 // While core does not answer whose an address closed meanwhile is, the person's

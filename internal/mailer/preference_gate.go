@@ -66,6 +66,9 @@ import (
 // also when unset) or on.
 const PreferenceEnv = "SKYNOTIFY_BULK_PREFERENCE"
 
+// announcementsType is how a notification type names clubAnnouncements.
+const announcementsType = "club.duyuru"
+
 const (
 	// preferencePageTimeout bounds one recipients:resolve call when a send is
 	// queued, preferenceSendTimeout all of them for one send.
@@ -463,7 +466,7 @@ type checkedRow struct {
 	key       string
 	recipient consent.Recipient
 	// closable: the closures apply (a notification has its own category, which
-	// they do not close). own is when the row's own address was closed, zero
+	// they do not close unless it is the club's announcements). own is when the row's own address was closed, zero
 	// while it is open.
 	closable bool
 	own      time.Time
@@ -595,8 +598,8 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 			missing[row.ID] = unsubscribeMissingError
 			continue
 		}
-		if askedAgain(row) {
-			checked = append(checked, m.checkedRowOf(row))
+		if asked, ok := m.checkedRowOf(row); ok {
+			checked = append(checked, asked)
 		}
 	}
 	if len(missing) == 0 && len(checked) == 0 {
@@ -653,21 +656,26 @@ func (m *mailerImpl) preferenceChecked(row database.GetPreferenceGateClaimedRows
 	return !row.SelfTest && LaneOf(m.lanes.purposeOf(row.Purpose), row.Key, row.System, Priority(row.Priority)) == LaneDuyuru
 }
 
-// askedAgain says core is asked about row again before it goes: a row core gave
-// a verdict about when it was queued, and one that knows its person (a news
-// send's, whose link came from core's audience).
-func askedAgain(row database.GetPreferenceGateClaimedRowsRow) bool {
-	return (row.PreferenceCheckedAt != nil || row.RecipientSub != nil) && row.Category != nil
-}
-
-// checkedRowOf is row, one core is asked about again, as decide reads it.
-func (m *mailerImpl) checkedRowOf(row database.GetPreferenceGateClaimedRowsRow) checkedRow {
+// checkedRowOf is row as decide reads it, when core is asked about it again
+// before it goes: a row core gave a verdict about when it was queued, and one
+// that knows its person (a news send's, whose link came from core's audience).
+// A notification's send names no category: its type does, and only the club's
+// announcements are asked about.
+func (m *mailerImpl) checkedRowOf(row database.GetPreferenceGateClaimedRowsRow) (checkedRow, bool) {
+	category, announcement := row.Category, !row.Notification
+	if row.NotificationCategory != nil && *row.NotificationCategory == announcementsType && !row.RequiredNotification {
+		asked := clubAnnouncements
+		category, announcement = &asked, true
+	}
+	if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || category == nil {
+		return checkedRow{}, false
+	}
 	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
 	if row.CreatedAt != nil {
 		gated.queued = *row.CreatedAt
 	}
-	return checkedRow{gatedRow: gated, category: *row.Category, closable: !row.Notification,
-		key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)}
+	return checkedRow{gatedRow: gated, category: *category, closable: announcement,
+		key: recipientKey(row.RecipientSub, row.RecipientEmail), recipient: askedRecipient(row.RecipientSub, row.RecipientEmail)}, true
 }
 
 // readClosures reads the duyuru stream's record as it is now: when each row's
@@ -774,10 +782,14 @@ func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logg
 	defer c.mu.Unlock()
 	for _, next := range rows {
 		row := database.GetPreferenceGateClaimedRowsRow(next)
-		if !m.preferenceChecked(row) || !askedAgain(row) || room[*row.Category] == 0 {
+		if !m.preferenceChecked(row) {
 			continue
 		}
-		checked, asked := m.checkedRowOf(row), needs[*row.Category]
+		checked, ok := m.checkedRowOf(row)
+		if !ok || room[checked.category] == 0 {
+			continue
+		}
+		asked := needs[checked.category]
 		if _, ok := asked[checked.key]; ok || c.lately(c.verdicts[verdictKey(checked.category, checked.key)].at) {
 			continue
 		}

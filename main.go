@@ -535,7 +535,7 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics), handlers.WithPush(pushMode)),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics), handlers.WithPush(pushMode), handlers.WithAddressLink(unsubscribeConfig.Link)),
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend:      newsHandler,
 		newsResults:   handlers.NewNewsResultsHandler(db, bounceReaderConfig.Mailboxes),

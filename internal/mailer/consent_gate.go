@@ -227,7 +227,8 @@ type consentCache struct {
 	accounts  map[string]cachedAccount
 	// openUntil: core failed, and is not asked again before then.
 	openUntil time.Time
-	// needs is what the last turns found unknown, for the next fetch.
+	// needs is what the dispatcher's last turns found unknown, for its next
+	// fetch; a caller that asks at once keeps its own (consentsNow).
 	needs consentNeeds
 	// fetching: a fetch is under way.
 	fetching bool
@@ -279,23 +280,23 @@ func (c *consentCache) fresh(at time.Time) bool { return !at.IsZero() && c.now()
 func (c *consentCache) lately(at time.Time) bool { return !at.IsZero() && c.now().Sub(at) < c.ttl/2 }
 
 // ask notes that whose address is is not known in category, for the next fetch.
-func (c *consentCache) ask(category, address string) {
-	if c.needs.addresses == nil {
-		c.needs.addresses = map[string]map[string]bool{}
+func (n *consentNeeds) ask(category, address string) {
+	if n.addresses == nil {
+		n.addresses = map[string]map[string]bool{}
 	}
-	if c.needs.addresses[category] == nil {
-		c.needs.addresses[category] = map[string]bool{}
+	if n.addresses[category] == nil {
+		n.addresses[category] = map[string]bool{}
 	}
-	c.needs.addresses[category][address] = true
+	n.addresses[category][address] = true
 }
 
 // askAbout notes row's address for the next fetch in every category its
 // decision may need: whose it is, and a respondent's send's own at once, so that
 // one who left and turned it on since does not wait for a second answer.
-func (c *consentCache) askAbout(row gatedRow) {
-	c.ask(row.asked(), row.address)
+func (n *consentNeeds) askAbout(row gatedRow) {
+	n.ask(row.asked(), row.address)
 	if row.respondent {
-		c.ask(cmp.Or(row.sendCategory, clubAnnouncements), row.address)
+		n.ask(cmp.Or(row.sendCategory, clubAnnouncements), row.address)
 	}
 }
 
@@ -401,8 +402,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 		return rows, nil, nil
 	}
 
-	v := m.consentCache.decide(promotional, announcements)
-	if err := m.settlePersons(ctx, q, m.consentCache, &v); err != nil {
+	needs := &m.consentCache.needs
+	v := m.consentCache.decide(needs, promotional, announcements)
+	if err := m.settlePersons(ctx, q, m.consentCache, needs, &v); err != nil {
 		return nil, nil, err
 	}
 	if v.members > 0 {
@@ -546,8 +548,9 @@ func (m *mailerImpl) consentNeedOf(f consentFacts) consentNeed {
 // isDuyuruPurpose says a send's purpose is duyuru.
 func isDuyuruPurpose(purpose *string) bool { return purpose != nil && *purpose == PurposeDuyuru }
 
-// decide sorts the rows by what the cache knows, and notes what it does not.
-func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
+// decide sorts the rows by what the cache knows, and notes in needs, which c's
+// lock guards when it is c's, what it does not.
+func (c *consentCache) decide(needs *consentNeeds, promotional, announcements []gatedRow) verdict {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v := verdict{held: map[uuid.UUID]string{}, links: map[uuid.UUID]string{}}
@@ -560,12 +563,12 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 		}
 		account, accountKnown := c.accountOf(row)
 		if !promotionalKnown {
-			c.needs.promotional = true
+			needs.promotional = true
 		}
 		// Whose a respondent's address is decides whether another of theirs
 		// goes.
 		if !accountKnown && row.respondent {
-			c.askAbout(row)
+			needs.askAbout(row)
 		}
 		if !promotionalKnown || (!accountKnown && row.respondent) {
 			v.waiting = append(v.waiting, row)
@@ -604,10 +607,10 @@ func (c *consentCache) decide(promotional, announcements []gatedRow) verdict {
 			v.held[row.id] = noAnnouncementConsentError
 		default:
 			if !accountKnown {
-				c.askAbout(row)
+				needs.askAbout(row)
 			}
 			if !invitedKnown {
-				c.needs.invited = true
+				needs.invited = true
 			}
 			v.waiting = append(v.waiting, row)
 		}
@@ -645,7 +648,7 @@ func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
 // or not. While core has not said whose a closed address is, or whether the
 // person turned the category on, the row waits. A bounce is an address's alone
 // and holds no other back.
-func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *consentCache, v *verdict) error {
+func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *consentCache, needs *consentNeeds, v *verdict) error {
 	// Also for those who only wait yet: whose the closed addresses are is then
 	// asked with whose theirs is, and they wait one turn, not two.
 	if len(v.persons) == 0 && !slices.ContainsFunc(v.waiting, func(row gatedRow) bool { return row.respondent }) {
@@ -662,7 +665,7 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	people := unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
-		account, known := c.ownerOf(clubAnnouncements, address)
+		account, known := c.ownerOf(needs, clubAnnouncements, address)
 		return account.Sub, known
 	})
 	for _, row := range v.persons {
@@ -672,7 +675,7 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *
 		}
 		if !at.IsZero() {
 			category := cmp.Or(row.sendCategory, clubAnnouncements)
-			account, known := c.ownerOf(category, row.address)
+			account, known := c.ownerOf(needs, category, row.address)
 			if !known {
 				v.waiting = append(v.waiting, row)
 				continue
@@ -695,11 +698,11 @@ func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *
 
 // ownerOf is what core said of address in category; not known, it is noted for
 // the next fetch.
-func (c *consentCache) ownerOf(category, address string) (account cachedAccount, known bool) {
+func (c *consentCache) ownerOf(needs *consentNeeds, category, address string) (account cachedAccount, known bool) {
 	address = consent.NormalizeAddress(address)
 	account, known = c.accounts[verdictKey(category, address)]
 	if known = known && c.fresh(account.at); !known {
-		c.ask(category, address)
+		needs.ask(category, address)
 	}
 	return account, known
 }
