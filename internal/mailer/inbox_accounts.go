@@ -80,21 +80,22 @@ func (m *mailerImpl) ResolveInboxAccounts(ctx context.Context, purpose SendPurpo
 		if len(v.waiting) > 0 {
 			return nil, unavailable(nil)
 		}
-		if err := m.settlePersons(ctx, m.db.Queries, m.countConsents, &v); err != nil {
-			return nil, err
-		}
 		// Asked at once: whose the closed addresses are, then whether those
 		// people turned the category on since.
-		for round := 0; len(v.waiting) > 0; round++ {
+		for round := 0; ; round++ {
+			var needs consentNeeds
+			v.waiting = nil
+			if err := m.settlePersons(ctx, m.db.Queries, m.countConsents, &needs, &v); err != nil {
+				return nil, err
+			}
+			if len(v.waiting) == 0 {
+				break
+			}
 			if round == 2 {
 				return nil, unavailable(nil)
 			}
-			if err := m.fetchNeeds(ctx, m.countConsents); err != nil {
+			if err := m.fetchInto(ctx, m.countConsents, needs); err != nil {
 				return nil, unavailable(err)
-			}
-			v.waiting = nil
-			if err := m.settlePersons(ctx, m.db.Queries, m.countConsents, &v); err != nil {
-				return nil, err
 			}
 		}
 	}

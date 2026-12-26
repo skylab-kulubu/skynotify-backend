@@ -220,7 +220,9 @@ bağlı okul adresi, doğrulanmış kişisel adres).
 olan her yanıtlayana. İzin gönderim anında bir kez okunur: sonradan izin veren
 postayı alabilir, öğe almaz; sonradan geri çekenin öğesi durur. core yanıt
 vermezse gönderim yapılmaz (`503 send.inbox_accounts_unavailable`), kaynak
-tüketilmez. Kanalı her kopya bu sürüme geçince açın: eski kopya onaylanan isteği
+tüketilmez. Çıktığı adresinden başka adresle yanıtlamamış kişi duyuruyu sonradan
+açtıysa, `SKYNOTIFY_BULK_PREFERENCE` kapalıyken ona posta gitmez, öğe de
+yazılmaz. Kanalı her kopya bu sürüme geçince açın: eski kopya onaylanan isteği
 yalnız postayla gönderir.
 
 **Kutusu olmayanlar.** Dahili liste ve tek alıcı yalnız adres

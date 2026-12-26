@@ -409,7 +409,7 @@ kişi ve deneme postası ona bakar, Hesap Merkezi'nin anahtarı da bunu gösteri
   haberde ayrı soruda (toplam en çok 30 saniye), dağıtıcıda tür başına en çok
   dakikada bir, işlemden sonra ve arka planda (tur başına 5 saniye). core cevap
   vermezse gönderim kuyruğa girmez (503), kuyruktaki satır bekler.
-- `SKYNOTIFY_BULK_PREFERENCE=off` iken haber dışındaki gönderimde core'a
+- `SKYNOTIFY_BULK_PREFERENCE=off` iken haber ve form dışındaki gönderimde core'a
   sorulmaz; yalnız postanın gittiği adresin kaydı geçerlidir.
 - Sınır: kuyruğa alınırken hesabı olmayan adres giderken yeniden sorulmaz,
   yoksa hesapsız herkesin postası core'u beklerdi. Adres kuyrukta beklerken

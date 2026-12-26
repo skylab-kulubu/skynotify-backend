@@ -157,10 +157,14 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 		if err != nil {
 			return nil, err
 		}
-		// Whoever answered a form with two addresses gets the item when one of
-		// them has the consent, and none when they left or turned the category
-		// off at either: that is the person's no, as it is for the mail.
-		outcome := make(map[uuid.UUID]string, len(rows))
+		// Whoever answered a form with two addresses gets the item when the
+		// mail may go to one of them, and none when they left or turned the
+		// category off: that is the person's no, as it is for the mail.
+		type decision struct {
+			refused   string
+			personsNo bool
+		}
+		outcome := make(map[uuid.UUID]decision, len(rows))
 		var order []uuid.UUID
 		for _, row := range rows {
 			sub, refused := inbox.personOf(row)
@@ -171,22 +175,24 @@ func (q *queue) writeInbox(ctx context.Context, taskID uuid.UUID, inbox *InboxSe
 			if refused == "" && gated {
 				refused = q.preferenceOf(row.RecipientSub, row.RecipientEmail).skip
 			}
-			// Of a form's respondents Accounts says it, as the mail's own check
-			// does (settlePersons).
-			if refused == "" && inbox.Accounts == nil && row.unsubscribed(unsubscribed) {
-				refused = unsubscribedError
+			personsNo := refused != "" && refused != noAnnouncementConsentError
+			// Of a form's respondents Accounts says who left (settlePersons):
+			// a closed address of someone it lets through only gets no mail
+			// itself, as without the bulk preference check, which alone knows
+			// they turned the category on since.
+			if refused == "" && row.unsubscribed(unsubscribed) {
+				refused, personsNo = unsubscribedError, inbox.Accounts == nil
 			}
 			before, seen := outcome[sub]
 			if !seen {
 				order = append(order, sub)
 			}
-			personsNo := refused != "" && refused != noAnnouncementConsentError
-			if !seen || before == noAnnouncementConsentError || before == "" && personsNo {
-				outcome[sub] = refused
+			if !seen || !before.personsNo && (personsNo || refused == "") {
+				outcome[sub] = decision{refused, personsNo}
 			}
 		}
 		for _, sub := range order {
-			switch refused := outcome[sub]; {
+			switch refused := outcome[sub].refused; {
 			case refused == preferenceErrorPrefix+consent.ReasonInactive:
 				counts.Skipped.Disabled++
 			case refused == noAnnouncementConsentError:
