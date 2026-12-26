@@ -78,7 +78,8 @@ type mailHandlerImpl struct {
 	// Edits the scheduled News sends; nil edits none.
 	newsSchedules NewsSchedules
 	// Whether a send may name the inbox channel (MANUAL_INBOX_CHANNEL).
-	manualInbox bool
+	manualInbox  bool
+	inboxMetrics *InboxMetrics
 	// Whether a Mail onayı request may ask for a time
 	// (SKYNOTIFY_NEWS_APPROVAL_SCHEDULE).
 	approvalSchedule bool
@@ -859,8 +860,8 @@ func (h *mailHandlerImpl) GetTaskQueueItems(c fiber.Ctx) error {
 // not kept past the send.
 type QueueItem struct {
 	database.GetMailQueueItemsByTaskIdRow
-	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
-	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
+	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, same_person, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
+	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,same_person,reserved,render,cancelled,uncertain"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`
 }

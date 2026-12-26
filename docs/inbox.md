@@ -163,7 +163,8 @@ Kapalıyken `inbox` isteyen istek `400 send.inbox_not_enabled` alır, ötekiler
 eskisi gibidir (`channels: ["sms"]` bile yok sayılır).
 
 `POST /v1/mail_tasks` (Keycloak grubuna), `POST /v1/mail_tasks/scheduled/list`
-(gruba) ve `POST /v1/news_sends`:
+(gruba), `POST /v1/mail_tasks/form-source` (formu yanıtlayanlara) ve
+`POST /v1/news_sends`:
 
 ```json
 {
@@ -203,7 +204,26 @@ giden haber aynı kitleye sonradan postalanamaz (`409 news_send.already_sent`).
 Haberde kitleyi core verir ve adressiz üyeyi saymaz: ona öğe de gitmez.
 Tercihler, postada olduğu gibi, `SKYNOTIFY_BULK_PREFERENCE` açıkken sorulur.
 
-**Kutusu olmayanlar.** Dahili liste, tek alıcı ve Forms kaynağı yalnız adres
+**Forms kaynağı.** Yanıtlayanlar adresleriyle bilinir; hesaplarını gönderimden
+hemen önce core söyler. Yalnız hesabın doğrulanmış adresi eşleşir (ana adres,
+bağlı okul adresi, doğrulanmış kişisel adres).
+
+| Yanıtlayan | Öğe |
+|---|---|
+| hesabı olan | yazılır; iki adresiyle yanıtladıysa bir tane |
+| hesabı olmayan ya da adresi iki hesapta görünen | yazılmaz (`no_account`) |
+| hesabı kapalı | yazılmaz (`disabled`) |
+| `duyuru`'da: cevap verdiği adreslerden birinden çıkmış ya da kategoriyi kapatmış | posta gitmez, öğe de yazılmaz (`preference`) |
+| `duyuru`'da: Member ya da yıl üyesi değil, duyuru izni de yok | posta gitmez, öğe de yazılmaz (`no_consent`) |
+
+`islem` gönderiminde izin aranmaz: posta her yanıtlayana gider, öğe de hesabı
+olan her yanıtlayana. İzin gönderim anında bir kez okunur: sonradan izin veren
+postayı alabilir, öğe almaz; sonradan geri çekenin öğesi durur. core yanıt
+vermezse gönderim yapılmaz (`503 send.inbox_accounts_unavailable`), kaynak
+tüketilmez. Kanalı her kopya bu sürüme geçince açın: eski kopya onaylanan isteği
+yalnız postayla gönderir.
+
+**Kutusu olmayanlar.** Dahili liste ve tek alıcı yalnız adres
 taşır: `400 send.inbox_needs_accounts` (Mail onayına sunulurken de). core'da
 onaylanan haber (`POST /v1/news_sends/approved`)
 `400 send.inbox_not_supported`. Ticari içerikli gönderim
@@ -211,7 +231,8 @@ onaylanan haber (`POST /v1/news_sends/approved`)
 hemen yazılır.
 
 **Mail onayından geçen gönderim.** `POST /v1/mail_approvals` bir Keycloak
-grubuna ya da ekiplere (`team_ids`, serbest duyuru dahil) sunulurken aynı
+grubuna, bir Forms kaynağına ya da ekiplere (`team_ids`, serbest duyuru dahil)
+sunulurken aynı
 `channels` ve `inbox`'ı alır.
 
 - Onaylayan `GET /v1/mail_approvals/{id}` yanıtında `channels`'ı, `inbox`

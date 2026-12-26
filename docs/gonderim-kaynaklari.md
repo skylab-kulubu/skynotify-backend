@@ -382,6 +382,8 @@ bildirmez. `GET /v1/form_mail_sources/{id}` yalnız sahibine, `no-store` ile
 kaynak bilgisini verir. Hazırlanan kaynak 30 dakika içinde sahibince
 `POST /v1/mail_tasks/form-source` ile doğrudan gönderilir veya mevcut
 `POST /v1/mail_approvals` isteğindeki `form_source_id` ile onaya sunulur.
+Kutu kanalı açıksa ikisi de `channels` ve `inbox` alır
+([inbox.md](inbox.md#elle-gönderim-manual_inbox_channel)).
 Doğrudan gönderim, liste gibi, `skynotify:mails:write` ister; tekil postalar
 için olan `skynotify:mails:send` yetmez (403), o rolü tutan kaynağı onaya sunar.
 Onay mevcut şablon okuma ve onay rollerini kullanır.

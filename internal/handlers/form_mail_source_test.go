@@ -13,11 +13,11 @@ import (
 
 func TestFormSourceCanonicalConsumeHashBindsTargetContentAndTracking(t *testing.T) {
 	id := uuid.New()
-	a, err := formSourceRequestHash("approval", id, []byte(`{"a":1,"b":{"z":2,"x":3}}`), false, mailer.SendPurpose{})
+	a, err := formSourceRequestHash("approval", id, []byte(`{"a":1,"b":{"z":2,"x":3}}`), false, mailer.SendPurpose{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := formSourceRequestHash("approval", id, []byte(`{ "b":{"x":3,"z":2},"a":1 }`), false, mailer.SendPurpose{})
+	b, err := formSourceRequestHash("approval", id, []byte(`{ "b":{"x":3,"z":2},"a":1 }`), false, mailer.SendPurpose{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,13 +29,27 @@ func TestFormSourceCanonicalConsumeHashBindsTargetContentAndTracking(t *testing.
 		body     []byte
 		tracking bool
 	}{{"direct", []byte(`{"a":1,"b":{"x":3,"z":2}}`), false}, {"approval", []byte(`{"a":2}`), false}, {"approval", []byte(`{"a":1,"b":{"x":3,"z":2}}`), true}} {
-		h, err := formSourceRequestHash(other.kind, id, other.body, other.tracking, mailer.SendPurpose{})
+		h, err := formSourceRequestHash(other.kind, id, other.body, other.tracking, mailer.SendPurpose{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if bytes.Equal(a, h) {
 			t.Fatal("different consume request accepted as retry")
 		}
+	}
+	inbox := &mailer.InboxSend{Message: mailer.InboxMessage{Title: "Buluşma"}}
+	hashes := [][]byte{a}
+	for _, asked := range []*mailer.InboxSend{inbox, {Message: inbox.Message, Only: true}, {Message: mailer.InboxMessage{Title: "Başka"}}} {
+		h, err := formSourceRequestHash("approval", id, []byte(`{"a":1,"b":{"x":3,"z":2}}`), false, mailer.SendPurpose{}, asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range hashes {
+			if bytes.Equal(h, other) {
+				t.Fatal("another inbox channel accepted as retry")
+			}
+		}
+		hashes = append(hashes, h)
 	}
 }
 

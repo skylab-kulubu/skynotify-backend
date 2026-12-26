@@ -5,7 +5,7 @@ import "slices"
 // SendChannels is where a send goes: mail, the in-app inbox of the people of
 // its audience, or both (docs/inbox.md, "Elle gönderim").
 type SendChannels struct {
-	// email, inbox, or both; left out, email. inbox writes one item to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience whose account is known, by the mail's own rules about the person (a category turned off, an unsubscribe, an inactive account), and to who has no usable address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available); off, asking for it is 400 send.inbox_not_enabled.
+	// email, inbox, or both; left out, email. inbox writes one item to the in-app inbox (Bildirimlerim, sky-app) of each person of the audience whose account is known, by the mail's own rules about the person (a category turned off, an unsubscribe, an inactive account, a Forms respondent's missing announcement consent), and to who has no usable address too. ["inbox"] alone queues no mail. Only while SkyNotify's inbox channel is on (MANUAL_INBOX_CHANNEL; GET /mail_tasks/tracking-mode inbox_available); off, asking for it is 400 send.inbox_not_enabled.
 	Channels []string `json:"channels" enums:"email,inbox"`
 	// What the items say; only with inbox among the channels.
 	Inbox *InboxText `json:"inbox" extensions:"x-nullable"`

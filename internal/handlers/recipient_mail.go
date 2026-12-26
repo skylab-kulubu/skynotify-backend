@@ -49,7 +49,7 @@ type RecipientMail struct {
 	// pending, processing, sent or failed.
 	Status string `json:"status" enums:"pending,processing,sent,failed"`
 	// A failed row's class (docs/delivery-failures.md); null unless status is failed.
-	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,reserved,render,cancelled,uncertain"`
+	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,same_person,reserved,render,cancelled,uncertain"`
 	// Why it failed or was skipped (the relay's reply, suppressed:…, preference: …, reserved_domain:…, cancelled); null otherwise. Account erasure empties it.
 	Error *string `json:"error"`
 	// The row's error before a retry of its send's failures last put it back to pending; null for a row never put back. Account erasure empties it; the recipient retention run masks any address in it.
@@ -106,7 +106,7 @@ type RecipientMailEvent struct {
 	RecipientMatched *bool `json:"recipient_matched,omitempty"`
 	// suppressed: the codes of the failure (5.1.1, RCPT TO 550 5.1.1), never the text.
 	ReasonCode *string `json:"reason_code,omitempty"`
-	// skipped: the row's failure class (suppressed, preference, reserved or cancelled).
+	// skipped: the row's failure class (suppressed, preference, same_person, reserved or cancelled).
 	Reason *string `json:"reason,omitempty"`
 	// open and click: the client class the request looked like.
 	SourceClass *string `json:"source_class,omitempty" enums:"apple_proxy_likely,google_proxy,yahoo_proxy,microsoft,scanner_likely,mail_client,browser,unknown"`

@@ -598,10 +598,15 @@ type Querier interface {
 	// unique_clickers is null, as GetTrackingReport has it, for a send with
 	// links none of which has a role: its totals were counted on every link.
 	GetRetainedTrackingReport(ctx context.Context, taskID uuid.UUID) ([]byte, error)
-	// Which of addresses the sends' mail goes, went or may have gone to: an account's
-	// announcement consent does not carry a mail to the person's other address when
-	// its own is one of them (internal/mailer/consent_gate.go, settlePersons).
+	// Which of addresses the sends' mail goes, went or may have gone to, and whether
+	// (mailed) it is the one that went or was let go: a mail that goes by an
+	// account's announcement consent alone waits for the row of the address the
+	// consent mails (internal/mailer/one_mail_a_person.go, consentedRows).
 	GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error)
+	// The sends' addresses that left the duyuru stream, whatever became of their
+	// rows: whoever left at one address gets the send at no other
+	// (internal/mailer/consent_gate.go, settlePersons).
+	GetSendClosedAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendClosedAddressesRow, error)
 	// The people the sends let a mail go to already, whatever became of it, and by
 	// which row (internal/mailer/one_mail_a_person.go).
 	GetSendPeople(ctx context.Context, arg GetSendPeopleParams) ([]GetSendPeopleRow, error)
