@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -309,14 +310,16 @@ func TestSendRecipientsSearchAndSkipped(t *testing.T) {
 	app, _ := searchApp(t)
 	base := "/v1/mail_tasks/" + searchSendD + "/queue"
 	for query, want := range map[string][]string{
-		"":                            {"ali@uzak.example.net", "zeynep@ornek.example.net"},
-		"?status=failed":              {"ali@uzak.example.net", "zeynep@ornek.example.net"},
-		"?status=skipped":             {"zeynep@ornek.example.net"},
-		"?q=ZEYNEP":                   {"zeynep@ornek.example.net"},
-		"?q=uzak.example":             {"ali@uzak.example.net"},
-		"?q=ali&status=skipped":       {},
-		"?status=sent":                {},
-		"?q=can&status=failed&_end=5": {"ali@uzak.example.net"},
+		"":                             {"ali@uzak.example.net", "zeynep@ornek.example.net"},
+		"?status=failed":               {"ali@uzak.example.net", "zeynep@ornek.example.net"},
+		"?status=skipped":              {"zeynep@ornek.example.net"},
+		"?status=not_reached":          {"ali@uzak.example.net"},
+		"?q=zeynep&status=not_reached": {},
+		"?q=ZEYNEP":                    {"zeynep@ornek.example.net"},
+		"?q=uzak.example":              {"ali@uzak.example.net"},
+		"?q=ali&status=skipped":        {},
+		"?status=sent":                 {},
+		"?q=can&status=failed&_end=5":  {"ali@uzak.example.net"},
 	} {
 		status, raw, total := searchGet(t, app, searchReader, base+query)
 		if status != 200 {
@@ -418,9 +421,121 @@ func TestSkippedRecipientsAreWhatTheSendStatusLeavesOut(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("%q: %d %s", failure, code, raw)
 		}
+		_, _, tried := searchGet(t, app, searchReader, "/v1/mail_tasks/"+id+"/queue?status=not_reached")
 		skipped := total == "1"
+		if skipped == (tried == "1") {
+			t.Errorf("%q: %s skipped and %s not reached, want one of the two", failure, total, tried)
+		}
 		if skipped == (status == "failed") {
 			t.Errorf("%q: mail_task_status %s, in skipped %v: the two lists differ", failure, status, skipped)
+		}
+	}
+}
+
+// A mail that went out and came back did not reach: not_reached lists it
+// beside the failed ones, though its row is sent.
+func TestNotReachedRecipientsIncludeTheReturnedMail(t *testing.T) {
+	app, _, _ := csvApp(t)
+	status, raw, total := searchGet(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/queue?status=not_reached")
+	if status != 200 || total != "1" || !strings.Contains(raw, "uye5@ornek.example.net") {
+		t.Errorf("%d, X-Total-Count %s: %s; want uye5 alone", status, total, raw)
+	}
+}
+
+// A send whose every recipient was skipped on purpose is no trouble: it is
+// not among the failed, in the list, the summary's count or the file, but has
+// a filter and a count of its own. Its own status is still failed, for a
+// panel that knows no other word. One recipient tried and failed keeps the
+// send among the failed.
+func TestASendWithOnlySkippedRecipientsIsNotAmongTheFailed(t *testing.T) {
+	app, _, exec := csvApp(t)
+	// N: reserved, no consent, an inactive account, and one mailed at another address. D: one cancelled, one refused.
+	exec(`DELETE FROM mail_queue WHERE task_id = $1`, searchSendN)
+	exec(`INSERT INTO mail_queue (task_id, recipient_full_name, recipient_email, subject, body, status, error, priority)
+	      SELECT $1, 'Atlanan ' || n, 'atlanan' || n || '@ornek.example.net', '', '', 'failed', reason, 0
+	      FROM unnest(ARRAY ['reserved_domain: not sent', 'suppressed: no_announcement_consent', 'preference: inactive', 'suppressed: same_person'])
+	               WITH ORDINALITY AS r (reason, n)`, searchSendN)
+
+	for query, want := range map[string]string{
+		"?status=failed": "D", "?status=skipped": "N",
+		"?status=failed&_sort=open_rate": "D", "?status=skipped&_sort=open_rate": "N",
+	} {
+		status, raw, total := searchGet(t, app, searchReader, "/v1/mail_tasks"+query)
+		if status != 200 || letters(t, raw) != want || total != "1" {
+			t.Errorf("%s: %d, X-Total-Count %s: %s; want %s", query, status, total, raw, want)
+		}
+	}
+
+	type counts struct {
+		Failed   int64 `json:"failed"`
+		Skipped  int64 `json:"skipped"`
+		Reserved int64 `json:"reserved"`
+	}
+	for id, want := range map[string]struct {
+		status string
+		counts counts
+	}{
+		searchSendN: {"failed", counts{Failed: 4, Skipped: 4, Reserved: 1}},
+		searchSendD: {"failed", counts{Failed: 2, Skipped: 1}},
+		searchSendA: {"sent", counts{}},
+	} {
+		var send struct {
+			Status string `json:"status"`
+			Counts counts `json:"recipient_counts"`
+		}
+		status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/"+id)
+		if err := json.Unmarshal([]byte(raw), &send); status != 200 || err != nil {
+			t.Fatalf("%d %v %s", status, err, raw)
+		}
+		if send.Status != want.status || send.Counts != want.counts {
+			t.Errorf("send %s: %+v, want %+v", sendLetter[id], send, want)
+		}
+	}
+
+	var summary struct {
+		SendCounts struct {
+			Failed  int64 `json:"failed"`
+			Skipped int64 `json:"skipped"`
+		} `json:"send_counts"`
+	}
+	status, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/summary")
+	if err := json.Unmarshal([]byte(raw), &summary); status != 200 || err != nil {
+		t.Fatalf("%d %v %s", status, err, raw)
+	}
+	if got := summary.SendCounts; got.Failed != 1 || got.Skipped != 1 {
+		t.Errorf("send_counts: %+v, want one failed and one skipped", got)
+	}
+
+	// Cancelled before any mail went out it is a cancelled send, and one that
+	// wrote inbox items went out: the list, the count and the file agree.
+	for _, tc := range []struct{ change, status, cell string }{
+		{`SET cancelled_at = NULL`, "skipped", "Gönderilmedi"},
+		{`SET inbox_counts = '{"written": 40}'`, "sent", "Gönderildi"},
+		{`SET cancelled_at = now()`, "cancelled", "İptal edildi"},
+	} {
+		exec(`UPDATE mail_tasks `+tc.change+` WHERE id = $1`, searchSendN)
+		for _, listed := range []string{"skipped", "sent", "cancelled", "failed"} {
+			_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks?status="+listed)
+			if in := strings.Contains(letters(t, raw), "N"); in != (listed == tc.status) {
+				t.Errorf("%s: listed under %s: %v", tc.change, listed, in)
+			}
+		}
+		var report []struct {
+			ID           string `json:"id"`
+			InboxWritten int    `json:"inbox_written"`
+		}
+		_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/report?status="+tc.status)
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			t.Fatalf("%v %s", err, raw)
+		}
+		for _, item := range report {
+			if want := strings.Contains(tc.cell, "Gönderildi") || tc.status == "cancelled"; item.ID == searchSendN && (item.InboxWritten == 40) != want {
+				t.Errorf("%s: the report says %d inbox items", tc.change, item.InboxWritten)
+			}
+		}
+		rows := download(t, app, searchReader, "/v1/mail_tasks.csv?status="+tc.status)[1:]
+		if !slices.ContainsFunc(rows, func(row []string) bool { return slices.Equal(row[4:9], []string{tc.cell, "4", "0", "4", "0"}) }) {
+			t.Errorf("%s: no row %s, 4 recipients, 4 not sent in %q", tc.change, tc.cell, rows)
 		}
 	}
 }

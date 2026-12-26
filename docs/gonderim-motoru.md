@@ -61,8 +61,11 @@ sandbox'taki seed hesapları gibi) gönderim kuyruğa alınırken `failed` yazı
 Gönderimin öteki alıcıları kuyruğa girer. Bu alıcı atlanmış sayılır,
 gönderimin durumunu "Başarısız" yapmaz: gönderim öteki alıcıları neyse onu
 gösterir (`mail_task_status()`, `20261020150000`). Bütün alıcıları atlanan
-gönderim (hiçbir posta gitmedi) "Başarısız"dır. Alıcı sayımlarında satır yine
-`failed` sayılır. Tek posta (`/single`) da reddedilmez,
+gönderimin `status`'u `failed`'dir (hiçbir posta gitmedi), ama listede ve
+sayaçlarda sorunlular arasında değil, kendi süzgecinde (`status=skipped`) ve
+`send_counts.skipped`'te durur (`mail_task_list_status()`). Hiç posta çıkmadan
+iptal edilen `cancelled`, kutuya yazılan `sent` altında durur. Alıcı sayımlarında satır yine
+`failed` sayılır; `recipient_counts.skipped` ve `reserved` kaçının atlandığını söyler. Tek posta (`/single`) da reddedilmez,
 kabul edilir ve alıcısı `failed` olur. Bu kuralı `main.go`
 (`WithReservedDomainsRefused`) açar. Testler sahte relay ile `example.com`'a
 gönderdiği için kural varsayılan olarak kapalıdır.

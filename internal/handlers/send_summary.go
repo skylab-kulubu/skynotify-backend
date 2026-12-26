@@ -38,7 +38,9 @@ const keycloakGroupNameBudget = 2 * time.Second
 
 // SendStatus is a send's status. A mail task has none of its own; the database
 // function mail_task_status derives it from the task's recipients, and it is
-// the only definition — the summary shows it and the send list filters by it.
+// the only definition. The send list filters and the summary counts by
+// mail_task_list_status, the same but for a send whose every recipient was
+// skipped: skipped there, apart from the failed ones.
 type SendStatus string
 
 const (
@@ -62,6 +64,11 @@ const (
 	// reached nobody. One cancelled after it went out reads by its recipients.
 	SendStatusCancelled SendStatus = "cancelled"
 )
+
+// sendListedSkipped is what a send whose every recipient was skipped on
+// purpose is listed and counted under: nobody was tried. No SendStatus, as
+// the send's own status is failed.
+const sendListedSkipped = "skipped"
 
 const (
 	audienceMailingList = "mailing_list"
@@ -98,12 +105,12 @@ func parseSendStatusFilter(raw string) (*string, error) {
 	switch status {
 	case "":
 		return nil, nil
-	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed, SendStatusCancelled:
+	case SendStatusFailed, SendStatusSending, SendStatusSent, SendStatusScheduled, SendStatusFireFailed, SendStatusCancelled, sendListedSkipped:
 		value := string(status)
 		return &value, nil
 	default:
 		return nil, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"status": "must be one of failed, sending, sent, scheduled, fire_failed, cancelled",
+			"status": "must be one of failed, skipped, sending, sent, scheduled, fire_failed, cancelled",
 		})
 	}
 }
@@ -142,6 +149,10 @@ type QueueCounts struct {
 // reported so later) and refused (the ones refused while sending).
 type QueueTotals struct {
 	QueueCounts
+	// Not sent on purpose, nothing tried: a suppressed or unsubscribed address, a missing consent, a preference, another address of the same person, a reserved domain, a cancelled send (in failed too). failed without them is the mail that was tried and failed.
+	Skipped int64 `json:"skipped"`
+	// Skipped, never sent: an address in a domain reserved for examples and tests (in skipped and failed too).
+	Reserved int64 `json:"reserved"`
 	// Written failed, never sent, skipped: the address is suppressed — a bounce, an unsubscribe, a missing contact consent (in failed too).
 	Suppressed int64 `json:"suppressed"`
 	// Skipped, never sent: the person turned the send's category off in core (communication preferences; in failed too).
@@ -162,17 +173,20 @@ type QueueTotals struct {
 	Cancelled int64 `json:"cancelled"`
 }
 
-// SendCounts counts sends by their derived status. Each number equals the
+// SendCounts counts sends by the status they are listed under. Each number equals the
 // X-Total-Count of the send list filtered by that status.
 type SendCounts struct {
-	Failed  int64 `json:"failed"`
+	// A recipient failed, or none was queued a minute after the send. Not the sends in skipped, whose status field says failed too.
+	Failed int64 `json:"failed"`
+	// Every recipient was skipped on purpose: nobody was tried. Not one cancelled before any mail went out (cancelled) or that wrote inbox items (sent).
+	Skipped int64 `json:"skipped"`
 	Sending int64 `json:"sending"`
 	Sent    int64 `json:"sent"`
 	// Scheduled for later and not gone out yet.
 	Scheduled int64 `json:"scheduled"`
 	// Scheduled sends that could not go out.
 	FireFailed int64 `json:"fire_failed"`
-	// Scheduled sends cancelled before their time.
+	// Sends cancelled before any mail went out: a scheduled one before its time, or one whose every recipient was skipped by then (its status field says failed).
 	Cancelled int64 `json:"cancelled"`
 }
 
@@ -488,6 +502,7 @@ func (h *mailHandlerImpl) GetSummary(c fiber.Ctx) error {
 		Engine:               sendEngine(engine),
 		SendCounts: SendCounts{
 			Failed:     sendCounts.Failed,
+			Skipped:    sendCounts.Skipped,
 			Sending:    sendCounts.Sending,
 			Sent:       sendCounts.Sent,
 			Scheduled:  sendCounts.Scheduled,
@@ -576,6 +591,8 @@ func recipientCounts(send database.ListMailTaskSendsRow, reader bounce.Reader) Q
 		Unsubscribed:      send.Unsubscribed,
 		Inactive:          send.Inactive,
 		Ambiguous:         send.Ambiguous,
+		Skipped:           send.Skipped,
+		Reserved:          send.Reserved,
 		SuppressedButSent: send.SuppressedButSent,
 		Undelivered:       knownCount(reader.Known(send.FirstSentAt, send.LastSentAt, now), send.Undelivered),
 		Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
