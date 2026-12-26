@@ -28,7 +28,9 @@ type fakeVerdicts struct {
 	// ambiguous: the addresses two accounts have verified.
 	ambiguous map[string]bool
 	down      bool
-	asked     []string
+	// panics: asking panics, with a recipient's address in the value.
+	panics bool
+	asked  []string
 }
 
 func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []consent.Recipient) ([]consent.Result, error) {
@@ -40,6 +42,8 @@ func (f *fakeVerdicts) Resolve(_ context.Context, category string, recipients []
 	}
 	f.asked = append(f.asked, category+" "+strings.Join(names, ","))
 	switch {
+	case f.panics:
+		panic("no rule for " + strings.Join(names, ","))
 	case f.down:
 		return nil, errors.New("core answered 503")
 	case f.unknown[category]:

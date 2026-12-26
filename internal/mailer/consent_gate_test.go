@@ -33,6 +33,8 @@ type fakeConsents struct {
 	// the category.
 	refused map[string]string
 	down    bool
+	// panics: recipients:resolve panics, with the addresses in the value.
+	panics bool
 	// resolveDown fails recipients:resolve alone.
 	resolveDown bool
 	// slow: core takes its time, until the caller gives up.
@@ -68,6 +70,9 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "resolve "+category+" "+strings.Join(addresses, ","))
+	if f.panics {
+		panic("no rule for " + strings.Join(addresses, ","))
+	}
 	if f.down || f.resolveDown {
 		return nil, errors.New("core answered 503")
 	}
