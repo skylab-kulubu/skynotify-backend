@@ -148,7 +148,7 @@ func islemSend() mailer.SendPurpose {
 // address core matches to an account is asked by address and gets that
 // person's link; one core matches to none gets SkyNotify's own link; an
 // address that left through SkyNotify's link stays out. One question for the
-// whole send, by sub where the send knows it.
+// whole send, by sub where the send knows it, the addresses that left with it.
 func TestADuyuruSendObeysCoreWhenItIsQueued(t *testing.T) {
 	logs := captureMailerLogs(t)
 	db := unsubscribeQueue(t)
@@ -163,8 +163,8 @@ func TestADuyuruSendObeysCoreWhenItIsQueued(t *testing.T) {
 		mailer.RecipientInfo{FullName: "Zeynep", Email: "zeynep@example.com"},
 	)
 	asked := core.calls()
-	if len(asked) != 1 || asked[0] != "club:duyuru "+ayseSub.String()+","+barisSub.String()+",uye@example.com,misafir@example.com,zeynep@example.com" {
-		t.Fatalf("core asked %v, want one question by sub and by address", asked)
+	if len(asked) != 1 || asked[0] != "club:duyuru "+ayseSub.String()+","+barisSub.String()+",uye@example.com,misafir@example.com,zeynep@example.com,mehmet@example.com" {
+		t.Fatalf("core asked %v, want one question by sub and by address, and whose the closed address is", asked)
 	}
 	if link := storedLink(t, db, task, "ayse@example.com"); link != personLink(ayseSub.String()) || checkedAt(t, db, task, "ayse@example.com") == nil {
 		t.Errorf("Ayşe: link %q, checked %v; want core's link, checked", link, checkedAt(t, db, task, "ayse@example.com"))
