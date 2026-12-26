@@ -100,6 +100,9 @@ func (m *mailerImpl) oneMailAPerson(ctx context.Context, q *database.Queries, lo
 	return slices.DeleteFunc(rows, func(row database.MailQueue) bool { return held[row.ID] != "" || !taken[row.ID] }), nil
 }
 
+// personOfSend is a person (core's account) in one send.
+type personOfSend struct{ task, person uuid.UUID }
+
 // sendAddress is an address (normalized) in one send.
 type sendAddress struct {
 	task    uuid.UUID

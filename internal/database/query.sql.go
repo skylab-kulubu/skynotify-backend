@@ -6182,43 +6182,6 @@ func (q *Queries) GetSendAddresses(ctx context.Context, arg GetSendAddressesPara
 	return items, nil
 }
 
-const getSendClosedAddresses = `-- name: GetSendClosedAddresses :many
-SELECT DISTINCT q.task_id, u.address
-FROM mail_unsubscribes u
-         JOIN mail_queue q ON lower(btrim(q.recipient_email)) = u.address
-WHERE u.stream = 'duyuru'
-  AND q.channel = 'email'
-  AND q.task_id = ANY ($1::uuid[])
-`
-
-type GetSendClosedAddressesRow struct {
-	TaskID  uuid.UUID `json:"task_id"`
-	Address string    `json:"address"`
-}
-
-// The sends' addresses that left the duyuru stream, whatever became of their
-// rows: whoever left at one address gets the send at no other
-// (internal/mailer/consent_gate.go, settlePersons).
-func (q *Queries) GetSendClosedAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendClosedAddressesRow, error) {
-	rows, err := q.db.Query(ctx, getSendClosedAddresses, taskIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetSendClosedAddressesRow
-	for rows.Next() {
-		var i GetSendClosedAddressesRow
-		if err := rows.Scan(&i.TaskID, &i.Address); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getSendPeople = `-- name: GetSendPeople :many
 SELECT id, task_id, person_sub::uuid AS person_sub
 FROM mail_queue

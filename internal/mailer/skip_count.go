@@ -203,12 +203,17 @@ func (m *mailerImpl) consentsNow(ctx context.Context, promotional, announcements
 	if len(v.waiting) == 0 {
 		return v, nil
 	}
+	if err := m.fetchNeeds(ctx, cache); err != nil {
+		return verdict{}, err
+	}
+	return cache.decide(promotional, announcements), nil
+}
+
+// fetchNeeds asks core at once for what cache noted.
+func (m *mailerImpl) fetchNeeds(ctx context.Context, cache *consentCache) error {
 	cache.mu.Lock()
 	needs := cache.needs
 	cache.needs = consentNeeds{}
 	cache.mu.Unlock()
-	if err := m.fetchInto(ctx, cache, needs); err != nil {
-		return verdict{}, err
-	}
-	return cache.decide(promotional, announcements), nil
+	return m.fetchInto(ctx, cache, needs)
 }

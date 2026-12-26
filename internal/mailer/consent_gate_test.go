@@ -37,8 +37,10 @@ type fakeConsents struct {
 	// slow: core takes its time, until the caller gives up.
 	slow  bool
 	asked []string
-	// turnedOn: sub → when the person last turned the category on themselves.
-	turnedOn map[string]time.Time
+	// turnedOn: "category sub" → when the person last turned that category on
+	// themselves; goneCategory is one core does not know any more.
+	turnedOn     map[string]time.Time
+	goneCategory string
 }
 
 func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.Item, error) {
@@ -64,6 +66,9 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	if f.down || f.resolveDown {
 		return nil, errors.New("core answered 503")
 	}
+	if f.goneCategory != "" && category == f.goneCategory {
+		return nil, consent.ErrCategoryUnknown
+	}
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
 		// The client asks nothing about no address, and answers nothing.
@@ -73,7 +78,7 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 		account, refused := f.accounts[address], f.refused[category+" "+address]
 		matched[address] = consent.Match{Matched: account, Sub: f.subs[address], Member: account && !f.memberUnsaid && f.members[address],
 			YearMember: f.yearMembers[address] && refused == "", MemberUnsaid: account && f.memberUnsaid, Refused: refused,
-			TurnedOnAt: f.turnedOn[f.subs[address]]}
+			TurnedOnAt: f.turnedOn[category+" "+f.subs[address]]}
 	}
 	return matched, nil
 }
@@ -946,41 +951,62 @@ func TestAnAccountsConsentReachesNoFurther(t *testing.T) {
 	}
 }
 
-// The person's last word decides about the address their consent mails: closed,
-// it holds the mail to the School e-mail back until they turn the announcements
-// on themselves, and again once they leave after that.
-func TestAnAccountsLastWordDecidesAboutItsConsentsAddress(t *testing.T) {
+// The person's last word decides: who left the stream at any of their verified
+// addresses, one they did not answer with among them, gets the send at none,
+// until they turn the send's own category on themselves after that. A team's
+// category is not the club's, and a team deleted since was turned on by nobody.
+func TestAPersonsLastWordDecidesAboutAFormsAnnouncement(t *testing.T) {
 	captureMailerLogs(t)
-	const school = "deniz@std.example.edu"
+	const club, team, gone = "club:duyuru", "team:9b1f6c1e-0000-4000-8000-0000000000aa:duyuru", "team:9b1f6c1e-0000-4000-8000-0000000000bb:duyuru"
 	closed := time.Now().Add(-2 * time.Hour)
+	before, since := closed.Add(-time.Hour), closed.Add(time.Hour)
 	for name, tc := range map[string]struct {
-		turnedOn time.Time
-		goes     bool
+		closed, answered, category string
+		turnedOn                   map[string]time.Time
+		goes                       bool
 	}{
-		"left":                    {},
-		"turned on, then left":    {turnedOn: closed.Add(-time.Hour)},
-		"left, then turned it on": {turnedOn: closed.Add(time.Hour), goes: true},
+		"left at the consent's address":          {closed: denizPrimary, answered: denizSchool, category: club},
+		"left at the School's":                   {closed: denizSchool, answered: denizPrimary, category: club},
+		"turned on, then left":                   {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{club: before}},
+		"left, then turned it on":                {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{club: since}, goes: true},
+		"left at the School's, then turned on":   {closed: denizSchool, answered: denizPrimary, category: club, turnedOn: map[string]time.Time{club: since}, goes: true},
+		"the club's turned on, a team's send":    {closed: denizPrimary, answered: denizSchool, category: team, turnedOn: map[string]time.Time{club: since}},
+		"the team's turned on, the team's send":  {closed: denizPrimary, answered: denizSchool, category: team, turnedOn: map[string]time.Time{team: since}, goes: true},
+		"the team's turned on, the club's send":  {closed: denizPrimary, answered: denizSchool, category: club, turnedOn: map[string]time.Time{team: since}},
+		"a team deleted since":                   {closed: denizPrimary, answered: denizSchool, category: gone, turnedOn: map[string]time.Time{club: since}},
+		"somebody else's address, a team's send": {closed: "baska@example.com", answered: denizSchool, category: team, goes: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := suppressionQueue(t)
 			if _, err := db.Conn.Exec(context.Background(),
-				`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ('deniz@example.com', 'duyuru', 'link', $1)`, closed); err != nil {
+				`INSERT INTO mail_unsubscribes (address, stream, source, created_at) VALUES ($1, 'duyuru', 'link', $2)`, tc.closed, closed); err != nil {
 				t.Fatal(err)
 			}
 			core := denizCore()
-			core.turnedOn = map[string]time.Time{denizSub: tc.turnedOn}
+			core.goneCategory = gone
+			core.turnedOn = map[string]time.Time{}
+			for category, at := range tc.turnedOn {
+				core.turnedOn[category+" "+denizSub] = at
+			}
 			m := gatedMailer(t, db, mailer.ConsentGate{Core: core}, purposesOn())
-			task := enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), answeredWith(school)...)
-			taken := takenTo(gatedTurn(t, m))
+			purpose := duyuruSend(true)
+			purpose.Category = &tc.category
+			task := enqueueToForm(t, db, m, initialTemplate, purpose, answeredWith(tc.answered)...)
+			var rows []database.MailQueue
+			for range 4 { // whose the address is, whose the closed one, when it was turned on
+				rows = append(rows, gatedTurn(t, m)...)
+				mailer.WaitConsentFetches(m)
+			}
+			taken := takenTo(rows)
 			if !tc.goes {
 				if len(taken) != 0 {
 					t.Errorf("taken %d, want none", len(taken))
 				}
-				expectHeld(t, db, "the form", task, school, "suppressed: unsubscribed")
+				expectHeld(t, db, "the form", task, tc.answered, "suppressed: unsubscribed")
 				return
 			}
-			if len(taken) != 1 || taken[school].ID == uuid.Nil {
-				t.Errorf("taken %d, want the School e-mail", len(taken))
+			if len(taken) != 1 || taken[tc.answered].ID == uuid.Nil {
+				t.Errorf("taken %d, want %s", len(taken), tc.answered)
 			}
 		})
 	}

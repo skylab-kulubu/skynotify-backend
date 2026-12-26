@@ -213,7 +213,7 @@ bağlı okul adresi, doğrulanmış kişisel adres).
 | hesabı olan | yazılır; iki adresiyle yanıtladıysa bir tane |
 | hesabı olmayan ya da adresi iki hesapta görünen | yazılmaz (`no_account`) |
 | hesabı kapalı | yazılmaz (`disabled`) |
-| `duyuru`'da: cevap verdiği adreslerden birinden çıkmış ya da kategoriyi kapatmış | posta gitmez, öğe de yazılmaz (`preference`) |
+| `duyuru`'da: adreslerinden birinden duyurudan çıkmış ya da kategoriyi kapatmış | posta gitmez, öğe de yazılmaz (`preference`) |
 | `duyuru`'da: Member ya da yıl üyesi değil, duyuru izni de yok | posta gitmez, öğe de yazılmaz (`no_consent`) |
 
 `islem` gönderiminde izin aranmaz: posta her yanıtlayana gider, öğe de hesabı

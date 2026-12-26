@@ -140,8 +140,9 @@ izni olan kişiye gider:
   yazılan okul adresi). Hesapsız verilmiş rıza yalnız verildiği adreste geçer.
   Aynı gönderimde rızanın kendi adresi de varsa posta oraya gider. Rızanın
   adresi duyuru akışından çıkmışsa kişinin öteki adreslerine de gitmez
-  (`suppressed: unsubscribed`); kişi bu türü çıkıştan sonra Hesap Merkezi'nde
-  kendisi açtıysa (core'un `turnedOnAt` alanı) gider.
+  (`suppressed: unsubscribed`); kişi gönderimin türünü (kulübün ya
+  da o ekibin) çıkıştan sonra Hesap Merkezi'nde kendisi açtıysa gider (core'un
+  `turnedOnAt` alanı).
   Kulüp üyesinde ve yıl üyesinde rıza aranmaz, tercih kuralı geçerlidir
   ("Toplu postada tercih"); aidat kaydı olan ama hesabı olmayan adreste
   SkyNotify'ın kendi çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler
@@ -170,8 +171,8 @@ izni olan kişiye gider:
   kişinin izni ya da adresleri arada değişse de ikinci adrese gitmez. İlk posta
   kalıcı hatayla düşse de öteki adres denenmez. Daha önce geri dönmüş
   (bastırılmış) adres kimseyi tutmaz, posta öteki adrese gider. Duyurudan çıkmak
-  ise kişinindir: cevap verdiği adreslerden birinden çıkmışsa posta ötekine de
-  gitmez (`suppressed: unsubscribed`). Hesabı olmayan ya da iki hesabın olan
+  ise kişinindir: cevap vermediği bir adresinden bile çıkmışsa posta hiçbirine
+  gitmez (`suppressed: unsubscribed`), sonradan kendisi açana dek. Hesabı olmayan ya da iki hesabın olan
   adresler ayrı kişilerdir; `islem` postası başvuru başına gider. core adresin
   kimin olduğunu söyleyene kadar rızası olan yanıtlayan da bekler.
 - **Hesabını açmamış üyeye haber** (bayrağa bağlı değildir, her zaman

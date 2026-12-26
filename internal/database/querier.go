@@ -602,10 +602,6 @@ type Querier interface {
 	// account's announcement consent alone waits for the row of the address the
 	// consent mails (internal/mailer/one_mail_a_person.go, consentedRows).
 	GetSendAddresses(ctx context.Context, arg GetSendAddressesParams) ([]GetSendAddressesRow, error)
-	// The sends' addresses that left the duyuru stream, whatever became of their
-	// rows: whoever left at one address gets the send at no other
-	// (internal/mailer/consent_gate.go, settlePersons).
-	GetSendClosedAddresses(ctx context.Context, taskIds []uuid.UUID) ([]GetSendClosedAddressesRow, error)
 	// The people the sends let a mail go to already, whatever became of it, and by
 	// which row (internal/mailer/one_mail_a_person.go).
 	GetSendPeople(ctx context.Context, arg GetSendPeopleParams) ([]GetSendPeopleRow, error)

@@ -60,6 +60,9 @@ func (m *mailerImpl) ResolveInboxAccounts(ctx context.Context, purpose SendPurpo
 	rows := make([]gatedRow, len(respondents))
 	for i, r := range respondents {
 		rows[i] = gatedRow{id: uuid.New(), address: consent.NormalizeAddress(r.Email), respondent: true}
+		if purpose.Category != nil {
+			rows[i].sendCategory = *purpose.Category
+		}
 	}
 	unavailable := func(err error) error {
 		m.logger.Warn().Ctx(ctx).Err(err).Msg("Core did not name the accounts of a form's respondents: the send with an inbox channel is refused")
@@ -77,8 +80,22 @@ func (m *mailerImpl) ResolveInboxAccounts(ctx context.Context, purpose SendPurpo
 		if len(v.waiting) > 0 {
 			return nil, unavailable(nil)
 		}
-		if err := m.settlePersons(ctx, m.db.Queries, &v); err != nil {
+		if err := m.settlePersons(ctx, m.db.Queries, m.countConsents, &v); err != nil {
 			return nil, err
+		}
+		// Asked at once: whose the closed addresses are, then whether those
+		// people turned the category on since.
+		for round := 0; len(v.waiting) > 0; round++ {
+			if round == 2 {
+				return nil, unavailable(nil)
+			}
+			if err := m.fetchNeeds(ctx, m.countConsents); err != nil {
+				return nil, unavailable(err)
+			}
+			v.waiting = nil
+			if err := m.settlePersons(ctx, m.db.Queries, m.countConsents, &v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	found := &InboxAccounts{byAddress: make(map[string]inboxAccount, len(rows))}

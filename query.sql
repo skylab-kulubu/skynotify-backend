@@ -4570,17 +4570,6 @@ WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
   AND lower(btrim(recipient_email)) = ANY (sqlc.arg(addresses)::text[])
   AND (status <> 'failed' OR person_sub IS NOT NULL);
 
--- The sends' addresses that left the duyuru stream, whatever became of their
--- rows: whoever left at one address gets the send at no other
--- (internal/mailer/consent_gate.go, settlePersons).
--- name: GetSendClosedAddresses :many
-SELECT DISTINCT q.task_id, u.address
-FROM mail_unsubscribes u
-         JOIN mail_queue q ON lower(btrim(q.recipient_email)) = u.address
-WHERE u.stream = 'duyuru'
-  AND q.channel = 'email'
-  AND q.task_id = ANY (sqlc.arg(task_ids)::uuid[]);
-
 -- The people the sends let a mail go to already, whatever became of it, and by
 -- which row (internal/mailer/one_mail_a_person.go).
 -- name: GetSendPeople :many

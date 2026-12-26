@@ -1,6 +1,7 @@
 package mailer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -295,18 +296,18 @@ type gatedRow struct {
 	// category is the category core is asked about the address in: a News
 	// send's own, club:duyuru for every other (empty).
 	category string
+	// sendCategory is a respondent's send's own category, which the person may
+	// have turned on themselves (settlePersons); empty is club:duyuru.
+	sendCategory string
 	// unsaid: core answered without the part the decision needs, so asking
 	// again at once would not help.
 	unsaid bool
 	// person is the account a respondent's address belongs to (uuid.Nil: core
 	// names none), consented the address that account's own consent mails, empty
-	// without one, granted says the row goes by that consent alone, and
-	// turnedOnAt is when the person last turned the category on themselves
-	// (zero: never, or core does not say).
-	person     uuid.UUID
-	consented  string
-	granted    bool
-	turnedOnAt time.Time
+	// without one, and granted says the row goes by that consent alone.
+	person    uuid.UUID
+	consented string
+	granted   bool
 }
 
 // asked is the category core is asked about the row's address in. Whose an
@@ -367,6 +368,9 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 			gated.queued = *row.CreatedAt
 		}
 		gated.respondent, gated.news = row.ToForm, row.News
+		if row.ToForm && row.Category != nil {
+			gated.sendCategory = *row.Category
+		}
 		if row.News && row.RecipientSub == nil && row.Category != nil {
 			gated.category = *row.Category
 		}
@@ -385,7 +389,7 @@ func (m *mailerImpl) gateConsents(ctx context.Context, q *database.Queries, logg
 	}
 
 	v := m.consentCache.decide(promotional, announcements)
-	if err := m.settlePersons(ctx, q, &v); err != nil {
+	if err := m.settlePersons(ctx, q, m.consentCache, &v); err != nil {
 		return nil, nil, err
 	}
 	if v.members > 0 {
@@ -596,70 +600,74 @@ func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
 	if err != nil {
 		return
 	}
-	row.person, row.consented, row.turnedOnAt = person, c.grants[account.Sub], account.TurnedOnAt
+	row.person, row.consented = person, c.grants[account.Sub]
 	v.persons = append(v.persons, row)
 }
 
-// personOfSend is a person (core's account) in one send.
-type personOfSend struct{ task, person uuid.UUID }
-
-// settlePersons decides (in q's transaction) about the respondents whose
-// account core names. Who left the duyuru stream at one of their addresses left
-// it, so the send mails them at no other: at an address the same form was
-// answered with, or at the one their consent mails. While core has not said
-// whose a closed address of the send is, its respondents wait. A bounce is an
-// address's alone and holds no other back.
-func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, v *verdict) error {
+// settlePersons decides (in q's transaction, from c alone) about the respondents
+// whose account core names. Who left the duyuru stream at any of their
+// addresses left it, so the send mails them at no other, unless they turned its
+// own category on themselves after that: the one rule of every duyuru send
+// (unsubscribe.PeopleWhoClosed), kept here whether the bulk preference check is
+// on or not. The address the account's consent mails counts too, theirs still
+// or not. While core has not said whose a closed address is, or whether the
+// person turned the category on, the row waits. A bounce is an address's alone
+// and holds no other back.
+func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *consentCache, v *verdict) error {
 	if len(v.persons) == 0 {
 		return nil
 	}
-	tasks, consented := make([]uuid.UUID, len(v.persons)), make([]string, len(v.persons))
-	for i, row := range v.persons {
-		tasks[i], consented[i] = row.task, row.consented
-	}
-	closures, err := q.GetSendClosedAddresses(ctx, tasks)
+	closures, err := q.ListClosedAddresses(ctx)
 	if err != nil {
-		return fmt.Errorf("read which of the sends' addresses left the duyuru stream: %w", err)
+		return fmt.Errorf("read the addresses closed to the duyuru stream: %w", err)
 	}
-	gone, unsaid := m.consentCache.closers(closures)
-	left, err := q.GetUnsubscribedAddresses(ctx, database.GetUnsubscribedAddressesParams{Stream: unsubscribe.StreamDuyuru, Addresses: consented})
-	if err != nil {
-		return fmt.Errorf("read the unsubscribe record: %w", err)
+	leftAt := make(map[string]time.Time, len(closures))
+	for _, closure := range closures {
+		leftAt[closure.Address] = closure.CreatedAt
 	}
-	closed := make(map[string]bool, len(left))
-	for _, row := range left {
-		closed[row.Address] = true
-	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	people := unsubscribe.PeopleWhoClosed(closures, func(address string) (string, bool) {
+		account, known := c.ownerOf(clubAnnouncements, address)
+		return account.Sub, known
+	})
 	for _, row := range v.persons {
-		switch {
-		case closed[row.consented], gone[personOfSend{row.task, row.person}]:
-			v.held[row.id] = unsubscribedError
-		case unsaid[row.task]:
+		at := people.LastClosed(row.person.String())
+		if left := leftAt[row.consented]; left.After(at) {
+			at = left
+		}
+		if !at.IsZero() {
+			category := cmp.Or(row.sendCategory, clubAnnouncements)
+			account, known := c.ownerOf(category, row.address)
+			if !known {
+				v.waiting = append(v.waiting, row)
+				continue
+			}
+			turnedOnAt := account.TurnedOnAt
+			if !strings.EqualFold(account.Sub, row.person.String()) {
+				turnedOnAt = time.Time{} // another account's by now
+			}
+			if unsubscribe.Closed(at, turnedOnAt) {
+				v.held[row.id] = unsubscribedError
+				continue
+			}
+		}
+		if people.Unknown {
 			v.waiting = append(v.waiting, row)
 		}
 	}
 	return nil
 }
 
-// closers says who left the stream at one of the sends' addresses, and in which
-// sends core has not said whose one is: that is noted for the next fetch.
-func (c *consentCache) closers(closures []database.GetSendClosedAddressesRow) (gone map[personOfSend]bool, unsaid map[uuid.UUID]bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	gone, unsaid = map[personOfSend]bool{}, map[uuid.UUID]bool{}
-	for _, closure := range closures {
-		row := gatedRow{address: consent.NormalizeAddress(closure.Address)}
-		account, known := c.accountOf(row)
-		if !known {
-			c.ask(row.asked(), row.address)
-			unsaid[closure.TaskID] = true
-			continue
-		}
-		if person, err := uuid.Parse(account.Sub); err == nil {
-			gone[personOfSend{closure.TaskID, person}] = true
-		}
+// ownerOf is what core said of address in category; not known, it is noted for
+// the next fetch.
+func (c *consentCache) ownerOf(category, address string) (account cachedAccount, known bool) {
+	address = consent.NormalizeAddress(address)
+	account, known = c.accounts[verdictKey(category, address)]
+	if known = known && c.fresh(account.at); !known {
+		c.ask(category, address)
 	}
-	return gone, unsaid
+	return account, known
 }
 
 // writeWaiting puts the waiting rows back to pending, nothing tried: at once
@@ -836,6 +844,14 @@ func (m *mailerImpl) fetchInto(ctx context.Context, c *consentCache, needs conse
 		// YearMember depends on the category: whoever turned it off is not
 		// exempt by the fee.
 		matched, err := m.consents.Core.Matched(asking, category, addresses)
+		// A team deleted since: nobody turned its category on. Only
+		// settlePersons asks in a team's.
+		if errors.Is(err, consent.ErrCategoryUnknown) && !strings.HasPrefix(category, "club:") {
+			matched, err = make(map[string]consent.Match, len(addresses)), nil
+			for _, address := range addresses {
+				matched[address] = consent.Match{}
+			}
+		}
 		if err != nil {
 			return err
 		}
