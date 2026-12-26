@@ -469,6 +469,26 @@ func TestAListAnnouncementToAnAddressWithoutAnAccountNeedsTheConsent(t *testing.
 	}
 }
 
+// A notification states no purpose, so the consent of an address without an
+// account is not asked: core sent it to somebody who is, or was, a member, and
+// who closed the stream is held by the unsubscribe record.
+func TestANotificationToAnAddressWithoutAnAccountNeedsNoConsent(t *testing.T) {
+	captureMailerLogs(t)
+	db := suppressionQueue(t)
+	core := announcementCore()
+	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: core}, purposesOn())
+	task := enqueuePurposed(t, m, mailer.SendPurpose{}, mailer.RecipientInfo{FullName: "Misafir", Email: "misafir@example.com"})
+	if taken := gatedTurn(t, m); len(taken) != 1 {
+		t.Errorf("taken %d, want the notification's mail", len(taken))
+	}
+	if got := rowTo(t, db, task, "misafir@example.com"); got.error != "" {
+		t.Errorf("%+v, want it sent", got)
+	}
+	if asked := core.calls(); len(asked) != 0 {
+		t.Errorf("core asked %v", asked)
+	}
+}
+
 // purposesOn is SKYNOTIFY_MAIL_PURPOSE on, every lane off: what
 // SKYNOTIFY_LIST_CONSENT=on needs, as production runs it.
 func purposesOn() mailer.Option { return mailer.WithSendLanes(mailer.SendLanes{Purpose: true}) }

@@ -715,7 +715,10 @@ func (w *notificationWorld) seedRenewal() {
 		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
 		VALUES ('club.membership-renewal', 'Yenileme', 'Yenileme', '<p>{{.FullName}}</p><a href="{{.UnsubscribeUrl}}">Kapat</a>', 'Kapat: {{.UnsubscribeUrl}}', '', false);
 		INSERT INTO notification_types (key, category, required, default_channels, lane)
-		VALUES ('club.membership-renewal', 'club', false, '{email}', 'bulk'), ('club.boxed', 'club', false, '{email,inbox}', 'bulk')`); err != nil {
+		VALUES ('club.membership-renewal', 'club', false, '{email}', 'bulk'), ('club.boxed', 'club', false, '{email,inbox,push}', 'bulk'), ('club.inbox-only', 'club', false, '{inbox}', 'bulk');
+		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
+		VALUES ('club.boxed', 'Kutulu', 'Kutulu', '', '', '', false);
+		INSERT INTO notification_variants (type, channel, title, summary, link) VALUES ('club.boxed', 'inbox', 'Kutulu', '', ''), ('club.inbox-only', 'inbox', 'Kutu', '', '')`); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -761,7 +764,7 @@ func TestAnOptionalMailGoesToAnAddressWithoutAnAccount(t *testing.T) {
 		code string
 	}{
 		"a required type":         {"core.certificate", guest("elif@example.net"), "notification.sub_required"},
-		"a type with an inbox":    {"club.boxed", guest("elif@example.net"), "notification.sub_required"},
+		"a type without e-mail":   {"club.inbox-only", guest("elif@example.net"), "notification.sub_required"},
 		"a link of the caller's":  {"club.membership-renewal", linked, "notification.unsubscribe_url_not_allowed"},
 		"neither sub nor address": {"club.membership-renewal", map[string]any{"allowed_channels": []string{"email"}}, "validation.error"},
 	} {
@@ -779,6 +782,26 @@ func TestAnOptionalMailGoesToAnAddressWithoutAnAccount(t *testing.T) {
 	w.app = app
 	if s := w.post(token, "renewal-2", notification("club.membership-renewal", guest("zeynep@example.org"))); s.status != fiber.StatusServiceUnavailable || s.error.Code != "notification.unsubscribe_link_unavailable" {
 		t.Errorf("without a link: %d %s", s.status, s.raw)
+	}
+}
+
+// A type that has an inbox too reaches somebody without an account by e-mail
+// alone: they have no inbox and no phone, and the others are not refused.
+func TestSomebodyWithoutAnAccountGetsTheEmailOfATypeWithAnInbox(t *testing.T) {
+	w := newNotificationWorldWithPush(t, push.On)
+	w.seedRenewal()
+	all := []string{"email", "inbox", "push"}
+	s := w.post(bearer(t, coreService, true, coreRoles...), "boxed-1", notification("club.boxed",
+		map[string]any{"email": "elif@example.net", "name": "Elif Ak", "allowed_channels": all}, recipient(personAyse, "", all...)))
+	if s.status != fiber.StatusCreated {
+		t.Fatalf("status %d %s", s.status, s.raw)
+	}
+	email, inbox, phone := s.result.Channels["email"], s.result.Channels["inbox"], s.result.Channels["push"]
+	if email.Queued != 2 || inbox.Queued != 1 || inbox.Skipped["unknown_person"] != 1 || phone.Skipped["unknown_person"] != 1 {
+		t.Errorf("%s, want both mailed, one inbox item and no push for the address", s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM inbox_items WHERE user_id = $1`, uuid.Nil); n != 0 {
+		t.Error("an inbox item was written for nobody")
 	}
 }
 
