@@ -76,6 +76,10 @@ type Item struct {
 	// RenewalDue: the grant is due its renewal question
 	// (event_invitations only).
 	RenewalDue bool
+	// Sub is the account whose own grant this is, as Match.Sub names it; empty
+	// for a grant given for an address, which covers that address alone (and
+	// from a core before the field).
+	Sub string
 }
 
 // Client asks core with SkyNotify's service account token.
@@ -106,6 +110,7 @@ type audienceAnswer struct {
 		TextVersion string `json:"textVersion"`
 		WithdrawURL string `json:"withdrawUrl"`
 		RenewalDue  bool   `json:"renewalDue"`
+		Sub         string `json:"sub"`
 	} `json:"items"`
 	Next *string `json:"next"`
 }
@@ -133,7 +138,7 @@ func (c *Client) Audience(ctx context.Context, purpose string) ([]Item, error) {
 			if email == "" {
 				return nil, errors.New("consent audience: core's answer has an item without an address")
 			}
-			items = append(items, Item{Email: email, TextVersion: item.TextVersion, WithdrawURL: item.WithdrawURL, RenewalDue: item.RenewalDue})
+			items = append(items, Item{Email: email, TextVersion: item.TextVersion, WithdrawURL: item.WithdrawURL, RenewalDue: item.RenewalDue, Sub: item.Sub})
 		}
 		if answer.Next == nil {
 			return items, nil
@@ -181,6 +186,11 @@ type Result struct {
 	Allowed        bool
 	Reason         string
 	UnsubscribeURL string
+	// TurnedOnAt is when the person last turned the category asked on
+	// themselves in the Account Center: an address closed before then is open
+	// to it again (unsubscribe.Closed). Zero when they never did, or core does
+	// not say.
+	TurnedOnAt time.Time
 }
 
 type resolveRequest struct {
@@ -202,6 +212,8 @@ type resolvedItem struct {
 	Allowed        bool    `json:"allowed"`
 	Reason         *string `json:"reason"`
 	UnsubscribeURL string  `json:"unsubscribeUrl"`
+	// TurnedOnAt: Result.TurnedOnAt; absent when there is none.
+	TurnedOnAt time.Time `json:"turnedOnAt"`
 }
 
 // refused is why an account's recipient may not get the category; any reason
@@ -245,7 +257,7 @@ func (c *Client) Resolve(ctx context.Context, category string, recipients []Reci
 		case result.Allowed && (got.UnsubscribeURL == "" || result.Reason != ""):
 			return nil, errors.New("recipients resolve: an allowed result without its link")
 		case result.Allowed:
-			result.UnsubscribeURL = got.UnsubscribeURL
+			result.UnsubscribeURL, result.TurnedOnAt = got.UnsubscribeURL, got.TurnedOnAt
 		case result.Reason != ReasonOptedOut && result.Reason != ReasonInactive && result.Reason != ReasonAmbiguous:
 			return nil, errors.New("recipients resolve: a reason core does not give")
 		}
@@ -307,6 +319,8 @@ type Match struct {
 	// Matched: a verified address of an account (the primary e-mail, a
 	// YTÜ-linked school address, a verified personal one), or of two.
 	Matched bool
+	// Sub is the one account core names; empty when it names none.
+	Sub string
 	// Member: core names one account and says, in so many words, that it is
 	// a Member's. Who is a Member is core's to define (core
 	// docs/news-audience.md, "Recipients"); SkyNotify infers it from nothing
@@ -324,6 +338,8 @@ type Match struct {
 	// (ReasonOptedOut, ReasonInactive, ReasonAmbiguous); empty when it may, or
 	// when it is no account's.
 	Refused string
+	// TurnedOnAt is Result.TurnedOnAt.
+	TurnedOnAt time.Time
 }
 
 // Matched says, for each of addresses (normalized; each asked once), whose it
@@ -354,12 +370,14 @@ func (c *Client) Matched(ctx context.Context, category string, addresses []strin
 			named := result.Matched && result.Sub != ""
 			matched[batch[i]] = Match{
 				Matched: result.Matched,
+				Sub:     result.Sub,
 				Member:  named && result.Member != nil && *result.Member,
 				// An address of two accounts is nobody's, and an account that
 				// turned the announcements off is not exempt by its fee.
 				YearMember:   result.YearMember && (!result.Matched || (named && result.Allowed)),
 				MemberUnsaid: named && result.Member == nil,
 				Refused:      result.refused(),
+				TurnedOnAt:   result.TurnedOnAt,
 			}
 		}
 	}

@@ -156,8 +156,9 @@ func CheckScheduleTime(now, at time.Time) error {
 }
 
 // sampleRecipient is who a list's mail is rendered for before anyone on the
-// list is known.
-var sampleRecipient = RecipientInfo{FullName: "Elif Kaya", Email: "elif.kaya@example.com"}
+// list is known. The name starts with a letter of two bytes, so that a template
+// that cuts it by bytes is refused before it waits.
+var sampleRecipient = RecipientInfo{FullName: "Şule Kaya", Email: "sule.kaya@example.com"}
 
 // NewsSample is who a scheduled News send's mail is rendered for before core
 // has said who gets it: with a reason and a label as core writes them.

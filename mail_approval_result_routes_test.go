@@ -28,11 +28,14 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 	defer delete(approvalPeople, "takip_onayci")
 
 	type result struct {
-		Sent     int64 `json:"sent"`
-		Skipped  int64 `json:"skipped"`
-		Failed   int64 `json:"failed"`
-		Pending  int64 `json:"pending"`
-		Tracking *struct {
+		Sent    int64 `json:"sent"`
+		Skipped int64 `json:"skipped"`
+		Failed  int64 `json:"failed"`
+		Pending int64 `json:"pending"`
+		// Null, not 0, while the bounces are not known.
+		Undelivered *int64 `json:"undelivered"`
+		Returned    *int64 `json:"returned"`
+		Tracking    *struct {
 			TrackedRecipients int `json:"tracked_recipients"`
 			Opened            int `json:"opened"`
 			Clicked           int `json:"clicked"`
@@ -99,7 +102,7 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if want := []string{"failed", "inbox", "pending", "sent", "skipped", "tracking", "tracking_withheld", "undelivered"}; !reflect.DeepEqual(keys, want) {
+	if want := []string{"failed", "inbox", "pending", "returned", "sent", "skipped", "tracking", "tracking_withheld", "undelivered"}; !reflect.DeepEqual(keys, want) {
 		t.Errorf("result fields = %v, want %v: totals only, no row per send", keys, want)
 	}
 	for _, p := range people {
@@ -109,6 +112,29 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 	}
 	if status, _ := w.get("uye", request.ID); status != fiber.StatusNotFound {
 		t.Errorf("another member reads the request: %d, want 404", status)
+	}
+
+	// One refused while sending and one that came back later: both
+	// undelivered, only the second returned, being in sent. Neither is known
+	// while no bounces are read.
+	if got.Undelivered != nil || got.Returned != nil {
+		t.Errorf("result = %s, want undelivered and returned null", raw)
+	}
+	for _, sql := range []string{
+		`INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since)
+		 VALUES ('hesap@bildirim.example.org', 'on', $2::timestamptz, $2::timestamptz - interval '200 days')`,
+		`UPDATE mail_queue SET sent_at = $2::timestamptz WHERE status = 'sent' AND task_id = ANY($1)`,
+		`INSERT INTO mail_bounces (queue_id, source, kind, action, status, ndr_id_sha256)
+		 SELECT id, 'dsn', 'hard', 'failed', '5.1.1', md5(id::text) || md5(id::text)
+		 FROM mail_queue WHERE task_id = ANY($1) AND (status = 'sent' OR error LIKE 'smtp%') AND $2::timestamptz IS NOT NULL`,
+	} {
+		if _, err := w.store.Conn.Exec(ctx, `WITH args AS (SELECT $1::uuid[], $2::timestamptz) `+sql, approved.TaskIDs, w.now()); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	raw, got = read("elif", request.ID)
+	if got == nil || got.Undelivered == nil || *got.Undelivered != 2 || got.Returned == nil || *got.Returned != 1 || got.Sent != 1 || got.Failed != 1 {
+		t.Errorf("result = %s, want 1 sent, 1 failed, 2 undelivered, 1 returned", raw)
 	}
 
 	// Tracked, four people: the submitter, an approver without the tracking

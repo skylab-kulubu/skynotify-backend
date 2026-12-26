@@ -97,16 +97,19 @@ func TestGroupsMatching(t *testing.T) {
 	}
 }
 
-func TestRecipientListFilterTakesSkipped(t *testing.T) {
-	status, skipped, err := parseRecipientListFilter(" Skipped ")
-	if err != nil || !skipped || !status.Valid || status.MailQueueStatus != database.MailQueueStatusFailed {
-		t.Errorf("skipped: %+v %v %v", status, skipped, err)
+func TestRecipientListFilterTakesSkippedAndNotReached(t *testing.T) {
+	failed := database.NullMailQueueStatus{MailQueueStatus: database.MailQueueStatusFailed, Valid: true}
+	for raw, want := range map[string]recipientListFilter{
+		"":             {},
+		" Skipped ":    {status: failed, skipped: true},
+		"failed":       {status: failed},
+		" Not_Reached": {notReached: true},
+	} {
+		if got, err := parseRecipientListFilter(raw); err != nil || got != want {
+			t.Errorf("%q: %+v %v, want %+v", raw, got, err, want)
+		}
 	}
-	status, skipped, err = parseRecipientListFilter("failed")
-	if err != nil || skipped || status.MailQueueStatus != database.MailQueueStatusFailed {
-		t.Errorf("failed: %+v %v %v", status, skipped, err)
-	}
-	if _, _, err := parseRecipientListFilter("bounced"); err == nil || !strings.Contains(errorParams(err), "skipped") {
+	if _, err := parseRecipientListFilter("bounced"); err == nil || !strings.Contains(errorParams(err), "skipped, not_reached") {
 		t.Errorf("unknown: %v", err)
 	}
 }

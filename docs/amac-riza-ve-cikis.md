@@ -33,11 +33,18 @@ Arayüz bayrağı `GET /v1/mail_tasks/tracking-mode` ve `/summary`'nin
 | `commercial_content_absent` | "Postanın asıl amacı tanıtım değildir" beyanı ([ADR 0072](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0072-every-bulk-mail-honours-the-central-preference-and-skymail-keeps-a-per-stream-block-list.md)): kısa sponsor teşekkürü ve logo serbesttir; indirim kodu, şirket iş ilanı, satış ya da çekiliş postayı tanıtım yapar. `false` postayı tanıtım postası yapar: `SKYNOTIFY_PROMOTIONAL=on` iken `duyuru`'da kabul edilir ve posta yalnız tanıtım izni verene gider ("Tanıtım postası ve hesapsız liste alıcısı"); bayrak kapalıyken ve `islem`'de her zaman reddedilir. `duyuru`'da `true` saklanır; `SKYNOTIFY_BULK_PREFERENCE=on` iken amacını `duyuru` diye adlandıran gönderimde zorunludur (`400 mail_task.commercial_statement_required`; amaç adlandırmayan eski istemci varsayılanını alır). `islem`'de `true` yok sayılır |
 | `own_event_statement` | Liste ya da Keycloak grubuna `duyuru`'da, `SKYNOTIFY_LIST_CONSENT=on` iken: "Bu posta listenin oluşturulduğu etkinlik ya da çalışmayla ilgilidir" beyanı. Gönderimle, göndereni ve zamanıyla saklanır (`mail_tasks`, `mail_approvals`). Beyanlı posta listenin hesapsız adresine duyuru rızası aranmadan, yine `duyuru` akışında çıkış bağlantısıyla gider. Bayrak kapalıyken, kişiye, Forms kaynağına ve `islem`'de yok sayılır |
 
+`POST /v1/mail_approvals` ve `/resubmit` bir de `from_form` alır: `true` ise
+kişileri Forms'un eski aktarımı getirmiştir (adresleriyle; Forms kaynağı
+kimliği yoktur). İstekte saklanır, `from_form` olarak döner ve yalnız kişilere
+giden istekte sayılır. Kişilere yeniden sunulan istekte bir kez yazıldıktan
+sonra kalkmaz; bu alandan önceki istekler `false` döner.
+
 **Kurallar** (hepsi `400`, hiçbir şey kuyruğa girmez):
 
 | Durum | Kod |
 |---|---|
 | liste ya da Keycloak grubuna (doğrudan ya da onay isteğiyle) `islem` | `mail_task.purpose_not_allowed` |
+| `from_form: true` olan onay isteğine `duyuru` (amaç yazılmazsa da) | `mail_task.purpose_not_allowed` |
 | `islem` ama `transactional_statement` yok ya da `false` | `mail_task.transactional_statement_required` |
 | `commercial_content_absent: false`, `islem`'de ya da `SKYNOTIFY_PROMOTIONAL` kapalıyken | `mail_task.commercial_content_not_allowed` |
 | `islem` + `category` | `mail_task.category_not_allowed` |
@@ -127,20 +134,47 @@ izni olan kişiye gider:
 - **Forms kaynağının yanıtlayanlarına duyuru** (bayrağa bağlı değildir, her
   zaman uygulanır; doğrudan ve onaylı gönderim). Ne kulüp üyesi (`member`)
   ne o yılın üyesi (`yearMember`) olan yanıtlayan, hesabı olsun olmasın,
-  postayı yalnız duyuru rızası varsa alır; rıza bir sonraki maddedeki gibi
-  sayılır. İkisinde rıza aranmaz, tercih kuralı geçerlidir ("Toplu postada
-  tercih"); aidat kaydı olan ama hesabı olmayan adreste SkyNotify'ın kendi
-  çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler
+  postayı yalnız duyuru rızası varsa alır; rıza "Hesapsız alıcıya duyuru"
+  maddesindeki gibi sayılır. Hesabın kendi verdiği rıza kişiye aittir: core'un
+  o hesaba ait olduğunu doğruladığı öteki adreslerde de geçer (örneğin forma
+  yazılan okul adresi). Hesapsız verilmiş rıza yalnız verildiği adreste geçer.
+  Aynı gönderimde rızanın kendi adresi de varsa posta oraya gider. Rızanın
+  adresi duyuru akışından çıkmışsa kişinin öteki adreslerine de gitmez
+  (`suppressed: unsubscribed`); kişi gönderimin türünü (kulübün ya
+  da o ekibin) çıkıştan sonra Hesap Merkezi'nde kendisi açtıysa gider (core'un
+  `turnedOnAt` alanı).
+  Kulüp üyesinde ve yıl üyesinde rıza aranmaz, tercih kuralı geçerlidir
+  ("Toplu postada tercih"); aidat kaydı olan ama hesabı olmayan adreste
+  SkyNotify'ın kendi çıkış kaydı geçerlidir. Kimin hangisi olduğunu yalnız core söyler
   (`recipients/resolve` yanıtındaki `member` ve `yearMember`; tanımları core
   `docs/news-audience.md`, "Recipients"): yalnız açık `true` rızanın yerine
-  geçer. Tanım core'da değişirse bu kuralın kapsamı da değişir; rıza
-  aranmadan giden iki sayı da her turda loga yazılır. Belirsiz adres (birden
+  geçer. Tanım core'da değişirse bu kuralın kapsamı da değişir; rızası
+  aranmadan bu kapıdan geçen satırların iki sayısı da her turda loga yazılır.
+  Bunlar giden posta sayısı değildir: tercih kuralı ve gönderim bütçesi sonra
+  gelir, yeniden alınan satır yeniden sayılır. Belirsiz adres (birden
   çok hesabın) ikisi de sayılmaz. `club:duyuru`'yu kapatmış yıl üyesinin
   aidatı rızanın yerine geçmez. Yıl üyeliği yalnız bu kuralda ve bir
   sonrakinde sayılır: tanıtım postasında ve öteki `duyuru` postalarında hiçbir
   şeyi değiştirmez. Hesap şablonuyla gönderilen `duyuru` da bu kurala
   girer. Yanıtlayanlara `islem` gönderimi ve Forms'un kendi `forms.*`
   postaları girmez.
+- **Form gönderiminden kişiye tek posta** (`duyuru`, tanıtım da; bayrağa bağlı
+  değildir). core'un adresini bir hesaba eşlediği yanıtlayan, kaç adresiyle
+  cevap verirse versin ve postayı hangi yolla alıyorsa alsın (kulüp ya da yıl
+  üyeliği, hesabının rızası, adresin kendi rızası) aynı gönderimden bir posta
+  alır; öteki adresleri `suppressed: same_person` ile atlanır. İlk alınan satır
+  kazanır; aynı turda birden çok adres varsa önce rızanın kendi adresi, sonra
+  kendi başına geçen adres, sonra alfabetik ilki. Yalnız hesabının rızasıyla
+  geçen satır, rızanın kendi adresinin satırı daha sırada bekliyorsa onu bekler:
+  o giderse atlanır, gidemezse kendisi gider. Karar satırda saklanır
+  (`mail_queue.person_sub`): gönderim yarıda kesilip başka bir süreçte sürse,
+  kişinin izni ya da adresleri arada değişse de ikinci adrese gitmez. İlk posta
+  kalıcı hatayla düşse de öteki adres denenmez. Daha önce geri dönmüş
+  (bastırılmış) adres kimseyi tutmaz, posta öteki adrese gider. Duyurudan çıkmak
+  ise kişinindir: cevap vermediği bir adresinden bile çıkmışsa posta hiçbirine
+  gitmez (`suppressed: unsubscribed`), sonradan kendisi açana dek. Hesabı olmayan ya da iki hesabın olan
+  adresler ayrı kişilerdir; `islem` postası başvuru başına gider. core adresin
+  kimin olduğunu söyleyene kadar rızası olan yanıtlayan da bekler.
 - **Hesabını açmamış üyeye haber** (bayrağa bağlı değildir, her zaman
   uygulanır). [Haberden gönderimin](gonderim-kaynaklari.md#haberden-gönderim-post-v1news_sends-skynotify_news_send)
   hesabı bilinmeyen satırı, core adresin o yılın üyesine ait olduğunu
@@ -157,7 +191,10 @@ izni olan kişiye gider:
   da yenileme sorusu bekliyorsa (`renewalDue`) sayılmaz. Hesaplı alıcı
   tercih kuralıyla ("Toplu postada tercih") gider. Keycloak grubu üyeleri ve
   haber gönderiminin öteki alıcıları hesaptır; satırında hesap (`recipient_sub`)
-  olan alıcı bu kurala girmez. `islem` postası (servis hesabının
+  olan alıcı bu kurala girmez. [Bildirimin](notifications.md#post-v1notifications)
+  hesapsız alıcısı da (üyelik yenileme postası) girmez: bildirim amaç
+  bildirmez, core onu üyelik kaydındaki adrese yazar. Postası yine `duyuru`
+  akışındadır; o akıştan çıkmış adrese gitmez. `islem` postası (servis hesabının
   `/v1/mail_tasks/single` postası, örneğin Forms'un `forms.*` onayları; Forms
   kaynağına ya da kişiye `islem`) ve gönderenin kendine deneme postası
   (`self_test`) ile [test postası](test-postasi.md) de girmez. Gönderen liste ya da grup postasının listenin
@@ -174,13 +211,28 @@ izin en çok bu kadar geç sayılır), bilinmeyen şey işlemden sonra arka plan
 en çok 5 saniyede core'dan okunur; dağıtıcı beklemez. Sistem şeridinin
 satırları (giriş kodları) toplu şerit alınmadan önce işçilere verilir.
 
+<a id="birlikte-sormak"></a>**Birlikte sormak.** Bekleyen satır sıranın arkasına düşer, cevap 60 saniye
+yaşar. Yalnız turda alınan birkaç satır sorulsaydı sırası bir dakikadan uzun
+süren gönderimde her satır döndüğünde cevabı eskimiş olurdu ve gönderim hiç
+bitmezdi. Bu yüzden core'a, bekleyen satırlarla birlikte aynı kategoride
+sıradaki satırlardan son 30 saniyede sorulmamış olanlar da sorulur: kategori
+başına bir istek, en çok 1000 alıcı, hangi gönderimden olurlarsa olsunlar.
+Dakikası dolan cevaplar da böyle toplu tazelenir. Ekibin form duyurusunda
+yanıtlayan, `club:duyuru` ile birlikte ekibin kendi kategorisinde de sorulur.
+core bu kadarını yetiştiremezse sonraki sorular küçülür (1000, 250, 62, 15, 10),
+cevap verdikçe yeniden büyür. Büyüyen soru yine cevapsız kalırsa core'un son
+yetiştirdiği boya dönülür ve beş tur o boy geçilmez. Soru kırpılırken önce
+sıradakiler, sonra bekleyenler atılır; çıkmış adresler en son atılır, çünkü
+kimin oldukları bilinmeden o akışın hiçbir satırı gitmez.
+
 | Sonuç | |
 |---|---|
 | `suppressed: no_promotional_consent` | tanıtım izni yok: `failed`, atlanmış sayılır |
 | `suppressed: no_announcement_consent` | hesapsız adres (haberde: artık yıl üyesinin olmayan adres) ya da kulüp üyesi de yıl üyesi de olmayan yanıtlayan, duyuru rızası yok: `failed`, atlanmış sayılır |
+| `suppressed: same_person` | form gönderimi aynı kişiye öteki adresinden gidiyor: `failed`, atlanmış sayılır |
 | `preference: opted_out`, `preference: inactive`, `preference: ambiguous` | haberde: adres artık bir hesabın ve core o hesaba bu kategoride gönderilemeyeceğini söylüyor: `failed`, atlanmış sayılır |
-| bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken yaşına göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
-| `consent: unavailable` | core başarısızken (devre kesici açık) satır kuyruğa alınalı 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz). core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
+| bekler | cevap henüz bilinmiyor: satır `pending`'e döner, deneme ve bütçe sayılmaz; okuma sürerken 1 saniye, core cevap vermiyorken beklediği süreye göre 1, 2, 5, 10, en çok 15 dakika sonra yeniden alınır |
+| `consent: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız (devre kesici açık): `failed`, belirsiz (atlanmış sayılmaz). Daha önce bütçe ya da duraklatma yüzünden beklediği süre sayılmaz; core cevap verince süre sıfırlanır; süreç yeniden başlayınca ya da son hatanın üstünden 30 dakikadan uzun süre hiç soru sorulmadıysa baştan sayılır. core sağlamken eski satır da sorulur, kapanmaz. core hesabı tanıyıp `member` alanını hiç dönmüyorsa (eski core) rızası olmayan yanıtlayan da böyle bekler ve kuyruğa alındıktan 48 saat sonra böyle kapanır. `yearMember` alanı yoksa kimse beklemez: o core'a göre yıl üyesi yoktur |
 
 **core kapalıysa** bilinmeyen rıza yok sayılmaz: satır bekler, gönderilmez
 (kapalı yönde). core başarısız olunca 30 saniye sorulmaz (devre kesici).
@@ -257,7 +309,8 @@ saniye. SkyNotify core'u işlem ya da kilit tutarken beklemez.
   güvenlik ağı onu göndermez.
 - SkyNotify'ın çıkış kaydı ve bastırma listesi bugünkü gibi ayrıca uygulanır.
 - Bildirimler (`POST /v1/notifications`) kuyruğa alırken sorulmaz: bağlantıyı
-  core verir.
+  core verir. Türü kulüp duyurusuysa (`club.duyuru`: üyelik yenileme postası)
+  hesaplı satırı giderken `club:duyuru` ile yeniden sorulur.
 
 **Her dağıtım turunda.** Dağıtıcı toplu satırları alırken, aynı işlemde,
 çıkış kaydından ve rıza kapısından sonra, gönderim bütçesi saymadan önce,
@@ -265,15 +318,15 @@ core'un hüküm verdiği satırları (`preference_checked_at` dolu) ve kişisini
 bilen satırları (`recipient_sub` dolu; haberden gönderimin core kitlesinden
 gelen satırları da) kategorisiyle yeniden karara bağlar. Eşik yok: her tur karar verir. Karar süreç içi önbellekten verilir
 (hüküm en çok 60 saniye eski); bilinmeyen hüküm işlemden sonra arka planda,
-kategori başına tek istekle, en çok 5 saniyede sorulur ve satır bekler (rıza
-kapısının kalıbı). Kuyruğa alırken alınan hüküm ilk turlarda kullanılır.
+sıradaki satırlarla [birlikte](#birlikte-sormak), kategori başına tek istekle,
+en çok 5 saniyede sorulur ve satır bekler (rıza kapısının kalıbı). Kuyruğa alırken alınan hüküm ilk turlarda kullanılır.
 
 | Sonuç | |
 |---|---|
 | hâlâ `allowed` | gider; `preference_checked_at` turun hükmüyle güncellenir |
 | artık `allowed: false` | `failed`, `preference: <neden>`, gönderilmez |
 | bekler | hüküm henüz yok ya da core yanıt vermiyor: `pending`'e döner, deneme ve bütçe sayılmaz; core başarısızken (30 sn devre kesici) yaşına göre 1–15 dakika sonra |
-| `preference: unavailable` | core başarısızken satır 48 saati geçti: `failed`, belirsiz (atlanmış sayılmaz) |
+| `preference: unavailable` | satır, core'un ilk hatasından beri 48 saattir bekliyor ve core hâlâ başarısız: `failed`, belirsiz (atlanmış sayılmaz) |
 | `preference: category_unknown` | ekip kuyruğa alındıktan sonra silinmiş: `failed` (atlanmış sayılmaz) |
 
 Hesapsız satır (SkyNotify bağlantılı) core'u beklemez. Tur başına bir log
@@ -342,17 +395,49 @@ imajın sorgularıyla kanıtlar). Kendiliğinden düşme yoktur: kişi yeniden a
 olana, panel kişinin isteğiyle geri alana ya da hesap silinene kadar durur.
 Yeniden çıkan adresin `created_at`'i son çıkışın zamanıdır.
 
-**Son söz.** Haber gönderiminde kişinin hesabında yaptığı daha yeni seçim kaydı
-geçer: core alıcının yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde
-kendisinin açtığı zamanı verir (`turnedOnAt`). Kayıt bundan eskiyse posta ve gelen
-kutusu öğesi gider. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
+**Son söz.** Kişinin hesabında yaptığı daha yeni seçim kaydı geçer: core alıcının
+yanında, kişinin gönderimin kategorisini Hesap Merkezi'nde kendisinin açtığı
+zamanı verir (`turnedOnAt`; haberde kitlenin, öteki duyurularda
+`recipients/resolve`'un cevabında). Kayıt bundan eskiyse posta ve gelen kutusu
+öğesi gider. Kural her duyuru gönderiminde aynıdır ve tek yerdedir
+(`unsubscribe.Closed`): haber, liste, form, Keycloak grubu, ekip postası, tek kişi
+ve deneme postası. Yalnız açtığı kategori için geçerlidir, kayıt silinmez;
 hesap açmak, varsayılan değer ya da üstteki ekibin seçimi sayılmaz. Alıcının
 adresi her zaman doğrulanmıştır. Sonradan yeniden çıkarsa (eski postanın
 bağlantısından da, tek tıkla da) `created_at` yenilenir ve kayıt yine geçerlidir.
-Alanı vermeyen core'da kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
-Bilinen sınır: kulüp duyurusu üyede varsayılan olarak açıktır; Hesap
-Merkezi'nde anahtar zaten açık göründüğü için kişinin onu kapatıp yeniden açması
-gerekir.
+Alanı vermeyen core'da, core'a sorulmayan alıcıda (`SKYNOTIFY_BULK_PREFERENCE`
+kapalıyken) ve hesabı olmayan adreste kayıt her zaman geçerlidir. Bounce kaydı buna bakmaz.
+Hesap Merkezi'nin anahtarı da bunu gösterir: core kaydın zamanını
+`POST /v1/news_sends/address-closure` ile sorar, kişi sonradan açmadıysa anahtar
+kapalı görünür ([Kapalı adres](gonderim-kaynaklari.md)).
+
+**Kapatma kişinindir.** Kişinin doğrulanmış adreslerinden herhangi biri
+duyurudan çıktıysa hiçbir adresine duyuru ya da haber gitmez, ta ki o türü
+Hesap Merkezi'nde kendisi açana kadar. Hangi postadan çıktığı ve o sırada
+hesabı olup olmadığı fark etmez. Örnek: Ayşe'nin hesabı yokken okul adresine
+bir liste duyurusu gitti, ondan çıktı, sonra Gmail'iyle hesap açtı; okul
+adresini hesabına ekleyince Gmail'ine de gitmez. Kural tek işlevdir
+(`unsubscribe.PeopleWhoClosed`): haber, liste, grup, ekip postası, form, tek
+kişi ve deneme postası, bir de kulüp duyurusu olan bildirim ona bakar, Hesap Merkezi'nin anahtarı da bunu gösterir.
+
+- Adreslerin şimdi kimin olduğunu core söyler (`recipients/resolve`). İki
+  hesabın doğruladığı adres kimsenin sayılmaz: yalnız o adres kapalıdır.
+- Kapalı adreslerin hepsi sorulur; bir istek 1000 adres taşır. Kuyruğa
+  alırken alıcılarla aynı soruda ve işlemden önce (toplam en çok 30 saniye),
+  haberde ayrı soruda (toplam en çok 30 saniye), dağıtıcıda tür başına en çok
+  dakikada bir, işlemden sonra ve arka planda (tur başına 5 saniye). core cevap
+  vermezse gönderim kuyruğa girmez (503), kuyruktaki satır bekler.
+- Kulüp duyurusu olan bildirimde (`club.duyuru`) core kişinin adreslerini
+  istekte verir (`account_addresses`), kuyruğa alırken ayrıca sorulmaz;
+  giderken yeniden bakılır. Öteki isteğe bağlı bildirimlerin kendi kategorisi
+  vardır: istekte `account_addresses` varsa kuyruğa alırken yine hepsine
+  bakılır, giderken yalnız postanın gittiği adresin kaydına.
+- `SKYNOTIFY_BULK_PREFERENCE=off` iken haber ve form dışındaki gönderimde core'a
+  sorulmaz; yalnız postanın gittiği adresin kaydı geçerlidir.
+- Sınır: kuyruğa alınırken hesabı olmayan adres giderken yeniden sorulmaz,
+  yoksa hesapsız herkesin postası core'u beklerdi. Adres kuyrukta beklerken
+  birinin hesabına eklenir ve o kişi başka bir adresinden çıkmış olursa bu tek
+  posta gider.
 
 **Uygulama.** Kayıt bayraktan bağımsız her zaman uygulanır: bayrağı kapatmak
 çıkmış adrese posta göndermez.
@@ -364,8 +449,10 @@ gerekir.
 - **Göndermeden hemen önce**: dağıtıcı bulk satırlarını aldığı işlemde kaydı
   yeniden okur (alınan satırlar üzerinde tek indeksli sorgu); kuyruğa
   alındıktan sonra çıkan adresin satırı aynı hatayla `failed` olur, gönderilmez
-  ve bütçeye sayılmaz. Haberin hesaplı satırı için yalnız satırdan yeni kayıt
-  sayılır: eskisi kuyruğa alınırken geçilmiştir (son söz).
+  ve bütçeye sayılmaz. core'a sorulmuş hesaplı satırda karar tercihle birlikte
+  yeniden verilir: kişinin adreslerinin kaydı, core'un o anki açma zamanı ve
+  adresin o anki hesabıyla. Seçimini geri alan ya da bu arada öteki adresinden
+  çıkan kişiye bekleyen posta gitmez.
 - `hesap` (hesap postaları, liste olarak gönderilse de) ve `bilgi` (Forms
   onayı, bildirimler) kayda bakmaz. Bounce kuralları değişmez: iki kayıt
   birden olan adreste ikisi de geçerlidir.

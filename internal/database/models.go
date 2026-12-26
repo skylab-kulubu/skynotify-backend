@@ -352,6 +352,8 @@ type MailApproval struct {
 	FiredAt       *time.Time `json:"fired_at"`
 	// SHA-256 of what was approved: one that differs when it is due is not sent.
 	ApprovedHash []byte `json:"approved_hash"`
+	// The people were brought from a form by Forms' older transfer: the request is never a duyuru.
+	FromForm bool `json:"from_form"`
 }
 
 type MailApprovalEvent struct {
@@ -522,7 +524,7 @@ type MailQueue struct {
 	Throttles int `json:"throttles"`
 	// When the recipient retention run found the row's address, with no subject, to be someone's account: kept, not asked about again.
 	RecipientAccountAt *time.Time `json:"-"`
-	// Why a failed row did not go out: transient, permanent, suppressed, preference, reserved, render, cancelled or uncertain (docs/delivery-failures.md). NULL on a row failed before 20261202190000: mail_failure_class(error) reads it.
+	// Why a failed row did not go out: transient, permanent, suppressed, preference, same_person, reserved, render, cancelled or uncertain (docs/delivery-failures.md). NULL on a row failed before 20261202190000: mail_failure_class(error) reads it.
 	FailureClass *string `json:"failure_class"`
 	// When this claim of a bulk row began handing the mail to the relay or Graph; a lease that runs out with it set makes the row uncertain, never sent again on its own.
 	SendStartedAt *time.Time `json:"send_started_at"`
@@ -530,6 +532,8 @@ type MailQueue struct {
 	ManualRetries int16 `json:"manual_retries"`
 	// The row's error before it was last put back to pending by a retry of its send's failures; null for a row never put back.
 	LastFailure *string `json:"last_failure"`
+	// The account a Forms source respondent's address is, as core said when the row was let go: one row a person and send.
+	PersonSub *uuid.UUID `json:"person_sub"`
 }
 
 type MailSendWindow struct {

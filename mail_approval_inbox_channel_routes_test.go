@@ -548,8 +548,8 @@ func TestALeaderIsNotToldWhyOneOfTwoGotNoInboxItem(t *testing.T) {
 		t.Fatalf("approve = %d %+v", status, failure)
 	}
 	for who, want := range map[string]string{
-		"lider": `{"written":1,"skipped":{"no_account":null,"preference":null,"disabled":null,"already_received":null,"reason_withheld":1}}`,
-		"yusuf": `{"written":1,"skipped":{"no_account":0,"preference":1,"disabled":0,"already_received":0,"reason_withheld":0}}`,
+		"lider": `{"written":1,"skipped":{"no_account":null,"preference":null,"no_consent":null,"disabled":null,"already_received":null,"reason_withheld":1}}`,
+		"yusuf": `{"written":1,"skipped":{"no_account":0,"preference":1,"no_consent":0,"disabled":0,"already_received":0,"reason_withheld":0}}`,
 	} {
 		var answer struct {
 			Result struct {

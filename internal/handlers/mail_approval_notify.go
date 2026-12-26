@@ -171,7 +171,7 @@ func (h *mailApprovalHandlerImpl) notifyApprovers(ctx context.Context, view data
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
-		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToAccounts(view))),
 		"RecipientCount": countText(count),
 		"ScheduledAt":    scheduledText(view.MailApproval),
 		"PreviewUrl":     link + "#preview",
@@ -195,7 +195,7 @@ func (h *mailApprovalHandlerImpl) notifySubmitter(ctx context.Context, view data
 		"TemplateName":   view.TemplateName,
 		"AudienceName":   h.audienceName(ctx, view),
 		"AudienceKind":   audienceKind(view),
-		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToGroup(view))),
+		"Channels":       channelsText(approvalChannels(view.MailApproval, approvalToAccounts(view))),
 		"RecipientCount": h.resolvedRecipientCount(ctx, view),
 		"Decision":       string(notice.decision),
 		"DecidedBy":      notice.decidedBy,
@@ -250,7 +250,7 @@ func countText(n *int64) string {
 // went to the inbox alone. Before that it is how many it would reach now, as
 // mail.approval-requested says it.
 func (h *mailApprovalHandlerImpl) resolvedRecipientCount(ctx context.Context, view database.GetMailApprovalRow) string {
-	if view.MailApproval.State == database.MailApprovalStateApproved && len(view.TaskIds) > 0 && !slices.Contains(approvalChannels(view.MailApproval, approvalToGroup(view)), ChannelEmail) {
+	if view.MailApproval.State == database.MailApprovalStateApproved && len(view.TaskIds) > 0 && !slices.Contains(approvalChannels(view.MailApproval, approvalToAccounts(view)), ChannelEmail) {
 		return countText(h.wroteInbox(ctx, view))
 	}
 	if view.MailApproval.State != database.MailApprovalStateApproved || view.MailApproval.MailListID == nil || len(view.TaskIds) != 1 {

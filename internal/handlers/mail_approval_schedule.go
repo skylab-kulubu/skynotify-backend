@@ -174,7 +174,7 @@ func (h *mailApprovalHandlerImpl) holdSend(ctx context.Context, q *database.Quer
 	if a.FormSourceID != nil {
 		return errScheduleNotSupported
 	}
-	inbox, err := h.inboxToSend(a, prepared.toGroup, requests.ChannelsEdit{})
+	inbox, err := h.inboxToSend(a, prepared.toAccounts, requests.ChannelsEdit{})
 	if err != nil {
 		return err
 	}

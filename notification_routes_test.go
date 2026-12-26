@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 	"github.com/skylab-kulubu/skynotify-backend/internal/requests"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
+	"github.com/skylab-kulubu/skynotify-backend/internal/tracking"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
 
@@ -141,7 +143,7 @@ func notificationApp(t *testing.T, store *database.Store, directory handlers.Per
 	// As main registers them: the person's own routes before /v1's chain.
 	registerInboxRoutes(app, auth, nil, handlers.NewInboxHandler(store))
 	api := protectedAPI(app, auth, nil)
-	registerNotificationRoutes(api, auth, handlers.NewNotificationHandler(store, mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, opts...), directory, handlers.WithPush(pushMode)))
+	registerNotificationRoutes(api, auth, handlers.NewNotificationHandler(store, mailer.NewMailer(store, mailer.SMTPConfig{}, mailer.SenderOn, opts...), directory, handlers.WithPush(pushMode), handlers.WithAddressLink(addressLink)))
 	return app
 }
 
@@ -702,5 +704,193 @@ func TestTheBulkPreferenceCheckNeedsANotificationsLink(t *testing.T) {
 	s = w.post(token, "certificate", notification("core.certificate", recipient(personMehmet, "", "email")))
 	if s.status != fiber.StatusCreated {
 		t.Fatalf("a required type: %d %s", s.status, s.raw)
+	}
+}
+
+// seedRenewal makes the type a member without an account may get by address:
+// optional, of the bulk lane, by e-mail alone.
+func (w *notificationWorld) seedRenewal() {
+	w.t.Helper()
+	if _, err := w.store.Conn.Exec(context.Background(), `
+		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
+		VALUES ('club.membership-renewal', 'Yenileme', 'Yenileme', '<p>{{.FullName}}</p><a href="{{.UnsubscribeUrl}}">Kapat</a>', 'Kapat: {{.UnsubscribeUrl}}', '', false);
+		INSERT INTO notification_types (key, category, required, default_channels, lane)
+		VALUES ('club.membership-renewal', 'club', false, '{email}', 'bulk'), ('club.boxed', 'club', false, '{email,inbox,push}', 'bulk'), ('club.inbox-only', 'club', false, '{inbox}', 'bulk');
+		INSERT INTO templates (key, name, subject, html_content, plain_text_content, react_email_content, content_sensitive)
+		VALUES ('club.boxed', 'Kutulu', 'Kutulu', '', '', '', false);
+		INSERT INTO notification_variants (type, channel, title, summary, link) VALUES ('club.boxed', 'inbox', 'Kutulu', '', ''), ('club.inbox-only', 'inbox', 'Kutu', '', '')`); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// closed turns the announcements off at the addresses, ago before now.
+func (w *notificationWorld) closed(ago string, addresses ...string) {
+	w.t.Helper()
+	if _, err := w.store.Conn.Exec(context.Background(), `INSERT INTO mail_unsubscribes (address, stream, source, created_at)
+		SELECT unnest($1::text[]), 'duyuru', 'link', now() - $2::text::interval`, addresses, ago); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A member who has no account is a recipient by address alone, once however
+// often it is named: with SkyNotify's own way out, also while every such mail
+// needs one, and without a mail once they took it.
+func TestAnOptionalMailGoesToAnAddressWithoutAnAccount(t *testing.T) {
+	w := newNotificationWorld(t, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}), mailer.WithPreferenceGate(mailer.PreferenceGate{On: true}))
+	w.seedRenewal()
+	w.closed("2 hours", "kapali@example.net")
+	token := bearer(t, coreService, true, coreRoles...)
+	guest := func(email string) map[string]any {
+		return map[string]any{"email": email, "name": "Elif Ak", "allowed_channels": []string{"email"}}
+	}
+	s := w.post(token, "renewal-1", notification("club.membership-renewal", guest("elif@example.net"), guest("ELIF@example.net"), guest("kapali@example.net")))
+	if s.status != fiber.StatusCreated || s.result.Recipients != 2 || s.result.Duplicates != 1 || s.result.Channels["email"].Queued != 1 {
+		t.Fatalf("status %d %s", s.status, s.raw)
+	}
+	link, _ := addressLink("elif@example.net")
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'elif@example.net' AND recipient_sub IS NULL AND recipient_full_name = 'Elif Ak'
+		AND status = 'pending' AND list_unsubscribe_url = $1 AND body = 'Kapat: ' || $1`, link); n != 1 {
+		t.Error("the mail to the address has not SkyNotify's link")
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'kapali@example.net' AND status = 'failed' AND error = 'suppressed: unsubscribed'`); n != 1 {
+		t.Error("an address that left is not passed over")
+	}
+
+	// Without an account they are no one person: what one of them left closes
+	// nothing to another.
+	mert := guest("mert@example.net")
+	mert["account_addresses"] = []string{"kapali@example.net"}
+	if s := w.post(token, "renewal-guests", notification("club.membership-renewal", mert, guest("selin@example.net"))); s.status != fiber.StatusCreated || s.result.Channels["email"].Queued != 2 {
+		t.Errorf("two without an account: %d %s", s.status, s.raw)
+	}
+
+	linked := guest("elif@example.net")
+	linked["unsubscribe_url"] = link
+	for name, tc := range map[string]struct {
+		kind string
+		to   map[string]any
+		code string
+	}{
+		"a required type":         {"core.certificate", guest("elif@example.net"), "notification.sub_required"},
+		"a type without e-mail":   {"club.inbox-only", guest("elif@example.net"), "notification.sub_required"},
+		"a link of the caller's":  {"club.membership-renewal", linked, "notification.unsubscribe_url_not_allowed"},
+		"neither sub nor address": {"club.membership-renewal", map[string]any{"allowed_channels": []string{"email"}}, "validation.error"},
+	} {
+		s := w.post(token, "renewal-"+strings.ReplaceAll(name, " ", "-"), notification(tc.kind, tc.to))
+		if s.status != fiber.StatusBadRequest || s.error.Code != tc.code {
+			t.Errorf("%s: %d %s, want 400 %s", name, s.status, s.raw, tc.code)
+		}
+	}
+
+	// No way out, no mail: the caller tries again.
+	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, StructValidator: validator.NewStructValidator()})
+	auth := middlewares.NewAuthMiddleware("skynotify", claimsUserinfo(t), middlewares.AudienceOff)
+	registerNotificationRoutes(protectedAPI(app, auth, nil), auth,
+		handlers.NewNotificationHandler(w.store, mailer.NewMailer(w.store, mailer.SMTPConfig{}, mailer.SenderOn), w.people))
+	w.app = app
+	if s := w.post(token, "renewal-2", notification("club.membership-renewal", guest("zeynep@example.org"))); s.status != fiber.StatusServiceUnavailable || s.error.Code != "notification.unsubscribe_link_unavailable" {
+		t.Errorf("without a link: %d %s", s.status, s.raw)
+	}
+}
+
+// A type that has an inbox too reaches somebody without an account by e-mail
+// alone: they have no inbox and no phone, and the others are not refused.
+func TestSomebodyWithoutAnAccountGetsTheEmailOfATypeWithAnInbox(t *testing.T) {
+	w := newNotificationWorldWithPush(t, push.On)
+	w.seedRenewal()
+	all := []string{"email", "inbox", "push"}
+	s := w.post(bearer(t, coreService, true, coreRoles...), "boxed-1", notification("club.boxed",
+		map[string]any{"email": "elif@example.net", "name": "Elif Ak", "allowed_channels": all}, recipient(personAyse, "", all...)))
+	if s.status != fiber.StatusCreated {
+		t.Fatalf("status %d %s", s.status, s.raw)
+	}
+	email, inbox, phone := s.result.Channels["email"], s.result.Channels["inbox"], s.result.Channels["push"]
+	if email.Queued != 2 || inbox.Queued != 1 || inbox.Skipped["unknown_person"] != 1 || phone.Skipped["unknown_person"] != 1 {
+		t.Errorf("%s, want both mailed, one inbox item and no push for the address", s.raw)
+	}
+	if n := w.count(`SELECT count(*) FROM inbox_items WHERE user_id = $1`, uuid.Nil); n != 0 {
+		t.Error("an inbox item was written for nobody")
+	}
+}
+
+// foundAccounts is a Keycloak that has an account for the addresses.
+type foundAccounts map[string]uuid.UUID
+
+func (a foundAccounts) VerifiedAccountByEmail(_ context.Context, address string) (*uuid.UUID, error) {
+	if sub, ok := a[address]; ok {
+		return &sub, nil
+	}
+	return nil, nil
+}
+
+// With tracking and the bulk preference check on too, as when Keycloak has an
+// account for the address by now, the mail to an address stays the address's:
+// SkyNotify's link, and none once they took it, before it was queued or after.
+func TestATrackedOptionalMailToAnAddressObeysItsRecord(t *testing.T) {
+	prefs := &routePreferences{}
+	w := newNotificationWorld(t, mailer.WithSendLanes(mailer.SendLanes{Purpose: true}), mailer.WithPreferenceGate(mailer.PreferenceGate{On: true}),
+		mailer.WithTracking(mailer.Tracking{
+			Config: tracking.Config{Mode: tracking.ModeOn, Operator: tracking.ModeOn, System: tracking.ModeOn,
+				BaseURL: "https://api.example.test/api/skynotify", CoreURL: "http://core.invalid"},
+			Preferences: prefs, Accounts: foundAccounts{"elif@example.net": personAyse, "kapali@example.net": personMehmet},
+		}))
+	prefs.store = w.store
+	w.seedRenewal()
+	w.closed("2 hours", "kapali@example.net")
+	guest := func(email string) map[string]any {
+		return map[string]any{"email": email, "name": "Elif Ak", "allowed_channels": []string{"email"}}
+	}
+	s := w.post(bearer(t, coreService, true, coreRoles...), "renewal-tracked", notification("club.membership-renewal", guest("elif@example.net"), guest("kapali@example.net")))
+	if s.status != fiber.StatusCreated || s.result.Channels["email"].Queued != 1 {
+		t.Fatalf("status %d %s", s.status, s.raw)
+	}
+	link, _ := addressLink("elif@example.net")
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'elif@example.net' AND recipient_sub IS NULL AND status = 'pending' AND list_unsubscribe_url = $1`, link); n != 1 {
+		t.Error("the mail to the address has not SkyNotify's link")
+	}
+	if n := w.count(`SELECT count(*) FROM mail_queue WHERE recipient_email = 'kapali@example.net' AND status = 'failed' AND error = 'suppressed: unsubscribed'`); n != 1 {
+		t.Error("an address that left is not passed over")
+	}
+	w.closed("0 seconds", "elif@example.net")
+	if _, err := w.store.Conn.Exec(t.Context(), `UPDATE mail_queue SET status = 'processing', claimed_at = now(), claimed_by = 'test' WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	var id uuid.UUID
+	if err := w.store.Conn.QueryRow(t.Context(), `SELECT id FROM mail_queue WHERE status = 'processing'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := w.store.GetUnsubscribedClaimedRows(t.Context(), database.GetUnsubscribedClaimedRowsParams{Ids: []uuid.UUID{id}, ClaimedBy: "test"}); err != nil || len(left) != 1 {
+		t.Errorf("who left once it was queued: %+v, %v", left, err)
+	}
+}
+
+// Whoever turned the announcements off at any address of theirs gets none at
+// the account's, until they turn them on themselves again.
+func TestAnAddressOfTheAccountThatLeftHoldsAnOptionalMail(t *testing.T) {
+	w := newNotificationWorld(t)
+	w.seedRenewal()
+	w.closed("2 hours", "ayse.eski@example.net", "mehmet@example.com")
+	token := bearer(t, coreService, true, coreRoles...)
+	ayse, mehmet := recipient(personAyse, "", "email"), recipient(personMehmet, "", "email")
+	ayse["account_addresses"] = []string{"ayse@example.com", "Ayse.Eski@example.net"}
+	for i, step := range []struct {
+		turnedOn      time.Time
+		goes, skipped int
+	}{
+		{time.Time{}, 0, 1},
+		{time.Now().Add(-3 * time.Hour), 0, 1},
+		{time.Now().Add(-time.Hour), 2, 0},
+	} {
+		if !step.turnedOn.IsZero() {
+			ayse["turned_on_at"], mehmet["turned_on_at"] = step.turnedOn, step.turnedOn
+		}
+		s := w.post(token, fmt.Sprintf("renewal-on-%d", i), notification("club.membership-renewal", ayse, mehmet))
+		if email := s.result.Channels["email"]; s.status != fiber.StatusCreated || email.Queued != step.goes || email.Skipped["unsubscribed"] != step.skipped {
+			t.Errorf("step %d: %d %s, want %d queued and %d skipped", i, s.status, s.raw, step.goes, step.skipped)
+		}
+	}
+	raw, err := json.Marshal(requests.NotificationRecipient{Sub: personAyse})
+	if err != nil || strings.Contains(string(raw), "turned_on_at") || strings.Contains(string(raw), "account_addresses") {
+		t.Errorf("the empty fields change a retry's digest: %s %v", raw, err)
 	}
 }

@@ -92,7 +92,8 @@ alanlar yüzünden reddedilir (`400 schedule.variables_missing`). Eksik yoksa
 ## Kime gitmez
 
 Bastırma listesindeki ve duyuru akışından çıkmış adrese, şablon ve amaç ne
-olursa olsun gitmez. Gerçek gönderimde bu kurallara girmeyen işlem ve hesap
+olursa olsun gitmez; duyuru testi, gönderimin kendisi gibi, o türü çıktıktan
+sonra Hesap Merkezi'nde kendisi açmış kişiye gider. Gerçek gönderimde bu kurallara girmeyen işlem ve hesap
 postası testte girer, çünkü test alıcının kendi işlemi değildir. core'un
 tercihi ve tanıtım izni gönderimdeki gibi uygulanır. Hesapsız alıcının duyuru
 rızası aranmaz: adresi gönderen elle yazmıştır. Dağıtıcı satırı alırken
