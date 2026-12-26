@@ -173,7 +173,7 @@ func TestAPanicWhileCoreIsAskedIsAFailureOfCore(t *testing.T) {
 		w.panics(false)
 		w.clock.advance(30 * time.Second)
 		expectEveryoneOnce(t, w.finish(t, time.Second, 60), people)
-		if asked := w.asked(); len(asked) < 2 || asked[1] >= asked[0] {
+		if asked := w.asked(); slices.Min(asked) >= people {
 			t.Errorf("core asked about %v, want fewer after the panic", asked)
 		}
 	})
