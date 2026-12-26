@@ -270,9 +270,14 @@ func TestSendReportSaysASendIsPaused(t *testing.T) {
 	if row := rows["A"]; row.PausedAt != nil || row.PausedReason != nil {
 		t.Errorf("a send not paused: paused_at %v, paused_reason %v", row.PausedAt, row.PausedReason)
 	}
-	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv?status=failed")[1:] {
-		if row[0] == "15.11.2026 23:30" && row[4] != "Duraklatıldı" {
-			t.Errorf("status %q, want Duraklatıldı", row[4])
+	for reason, want := range map[string]string{"failure_rate": "Otomatik duraklatıldı", "operator": "Duraklatıldı"} {
+		exec(`UPDATE mail_tasks SET paused_reason = $2 WHERE id = $1`, searchSendD, reason)
+		states := map[string]string{}
+		for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv?status=failed")[1:] {
+			states[row[0]] = row[4]
+		}
+		if got, found := states["15.11.2026 23:30"]; !found || got != want {
+			t.Errorf("paused by %q: status %q (in the file: %t), want %q", reason, got, found, want)
 		}
 	}
 }

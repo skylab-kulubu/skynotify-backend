@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -154,17 +155,20 @@ func sendCSV(c fiber.Ctx, db *database.Store, d csvDownload) error {
 // DownloadRecipients godoc
 //
 //	@Summary		Download a send's recipients as CSV
-//	@Description	Every recipient of the send, one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, which send and how many rows. Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
+//	@Description	Every recipient of the send, or with status or filter only the ones GET /mail_tasks/{id}/queue and GET /mail_tasks/{id}/tracking/recipients keep by it (with both, the ones both keep), one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, which send, how many rows and by which filter. The file's name says which filter narrowed it. Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.
 //	@Tags			Mail gönderimleri
 //	@Produce		text/csv
-//	@Param			id	path		string				true	"Mail task ID"
-//	@Success		200	{file}		file				"The CSV file"
-//	@Header			200	{string}	Content-Disposition	"attachment; the file's name"
-//	@Failure		400	{object}	apperrors.Problem	"request.malformed: the id is not a UUID"
-//	@Failure		403	{object}	apperrors.Problem	"Forbidden"
-//	@Failure		404	{object}	apperrors.Problem	"Not Found"
-//	@Failure		429	{object}	apperrors.Problem	"csv.download_limit"
-//	@Failure		500	{object}	apperrors.Problem	"Internal Server Error"
+//	@Param			id		path		string				true	"Mail task ID"
+//	@Param			status	query		string				false	"Recipient queue status, skipped or not_reached"				Enums(pending,processing,sent,failed,skipped,not_reached)
+//	@Param			filter	query		string				false	"By openings and clicks: not_opened is tracked and not opened"	Enums(opened,not_opened,clicked,automated_only)
+//	@Success		200		{file}		file				"The CSV file"
+//	@Header			200		{string}	Content-Disposition	"attachment; the file's name"
+//	@Failure		400		{object}	apperrors.Problem	"request.malformed: the id is not a UUID; validation.error: status or filter"
+//	@Failure		403		{object}	apperrors.Problem	"Forbidden"
+//	@Failure		404		{object}	apperrors.Problem	"Not Found"
+//	@Failure		410		{object}	apperrors.Problem	"mail.tracking_expired: filter 90 days after the last mail went out"
+//	@Failure		429		{object}	apperrors.Problem	"csv.download_limit"
+//	@Failure		500		{object}	apperrors.Problem	"Internal Server Error"
 //	@ID				downloadMailTaskRecipients
 //	@Security		keycloak
 //	@Router			/mail_tasks/{id}/recipients.csv [get]
@@ -173,20 +177,46 @@ func (h *mailHandlerImpl) DownloadRecipients(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// Not found is an answer, not an empty file.
-	if _, err := h.db.TrackingTaskAccess(c.Context(), id); err != nil {
-		return err
-	}
-	count, err := h.db.CountMailQueueItemsByTaskId(c.Context(), database.CountMailQueueItemsByTaskIdParams{TaskID: id})
+	asked := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	status, err := parseRecipientListFilter(asked)
 	if err != nil {
 		return err
 	}
-	var after uuid.UUID
+	seen, err := parseTrackingFilter(c.Query("filter"))
+	if err != nil {
+		return err
+	}
+	// Not found is an answer, not an empty file.
+	task, err := h.db.TrackingTaskAccess(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	if seen != "" && h.trackingPeopleExpired(task) {
+		return errTrackingExpired
+	}
+	ids, err := h.db.ListSendRecipientIDsCSV(c.Context(), database.ListSendRecipientIDsCSVParams{
+		TaskID: id, Status: status.status, Skipped: status.skipped, NotReached: status.notReached, Filter: seen,
+	})
+	if err != nil {
+		return err
+	}
+	name, filters := "gonderim-alicilari", map[string]any{}
+	if asked != "" {
+		filters["status"], name = asked, name+"-"+recipientFilterNames[asked]
+	}
+	if seen != "" {
+		filters["filter"], name = seen, name+"-"+recipientFilterNames[seen]
+	}
 	return sendCSV(c, h.db, csvDownload{
-		kind: csvRecipients, taskID: &id, rows: count, name: "gonderim-alicilari",
+		kind: csvRecipients, taskID: &id, filters: filters, rows: int64(len(ids)), name: name,
 		header: []string{"Ad", "E-posta", "Teslim", "Açtı", "Tıkladı", "Not"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
-			rows, err := h.db.ListSendRecipientsCSV(ctx, database.ListSendRecipientsCSVParams{TaskID: id, After: after, RowLimit: csvPageRows})
+			if len(ids) == 0 {
+				return nil, nil
+			}
+			next := ids[:min(csvPageRows, len(ids))]
+			ids = ids[len(next):]
+			rows, err := h.db.ListSendRecipientsCSV(ctx, next)
 			if err != nil {
 				return nil, err
 			}
@@ -195,11 +225,25 @@ func (h *mailHandlerImpl) DownloadRecipients(c fiber.Ctx) error {
 				delivery, note := recipientOutcome(row)
 				page[i] = []csvfile.Cell{csvfile.Text(row.RecipientFullName), csvfile.Text(row.RecipientEmail), csvfile.Text(delivery),
 					csvfile.Text(yesNo(row.OpensKnown, row.Opened)), csvfile.Text(yesNo(row.ClicksKnown, row.Clicked)), csvfile.Text(note)}
-				after = row.ID
 			}
 			return page, nil
 		},
 	})
+}
+
+// recipientFilterNames are what a file of a filter's recipients is named by,
+// after the panel's words.
+var recipientFilterNames = map[string]string{
+	string(database.MailQueueStatusPending):    "sirada",
+	string(database.MailQueueStatusProcessing): "gonderiliyor",
+	string(database.MailQueueStatusSent):       "gonderilen",
+	string(database.MailQueueStatusFailed):     "basarisiz",
+	recipientStatusSkipped:                     "gonderilmeyen",
+	recipientStatusNotReached:                  "ulasmayan",
+	"opened":                                   "acilma-gorulen",
+	"not_opened":                               "acmayan",
+	"clicked":                                  "tiklayan",
+	"automated_only":                           "yalniz-otomatik",
 }
 
 // failureNotes say why a recipient's mail did not go out, as the panel words
@@ -407,7 +451,7 @@ var (
 	sendKindCells   = map[string]string{SendKindBulk: "Toplu", SendKindSingle: "Tekil", SendKindSystem: "Sistem"}
 	sendStatusCells = map[SendStatus]string{"sent": "Gönderildi", "sending": "Gönderiliyor", "failed": "Sorunlu",
 		"scheduled": "Zamanlandı", "fire_failed": "Gönderilemedi", "cancelled": "İptal edildi",
-		sendListedSkipped: "Gönderilmedi", sendShownPaused: "Duraklatıldı"}
+		sendListedSkipped: "Gönderilmedi", sendShownPaused: "Duraklatıldı", sendShownAutoPaused: "Otomatik duraklatıldı"}
 )
 
 // sendCells is a send's row, in DownloadSends' columns.
@@ -426,9 +470,13 @@ func sendCells(item SendReportItem, zone *time.Location) []csvfile.Cell {
 	}
 }
 
-// sendShownPaused is what a file names a send whose recipients wait until it
-// is resumed. No SendStatus: the send list files it by its recipients.
-const sendShownPaused = "paused"
+// What a file names a send whose recipients wait until it is resumed: paused
+// by a person, or by itself for its failures (bulk_guard.go). No SendStatus:
+// the send list files it by its recipients.
+const (
+	sendShownPaused     = "paused"
+	sendShownAutoPaused = "auto_paused"
+)
 
 // shownStatus is the status a file names. A send cancelled on the way has the
 // status its recipients leave it, and so has a paused one; the file says what
@@ -439,6 +487,9 @@ func shownStatus(item SendReportItem) SendStatus {
 	case item.CancelledAt != nil:
 		return SendStatusCancelled
 	case item.PausedAt != nil && item.Pending > 0:
+		if item.PausedReason != nil && *item.PausedReason == "failure_rate" {
+			return sendShownAutoPaused
+		}
 		return sendShownPaused
 	case item.Recipients > 0 && item.Skipped == item.Recipients:
 		if item.InboxWritten > 0 {

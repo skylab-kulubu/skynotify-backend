@@ -245,6 +245,24 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 	return caller.sub != "" && caller.sub == task.SentBy && !service && !task.SystemMail
 }
 
+var errTrackingExpired = apperrors.New("mail.tracking_expired", "Kişi bazında takip kaydı 90 gün sonra silindi.", fiber.StatusGone)
+
+// trackingPeopleExpired is whether nobody's openings and clicks of the send are kept any more.
+func (h *mailHandlerImpl) trackingPeopleExpired(task database.TrackingTaskAccessRow) bool {
+	return task.TrackingClosedAt != nil || !task.SentAt.Add(tracking.EventRetention).After(h.now())
+}
+
+// parseTrackingFilter is which of a send's recipients are asked for by their openings and clicks; "" for all.
+func parseTrackingFilter(raw string) (string, error) {
+	switch raw {
+	case "", "opened", "not_opened", "clicked", "automated_only":
+		return raw, nil
+	}
+	return "", apperrors.ErrValidation.WithParams(map[string]interface{}{
+		"errors": []validator.FieldError{{Field: "filter", Code: "invalid"}},
+	})
+}
+
 // GetTrackingRecipients godoc
 //
 //	@Summary		Recipient opening and click observations
@@ -252,7 +270,7 @@ func trackingPeopleReadable(caller contentCaller, service bool, task database.Tr
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id			path		string	true	"Mail task ID"
-//	@Param			filter		query		string	false	"opened, not_opened, clicked, automated_only"
+//	@Param			filter		query		string	false	"opened, not_opened (tracked and not opened), clicked, automated_only"
 //	@Param			page		query		int		false	"Page (1–1000000)"
 //	@Param			page_size	query		int		false	"Rows per page (1–100, default 25)"
 //	@Success		200			{object}	handlers.TrackingRecipientPage
@@ -278,16 +296,12 @@ func (h *mailHandlerImpl) GetTrackingRecipients(c fiber.Ctx) error {
 	if !mayReadTrackingPeople(c, task) {
 		return apperrors.ErrForbidden
 	}
-	if task.TrackingClosedAt != nil || !task.SentAt.Add(tracking.EventRetention).After(h.now()) {
-		return apperrors.New("mail.tracking_expired", "Kişi bazında takip kaydı 90 gün sonra silindi.", fiber.StatusGone)
+	if h.trackingPeopleExpired(task) {
+		return errTrackingExpired
 	}
-	filter := c.Query("filter")
-	switch filter {
-	case "", "opened", "not_opened", "clicked", "automated_only":
-	default:
-		return apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"errors": []validator.FieldError{{Field: "filter", Code: "invalid"}},
-		})
+	filter, err := parseTrackingFilter(c.Query("filter"))
+	if err != nil {
+		return err
 	}
 	page, err := boundedQueryInt(c, "page", 1, 1000000)
 	if err != nil {

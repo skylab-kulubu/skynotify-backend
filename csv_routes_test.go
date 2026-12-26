@@ -141,6 +141,81 @@ func TestRecipientsCSV(t *testing.T) {
 	}
 }
 
+// A filter keeps in the file the people it keeps on the send's page, and no
+// others; the record of the download says which it was.
+func TestRecipientsCSVFollowsTheFilter(t *testing.T) {
+	app, store, exec := csvApp(t)
+	exec(`UPDATE mail_queue SET tracking_token = NULL WHERE task_id = $1 AND recipient_email LIKE 'uye12@%'`, searchSendA)
+	addresses := func(rows [][]string) string {
+		var kept []string
+		for _, row := range rows[1:] {
+			kept = append(kept, strings.Split(row[1], "@")[0])
+		}
+		slices.Sort(kept)
+		return strings.Join(kept, " ")
+	}
+	onThePage := func(target string) string {
+		t.Helper()
+		status, raw, _ := searchGet(t, app, searchReader, target)
+		if status != 200 {
+			t.Fatalf("%s: %d %s", target, status, raw)
+		}
+		var kept []string
+		for _, match := range regexp.MustCompile(`"recipient_email":"([^@"]+)@`).FindAllStringSubmatch(raw, -1) {
+			kept = append(kept, match[1])
+		}
+		slices.Sort(kept)
+		return strings.Join(kept, " ")
+	}
+	for _, tc := range []struct{ send, query, page, want string }{
+		{searchSendA, "?status=sent", "/queue?status=sent&_end=50", "uye1 uye10 uye11 uye12 uye2 uye3 uye4 uye5 uye6 uye7 uye8 uye9"},
+		{searchSendA, "?status=not_reached", "/queue?status=not_reached&_end=50", "uye5"},
+		{searchSendA, "?status=skipped", "/queue?status=skipped&_end=50", ""},
+		{searchSendD, "?status=skipped", "/queue?status=skipped&_end=50", "zeynep"},
+		{searchSendD, "?status=not_reached", "/queue?status=not_reached&_end=50", "ali"},
+		{searchSendD, "?status=failed", "/queue?status=failed&_end=50", "ali zeynep"},
+		{searchSendF, "?status=pending", "/queue?status=pending&_end=50", "ops"},
+		{searchSendA, "?filter=opened", "/tracking/recipients?filter=opened", "uye1 uye2 uye3 uye4"},
+		// uye12 was not tracked: whether they opened it is not known.
+		{searchSendA, "?filter=not_opened", "/tracking/recipients?filter=not_opened", "uye10 uye11 uye5 uye6 uye7 uye8 uye9"},
+		{searchSendA, "?filter=clicked", "/tracking/recipients?filter=clicked", "uye1"},
+		{searchSendA, "?filter=automated_only", "/tracking/recipients?filter=automated_only", "uye4"},
+		{searchSendA, "?status=not_reached&filter=not_opened", "", "uye5"},
+	} {
+		send := "/v1/mail_tasks/" + tc.send
+		if got := addresses(download(t, app, searchReader, send+"/recipients.csv"+tc.query)); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.query, got, tc.want)
+		}
+		if tc.page != "" {
+			if got := onThePage(send + tc.page); got != tc.want {
+				t.Errorf("%s: the page has %q, the file %q", tc.page, got, tc.want)
+			}
+		}
+	}
+	var filters string
+	if err := store.Conn.QueryRow(context.Background(), `SELECT string_agg(filters::text || ' ' || row_count, E'\n' ORDER BY id) FROM (SELECT * FROM csv_downloads ORDER BY id DESC LIMIT 3) last`).Scan(&filters); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"filter": "clicked"} 1` + "\n" + `{"filter": "automated_only"} 1` + "\n" + `{"filter": "not_opened", "status": "not_reached"} 1`; filters != want {
+		t.Errorf("records\n%s\nwant\n%s", filters, want)
+	}
+
+	recipients := "/v1/mail_tasks/" + searchSendA + "/recipients.csv"
+	for _, query := range []string{"?status=x", "?filter=x"} {
+		if status, raw, _ := searchGet(t, app, searchReader, recipients+query); status != 400 || !strings.Contains(raw, "validation.error") {
+			t.Errorf("%s: %d %s, want 400", query, status, raw)
+		}
+	}
+	// 91 days on nobody's openings are kept: no file that says no one opened it.
+	exec(`UPDATE mail_queue SET sent_at = now() - interval '91 days' WHERE task_id = $1`, searchSendA)
+	if status, raw, _ := searchGet(t, app, searchReader, recipients+"?filter=opened"); status != 410 || !strings.Contains(raw, "mail.tracking_expired") {
+		t.Errorf("91 days on, opened: %d %s, want 410", status, raw)
+	}
+	if got := addresses(download(t, app, searchReader, recipients+"?status=not_reached")); got != "uye5" {
+		t.Errorf("91 days on, not reached: %q", got)
+	}
+}
+
 // Files longer than a page have every row once: the recipients, and sends
 // queued at one instant, as a request sent one by one queues them.
 func TestCSVFilesLongerThanAPage(t *testing.T) {
@@ -156,7 +231,8 @@ func TestCSVFilesLongerThanAPage(t *testing.T) {
 	      SELECT 'yok' || n || '@ornek.example.net', 'smtp', '5.1.1' FROM generate_series(1, 1100) AS n`)
 
 	for target, want := range map[string]struct{ rows, column int }{
-		"/v1/mail_tasks/" + searchSendF + "/recipients.csv": {1101, 1},
+		"/v1/mail_tasks/" + searchSendF + "/recipients.csv":                {1101, 1},
+		"/v1/mail_tasks/" + searchSendF + "/recipients.csv?status=pending": {1101, 1},
 		"/v1/mail_tasks.csv":                     {1100 + len(sendLetter), -1},
 		"/v1/mail_tasks.csv?sent_by=toplu-istek": {1100, 2},
 		"/v1/suppressions.csv?reason=bounce":     {1100, 0},

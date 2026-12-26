@@ -462,8 +462,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
 
   | Uç | Satırlar | Rol |
   |---|---|---|
-  | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
-  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamları ve bekleyen alıcı sayısıyla; durum listedeki gibidir, duraklatılıp bekleyeni kalan gönderimde "Duraklatıldı", yarıda iptalde "İptal edildi" | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları; `status` (`queue` ucundaki gibi) ya da `filter` (`tracking/recipients` ucundaki gibi) verilirse yalnız onlar: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamları ve bekleyen alıcı sayısıyla; durum listedeki gibidir, duraklatılıp bekleyeni kalan gönderimde "Duraklatıldı" (hata oranından kendiliğinden duraklayanda "Otomatik duraklatıldı"), yarıda iptalde "İptal edildi" | `skynotify:mails:read` |
   | `GET /v1/suppressions.csv` | engellenen adresler listesinin `reason` ve `q` süzgecine uyan bütün satırlar | listeyi okuyan roller |
 
   UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
@@ -526,8 +526,8 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   (`link_id`, `position`, `clicks`, `last_clicked_at`, `url`,
   `url_cleared_reason`, `label`, `label_source`, `role`; hedef tam adres,
   maskesiz) içerir. “opened” açılma veya
-  otomatik olmayan tıklama çıkarımını, “not_opened” ikisinin yokluğunu
-  belirtir; “okumadı” anlamına gelmez. Token dönmez. Gönderimin
+  otomatik olmayan tıklama çıkarımını, “not_opened” takip edilen postada
+  ikisinin yokluğunu belirtir; “okumadı” anlamına gelmez. Token dönmez. Gönderimin
   son `sent_at`'ından (teslim yoksa `created_at`) 90 gün sonra 410 döner
   ("Kişi bazında takip kaydı 90 gün sonra silindi.");
   bu tarihten önce de her alıcının kendi 90 günlük pencere dışı olayları

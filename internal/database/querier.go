@@ -885,16 +885,19 @@ type Querier interface {
 	// not kept) or the row's own body was (account erasure of what named
 	// someone). No tracking token, unsubscribe link or body is selected.
 	ListRecipientHistory(ctx context.Context, arg ListRecipientHistoryParams) ([]ListRecipientHistoryRow, error)
-	// One page of a send's recipients for its CSV file (GET
-	// /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
-	// page never repeats or skips one while the send goes on. undelivered and
-	// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+	// The recipients of a send its CSV file holds (GET
+	// /mail_tasks/{id}/recipients.csv), by id: status, skipped and not_reached as
+	// GetMailQueueItemsByTaskId reads them, filter as ListTrackingRecipients does.
+	// Read once for the whole file, so that a page never repeats or skips one
+	// while the send goes on.
+	ListSendRecipientIDsCSV(ctx context.Context, arg ListSendRecipientIDsCSVParams) ([]uuid.UUID, error)
+	// One page of those recipients. undelivered and failure_class as
+	// GetMailQueueItemsByTaskId reads them; opened and clicked as
 	// ListTrackingRecipients does (a likely human opening or click; a click on the
 	// mail's own links). opens_known is false for a mail not tracked, not sent or
 	// past its 90 days, clicks_known also for a send with links none of which has
-	// a role. The send's rows are found by task_id first (OFFSET 0), never by
-	// walking every send's rows in id order.
-	ListSendRecipientsCSV(ctx context.Context, arg ListSendRecipientsCSVParams) ([]ListSendRecipientsCSVRow, error)
+	// a role.
+	ListSendRecipientsCSV(ctx context.Context, ids []uuid.UUID) ([]ListSendRecipientsCSVRow, error)
 	// What came of each of the sends ids names (GET /mail_tasks/report), in no
 	// order; the send list's own query gives the rest of the row. Each record is
 	// read in one pass over the sends asked for.
@@ -964,7 +967,8 @@ type Querier interface {
 	// reappear while retention is disabled or catching up. No tracking token or link target is selected.
 	// last_clicked_at and the clicked filter count clicks on the mail's own links
 	// only (role content); clicked_links lists every link clicked, the screen
-	// reads its role. A click on any link still says the mail was opened.
+	// reads its role. A click on any link still says the mail was opened; of a
+	// mail not tracked nobody knows, so not_opened leaves it out.
 	ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error)
 	// The reactivations, newest first.
 	ListUnsubscribeReactivations(ctx context.Context, arg ListUnsubscribeReactivationsParams) ([]MailUnsubscribeReactivation, error)
