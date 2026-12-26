@@ -826,8 +826,10 @@ func (m *mailerImpl) fetchConsents(ctx context.Context, logger *zerolog.Logger) 
 	m.consentFetches.Add(1)
 	go func() {
 		defer m.consentFetches.Done()
-		m.addNextAddresses(ctx, logger, needs, most)
-		err := m.fetchInto(ctx, c, needs)
+		err := withoutPanic(logger, "contact consents asked", func() error {
+			m.addNextAddresses(ctx, logger, needs, most)
+			return m.fetchInto(ctx, c, needs)
+		})
 		c.mu.Lock()
 		c.fetching, c.most = false, mostToAsk(most, err)
 		if err != nil {

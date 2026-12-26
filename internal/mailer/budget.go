@@ -197,9 +197,21 @@ func (m *mailerImpl) budgetNow(ctx context.Context, q *database.Queries) (time.T
 // room for and counts what it took, all in one transaction: another process
 // takes its bulk rows only after, against this count. When another process
 // holds the lock it takes nothing and does not wait. A failure takes
-// nothing. A row whose address left the duyuru stream is written failed in
+// nothing, a panic too: its transaction is rolled back, the lock with it, and
+// the system lane goes on. A row whose address left the duyuru stream is written failed in
 // the same transaction and not taken (skipUnsubscribed).
-func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxRows int) []database.MailQueue {
+func (m *mailerImpl) claimBulk(ctx context.Context, logger *zerolog.Logger, maxRows int) (rows []database.MailQueue) {
+	if err := withoutPanic(logger, "bulk take", func() error {
+		rows = m.takeBulk(ctx, logger, maxRows)
+		return nil
+	}); err != nil {
+		return nil
+	}
+	return rows
+}
+
+// takeBulk is claimBulk's take.
+func (m *mailerImpl) takeBulk(ctx context.Context, logger *zerolog.Logger, maxRows int) []database.MailQueue {
 	var taken []database.MailQueue
 	if m.budget.Off() {
 		err := m.db.InTx(ctx, func(q *database.Queries) error {

@@ -738,8 +738,12 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 	go func() {
 		defer m.preferenceFetches.Done()
 		started := time.Now()
-		m.addNextRecipients(ctx, logger, needs, most)
-		asked, err := m.fetchVerdicts(ctx, needs)
+		asked := 0
+		err := withoutPanic(logger, "preferences asked", func() (err error) {
+			m.addNextRecipients(ctx, logger, needs, most)
+			asked, err = m.fetchVerdicts(ctx, needs)
+			return err
+		})
 		c.mu.Lock()
 		c.fetching, c.most = false, mostToAsk(most, err)
 		if err != nil {

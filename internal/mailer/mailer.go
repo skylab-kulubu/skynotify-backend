@@ -1586,12 +1586,16 @@ const outcomeTimeout = 5 * time.Second
 // relay took and the row not saying so would go out again after the lease. A
 // send cut off because ctx ended (the process going away) is no failed
 // attempt: the row keeps its claim and is put back when the lease runs out. A
-// row of a channel this process has no sender for fails for good.
+// row of a channel this process has no sender for fails for good. A send that
+// panics failed (errSendPanicked).
 func (m *mailerImpl) send(ctx context.Context, senders map[string]ChannelSender, logger *zerolog.Logger, job database.MailQueue) {
 	sender, known := senders[job.Channel]
 	var err error
 	if known {
-		err = sender.Send(ctx, job)
+		rowLogger := logger.With().Str("job_id", job.ID.String()).Logger()
+		if err = withoutPanic(&rowLogger, "send", func() error { return sender.Send(ctx, job) }); errors.Is(err, errPanicked) {
+			err = errSendPanicked
+		}
 	} else {
 		err = unknownChannel(job.Channel)
 	}
@@ -1708,9 +1712,14 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 
 	// The class says why (docs/delivery-failures.md): permanent when the
 	// relay or Graph refused the address (permanentError), else transient
-	// once the attempts ran out.
+	// once the attempts ran out, or uncertain.
 	class := sendFailureClass(sendErr)
-	givingUp := class == FailurePermanent || job.Attempts+1 >= maxSendAttempts
+	// A bulk row whose send panicked may have gone out: a second copy is worse
+	// than a missing one. A login code is tried again.
+	if errors.Is(sendErr, errSendPanicked) && Priority(job.Priority) <= PriorityBulk {
+		class = FailureUncertain
+	}
+	givingUp := class != FailureTransient || job.Attempts+1 >= maxSendAttempts
 
 	if givingUp {
 		logger.Err(sendErr).
