@@ -33,6 +33,16 @@ they never make a send read failed (`mail_task_status()`, unchanged). An
 `uncertain` row does, as its error (`uncertain: lease_expired`) is none of the
 skipped reasons: the sender sees the send needs a look.
 
+A send whose every recipient was skipped reached nobody, so its `status` is
+`failed`; but nobody was tried and there is nothing to look at. The send list
+and the counts keep it apart (`mail_task_list_status()`): `?status=failed` and
+`send_counts.failed` leave it out, `?status=skipped` and `send_counts.skipped`
+hold it. One cancelled before any mail went out is under `cancelled` instead,
+and one that wrote inbox items under `sent`. `recipient_counts.skipped` is how many of a send's `failed` recipients
+were skipped (`reserved` among them), and a send's recipients are filtered the
+same way: `?status=skipped`, and `?status=not_reached` for the mail that was
+tried and did not reach (the other failed rows and the returned mail).
+
 ### Rows failed before the column
 
 A row failed by an image from before 20261202190000 has no class. Reports read

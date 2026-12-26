@@ -1826,6 +1826,11 @@ const docTemplate = `{
                         "description": "Recipients still queued or being sent.",
                         "type": "integer"
                     },
+                    "returned": {
+                        "description": "Recipients whose mail went out and came back later with a hard bounce: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.",
+                        "type": "integer",
+                        "x-nullable": true
+                    },
                     "sent": {
                         "description": "Recipients it went out to (one a delivery report later said does not exist included).",
                         "type": "integer"
@@ -3351,7 +3356,15 @@ const docTemplate = `{
                         "type": "integer",
                         "x-nullable": true
                     },
+                    "reserved": {
+                        "description": "Skipped, never sent: an address in a domain reserved for examples and tests (in skipped and failed too).",
+                        "type": "integer"
+                    },
                     "sent": {
+                        "type": "integer"
+                    },
+                    "skipped": {
+                        "description": "Not sent on purpose, nothing tried: a suppressed or unsubscribed address, a missing consent, a preference, another address of the same person, a reserved domain, a cancelled send (in failed too). failed without them is the mail that was tried and failed.",
                         "type": "integer"
                     },
                     "suppressed": {
@@ -4159,6 +4172,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "failed": {
+                        "description": "A recipient failed, or none was queued a minute after the send. Not the sends in skipped, whose status field says failed too.",
                         "type": "integer"
                     },
                     "fire_failed": {
@@ -4173,6 +4187,10 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "sent": {
+                        "type": "integer"
+                    },
+                    "skipped": {
+                        "description": "Every recipient was skipped on purpose: nobody was tried. Not one cancelled before any mail went out (cancelled) or that wrote inbox items (sent).",
                         "type": "integer"
                     }
                 },
@@ -4259,6 +4277,10 @@ const docTemplate = `{
                     },
                     "sent": {
                         "description": "The recipients whose mail went out.",
+                        "type": "integer"
+                    },
+                    "skipped": {
+                        "description": "The recipients not sent to on purpose, nothing tried (recipient_counts.skipped of the send list).",
                         "type": "integer"
                     },
                     "status": {
@@ -9711,12 +9733,13 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); every recipient was skipped; or none was queued a minute after the send), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
+                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; cancelled instead for one cancelled before any mail went out, sent for one that wrote inbox items; the status field of all three still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
                         "in": "query",
                         "name": "status",
                         "schema": {
                             "enum": [
                                 "failed",
+                                "skipped",
                                 "sending",
                                 "sent",
                                 "scheduled",
@@ -9992,6 +10015,7 @@ const docTemplate = `{
                         "schema": {
                             "enum": [
                                 "failed",
+                                "skipped",
                                 "sending",
                                 "sent",
                                 "scheduled",
@@ -10296,6 +10320,7 @@ const docTemplate = `{
                         "schema": {
                             "enum": [
                                 "failed",
+                                "skipped",
                                 "sending",
                                 "sent",
                                 "scheduled",
@@ -11502,7 +11527,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/queue": {
             "get": {
-                "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); failed still lists every failed row. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
+                "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one a hard bounce came back for); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
                 "operationId": "listMailTaskQueueItems",
                 "parameters": [
                     {
@@ -11531,7 +11556,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Recipient queue status, or skipped",
+                        "description": "Recipient queue status, skipped or not_reached",
                         "in": "query",
                         "name": "status",
                         "schema": {
@@ -11540,7 +11565,8 @@ const docTemplate = `{
                                 "processing",
                                 "sent",
                                 "failed",
-                                "skipped"
+                                "skipped",
+                                "not_reached"
                             ],
                             "type": "string"
                         }

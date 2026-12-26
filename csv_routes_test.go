@@ -115,6 +115,23 @@ func TestRecipientsCSV(t *testing.T) {
 		t.Errorf("a refused recipient: %q, want %q", got, want)
 	}
 
+	// A preference's note says which: only who said no does not want the mail.
+	for reason, want := range map[string]string{
+		"preference: opted_out":               "Almak istemiyor",
+		"suppressed: unsubscribed":            "Almak istemiyor",
+		"suppressed: no_announcement_consent": "Duyuru izni yok",
+		"suppressed: no_promotional_consent":  "Tanıtım izni yok",
+		"preference: inactive":                "Hesabı kapalı",
+		"preference: ambiguous":               "Adres birden çok hesapta",
+	} {
+		exec(`UPDATE mail_queue SET error = $2, failure_class = 'preference' WHERE task_id = $1 AND recipient_full_name = 'Zeynep Ak'`, searchSendD, reason)
+		for _, row := range download(t, app, searchReader, "/v1/mail_tasks/"+searchSendD+"/recipients.csv")[1:] {
+			if row[0] == "Zeynep Ak" && (row[2] != "Gönderilmedi" || row[5] != want) {
+				t.Errorf("%s: %q, want Gönderilmedi and %q", reason, row[2:], want)
+			}
+		}
+	}
+
 	// 91 days on, openings and clicks are no longer known.
 	exec(`UPDATE mail_queue SET sent_at = now() - interval '91 days' WHERE task_id = $1`, searchSendA)
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/recipients.csv")[1:] {
@@ -165,10 +182,10 @@ func TestSendsCSV(t *testing.T) {
 	app, _, exec := csvApp(t)
 	rows := download(t, app, searchReader, "/v1/mail_tasks.csv?kind=bulk")
 	want := [][]string{
-		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Bekleyen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
-		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "0", "2", "0", "0", "", "", "", "1"},
-		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "0", "1", "0", "0", "10", "5", "1", "0"},
-		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "11", "1", "0", "12", "3", "1", "1"},
+		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
+		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "0", "0", "2", "0", "0", "", "", "", "1"},
+		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "0", "0", "1", "0", "0", "10", "5", "1", "0"},
+		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "0", "11", "1", "0", "12", "3", "1", "1"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("%d rows, want %d: %q", len(rows), len(want), rows)
@@ -185,14 +202,14 @@ func TestSendsCSV(t *testing.T) {
 	exec(`UPDATE mail_tasks SET cancelled_at = now() WHERE id = $1`, searchSendE)
 	states := map[string][]string{}
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv")[1:] {
-		states[row[0]] = row[4:8]
+		states[row[0]] = row[4:9]
 	}
 	for date, want := range map[string][]string{
-		"15.11.2026 23:30": {"Gönderiliyor", "10", "3", "6"},
-		"05.11.2026 10:00": {"İptal edildi", "10", "4", "0"},
+		"15.11.2026 23:30": {"Gönderiliyor", "10", "3", "0", "6"},
+		"05.11.2026 10:00": {"İptal edildi", "10", "4", "6", "0"},
 	} {
 		if !slices.Equal(states[date], want) {
-			t.Errorf("%s: status, recipients, sent, pending %q, want %q", date, states[date], want)
+			t.Errorf("%s: status, recipients, sent, not sent, pending %q, want %q", date, states[date], want)
 		}
 	}
 
@@ -240,7 +257,7 @@ func TestCSVTextsThatLookLikeDatesStayText(t *testing.T) {
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv") {
 		if row[0] == "01.11.2026 10:00" {
 			found = true
-			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[8] != "11" {
+			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[9] != "11" {
 				t.Errorf("row %q, want the template's and the list's names as text and the counts as numbers", row)
 			}
 		}

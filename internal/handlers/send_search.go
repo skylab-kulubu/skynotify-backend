@@ -286,19 +286,34 @@ var errSearchTooLong = apperrors.ErrValidation.WithParams(map[string]interface{}
 // preference, a cancelled send (mail_task_status() leaves them out of failed).
 const recipientStatusSkipped = "skipped"
 
-// parseRecipientListFilter is parseRecipientStatusFilter with skipped: the
-// failed status, narrowed to the rows not sent on purpose.
-func parseRecipientListFilter(raw string) (database.NullMailQueueStatus, bool, error) {
-	if strings.EqualFold(strings.TrimSpace(raw), recipientStatusSkipped) {
-		return database.NullMailQueueStatus{MailQueueStatus: database.MailQueueStatusFailed, Valid: true}, true, nil
+// recipientStatusNotReached is the recipient filter for the mail that was
+// tried and did not reach: the failed rows that were not skipped, and the
+// sent ones a hard bounce came back for (undelivered).
+const recipientStatusNotReached = "not_reached"
+
+// recipientListFilter is a send's recipients to list: those in a queue
+// status, and with skipped or notReached only part of the failed ones.
+type recipientListFilter struct {
+	status              database.NullMailQueueStatus
+	skipped, notReached bool
+}
+
+// parseRecipientListFilter is parseRecipientStatusFilter with skipped and
+// not_reached.
+func parseRecipientListFilter(raw string) (recipientListFilter, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case recipientStatusSkipped:
+		return recipientListFilter{skipped: true, status: database.NullMailQueueStatus{MailQueueStatus: database.MailQueueStatusFailed, Valid: true}}, nil
+	case recipientStatusNotReached:
+		return recipientListFilter{notReached: true}, nil
 	}
 	status, err := parseRecipientStatusFilter(raw)
 	if err != nil {
-		return status, false, apperrors.ErrValidation.WithParams(map[string]interface{}{
-			"status": "must be one of pending, processing, sent, failed, skipped",
+		return recipientListFilter{}, apperrors.ErrValidation.WithParams(map[string]interface{}{
+			"status": "must be one of pending, processing, sent, failed, skipped, not_reached",
 		})
 	}
-	return status, false, nil
+	return recipientListFilter{status: status}, nil
 }
 
 // groupsMatching is the Keycloak groups whose name or path contains search
