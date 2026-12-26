@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -64,10 +63,7 @@ func (r *relay) snapshot() map[uuid.UUID][]string {
 func pendingQueue(t *testing.T, n int) (*database.Store, []uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	var task uuid.UUID
 	if err := postgres.Pool.QueryRow(ctx, `
 		INSERT INTO mail_tasks (sent_by, body_variables) VALUES ('31ef736f-72da-4a40-8791-d523199cf9f0', '{}')

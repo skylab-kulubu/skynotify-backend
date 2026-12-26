@@ -551,7 +551,7 @@ func TestRequiredVariablesOfAnArchivedOrUnknownTemplate(t *testing.T) {
 func collatedHandlerStore(t *testing.T) *database.Store {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartServer(t)
 	if _, err := postgres.Pool.Exec(ctx, `CREATE DATABASE collated TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LOCALE 'C'`); err != nil {
 		t.Fatal(err)
 	}

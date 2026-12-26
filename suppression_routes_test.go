@@ -14,7 +14,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -31,11 +30,8 @@ const (
 // mail sent anyway, flagged.
 func suppressionApp(t *testing.T, roles ...string) (*fiber.App, *database.Store) {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartMigrated(t)
 	ctx := context.Background()
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
 	for _, sql := range []string{
 		`INSERT INTO mail_tasks (id, sent_by, body_variables) VALUES ('` + suppressionTask + `', '` + suppressionOperator + `', '{}')`,
 		`INSERT INTO mail_queue (id, task_id, recipient_full_name, recipient_email, subject, body, status, error, suppressed_but_sent) VALUES

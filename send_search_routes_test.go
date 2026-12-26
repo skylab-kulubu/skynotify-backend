@@ -16,7 +16,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -59,11 +58,8 @@ var sendLetter = map[string]string{
 // separated.
 func searchApp(t *testing.T) (*fiber.App, *database.Store) {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartMigrated(t)
 	ctx := context.Background()
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
 	for _, sql := range []string{
 		`INSERT INTO templates (id, key, name, subject, html_content, plain_text_content, react_email_content, system) VALUES
 		    ('` + searchPanelTemplate + `', 'panel.duyuru', 'Duyuru şablonu', 'Bahar şenliği', '<p>x</p>', 'x', '', false),

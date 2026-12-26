@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -105,10 +104,7 @@ func captureMailerLogs(t *testing.T) *mailerLogs {
 func restoredQueue(t *testing.T) *database.Store {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	if _, err := postgres.Pool.Exec(ctx, `
 		INSERT INTO mail_tasks (id, sent_by, body_variables)
 		VALUES ('40000000-0000-4000-8000-000000000001', '31ef736f-72da-4a40-8791-d523199cf9f0', '{}');

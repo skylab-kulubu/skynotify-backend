@@ -35,7 +35,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/erasuretoken"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -668,10 +667,7 @@ func startAccessRedis(t *testing.T) (writer, reader *redis.Client) {
 func TestErasureRouteErasesOnceAndRepeatsItsAnswer(t *testing.T) {
 	logs := captureLogs(t)
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
 	redisGate := accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second)
@@ -824,10 +820,7 @@ func countingSMTP(t *testing.T) (mailer.SMTPConfig, *atomic.Int32) {
 func TestErasureReplayAfterARestoreCompletesWithTheSenderPaused(t *testing.T) {
 	captureLogs(t)
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
 	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))
@@ -911,10 +904,7 @@ func TestErasureReplayAfterARestoreCompletesWithTheSenderPaused(t *testing.T) {
 func TestErasureReplayWithTheSenderPausedWaitsOnlyOnOthersMailNamingThePerson(t *testing.T) {
 	captureLogs(t)
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
 	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))

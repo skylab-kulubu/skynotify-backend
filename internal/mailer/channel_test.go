@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -44,10 +43,7 @@ func (l *channelLog) of(id uuid.UUID) []string {
 func channelQueue(t *testing.T) (*database.Store, uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	if _, err := postgres.Pool.Exec(ctx, `ALTER TABLE mail_queue DROP CONSTRAINT mail_queue_channel_check`); err != nil {
 		t.Fatal(err)
 	}

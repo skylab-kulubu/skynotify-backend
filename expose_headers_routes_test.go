@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -19,10 +17,7 @@ import (
 // header the answer does not name in Access-Control-Expose-Headers. Refusals
 // name them too (Retry-After), once.
 func TestAListsTotalIsReadableFromThePanel(t *testing.T) {
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	w := newChainWorldOn(t, false, nil, database.NewStore(postgres.Pool))
 
 	for _, tc := range []struct {

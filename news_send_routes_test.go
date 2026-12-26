@@ -21,7 +21,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/news"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
@@ -148,11 +147,7 @@ func newNewsWorldReading(t *testing.T, enabled bool, readMore string) *newsWorld
 
 func newNewsWorld(t *testing.T, enabled bool, with ...func(*handlers.NewsSendOptions)) *newsWorld {
 	t.Helper()
-	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	cms := &fakeCMS{records: map[string]news.Record{
 		"kayitlar": {Slug: "kayitlar", Version: 3, Title: "Kayıtlar açıldı", Summary: "Bahar dönemi", Kind: news.KindAnnouncement,

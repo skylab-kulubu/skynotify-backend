@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -16,10 +15,7 @@ import (
 // blocked, and unavailable once the database is gone.
 func TestOwnRecord(t *testing.T) {
 	ctx := context.Background()
-	database := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, database.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	database := testpostgres.StartMigrated(t)
 	store := accessgate.NewStore(database.Pool)
 	gate := accessgate.NewPostgresGate(store)
 	other := "5f7c2a8e-0000-4000-8000-000000000002"

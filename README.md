@@ -438,7 +438,10 @@ go test ./...
 
 Entegrasyon testleri kendi geçici PostgreSQL (`postgres:17-alpine`) ve Redis
 (`redis:7-alpine`) konteynerlerini Docker ile açar (`internal/testpostgres`);
-Docker yoksa atlanır. Rota testleri kökteki `*_routes_test.go` dosyalarındadır.
+Docker yoksa atlanır. Bir paketin testleri tek PostgreSQL sunucusunu paylaşır, her test
+kendi veritabanında koşar: göçler paket başına bir kez şablon veritabanına uygulanır,
+`testpostgres.StartMigrated` onun kopyasını, `StartDatabase` boş bir veritabanı verir
+(göçü sınayan testler için), `StartServer` teste özel bir sunucu açar. Rota testleri kökteki `*_routes_test.go` dosyalarındadır.
 Testler hem UTC'de hem `Europe/Istanbul`'da geçmelidir.
 
 ## CI

@@ -23,7 +23,7 @@ const functionSearchPath = uint(20260925120000)
 // contract_variables_valid(), which calls two other functions; the restored
 // database's functions then work with no search_path at all.
 func TestADumpRestoresWithPlainPgRestore(t *testing.T) {
-	database := testpostgres.StartDatabase(t)
+	database := testpostgres.StartServer(t)
 	ctx := context.Background()
 	if _, err := migrations.Run(ctx, database.URL, 0); err != nil {
 		t.Fatalf("up: %v", err)

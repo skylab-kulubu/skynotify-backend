@@ -14,7 +14,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -143,10 +142,7 @@ var (
 func startRestoredQueue(t *testing.T) testpostgres.Database {
 	t.Helper()
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	if _, err := postgres.Pool.Exec(ctx, restoredQueueFixture); err != nil {
 		t.Fatal(err)
 	}
@@ -387,10 +383,7 @@ queued at or after --before, left alone: 2
 func TestErasureReplayFinishesOnceTheRestoredQueueIsClosed(t *testing.T) {
 	captureLogs(t)
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	writer, reader := startAccessRedis(t)
 	route := newErasureRoute(t, store, accessgate.NewRedisGate(reader, accessgate.Issuer, time.Second))

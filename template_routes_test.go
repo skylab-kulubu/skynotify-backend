@@ -15,7 +15,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 	"github.com/skylab-kulubu/skynotify-backend/pkg/validator"
 )
@@ -26,10 +25,7 @@ import (
 // roles under test. It returns a template with one version to ask about.
 func templateRoutesApp(t *testing.T, roles ...string) (*fiber.App, database.Template) {
 	t.Helper()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(context.Background(), postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	store := database.NewStore(postgres.Pool)
 	template, err := store.PublishTemplateWrite(context.Background(), database.VersionAuthor{Kind: database.TemplateAuthorKindOperator},
 		func(q *database.Queries) (database.Template, error) {

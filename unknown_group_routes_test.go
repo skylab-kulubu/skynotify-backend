@@ -13,7 +13,6 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -29,11 +28,8 @@ func (goneGroups) GetGroupMembers(context.Context, string) ([]*gocloak.User, err
 // unknown, never an empty audience: a send to it is 422
 // mail.audience_unavailable and its recipients are 404, not a 500.
 func TestAnUnknownKeycloakGroupIsRefusedNotEmpty(t *testing.T) {
-	postgres := testpostgres.StartDatabase(t)
+	postgres := testpostgres.StartMigrated(t)
 	ctx := context.Background()
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
 	const templateID = "10000000-0000-4000-8000-000000000001"
 	const groupID = "20000000-0000-4000-8000-000000000002"
 	if _, err := postgres.Pool.Exec(ctx, `

@@ -127,9 +127,7 @@ func (lifecycleKeycloakStub) GetGroupMembers(context.Context, string) ([]*gocloa
 
 func lifecycleHandlerStore(t *testing.T) *database.Store {
 	t.Helper()
-	pool := testpostgres.Start(t)
-	applyMigrationFiles(t, pool)
-	return database.NewStore(pool)
+	return database.NewStore(testpostgres.StartMigrated(t).Pool)
 }
 
 // applyMigrationFiles runs every up migration in db/migrations on pool.

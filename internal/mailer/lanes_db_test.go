@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/msauth"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
@@ -23,10 +22,7 @@ import (
 func TestWorkersSendEachRowByItsLane(t *testing.T) {
 	captureMailerLogs(t)
 	ctx := context.Background()
-	postgres := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, postgres.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	postgres := testpostgres.StartMigrated(t)
 	db := database.NewStore(postgres.Pool)
 	var template, loginTask, listTask uuid.UUID
 	if err := postgres.Pool.QueryRow(ctx, `

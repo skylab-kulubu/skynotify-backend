@@ -17,7 +17,6 @@ import (
 	"github.com/skylab-kulubu/skykit-go/obs"
 	"github.com/skylab-kulubu/skynotify-backend/internal/accessgate"
 	"github.com/skylab-kulubu/skynotify-backend/internal/coreevents"
-	"github.com/skylab-kulubu/skynotify-backend/internal/migrations"
 	"github.com/skylab-kulubu/skynotify-backend/internal/testpostgres"
 )
 
@@ -121,10 +120,7 @@ func TestHandle(t *testing.T) {
 // neither the record nor the event's.
 func TestHandleInTheConsumedEventsTransaction(t *testing.T) {
 	ctx := context.Background()
-	database := testpostgres.StartDatabase(t)
-	if _, err := migrations.Run(ctx, database.URL, 0); err != nil {
-		t.Fatal(err)
-	}
+	database := testpostgres.StartMigrated(t)
 	store := events.NewPostgres(database.Pool)
 	h := coreevents.NewHandler(nil, nil)
 	e := event("core.account.erasure_started", `{"sub":"`+sub+`","version":5}`)

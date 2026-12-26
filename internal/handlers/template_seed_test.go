@@ -389,7 +389,7 @@ const templateVersionsMigration = "20260923120000"
 // therefore starts with the migration's first version.
 func migratedTemplates(t *testing.T, subjects map[string]string) (*database.Store, map[string]uuid.UUID) {
 	t.Helper()
-	pool := testpostgres.Start(t)
+	pool := testpostgres.StartDatabase(t).Pool
 	applyMigrationFilesWhere(t, pool, func(file string) bool { return file < templateVersionsMigration })
 	ids := make(map[string]uuid.UUID, len(subjects))
 	for key, subject := range subjects {
