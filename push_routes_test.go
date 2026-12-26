@@ -32,7 +32,7 @@ func newPushWorld(t *testing.T, mode push.Mode) *notificationWorld {
 		INSERT INTO notification_types (key, category, required, default_channels, lane)
 		VALUES ('event.door-staff-added', NULL, true, '{inbox}', 'system');
 		INSERT INTO notification_variants (type, channel, title, summary, link)
-		VALUES ('event.door-staff-added', 'inbox', 'Kapı görevlisi oldun: {{.Event}}', '', '')`)
+		VALUES ('event.door-staff-added', 'inbox', 'Kapı görevlisi oldun: {{.EventName}}', '', '')`)
 	w.exec(`UPDATE notification_types SET default_channels = default_channels || '{push}' WHERE 'inbox' = ANY (default_channels)`)
 	return w
 }
@@ -63,7 +63,7 @@ func (w *notificationWorld) register(person, id uuid.UUID, permission string) {
 
 // joined is the required type that goes by inbox and push only.
 func joined(recipients ...map[string]any) map[string]any {
-	return map[string]any{"type": "event.door-staff-added", "recipients": recipients, "variables": map[string]any{"Event": "Kodlama Gecesi"}}
+	return map[string]any{"type": "event.door-staff-added", "recipients": recipients, "variables": map[string]any{"EventName": "Kodlama Gecesi"}}
 }
 
 func teamJoined(recipients ...map[string]any) map[string]any {
@@ -509,7 +509,7 @@ func TestAPushDeliveryIsShortAndEndsWithItsNotification(t *testing.T) {
 	w := newPushWorld(t, push.Validate)
 	w.phone(personAyse, "granted")
 	body := reminder("evt-1", recipient(personAyse, "ayse@example.com", "push"))
-	body["variables"].(map[string]any)["Time"] = strings.Repeat("ş", 300)
+	body["variables"].(map[string]any)["StartsAt"] = strings.Repeat("ş", 300)
 	body["expires_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	if got := w.send("long", body).Channels["push"]; got.Queued != 1 {
 		t.Fatalf("push %+v", got)
@@ -591,5 +591,27 @@ func TestThePushSweepClosesExpiredAndDeletesOldDeliveries(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM push_deliveries WHERE (title, status) IN (('n1', 'expired'), ('n2', 'pending'), ('n3', 'expired'), ('n4', 'sent'))`); n != 4 {
 		t.Errorf("%d rows as expected, want 4", n)
+	}
+}
+
+// A stored text a phone may not show, from before the rule, reaches the inbox
+// and no phone; with push off the answer is what it was.
+func TestATextAPhoneMayNotShowIsNotPushed(t *testing.T) {
+	for mode, reason := range map[push.Mode]string{push.On: "text_not_allowed", push.Off: "push_off"} {
+		w := newPushWorld(t, mode)
+		w.phone(personAyse, "granted")
+		w.exec(`UPDATE notification_variants SET summary = '{{index . "TicketCode"}}' WHERE type = 'event.reminder'`)
+		body := reminder("evt-1", recipient(personAyse, "ayse@example.com", "email", "push"))
+		body["variables"].(map[string]any)["TicketCode"] = "K7M2"
+		result := w.send("old-text", body)
+		if got := result.Channels["push"]; !reflect.DeepEqual(got, handlers.ChannelResult{Skipped: map[string]int{reason: 1}}) {
+			t.Errorf("%s: push %+v, want %s", mode, got, reason)
+		}
+		if result.Channels["email"].Queued != 1 || result.Channels["inbox"].Queued != 1 || w.inbox(personAyse, "").Items[0].Summary != "K7M2" {
+			t.Errorf("%s: the other channels: %+v", mode, result)
+		}
+		if n := w.count(`SELECT count(*) FROM push_deliveries`); n != 0 || w.people.asked != 0 {
+			t.Errorf("%s: %d deliveries, Keycloak asked %d times", mode, n, w.people.asked)
+		}
 	}
 }

@@ -32,7 +32,7 @@ INSERT INTO notification_types (key, category, required, default_channels, lane)
 VALUES ('event.reminder', 'events', false, '{email,inbox}', 'bulk'),
        ('team.joined', NULL, true, '{inbox}', 'system');
 INSERT INTO notification_variants (type, channel, title, summary, link)
-VALUES ('event.reminder', 'inbox', '{{.EventName}} yarın', 'Saat {{.Time}}', '/events/{{.EventID}}'),
+VALUES ('event.reminder', 'inbox', '{{.EventName}} yarın', 'Saat {{.StartsAt}}', '/events/{{.EventId}}'),
        ('team.joined', 'inbox', 'Ekibe katıldın: {{.Team}}', '', '');`
 
 func newInboxWorld(t *testing.T) *notificationWorld {
@@ -61,7 +61,7 @@ func reminder(key string, recipients ...map[string]any) map[string]any {
 	return map[string]any{
 		"type":       "event.reminder",
 		"recipients": recipients,
-		"variables":  map[string]any{"EventName": "Kodlama Gecesi", "Time": "19.00", "EventID": key},
+		"variables":  map[string]any{"EventName": "Kodlama Gecesi", "StartsAt": "19.00", "EventId": key},
 	}
 }
 
@@ -496,10 +496,10 @@ func TestExpiredItemsAreNotServedAndTheSweepDeletesThem(t *testing.T) {
 func TestAnInboxTextThatDoesNotRenderWritesNoItem(t *testing.T) {
 	w := newInboxWorld(t)
 	for key, variables := range map[string]map[string]any{
-		"missing": {"EventName": "Kodlama Gecesi", "Time": "19.00"},
-		"spaces":  {"EventName": "Kodlama Gecesi", "Time": "19.00", "EventID": "a b"},
-		"host":    {"EventName": "Kodlama Gecesi", "Time": "19.00", "EventID": "/../x\\y"},
-		"long":    {"EventName": strings.Repeat("ş", 201), "Time": "19.00", "EventID": "e1"},
+		"missing": {"EventName": "Kodlama Gecesi", "StartsAt": "19.00"},
+		"spaces":  {"EventName": "Kodlama Gecesi", "StartsAt": "19.00", "EventId": "a b"},
+		"host":    {"EventName": "Kodlama Gecesi", "StartsAt": "19.00", "EventId": "/../x\\y"},
+		"long":    {"EventName": strings.Repeat("ş", 201), "StartsAt": "19.00", "EventId": "e1"},
 	} {
 		body := reminder("", recipient(personAyse, "ayse@example.com", "email"), recipient(personMehmet, "mehmet@example.com", []string{}...))
 		body["variables"] = variables
@@ -560,7 +560,7 @@ func TestTheSeedStatesATypesInboxText(t *testing.T) {
 		t.Fatalf("GET: %d %s", status, raw2)
 	}
 	status, raw2 = w.call(seed, http.MethodGet, "/v1/notification_types")
-	if status != fiber.StatusOK || !strings.Contains(string(raw2), `"key":"event.reminder"`) || !strings.Contains(string(raw2), `"link":"/events/{{.EventID}}"`) {
+	if status != fiber.StatusOK || !strings.Contains(string(raw2), `"key":"event.reminder"`) || !strings.Contains(string(raw2), `"link":"/events/{{.EventId}}"`) {
 		t.Fatalf("GET list: %d %s", status, raw2)
 	}
 

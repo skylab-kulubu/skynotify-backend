@@ -64,7 +64,8 @@ değiştirir. Kategori, zorunluluk, şerit ve örnek değişkenler seed'indir;
   yoksa `422 notification_type.email_template_missing`. Geri yüklemede de
   geçerlidir.
 - `push` yalnız `inbox` ile birlikte durur, yoksa
-  `400 notification_type.push_requires_inbox`.
+  `400 notification_type.push_requires_inbox`. Açılırken türün duran kutu metni
+  de denetlenir ([`push.md`](push.md#kutu-metni-telefonda)).
 - `inbox` kanalı açıkken metin zorunludur. Kanal kapanınca metin silinmez,
   yalnız kullanılmaz; kanal yeniden açılınca geri gelir. Metin kuralları
   [`inbox.md`](inbox.md#operatörün-metni).
@@ -193,7 +194,7 @@ E-posta adresi: istekteki `email`; yoksa Keycloak'tan `sub` ile Primary e-mail
 | `unsubscribed` | İsteğe bağlı, `bulk` şeritli türün e-postasında: `account_addresses`'ten biri duyurudan çıkmış ve kişi kategoriyi sonradan açmamış |
 
 Push'un kendi nedenleri (`push_off`, `no_device`, `permission_denied`,
-`type_unsupported`, `directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
+`type_unsupported`, `text_not_allowed`, `directory_unavailable`) [`push.md`](push.md#kime-gider)'dedir.
 
 İstekte adres verilmişse Keycloak'a sorulmaz: adresi veren çağıran onun
 doğruluğundan sorumludur. Adres için sorulan Keycloak yanıt vermezse hiçbir şey kuyruğa girmez ve
