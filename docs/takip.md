@@ -444,6 +444,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   |---|---|---|
   | `recipients`, `sent` | bütün alıcılar; postası çıkanlar | — |
   | `pending` | postası henüz çıkmayanlar: kuyrukta bekleyenler ve o an gönderilenler | — |
+  | `paused_at`, `paused_reason` | duraklatıldığı an ve nedeni (`operator` ya da `failure_rate`); bekleyenler sürdürülünce gider | duraklatılmamışsa |
   | `cancelled_at` | gönderimin iptal edildiği an; bekleyenler atlanır, çıkan postanın sayıları kalır | iptal edilmediyse |
   | `tracking_requested` | gönderim takipli mi kuyruğa alındı: `false` ise hiç izlenmedi, `true` iken `tracking` `null` ise toplam artık yok | — |
   | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
@@ -462,7 +463,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | Uç | Satırlar | Rol |
   |---|---|---|
   | `GET /v1/mail_tasks/{id}/recipients.csv` | gönderimin bütün alıcıları: ad, adres, teslim, açtı, tıkladı, not | `skynotify:mails:read` |
-  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamları ve bekleyen alıcı sayısıyla; durum süren gönderimde "Gönderiliyor", yarıda iptalde "İptal edildi" | `skynotify:mails:read` |
+  | `GET /v1/mail_tasks.csv` | gönderim listesinin süzgecine uyan bütün gönderimler, yeniden eskiye, rapor toplamları ve bekleyen alıcı sayısıyla; durum listedeki gibidir, duraklatılıp bekleyeni kalan gönderimde "Duraklatıldı", yarıda iptalde "İptal edildi" | `skynotify:mails:read` |
   | `GET /v1/suppressions.csv` | engellenen adresler listesinin `reason` ve `q` süzgecine uyan bütün satırlar | listeyi okuyan roller |
 
   UTF-8 (BOM), noktalı virgül ve Türkçe başlık: Türkçe Excel doğrudan açar.
