@@ -219,3 +219,23 @@ func TestAWaitingMailObeysTheLastWordAsItGoes(t *testing.T) {
 		})
 	}
 }
+
+// People without an address share nothing: one's closure, at an address the
+// send does not mail, keeps the item from them alone.
+func TestAClosureIsNotSharedByPeopleWithoutAnAddress(t *testing.T) {
+	w := newPersonWorld(t)
+	w.closed("okul@example.com", time.Now().Add(-2*time.Hour))
+	task, err := w.m.EnqueueWithRecipients(context.Background(), mailer.EnqueueWithRecipientsParams{
+		SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{"code":"123456"}`), Purpose: duyuruSend(true),
+		Recipients: []mailer.RecipientInfo{{FullName: "Ayşe", Sub: &ayseSub}, {FullName: "Deniz", Sub: &lastWordDeniz}},
+		Inbox:      &mailer.InboxSend{Type: mailer.InboxTypeOperator, Message: mailer.InboxMessage{Title: "Buluşma"}, Only: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for person, want := range map[uuid.UUID]int{ayseSub: 0, lastWordDeniz: 1} {
+		if n := count(t, w.db, `SELECT count(*)::int FROM inbox_items WHERE task_id = '`+task.String()+`' AND user_id = '`+person.String()+`'`); n != want {
+			t.Errorf("%d items to %s, want %d", n, person, want)
+		}
+	}
+}
