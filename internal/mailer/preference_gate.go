@@ -41,8 +41,8 @@ import (
 //     transaction, in the background, in one request per category that names
 //     the next rows too (ask_together.go), and the row waits (as the contact
 //     consents' rows do, consent_gate.go). A row
-//     core still has not answered about after preferenceUndecidedAfter while
-//     core fails is written failed, "preference: unavailable" (undecided,
+//     that waited preferenceUndecidedAfter of core's failure, from its first,
+//     is written failed, "preference: unavailable" (undecided,
 //     not skipped). An address without an account waits for nothing, core
 //     down or not: its unsubscribe record is read there anyway
 //     (unsubscribe.go). Whether it became somebody's since it was queued is so
@@ -410,16 +410,18 @@ type preferenceCache struct {
 	mu sync.Mutex
 	// verdicts: category and recipient key → core's answer, with when.
 	verdicts map[string]cachedVerdict
-	// openUntil: core failed, and is not asked again before then.
-	openUntil time.Time
+	// openUntil: core failed, and is not asked again before then; failing is
+	// since when it has (failingSince).
+	openUntil, failing time.Time
 	// needs: category → recipient key → the recipient, for the next fetch.
 	needs map[string]map[string]consent.Recipient
+	// needsClosed are those among needs that closed a stream (verdictKey).
+	needsClosed map[string]bool
 	// gone: the categories core called no team in the last fetch.
 	gone     map[string]time.Time
 	fetching bool
-	// most is how many recipients a question of the next fetch holds
-	// (mostToAsk).
-	most int
+	// size is how many recipients a question of the next fetch holds.
+	size askSize
 
 	ttl, roundTimeout, breakerOpen, fetchDelay time.Duration
 	now                                        func() time.Time
@@ -431,7 +433,7 @@ type cachedVerdict struct {
 }
 
 func newPreferenceCache() *preferenceCache {
-	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, most: consent.ResolveBatch, ttl: preferenceCacheTTL,
+	return &preferenceCache{verdicts: map[string]cachedVerdict{}, gone: map[string]time.Time{}, size: askSize{most: consent.ResolveBatch}, ttl: preferenceCacheTTL,
 		roundTimeout: preferenceRoundTimeout, breakerOpen: preferenceBreakerOpen, fetchDelay: preferenceFetchDelay, now: time.Now}
 }
 
@@ -497,6 +499,10 @@ func (c *preferenceCache) holder(category, address string) (sub string, known bo
 	verdict, ok := c.verdicts[verdictKey(category, key)]
 	if !ok || !c.fresh(verdict.at) {
 		c.need(category, key, askedRecipient(nil, address))
+		if c.needsClosed == nil {
+			c.needsClosed = map[string]bool{}
+		}
+		c.needsClosed[verdictKey(category, key)] = true
 		return "", false
 	}
 	return verdict.result.Sub, true
@@ -618,10 +624,10 @@ func (m *mailerImpl) gatePreferences(ctx context.Context, q *database.Queries, l
 	}
 	c := m.preferenceCache
 	c.mu.Lock()
-	now, open := c.now(), c.now().Before(c.openUntil)
+	now, open, failing := c.now(), c.now().Before(c.openUntil), c.failing
 	c.mu.Unlock()
 	if err := m.deferWaiting(ctx, q, logger, v.waiting, waitingRule{
-		now: now, open: open, fetchDelay: c.fetchDelay, undecidedAfter: preferenceUndecidedAfter, undecidedError: preferenceUndecidedError,
+		now: now, open: open, failing: failing, fetchDelay: c.fetchDelay, undecidedAfter: preferenceUndecidedAfter, undecidedError: preferenceUndecidedError,
 		undecidedMessage: "Core never said whether recipients may get their duyuru mail: written failed, undecided, never sent",
 		waitingMessage:   "Recipients wait for core's preference answer: put back, nothing tried",
 	}); err != nil {
@@ -669,6 +675,9 @@ func (m *mailerImpl) checkedRowOf(row database.GetPreferenceGateClaimedRowsRow) 
 	}
 	if (row.PreferenceCheckedAt == nil && row.RecipientSub == nil) || category == nil {
 		return checkedRow{}, false
+	}
+	if m.checkRow != nil {
+		m.checkRow(row.ID)
 	}
 	gated := gatedRow{id: row.ID, address: consent.NormalizeAddress(row.RecipientEmail), queued: m.preferenceCache.now()}
 	if row.CreatedAt != nil {
@@ -730,18 +739,22 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 		c.mu.Unlock()
 		return
 	}
-	needs, most := c.needs, c.most
-	c.needs = nil
+	needs, closed, most := c.needs, c.needsClosed, c.size.most
+	c.needs, c.needsClosed = nil, nil
 	c.fetching = true
 	c.mu.Unlock()
 	m.preferenceFetches.Add(1)
 	go func() {
 		defer m.preferenceFetches.Done()
 		started := time.Now()
-		m.addNextRecipients(ctx, logger, needs, most)
-		asked, err := m.fetchVerdicts(ctx, needs)
+		asked := 0
+		err := m.withoutPanic(logger, duringPreferences, func() (err error) {
+			m.addNextRecipients(ctx, logger, needs, closed, most)
+			asked, err = m.fetchVerdicts(ctx, needs)
+			return err
+		})
 		c.mu.Lock()
-		c.fetching, c.most = false, mostToAsk(most, err)
+		c.fetching, c.size, c.failing = false, c.size.after(err), failingSince(c.failing, c.openUntil, err, c.now())
 		if err != nil {
 			c.openUntil = c.now().Add(c.breakerOpen)
 		}
@@ -760,10 +773,11 @@ func (m *mailerImpl) fetchPreferences(ctx context.Context, logger *zerolog.Logge
 // categories, those of the next rows the lane takes (ask_together.go), at most
 // most in all. The waiting rows are asked about without them when they cannot
 // be read.
-func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logger, needs map[string]map[string]consent.Recipient, most int) {
+func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logger, needs map[string]map[string]consent.Recipient, closed map[string]bool, most int) {
 	room := map[string]int{}
 	for category, named := range needs {
-		if left := roomToAsk(named, most); left > 0 {
+		closes := func(recipient string) bool { return closed[verdictKey(category, recipient)] }
+		if left := roomToAsk(named, closes, most); left > 0 {
 			room[category] = left
 		}
 	}
@@ -780,22 +794,23 @@ func (m *mailerImpl) addNextRecipients(ctx context.Context, logger *zerolog.Logg
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, next := range rows {
+	id := func(row database.GetPreferenceGateNextRowsRow) uuid.UUID { return row.ID }
+	readNextRows(m, logger, rows, id, func(next database.GetPreferenceGateNextRowsRow) {
 		row := database.GetPreferenceGateClaimedRowsRow(next)
 		if !m.preferenceChecked(row) {
-			continue
+			return
 		}
 		checked, ok := m.checkedRowOf(row)
 		if !ok || room[checked.category] == 0 {
-			continue
+			return
 		}
 		asked := needs[checked.category]
 		if _, ok := asked[checked.key]; ok || c.lately(c.verdicts[verdictKey(checked.category, checked.key)].at) {
-			continue
+			return
 		}
 		asked[checked.key] = checked.recipient
 		room[checked.category]--
-	}
+	})
 }
 
 // fetchVerdicts reads what needs names from core, within the round's

@@ -3996,10 +3996,11 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT $1::int)
   AND q.channel = 'email'
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+ORDER BY q.next_attempt_at, q.created_at, q.id
 `
 
 type GetConsentGateNextRowsRow struct {
@@ -6129,9 +6130,10 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT $1::int)
   AND q.channel = 'email'
+ORDER BY q.next_attempt_at, q.created_at, q.id
 `
 
 type GetPreferenceGateNextRowsRow struct {
@@ -12071,6 +12073,31 @@ func (q *Queries) PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (i
 	return result.RowsAffected(), nil
 }
 
+const postponePendingRows = `-- name: PostponePendingRows :execrows
+UPDATE mail_queue q
+SET next_attempt_at = NOW() + p.delay * INTERVAL '1 second'
+FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::int[]) AS delay) p
+WHERE q.id = p.id
+  AND q.status = 'pending'
+  AND q.next_attempt_at <= NOW()
+`
+
+type PostponePendingRowsParams struct {
+	Ids          []uuid.UUID `json:"ids"`
+	DelaySeconds []int       `json:"delay_seconds"`
+}
+
+// Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+// delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+// the rows still due: a paused send's parked ones stay parked.
+func (q *Queries) PostponePendingRows(ctx context.Context, arg PostponePendingRowsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, postponePendingRows, arg.Ids, arg.DelaySeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const preparePushDelivery = `-- name: PreparePushDelivery :one
 SELECT p.notification_id, p.device_id, p.user_id, p.title, p.body,
        d.platform, d.token_kind, d.token, d.last_seen_at,
@@ -12181,7 +12208,7 @@ WHERE id IN (SELECT id
              WHERE status = 'pending'
                AND priority <= 0
                AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at
+             ORDER BY next_attempt_at, created_at, id
              LIMIT $2::int FOR UPDATE SKIP LOCKED)
 RETURNING id, task_id, recipient_full_name, recipient_email, subject, body, body_html, status, error, created_at, attempts, next_attempt_at, claimed_at, claimed_by, priority, channel, recipient_sub, tracking_token, tracking_disabled_at, tracking_skip_reason, sent_at, suppressed_but_sent, list_unsubscribe_url, source_ref, preference_checked_at, throttles, recipient_account_at, failure_class, send_started_at, manual_retries, last_failure, person_sub
 `
@@ -12192,7 +12219,8 @@ type ProcessBulkQueueItemsParams struct {
 }
 
 // The same for the bulk lane (lists, groups, approved sends), which reads
-// idx_mail_queue_pending_bulk. The process asks for no more rows than the
+// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 // send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 // paused send's pending rows are parked (ParkPendingRows) and never due; a
 // row of a paused or cancelled send taken all the same is handed to
@@ -12613,8 +12641,8 @@ VALUES ($1::text)
 `
 
 // Writes one of the engine's events: throttle, failure_pause,
-// retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
-// writes uncertain).
+// retry_requested, uncertain, schedule_fired or schedule_fire_failed
+// (ResetDeadJobs writes uncertain itself too).
 func (q *Queries) RecordMailEngineEvent(ctx context.Context, kind string) error {
 	_, err := q.db.Exec(ctx, recordMailEngineEvent, kind)
 	return err

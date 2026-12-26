@@ -769,7 +769,8 @@ WHERE id IN (SELECT id
 RETURNING *;
 
 -- The same for the bulk lane (lists, groups, approved sends), which reads
--- idx_mail_queue_pending_bulk. The process asks for no more rows than the
+-- idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+-- orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
@@ -787,7 +788,7 @@ WHERE id IN (SELECT id
              WHERE status = 'pending'
                AND priority <= 0
                AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at
+             ORDER BY next_attempt_at, created_at, id
              LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
 RETURNING *;
 
@@ -1026,6 +1027,17 @@ SELECT a.id, a.submitter_sub, a.submitter_name
 FROM mail_approval_tasks mat
          JOIN mail_approvals a ON a.id = mat.approval_id
 WHERE mat.task_id = sqlc.arg(task_id);
+
+-- Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+-- delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+-- the rows still due: a paused send's parked ones stay parked.
+-- name: PostponePendingRows :execrows
+UPDATE mail_queue q
+SET next_attempt_at = NOW() + p.delay * INTERVAL '1 second'
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(delay_seconds)::int[]) AS delay) p
+WHERE q.id = p.id
+  AND q.status = 'pending'
+  AND q.next_attempt_at <= NOW();
 
 -- Parks a paused send's pending rows: never due until it is resumed
 -- (ResumeMailTask). For a send its failure rate paused. Runs after the pause
@@ -1344,8 +1356,8 @@ WHERE status = 'processing'
   AND claimed_at IS NULL;
 
 -- Writes one of the engine's events: throttle, failure_pause,
--- retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
--- writes uncertain).
+-- retry_requested, uncertain, schedule_fired or schedule_fire_failed
+-- (ResetDeadJobs writes uncertain itself too).
 -- name: RecordMailEngineEvent :exec
 INSERT INTO mail_engine_events (kind)
 VALUES (sqlc.arg(kind)::text);
@@ -4634,10 +4646,11 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT sqlc.arg(max_rows)::int)
   AND q.channel = 'email'
-  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL);
+  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+ORDER BY q.next_attempt_at, q.created_at, q.id;
 
 -- Which of addresses the sends' mail goes, went or may have gone to, and whether
 -- (mailed) it is the one that went or was let go: a mail that goes by an
@@ -4743,9 +4756,10 @@ WHERE q.id IN (SELECT id
                WHERE status = 'pending'
                  AND priority <= 0
                  AND next_attempt_at <= NOW() + INTERVAL '1 minute'
-               ORDER BY next_attempt_at, created_at
+               ORDER BY next_attempt_at, created_at, id
                LIMIT sqlc.arg(max_rows)::int)
-  AND q.channel = 'email';
+  AND q.channel = 'email'
+ORDER BY q.next_attempt_at, q.created_at, q.id;
 
 -- name: SetClaimedRowsPreferenceCheckedAt :execrows
 UPDATE mail_queue

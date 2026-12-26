@@ -36,13 +36,17 @@ type manyWorld struct {
 	db    *database.Store
 	m     mailer.Transactional
 	clock *handClock
+	logs  *mailerLogs
 	task  uuid.UUID
+	// verdicts and consents are core, as each gate asks it.
+	verdicts *fakeVerdicts
+	consents *fakeConsents
 	// asked is how many recipients each question to core named.
 	asked func() []int
 	// leave: the people at addresses may not get the mail from now on.
 	leave func(addresses ...string)
-	// down: core answers nothing.
-	down func(down bool)
+	// down: core answers nothing; panics: asking it panics.
+	down, panics func(on bool)
 }
 
 func manyAddress(i int) string { return fmt.Sprintf("kisi%04d@example.com", i) }
@@ -61,7 +65,7 @@ func namedIn(calls []string, prefix string) []int {
 // answers older than they last: nothing of what the queueing learnt holds.
 func manyWorlds(t *testing.T, people, slots int, run func(t *testing.T, w manyWorld)) {
 	t.Helper()
-	captureMailerLogs(t)
+	logs := captureMailerLogs(t)
 	for _, name := range []string{"the preference", "the consent", "both"} {
 		t.Run(name, func(t *testing.T) {
 			db := suppressionQueue(t)
@@ -84,12 +88,13 @@ func manyWorlds(t *testing.T, people, slots int, run func(t *testing.T, w manyWo
 			clock := newHandClock()
 			mailer.SetPreferenceTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
 			mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
-			w := manyWorld{db: db, m: m, clock: clock}
+			w := manyWorld{db: db, m: m, clock: clock, logs: logs}
 			if consented {
 				w.task = enqueueToForm(t, db, m, initialTemplate, duyuruSend(true), recipients...)
 			} else {
 				w.task = enqueuePurposed(t, m, duyuruSend(true), recipients...)
 			}
+			w.verdicts, w.consents = verdicts, consents
 			queueing := len(verdicts.calls())
 			w.asked = func() []int {
 				return append(namedIn(verdicts.calls()[queueing:], "club:duyuru "), namedIn(consents.calls(), "resolve ")...)
@@ -106,6 +111,12 @@ func manyWorlds(t *testing.T, people, slots int, run func(t *testing.T, w manyWo
 				verdicts.set(func(f *fakeVerdicts) { f.down = down })
 				consents.mu.Lock()
 				consents.down = down
+				consents.mu.Unlock()
+			}
+			w.panics = func(on bool) {
+				verdicts.set(func(f *fakeVerdicts) { f.panics = on })
+				consents.mu.Lock()
+				consents.panics = on
 				consents.mu.Unlock()
 			}
 			clock.advance(time.Minute)

@@ -25,7 +25,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o skynotify-backend .
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # Install runtime dependencies and the user
+# The base image still has BusyBox 1.38.0-r9; the apk upgrade takes its security
+# fix (CVE-2026-124747, 1.38.0-r12 and later). Drop it once the base image has it.
 RUN apk add --no-cache ca-certificates tzdata \
+ && apk upgrade --no-cache busybox busybox-binsh ssl_client \
  && adduser -D -H -u 10001 -s /sbin/nologin skynotify
 
 WORKDIR /app

@@ -29,6 +29,9 @@ type engineMetrics struct {
 	throttles int64
 	// scheduleFailures counts the scheduled sends this process gave up.
 	scheduleFailures int64
+	// panics counts what panicked and was held to its own work (panics.go), by
+	// panicsDuring.
+	panics map[string]int64
 
 	// reading lets one read of the state run at a time.
 	reading sync.Mutex
@@ -80,6 +83,15 @@ func (e *engineMetrics) scheduleFailed() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.scheduleFailures++
+}
+
+func (e *engineMetrics) panicked(during string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.panics == nil {
+		e.panics = map[string]int64{}
+	}
+	e.panics[during]++
 }
 
 // cachedState is read's answer, at most engineStateTTL old; false when the
@@ -134,6 +146,10 @@ func (m *mailerImpl) Prometheus() string {
 	fmt.Fprintf(&b, "skynotify_throttle_events_total %d\n", m.metrics.throttles)
 	family("skynotify_schedule_fire_failures_total", "counter", "Scheduled sends this process gave up: they did not go out.")
 	fmt.Fprintf(&b, "skynotify_schedule_fire_failures_total %d\n", m.metrics.scheduleFailures)
+	family("skynotify_panics_total", "counter", "Panics of this process's mail engine, by what it was doing: any is a bug, and its stack is in the log.")
+	for _, during := range panicsDuring {
+		fmt.Fprintf(&b, "skynotify_panics_total{during=%q} %d\n", during, m.metrics.panics[during])
+	}
 	m.metrics.mu.Unlock()
 
 	state, ok := m.metrics.cachedState(m.EngineState, func(err error) {

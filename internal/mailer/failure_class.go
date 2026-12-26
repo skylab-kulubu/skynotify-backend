@@ -40,8 +40,8 @@ const (
 	// FailureCancelled: the send was cancelled while the row was pending.
 	FailureCancelled = "cancelled"
 	// FailureUncertain: a bulk row whose send began (send_started_at) and
-	// whose process went away before writing the outcome: the mail may have
-	// gone out. Never sent again on its own (docs/delivery-failures.md).
+	// whose process went away before writing the outcome, or whose send
+	// panicked (errSendPanicked): the mail may have gone out. Never sent again on its own (docs/delivery-failures.md).
 	FailureUncertain = "uncertain"
 )
 

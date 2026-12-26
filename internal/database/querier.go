@@ -1074,12 +1074,17 @@ type Querier interface {
 	// Pauses a send by an operator; a paused send stays paused, as it was. Its
 	// pending rows are parked: never due until it is resumed.
 	PauseMailTask(ctx context.Context, arg PauseMailTaskParams) (int64, error)
+	// Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+	// delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+	// the rows still due: a paused send's parked ones stay parked.
+	PostponePendingRows(ctx context.Context, arg PostponePendingRowsParams) (int64, error)
 	// Read the current address and its registration time together, immediately
 	// before sending. The caller closes a refused delivery in the same short
 	// transaction. Skip a busy registration rather than race a change of owner.
 	PreparePushDelivery(ctx context.Context, arg PreparePushDeliveryParams) (PreparePushDeliveryRow, error)
 	// The same for the bulk lane (lists, groups, approved sends), which reads
-	// idx_mail_queue_pending_bulk. The process asks for no more rows than the
+	// idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+	// orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 	// send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 	// paused send's pending rows are parked (ParkPendingRows) and never due; a
 	// row of a paused or cancelled send taken all the same is handed to
@@ -1125,8 +1130,8 @@ type Querier interface {
 	// Numbered after the request's last event; the caller holds its row lock.
 	RecordMailApprovalEvent(ctx context.Context, arg RecordMailApprovalEventParams) (MailApprovalEvent, error)
 	// Writes one of the engine's events: throttle, failure_pause,
-	// retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
-	// writes uncertain).
+	// retry_requested, uncertain, schedule_fired or schedule_fire_failed
+	// (ResetDeadJobs writes uncertain itself too).
 	RecordMailEngineEvent(ctx context.Context, kind string) error
 	RecordMailTaskDraftSend(ctx context.Context, arg RecordMailTaskDraftSendParams) error
 	// Writes one of a send's own events (mail_task_events): a schedule set,

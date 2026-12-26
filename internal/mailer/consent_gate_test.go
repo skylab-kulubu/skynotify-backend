@@ -33,6 +33,8 @@ type fakeConsents struct {
 	// the category.
 	refused map[string]string
 	down    bool
+	// panics: recipients:resolve panics, with the addresses in the value.
+	panics bool
 	// resolveDown fails recipients:resolve alone.
 	resolveDown bool
 	// slow: core takes its time, until the caller gives up.
@@ -44,6 +46,8 @@ type fakeConsents struct {
 	goneCategory string
 	// pause is how long an answer takes.
 	pause time.Duration
+	// atMost: a question about more addresses fails, as at a slow core.
+	atMost int
 }
 
 func (f *fakeConsents) Audience(ctx context.Context, purpose string) ([]consent.Item, error) {
@@ -68,11 +72,17 @@ func (f *fakeConsents) Matched(_ context.Context, category string, addresses []s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "resolve "+category+" "+strings.Join(addresses, ","))
+	if f.panics {
+		panic("no rule for " + strings.Join(addresses, ","))
+	}
 	if f.down || f.resolveDown {
 		return nil, errors.New("core answered 503")
 	}
 	if f.goneCategory != "" && category == f.goneCategory {
 		return nil, consent.ErrCategoryUnknown
+	}
+	if f.atMost > 0 && len(addresses) > f.atMost {
+		return nil, errors.New("core answered 503")
 	}
 	matched := map[string]consent.Match{}
 	for _, address := range addresses {
@@ -288,7 +298,7 @@ func TestTheAudienceIsCachedForAMinute(t *testing.T) {
 
 // Core not answering is not the consent's absence: the mail waits, nothing
 // tried and nothing counted; core's breaker keeps it unasked a while, and the
-// row backs off. Still unanswered 48 hours after it was queued, it is closed
+// row backs off. Still unanswered 48 hours after core first failed, it is closed
 // undecided (consent: unavailable, not skipped). Without CORE_URL too.
 func TestAPromotionalMailWaitsForCore(t *testing.T) {
 	captureMailerLogs(t)
@@ -300,6 +310,8 @@ func TestAPromotionalMailWaitsForCore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db := suppressionQueue(t)
 			m := gatedMailer(t, db, gate)
+			clock := newHandClock()
+			mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
 			promo := enqueuePurposed(t, m, duyuruSend(false), mailer.RecipientInfo{FullName: "Ayşe", Email: "ayse@example.com"})
 			if taken := gatedTurn(t, m); len(taken) != 0 {
 				t.Errorf("taken %d rows", len(taken))
@@ -309,13 +321,11 @@ func TestAPromotionalMailWaitsForCore(t *testing.T) {
 				t.Errorf("core asked %v, want once: the breaker is open", core.calls())
 			}
 
-			if _, err := db.Conn.Exec(context.Background(),
-				`UPDATE mail_queue SET created_at = NOW() - INTERVAL '49 hours', next_attempt_at = NOW() WHERE task_id = $1`, promo); err != nil {
-				t.Fatal(err)
-			}
-			if taken := mailer.Turn(context.Background(), m); len(taken) != 0 {
-				t.Errorf("after 48 hours: taken %d rows", len(taken))
-			}
+			askedInVain(t, db, clock, 49*time.Hour, func() {
+				if taken := gatedTurn(t, m); len(taken) != 0 {
+					t.Errorf("taken %d rows while core failed", len(taken))
+				}
+			})
 			if got := rowTo(t, db, promo, "ayse@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 				t.Errorf("after 48 hours: %+v, want failed, consent: unavailable", got)
 			}
@@ -673,24 +683,24 @@ func TestTheOwnEventStatementCountsOnAListAlone(t *testing.T) {
 
 // Core not answering holds no duyuru to one address back for good: it
 // waits, as a list's does, and is written "consent: unavailable" (never
-// sent) once it has waited 48 hours while core fails.
+// sent) once core has failed for 48 hours.
 func TestAnAnnouncementToOneAddressWaitsForCore(t *testing.T) {
 	captureMailerLogs(t)
 	db := suppressionQueue(t)
 	m := gatedMailer(t, db, mailer.ConsentGate{ListConsent: true, Core: &fakeConsents{down: true}}, purposesOn())
+	clock := newHandClock()
+	mailer.SetConsentTiming(m, time.Minute, 2*time.Second, 30*time.Second, 0, clock.now)
 	task := queueToOne(t, m, initialTemplate, duyuruSend(true), true, "Misafir", "misafir@example.com")
 	if taken := gatedTurn(t, m); len(taken) != 0 {
 		t.Errorf("taken %d, want none", len(taken))
 	}
 	waitingRow(t, db, task, "misafir@example.com", 0)
 
-	if _, err := db.Conn.Exec(context.Background(),
-		`UPDATE mail_queue SET created_at = NOW() - INTERVAL '49 hours', next_attempt_at = NOW() WHERE task_id = $1`, task); err != nil {
-		t.Fatal(err)
-	}
-	if taken := gatedTurn(t, m); len(taken) != 0 {
-		t.Errorf("taken %d, want none", len(taken))
-	}
+	askedInVain(t, db, clock, 49*time.Hour, func() {
+		if taken := gatedTurn(t, m); len(taken) != 0 {
+			t.Errorf("taken %d, want none", len(taken))
+		}
+	})
 	if got := rowTo(t, db, task, "misafir@example.com"); got.status != "failed" || got.error != "consent: unavailable" || got.attempts != 0 {
 		t.Errorf("%+v, want failed, consent: unavailable, nothing tried", got)
 	}
