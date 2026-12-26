@@ -112,7 +112,10 @@ func TestACutQuestionKeepsTheClosedAddresses(t *testing.T) {
 		w.finish(t, 10*time.Second, 200)
 		answered := 0
 		for _, calls := range [][]string{w.consents.calls()[consented:], w.verdicts.calls()[preferred:]} {
-			first := slices.IndexFunc(calls, func(call string) bool { return strings.Count(call, ",") < atMost })
+			// A question that names no address (an audience) is not one of these.
+			first := slices.IndexFunc(calls, func(call string) bool {
+				return strings.Contains(call, "@") && strings.Count(call, ",") < atMost
+			})
 			if first < 0 {
 				continue // this world's gate is off
 			}
