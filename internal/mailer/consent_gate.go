@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -614,7 +615,9 @@ func (c *consentCache) goes(v *verdict, row gatedRow, account cachedAccount) {
 // person turned the category on, the row waits. A bounce is an address's alone
 // and holds no other back.
 func (m *mailerImpl) settlePersons(ctx context.Context, q *database.Queries, c *consentCache, v *verdict) error {
-	if len(v.persons) == 0 {
+	// Also for those who only wait yet: whose the closed addresses are is then
+	// asked with whose theirs is, and they wait one turn, not two.
+	if len(v.persons) == 0 && !slices.ContainsFunc(v.waiting, func(row gatedRow) bool { return row.respondent }) {
 		return nil
 	}
 	closures, err := q.ListClosedAddresses(ctx)
