@@ -437,7 +437,7 @@ func shownStatus(item SendReportItem) SendStatus {
 	case item.Pending > 0:
 		return "sending"
 	case item.Recipients > 0 && item.Skipped == item.Recipients:
-		if item.inboxWritten > 0 {
+		if item.InboxWritten > 0 {
 			return SendStatusSent
 		}
 		return sendListedSkipped

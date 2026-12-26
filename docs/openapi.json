@@ -4351,7 +4351,7 @@
             "handlers.SendCounts": {
                 "properties": {
                     "cancelled": {
-                        "description": "Scheduled sends cancelled before their time.",
+                        "description": "Sends cancelled before any mail went out: a scheduled one before its time, or one whose every recipient was skipped by then (its status field says failed).",
                         "type": "integer"
                     },
                     "failed": {
@@ -4433,6 +4433,10 @@
                     },
                     "id": {
                         "type": "string"
+                    },
+                    "inbox_written": {
+                        "description": "How many inbox items the send wrote, as the send list says; 0 without the inbox channel. A send whose every recipient was skipped but that wrote some did go out.",
+                        "type": "integer"
                     },
                     "kind": {
                         "enum": [
@@ -10087,7 +10091,7 @@
                         }
                     },
                     {
-                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; cancelled instead for one cancelled before any mail went out, sent for one that wrote inbox items; the status field of all three still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (scheduled, cancelled before its time)",
+                        "description": "Derived send status: failed (a recipient failed, other than one skipped: a reserved domain (reserved_domain) or a suppressed address (suppressed); or none was queued a minute after the send), skipped (every recipient was skipped, nobody was tried; cancelled instead for one cancelled before any mail went out, sent for one that wrote inbox items; the status field of all three still says failed), sending (none failed and some pending or processing, or none queued yet within that minute), sent (none failed or queued, some sent), scheduled (scheduled for later and not gone out yet), fire_failed (scheduled, could not go out and will not), cancelled (cancelled before any mail went out: a scheduled send before its time, or one whose every recipient was skipped)",
                         "in": "query",
                         "name": "status",
                         "schema": {

@@ -520,6 +520,19 @@ func TestASendWithOnlySkippedRecipientsIsNotAmongTheFailed(t *testing.T) {
 				t.Errorf("%s: listed under %s: %v", tc.change, listed, in)
 			}
 		}
+		var report []struct {
+			ID           string `json:"id"`
+			InboxWritten int    `json:"inbox_written"`
+		}
+		_, raw, _ := searchGet(t, app, searchReader, "/v1/mail_tasks/report?status="+tc.status)
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			t.Fatalf("%v %s", err, raw)
+		}
+		for _, item := range report {
+			if want := strings.Contains(tc.cell, "Gönderildi") || tc.status == "cancelled"; item.ID == searchSendN && (item.InboxWritten == 40) != want {
+				t.Errorf("%s: the report says %d inbox items", tc.change, item.InboxWritten)
+			}
+		}
 		rows := download(t, app, searchReader, "/v1/mail_tasks.csv?status="+tc.status)[1:]
 		if !slices.ContainsFunc(rows, func(row []string) bool { return slices.Equal(row[4:9], []string{tc.cell, "4", "0", "4", "0"}) }) {
 			t.Errorf("%s: no row %s, 4 recipients, 4 not sent in %q", tc.change, tc.cell, rows)

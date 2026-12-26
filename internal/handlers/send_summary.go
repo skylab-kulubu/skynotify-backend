@@ -186,7 +186,7 @@ type SendCounts struct {
 	Scheduled int64 `json:"scheduled"`
 	// Scheduled sends that could not go out.
 	FireFailed int64 `json:"fire_failed"`
-	// Scheduled sends cancelled before their time.
+	// Sends cancelled before any mail went out: a scheduled one before its time, or one whose every recipient was skipped by then (its status field says failed).
 	Cancelled int64 `json:"cancelled"`
 }
 
