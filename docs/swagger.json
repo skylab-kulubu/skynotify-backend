@@ -606,6 +606,16 @@
                         "description": "sends: created before this instant (the first one after the to that was asked for).",
                         "type": "string"
                     },
+                    "filter": {
+                        "description": "recipients: by their openings and clicks.",
+                        "enum": [
+                            "opened",
+                            "not_opened",
+                            "clicked",
+                            "automated_only"
+                        ],
+                        "type": "string"
+                    },
                     "from": {
                         "description": "sends: created at or after this instant.",
                         "type": "string"
@@ -644,14 +654,18 @@
                         "type": "boolean"
                     },
                     "status": {
-                        "description": "sends: the derived status.",
+                        "description": "sends: the derived status. recipients: the queue status, skipped or not_reached.",
                         "enum": [
                             "failed",
                             "sending",
                             "sent",
                             "scheduled",
                             "fire_failed",
-                            "cancelled"
+                            "cancelled",
+                            "pending",
+                            "processing",
+                            "skipped",
+                            "not_reached"
                         ],
                         "type": "string"
                     },
@@ -11831,7 +11845,7 @@
         },
         "/mail_tasks/{id}/recipients.csv": {
             "get": {
-                "description": "Every recipient of the send, one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, which send and how many rows. Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.",
+                "description": "Every recipient of the send, or with status or filter only the ones GET /mail_tasks/{id}/queue and GET /mail_tasks/{id}/tracking/recipients keep by it (with both, the ones both keep), one a row: name, address, delivery, whether they likely opened it, whether they clicked one of the mail's own links, and a note (why it did not go out). The opening and click cells are empty for a mail that was not tracked or did not go out, and 90 days after it did. UTF-8 with a byte order mark, semicolons and Turkish headers, as Excel opens it on a Turkish system; a cell a spreadsheet would read as a formula starts with an apostrophe, and so does a text it would turn into a date or a number (5.1.10). Each download is recorded before it is sent: who, when, which send, how many rows and by which filter. The file's name says which filter narrowed it. Requires skynotify:mails:read. One download at a time per person and two at once in all (429 csv.download_limit, Retry-After). Never cached.",
                 "operationId": "downloadMailTaskRecipients",
                 "parameters": [
                     {
@@ -11840,6 +11854,36 @@
                         "name": "id",
                         "required": true,
                         "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Recipient queue status, skipped or not_reached",
+                        "in": "query",
+                        "name": "status",
+                        "schema": {
+                            "enum": [
+                                "pending",
+                                "processing",
+                                "sent",
+                                "failed",
+                                "skipped",
+                                "not_reached"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "By openings and clicks: not_opened is tracked and not opened",
+                        "in": "query",
+                        "name": "filter",
+                        "schema": {
+                            "enum": [
+                                "opened",
+                                "not_opened",
+                                "clicked",
+                                "automated_only"
+                            ],
                             "type": "string"
                         }
                     }
@@ -11871,7 +11915,7 @@
                                 }
                             }
                         },
-                        "description": "request.malformed: the id is not a UUID"
+                        "description": "request.malformed: the id is not a UUID; validation.error: status or filter"
                     },
                     "403": {
                         "content": {
@@ -11892,6 +11936,16 @@
                             }
                         },
                         "description": "Not Found"
+                    },
+                    "410": {
+                        "content": {
+                            "text/csv": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        },
+                        "description": "mail.tracking_expired: filter 90 days after the last mail went out"
                     },
                     "429": {
                         "content": {
@@ -12277,7 +12331,7 @@
                         }
                     },
                     {
-                        "description": "opened, not_opened, clicked, automated_only",
+                        "description": "opened, not_opened (tracked and not opened), clicked, automated_only",
                         "in": "query",
                         "name": "filter",
                         "schema": {

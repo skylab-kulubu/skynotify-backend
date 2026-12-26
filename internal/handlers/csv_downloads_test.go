@@ -74,7 +74,7 @@ func TestACSVDownloadPastTheLimitIsRefused(t *testing.T) {
 // has mail waiting is not going out, and one the failed filter gives is not
 // named otherwise.
 func TestASendsStatusCell(t *testing.T) {
-	now := time.Now()
+	now, byItself := time.Now(), "failure_rate"
 	for name, tc := range map[string]struct {
 		item SendReportItem
 		want string
@@ -82,7 +82,8 @@ func TestASendsStatusCell(t *testing.T) {
 		"going out":                       {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 4}, "Gönderiliyor"},
 		"going out, one failed":           {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3}, "Sorunlu"},
 		"paused":                          {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 4, PausedAt: &now}, "Duraklatıldı"},
-		"paused by its failures":          {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3, PausedAt: &now}, "Duraklatıldı"},
+		"paused with failures":            {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3, PausedAt: &now}, "Duraklatıldı"},
+		"paused by its failures":          {SendReportItem{Status: SendStatusFailed, Recipients: 5, Sent: 1, Pending: 3, PausedAt: &now, PausedReason: &byItself}, "Otomatik duraklatıldı"},
 		"paused, nobody waits":            {SendReportItem{Status: SendStatusSent, Recipients: 5, Sent: 5, PausedAt: &now}, "Gönderildi"},
 		"cancelled while paused":          {SendReportItem{Status: SendStatusSent, Recipients: 5, Sent: 1, Skipped: 4, PausedAt: &now, CancelledAt: &now}, "İptal edildi"},
 		"a cancel's last mails going out": {SendReportItem{Status: SendStatusSending, Recipients: 5, Sent: 1, Pending: 1, CancelledAt: &now}, "İptal edildi"},

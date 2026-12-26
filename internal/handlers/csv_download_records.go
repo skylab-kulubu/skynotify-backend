@@ -24,8 +24,10 @@ type RecordActor struct {
 // CSVDownloadFilters are what narrowed a file: only the filters given are
 // there. What is not a field here is never answered.
 type CSVDownloadFilters struct {
-	// sends: the derived status.
-	Status *string `json:"status,omitempty" enums:"failed,sending,sent,scheduled,fire_failed,cancelled"`
+	// sends: the derived status. recipients: the queue status, skipped or not_reached.
+	Status *string `json:"status,omitempty" enums:"failed,sending,sent,scheduled,fire_failed,cancelled,pending,processing,skipped,not_reached"`
+	// recipients: by their openings and clicks.
+	Filter *string `json:"filter,omitempty" enums:"opened,not_opened,clicked,automated_only"`
 	// sends: created at or after this instant.
 	From *time.Time `json:"from,omitempty"`
 	// sends: created before this instant (the first one after the to that was asked for).

@@ -2947,21 +2947,54 @@ FROM sends s
          LEFT JOIN unsubscribes u ON u.task_id = s.id
          LEFT JOIN mail_task_tracking_totals tt ON tt.task_id = s.id;
 
--- One page of a send's recipients for its CSV file (GET
--- /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
--- page never repeats or skips one while the send goes on. undelivered and
--- failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+-- The recipients of a send its CSV file holds (GET
+-- /mail_tasks/{id}/recipients.csv), by id: status, skipped and not_reached as
+-- GetMailQueueItemsByTaskId reads them, filter as ListTrackingRecipients does.
+-- Read once for the whole file, so that a page never repeats or skips one
+-- while the send goes on.
+-- name: ListSendRecipientIDsCSV :many
+SELECT m.id
+FROM mail_queue m
+         LEFT JOIN LATERAL (SELECT bool_or(e.kind = 'open' OR NOT e.automated_likely)  AS opened,
+                                   bool_or(e.kind = 'click' AND l.role = 'content')    AS clicked,
+                                   bool_and(e.automated_likely)                        AS automated_only
+                            FROM mail_tracking_events e
+                                     LEFT JOIN mail_task_links l ON l.id = e.link_id
+                            WHERE sqlc.arg(filter)::text <> ''
+                              AND e.queue_id = m.id
+                              AND m.sent_at > now() - interval '90 days') seen ON true
+WHERE m.task_id = sqlc.arg(task_id)
+  AND (sqlc.narg(status)::mail_queue_status IS NULL OR m.status = sqlc.narg(status)::mail_queue_status)
+  AND (sqlc.arg(skipped)::boolean IS FALSE
+       OR (m.status = 'failed'
+           AND (COALESCE(m.error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(m.error, '') LIKE 'suppressed:%'
+                OR COALESCE(m.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
+  AND (sqlc.arg(not_reached)::boolean IS FALSE
+       OR (m.status = 'failed'
+           AND NOT (COALESCE(m.error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(m.error, '') LIKE 'suppressed:%'
+                OR COALESCE(m.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = m.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
+  AND (sqlc.arg(filter)::text = ''
+       OR (sqlc.arg(filter)::text = 'opened' AND seen.opened)
+       OR (sqlc.arg(filter)::text = 'not_opened' AND seen.opened IS NOT TRUE
+           AND (m.tracking_token IS NOT NULL OR m.tracking_disabled_at IS NOT NULL))
+       OR (sqlc.arg(filter)::text = 'clicked' AND seen.clicked)
+       OR (sqlc.arg(filter)::text = 'automated_only' AND seen.automated_only))
+ORDER BY m.id;
+
+-- One page of those recipients. undelivered and failure_class as
+-- GetMailQueueItemsByTaskId reads them; opened and clicked as
 -- ListTrackingRecipients does (a likely human opening or click; a click on the
 -- mail's own links). opens_known is false for a mail not tracked, not sent or
 -- past its 90 days, clicks_known also for a send with links none of which has
--- a role. The send's rows are found by task_id first (OFFSET 0), never by
--- walking every send's rows in id order.
+-- a role.
 -- name: ListSendRecipientsCSV :many
-WITH page AS (SELECT r.id
-              FROM (SELECT m.id FROM mail_queue m WHERE m.task_id = sqlc.arg(task_id) OFFSET 0) r
-              WHERE r.id > sqlc.arg(after)::uuid
-              ORDER BY r.id
-              LIMIT sqlc.arg(row_limit)::int)
 SELECT q.id,
        q.recipient_full_name,
        q.recipient_email,
@@ -2993,11 +3026,11 @@ SELECT q.id,
                                    WHERE e.queue_id = q.id
                                      AND e.kind = 'click'
                                      AND l.role = 'content'))::boolean AS clicked
-FROM page
-         JOIN mail_queue q ON q.id = page.id
+FROM mail_queue q
          CROSS JOIN LATERAL (SELECT COALESCE((q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)
                                                  AND q.status = 'sent'
                                                  AND q.sent_at > now() - interval '90 days', false) AS known) observed
+WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
 ORDER BY q.id;
 
 -- Sends by the status they are listed under (mail_task_list_status), over every send whose
@@ -3656,7 +3689,8 @@ FROM mail_task_tracking_totals tt WHERE tt.task_id = $1;
 -- reappear while retention is disabled or catching up. No tracking token or link target is selected.
 -- last_clicked_at and the clicked filter count clicks on the mail's own links
 -- only (role content); clicked_links lists every link clicked, the screen
--- reads its role. A click on any link still says the mail was opened.
+-- reads its role. A click on any link still says the mail was opened; of a
+-- mail not tracked nobody knows, so not_opened leaves it out.
 -- name: ListTrackingRecipients :one
 WITH clicked AS (
  SELECT e.queue_id,e.link_id,count(*)::int AS clicks,max(e.occurred_at) AS last_clicked_at
@@ -3683,7 +3717,7 @@ WITH clicked AS (
 ), filtered AS (
  SELECT * FROM people WHERE sqlc.arg(filter)::text='' OR
   (sqlc.arg(filter)::text='opened' AND (first_open_at IS NOT NULL OR human_click_at IS NOT NULL)) OR
-  (sqlc.arg(filter)::text='not_opened' AND first_open_at IS NULL AND human_click_at IS NULL) OR
+  (sqlc.arg(filter)::text='not_opened' AND tracked AND first_open_at IS NULL AND human_click_at IS NULL) OR
   (sqlc.arg(filter)::text='clicked' AND last_clicked_at IS NOT NULL) OR
   (sqlc.arg(filter)::text='automated_only' AND automated_only AND event_count>0)
 ), page AS (

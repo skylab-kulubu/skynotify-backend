@@ -10185,12 +10185,83 @@ func (q *Queries) ListRecipientHistory(ctx context.Context, arg ListRecipientHis
 	return items, nil
 }
 
+const listSendRecipientIDsCSV = `-- name: ListSendRecipientIDsCSV :many
+SELECT m.id
+FROM mail_queue m
+         LEFT JOIN LATERAL (SELECT bool_or(e.kind = 'open' OR NOT e.automated_likely)  AS opened,
+                                   bool_or(e.kind = 'click' AND l.role = 'content')    AS clicked,
+                                   bool_and(e.automated_likely)                        AS automated_only
+                            FROM mail_tracking_events e
+                                     LEFT JOIN mail_task_links l ON l.id = e.link_id
+                            WHERE $1::text <> ''
+                              AND e.queue_id = m.id
+                              AND m.sent_at > now() - interval '90 days') seen ON true
+WHERE m.task_id = $2
+  AND ($3::mail_queue_status IS NULL OR m.status = $3::mail_queue_status)
+  AND ($4::boolean IS FALSE
+       OR (m.status = 'failed'
+           AND (COALESCE(m.error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(m.error, '') LIKE 'suppressed:%'
+                OR COALESCE(m.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
+  AND ($5::boolean IS FALSE
+       OR (m.status = 'failed'
+           AND NOT (COALESCE(m.error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(m.error, '') LIKE 'suppressed:%'
+                OR COALESCE(m.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = m.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
+  AND ($1::text = ''
+       OR ($1::text = 'opened' AND seen.opened)
+       OR ($1::text = 'not_opened' AND seen.opened IS NOT TRUE
+           AND (m.tracking_token IS NOT NULL OR m.tracking_disabled_at IS NOT NULL))
+       OR ($1::text = 'clicked' AND seen.clicked)
+       OR ($1::text = 'automated_only' AND seen.automated_only))
+ORDER BY m.id
+`
+
+type ListSendRecipientIDsCSVParams struct {
+	Filter     string              `json:"filter"`
+	TaskID     uuid.UUID           `json:"task_id"`
+	Status     NullMailQueueStatus `json:"status"`
+	Skipped    bool                `json:"skipped"`
+	NotReached bool                `json:"not_reached"`
+}
+
+// The recipients of a send its CSV file holds (GET
+// /mail_tasks/{id}/recipients.csv), by id: status, skipped and not_reached as
+// GetMailQueueItemsByTaskId reads them, filter as ListTrackingRecipients does.
+// Read once for the whole file, so that a page never repeats or skips one
+// while the send goes on.
+func (q *Queries) ListSendRecipientIDsCSV(ctx context.Context, arg ListSendRecipientIDsCSVParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSendRecipientIDsCSV,
+		arg.Filter,
+		arg.TaskID,
+		arg.Status,
+		arg.Skipped,
+		arg.NotReached,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSendRecipientsCSV = `-- name: ListSendRecipientsCSV :many
-WITH page AS (SELECT r.id
-              FROM (SELECT m.id FROM mail_queue m WHERE m.task_id = $1 OFFSET 0) r
-              WHERE r.id > $2::uuid
-              ORDER BY r.id
-              LIMIT $3::int)
 SELECT q.id,
        q.recipient_full_name,
        q.recipient_email,
@@ -10222,19 +10293,13 @@ SELECT q.id,
                                    WHERE e.queue_id = q.id
                                      AND e.kind = 'click'
                                      AND l.role = 'content'))::boolean AS clicked
-FROM page
-         JOIN mail_queue q ON q.id = page.id
+FROM mail_queue q
          CROSS JOIN LATERAL (SELECT COALESCE((q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)
                                                  AND q.status = 'sent'
                                                  AND q.sent_at > now() - interval '90 days', false) AS known) observed
+WHERE q.id = ANY ($1::uuid[])
 ORDER BY q.id
 `
-
-type ListSendRecipientsCSVParams struct {
-	TaskID   uuid.UUID `json:"task_id"`
-	After    uuid.UUID `json:"after"`
-	RowLimit int       `json:"row_limit"`
-}
 
 type ListSendRecipientsCSVRow struct {
 	ID                uuid.UUID `json:"id"`
@@ -10251,17 +10316,14 @@ type ListSendRecipientsCSVRow struct {
 	Clicked           bool      `json:"clicked"`
 }
 
-// One page of a send's recipients for its CSV file (GET
-// /mail_tasks/{id}/recipients.csv): the rows after the id after, by id, so a
-// page never repeats or skips one while the send goes on. undelivered and
-// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
+// One page of those recipients. undelivered and failure_class as
+// GetMailQueueItemsByTaskId reads them; opened and clicked as
 // ListTrackingRecipients does (a likely human opening or click; a click on the
 // mail's own links). opens_known is false for a mail not tracked, not sent or
 // past its 90 days, clicks_known also for a send with links none of which has
-// a role. The send's rows are found by task_id first (OFFSET 0), never by
-// walking every send's rows in id order.
-func (q *Queries) ListSendRecipientsCSV(ctx context.Context, arg ListSendRecipientsCSVParams) ([]ListSendRecipientsCSVRow, error) {
-	rows, err := q.db.Query(ctx, listSendRecipientsCSV, arg.TaskID, arg.After, arg.RowLimit)
+// a role.
+func (q *Queries) ListSendRecipientsCSV(ctx context.Context, ids []uuid.UUID) ([]ListSendRecipientsCSVRow, error) {
+	rows, err := q.db.Query(ctx, listSendRecipientsCSV, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -11049,7 +11111,7 @@ WITH clicked AS (
 ), filtered AS (
  SELECT id, recipient_sub, recipient_email, recipient_full_name, tracked, tracking_skip_reason, first_open_at, human_open_at, human_click_at, open_count, last_clicked_at, event_count, automated_only, source_classes, clicked_links FROM people WHERE $2::text='' OR
   ($2::text='opened' AND (first_open_at IS NOT NULL OR human_click_at IS NOT NULL)) OR
-  ($2::text='not_opened' AND first_open_at IS NULL AND human_click_at IS NULL) OR
+  ($2::text='not_opened' AND tracked AND first_open_at IS NULL AND human_click_at IS NULL) OR
   ($2::text='clicked' AND last_clicked_at IS NOT NULL) OR
   ($2::text='automated_only' AND automated_only AND event_count>0)
 ), page AS (
@@ -11075,7 +11137,8 @@ type ListTrackingRecipientsParams struct {
 // reappear while retention is disabled or catching up. No tracking token or link target is selected.
 // last_clicked_at and the clicked filter count clicks on the mail's own links
 // only (role content); clicked_links lists every link clicked, the screen
-// reads its role. A click on any link still says the mail was opened.
+// reads its role. A click on any link still says the mail was opened; of a
+// mail not tracked nobody knows, so not_opened leaves it out.
 func (q *Queries) ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, listTrackingRecipients,
 		arg.TaskID,
