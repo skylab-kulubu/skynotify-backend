@@ -54,7 +54,7 @@ var (
 	errPurposeInvalid = apperrors.New("mail_task.purpose_invalid",
 		"purpose is islem or duyuru.", fiber.StatusBadRequest)
 	errPurposeNotAllowed = apperrors.New("mail_task.purpose_not_allowed",
-		"A send to a list or a Keycloak group is duyuru: islem is only for people one by one or a Forms source's respondents.", fiber.StatusBadRequest)
+		"A send to a list or a Keycloak group is duyuru: islem is only for people one by one or a Forms source's respondents. People brought from a form by its older transfer (from_form) get islem only.", fiber.StatusBadRequest)
 	errTransactionalStatementRequired = apperrors.New("mail_task.transactional_statement_required",
 		"An islem send needs transactional_statement true: the mail is about the recipient's own application or transaction.", fiber.StatusBadRequest)
 	errCommercialContent = apperrors.New("mail_task.commercial_content_not_allowed",

@@ -769,7 +769,8 @@ WHERE id IN (SELECT id
 RETURNING *;
 
 -- The same for the bulk lane (lists, groups, approved sends), which reads
--- idx_mail_queue_pending_bulk. The process asks for no more rows than the
+-- idx_mail_queue_pending_bulk; a send's rows are due at one instant, so the id
+-- orders them, as GetConsentGateNextRows foresees. The process asks for no more rows than the
 -- send budget leaves room for (SendWindowCounts), under LockSendBudget. A
 -- paused send's pending rows are parked (ParkPendingRows) and never due; a
 -- row of a paused or cancelled send taken all the same is handed to
@@ -787,7 +788,7 @@ WHERE id IN (SELECT id
              WHERE status = 'pending'
                AND priority <= 0
                AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at, created_at
+             ORDER BY next_attempt_at, created_at, id
              LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
 RETURNING *;
 
@@ -1027,6 +1028,17 @@ FROM mail_approval_tasks mat
          JOIN mail_approvals a ON a.id = mat.approval_id
 WHERE mat.task_id = sqlc.arg(task_id);
 
+-- Puts off the rows of a bulk take that panicked and was rolled back, ids[i] by
+-- delay_seconds[i] (internal/mailer/panics.go): one of them is at fault. Only
+-- the rows still due: a paused send's parked ones stay parked.
+-- name: PostponePendingRows :execrows
+UPDATE mail_queue q
+SET next_attempt_at = NOW() + p.delay * INTERVAL '1 second'
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(delay_seconds)::int[]) AS delay) p
+WHERE q.id = p.id
+  AND q.status = 'pending'
+  AND q.next_attempt_at <= NOW();
+
 -- Parks a paused send's pending rows: never due until it is resumed
 -- (ResumeMailTask). For a send its failure rate paused. Runs after the pause
 -- is committed: a send an operator resumed since is left as it is.
@@ -1242,6 +1254,7 @@ SELECT count(*) FILTER (WHERE class = 'permanent')                              
        count(*) FILTER (WHERE class = 'suppressed'
            OR (class = 'transient' AND eligible AND address_suppressed))                  AS suppressed,
        count(*) FILTER (WHERE class = 'preference')                                       AS preference,
+       count(*) FILTER (WHERE class = 'same_person')                                      AS same_person,
        count(*) FILTER (WHERE class = 'reserved')                                         AS reserved,
        count(*) FILTER (WHERE class = 'render')                                           AS render,
        count(*) FILTER (WHERE class = 'cancelled')                                        AS cancelled,
@@ -1343,8 +1356,8 @@ WHERE status = 'processing'
   AND claimed_at IS NULL;
 
 -- Writes one of the engine's events: throttle, failure_pause,
--- retry_requested, schedule_fired or schedule_fire_failed (ResetDeadJobs
--- writes uncertain).
+-- retry_requested, uncertain, schedule_fired or schedule_fire_failed
+-- (ResetDeadJobs writes uncertain itself too).
 -- name: RecordMailEngineEvent :exec
 INSERT INTO mail_engine_events (kind)
 VALUES (sqlc.arg(kind)::text);
@@ -1868,7 +1881,9 @@ FROM mail_tasks;
 -- skip a recipient. A NULL status lists every recipient. skipped keeps the
 -- failed rows that were not sent on purpose, as mail_task_status() reads them
 -- (a reserved domain, a suppressed or unsubscribed address, a preference, a
--- cancelled send). A NULL search lists every recipient; else those whose
+-- cancelled send). not_reached keeps the mail that was tried and did not reach:
+-- the other failed rows, and those a hard bounce came back for (undelivered).
+-- A NULL search lists every recipient; else those whose
 -- address or name contains it, as skynotify_search_fold() compares them.
 -- suppressed_but_sent: account mail sent to a suppressed address, flagged.
 -- undelivered: a report said the address does not exist (a hard bounce of
@@ -1894,6 +1909,16 @@ WHERE task_id = $1
            AND (COALESCE(error, '') LIKE 'reserved\_domain:%'
                 OR COALESCE(error, '') LIKE 'suppressed:%'
                 OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
+  AND (sqlc.arg(not_reached)::boolean IS FALSE
+       OR (status = 'failed'
+           AND NOT (COALESCE(error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(error, '') LIKE 'suppressed:%'
+                OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = mail_queue.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
   AND (sqlc.narg(search)::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0)
 ORDER BY created_at DESC, id DESC
@@ -1920,6 +1945,16 @@ WHERE task_id = $1
            AND (COALESCE(error, '') LIKE 'reserved\_domain:%'
                 OR COALESCE(error, '') LIKE 'suppressed:%'
                 OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))))
+  AND (sqlc.arg(not_reached)::boolean IS FALSE
+       OR (status = 'failed'
+           AND NOT (COALESCE(error, '') LIKE 'reserved\_domain:%'
+                OR COALESCE(error, '') LIKE 'suppressed:%'
+                OR COALESCE(error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled')))
+       OR EXISTS (SELECT 1
+                  FROM mail_bounces b
+                  WHERE b.queue_id = mail_queue.id
+                    AND b.kind = 'hard'
+                    AND b.recipient_matched))
   AND (sqlc.narg(search)::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold(sqlc.narg(search)::text)) > 0
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold(sqlc.narg(search)::text)) > 0);
 
@@ -2391,7 +2426,9 @@ ORDER BY d.day;
 -- A send as every screen shows it — the home screen, the send list and a
 -- send's own page: the task, the template it used, who it went to, its status
 -- as mail_task_status derives it, and its recipients by status. A NULL task_id
--- lists every send and a NULL filter keeps every send (GET /mail_tasks):
+-- lists every send and a NULL filter keeps every send (GET /mail_tasks);
+-- status is the one the send is listed under (mail_task_list_status), which
+-- keeps a send whose every recipient was skipped apart from the failed ones:
 -- search matches the template's name, key or subject, the list's name, the
 -- Forms form's title, a News send's audience by its name, an approved send's
 -- requester, or, on a send to people (no list, no Forms source, not a News
@@ -2414,7 +2451,7 @@ WITH page AS (SELECT mt.id
               FROM mail_tasks mt
               WHERE NOT mt.test_send
                 AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
-                AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
+                AND (sqlc.narg(status)::text IS NULL OR mail_task_list_status(mt.id) = sqlc.narg(status)::text)
                 AND (sqlc.narg(search)::text IS NULL
                     OR EXISTS (SELECT 1
                                FROM templates t
@@ -2478,6 +2515,8 @@ SELECT mt.id,
        rc.processing,
        rc.sent,
        rc.failed,
+       rc.skipped,
+       rc.reserved,
        rc.suppressed,
        rc.opted_out,
        rc.unsubscribed,
@@ -2533,6 +2572,10 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'processing') AS processing,
                                     count(*) FILTER (WHERE q.status = 'sent')       AS sent,
                                     count(*) FILTER (WHERE q.status = 'failed')     AS failed,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                        OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                        OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))) AS skipped,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'reserved\_domain:%') AS reserved,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'suppressed:%') AS suppressed,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: opted_out') AS opted_out,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'suppressed: unsubscribed') AS unsubscribed,
@@ -2580,7 +2623,7 @@ WITH matching AS (SELECT mt.id,
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
                   WHERE NOT mt.test_send
                     AND (sqlc.narg(task_id)::uuid IS NULL OR mt.id = sqlc.narg(task_id)::uuid)
-                    AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
+                    AND (sqlc.narg(status)::text IS NULL OR mail_task_list_status(mt.id) = sqlc.narg(status)::text)
   AND (sqlc.narg(search)::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
@@ -2677,6 +2720,8 @@ SELECT mt.id,
        rc.processing,
        rc.sent,
        rc.failed,
+       rc.skipped,
+       rc.reserved,
        rc.suppressed,
        rc.opted_out,
        rc.unsubscribed,
@@ -2732,6 +2777,10 @@ FROM page
                                     count(*) FILTER (WHERE q.status = 'processing') AS processing,
                                     count(*) FILTER (WHERE q.status = 'sent')       AS sent,
                                     count(*) FILTER (WHERE q.status = 'failed')     AS failed,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
+                                        OR COALESCE(q.error, '') LIKE 'suppressed:%'
+                                        OR COALESCE(q.error, '') IN ('preference: opted_out', 'preference: inactive', 'preference: ambiguous', 'cancelled'))) AS skipped,
+                                    count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'reserved\_domain:%') AS reserved,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error LIKE 'suppressed:%') AS suppressed,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'preference: opted_out') AS opted_out,
                                     count(*) FILTER (WHERE q.status = 'failed' AND q.error = 'suppressed: unsubscribed') AS unsubscribed,
@@ -2893,6 +2942,10 @@ SELECT q.id,
        (CASE
             WHEN q.status = 'failed' THEN COALESCE(q.failure_class, mail_failure_class(q.error))
             ELSE '' END)::text AS failure_class,
+       -- Why a preference kept the mail back: SkyNotify's own fixed words, never the relay's reply.
+       (CASE
+            WHEN q.status = 'failed' AND COALESCE(q.failure_class, mail_failure_class(q.error)) = 'preference' THEN COALESCE(q.error, '')
+            ELSE '' END)::text AS preference_error,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = q.id
@@ -2919,21 +2972,25 @@ FROM page
                                                  AND q.sent_at > now() - interval '90 days', false) AS known) observed
 ORDER BY q.id;
 
--- Sends by the status mail_task_status derives, over every send whose
+-- Sends by the status they are listed under (mail_task_list_status), over every send whose
 -- mail_task_kind() is one of kinds (every send when kinds is NULL): the same
 -- numbers CountMailTaskSends gives for each status filter with those kinds.
+-- OFFSET 0 keeps the planner from merging the inner query into the counts,
+-- which would call the function once for each of them.
 -- name: CountMailTasksByStatus :one
 SELECT count(*) FILTER (WHERE s.status = 'failed')      AS failed,
        count(*) FILTER (WHERE s.status = 'sending')     AS sending,
        count(*) FILTER (WHERE s.status = 'sent')        AS sent,
        count(*) FILTER (WHERE s.status = 'scheduled')   AS scheduled,
        count(*) FILTER (WHERE s.status = 'fire_failed') AS fire_failed,
-       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled
-FROM (SELECT mail_task_status(mt.id) AS status
+       count(*) FILTER (WHERE s.status = 'cancelled')   AS cancelled,
+       count(*) FILTER (WHERE s.status = 'skipped')     AS skipped
+FROM (SELECT mail_task_list_status(mt.id) AS status
       FROM mail_tasks mt
       WHERE NOT mt.test_send
         AND (sqlc.narg(kinds)::text[] IS NULL
-          OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))) s;
+          OR mail_task_kind(mt.id) = ANY (sqlc.narg(kinds)::text[]))
+      OFFSET 0) s;
 
 -- The sends ListMailTaskSends lists under the same filters, every page. It
 -- joins the other tables rather than asking them through EXISTS, as the page
@@ -2946,7 +3003,7 @@ FROM mail_tasks mt
          LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
          LEFT JOIN mail_form_sources fs ON fs.id = mt.form_source_id
 WHERE NOT mt.test_send
-  AND (sqlc.narg(status)::text IS NULL OR mail_task_status(mt.id) = sqlc.narg(status)::text)
+  AND (sqlc.narg(status)::text IS NULL OR mail_task_list_status(mt.id) = sqlc.narg(status)::text)
   AND (sqlc.narg(search)::text IS NULL
        OR strpos(skynotify_search_fold(COALESCE(t.name, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
        OR strpos(skynotify_search_fold(COALESCE(t.key, '')), skynotify_search_fold(sqlc.narg(search)::text)) > 0
@@ -2996,14 +3053,14 @@ WHERE NOT mt.test_send
 INSERT INTO mail_approvals (submitter_sub, submitter_name, submitter_email, submitter_email_unverified, template_id,
                             template_version_id, mail_list_id, form_source_id, body_variables, created_at, submitted_at, deadline_at,
                             updated_at, tracking_requested, purpose, category, transactional_statement,
-                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at)
+                            commercial_content_absent, own_event_statement, team_ids, channels, inbox, scheduled_at, from_form)
 VALUES (sqlc.arg(submitter_sub), sqlc.narg(submitter_name), sqlc.narg(submitter_email),
         sqlc.arg(submitter_email_unverified), sqlc.arg(template_id),
         sqlc.arg(template_version_id), sqlc.narg(mail_list_id), sqlc.narg(form_source_id), sqlc.arg(body_variables), sqlc.arg(at), sqlc.arg(at),
         sqlc.arg(deadline_at), sqlc.arg(at), sqlc.arg(tracking_requested)::boolean, sqlc.narg(purpose)::text,
         sqlc.narg(category)::text, sqlc.narg(transactional_statement)::boolean, sqlc.narg(commercial_content_absent)::boolean,
         sqlc.narg(own_event_statement)::boolean, sqlc.narg(team_ids)::uuid[], sqlc.arg(channels)::text[], sqlc.narg(inbox)::jsonb,
-        sqlc.narg(scheduled_at)::timestamptz)
+        sqlc.narg(scheduled_at)::timestamptz, sqlc.arg(from_form)::boolean)
 RETURNING *;
 
 -- The people a request goes to, in the order submitted, replacing whoever it
@@ -3037,7 +3094,8 @@ FROM unnest(sqlc.arg(task_ids)::uuid[]) WITH ORDINALITY AS t(task_id, position);
 -- mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 -- preference: opted_out, inactive or ambiguous, cancelled); failed is every
 -- other failed row; pending counts processing too. undelivered: a hard bounce
--- came, whatever the row says; first_sent_at and last_sent_at are for
+-- came, whatever the row says; returned is those among them whose mail had
+-- gone out, so in sent; first_sent_at and last_sent_at are for
 -- bounce.Reader.Known, now while none went out.
 -- name: CountMailTasksOutcomes :one
 WITH outcomes AS (SELECT q.status,
@@ -3058,6 +3116,7 @@ SELECT count(*) FILTER (WHERE status = 'sent')                     AS sent,
        count(*) FILTER (WHERE status = 'failed' AND NOT skipped)   AS failed,
        count(*) FILTER (WHERE status IN ('pending', 'processing')) AS pending,
        count(*) FILTER (WHERE undelivered)                         AS undelivered,
+       count(*) FILTER (WHERE undelivered AND status = 'sent')     AS returned,
        COALESCE(min(sent_at), now())::timestamptz                  AS first_sent_at,
        COALESCE(max(sent_at), now())::timestamptz                  AS last_sent_at
 FROM outcomes;
@@ -3232,6 +3291,7 @@ SET state               = 'pending',
     channels            = sqlc.arg(channels)::text[],
     inbox               = sqlc.narg(inbox)::jsonb,
     scheduled_at        = sqlc.narg(scheduled_at)::timestamptz,
+    from_form           = sqlc.arg(from_form)::boolean,
     schedule_state      = NULL,
     schedule_due_at     = NULL,
     fire_attempts       = 0,
@@ -4486,11 +4546,12 @@ WHERE stream = sqlc.arg(stream)::text
 -- The e-mail rows among ids, claimed by claimed_by, whose address left the
 -- duyuru stream, with their send's template's key and whether it is a system
 -- template (mailer.LaneOf: account mail is never in the duyuru stream). A
--- record older than a News send's row to an account is no reason: it was read
--- as the row was queued, and the row went past it because the person turned the
--- announcement on themselves since (commonMailRow.unsubscribed); any other was
--- written failed then. One written within a minute of that still counts: the
--- queueing may have missed it.
+-- record older than the row of an account that was asked about (a News send's, a
+-- notification's, or one with preference_checked_at) is no reason: it was read as the row was
+-- queued, and the row went past it because the person turned the category on
+-- themselves since (commonMailRow.unsubscribed); any other was written failed
+-- then. The preference check decides it again (preferenceCache.closed). One
+-- written within a minute of that still counts: the queueing may have missed it.
 -- name: GetUnsubscribedClaimedRows :many
 SELECT q.id, t.key, coalesce(t.system, false)::boolean AS system, mt.purpose, coalesce(mt.test_send, false)::boolean AS test_send
 FROM mail_queue q
@@ -4501,7 +4562,7 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = sqlc.arg(claimed_by)::text
-  AND (q.source_ref IS NOT NULL AND q.recipient_sub IS NOT NULL
+  AND (((q.source_ref IS NOT NULL OR mt.notification_id IS NOT NULL) AND q.recipient_sub IS NOT NULL OR q.preference_checked_at IS NOT NULL)
     AND u.created_at < q.created_at - interval '1 minute') IS NOT TRUE;
 
 -- Writes failed the claimed rows whose address left the stream after they
@@ -4555,6 +4616,72 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.claimed_by = sqlc.arg(claimed_by)::text
   AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL);
 
+-- The rows the bulk lane takes next, as GetConsentGateClaimedRows reads them:
+-- core is asked about them together with the rows that wait for its answer
+-- (internal/mailer/consent_gate.go). Those due within the minute an answer
+-- lasts, in the order ProcessBulkQueueItems takes them; it takes none.
+-- name: GetConsentGateNextRows :many
+SELECT q.id,
+       q.recipient_email,
+       q.recipient_sub,
+       q.priority,
+       q.created_at,
+       t.key,
+       coalesce(t.system, false)::boolean AS system,
+       mt.purpose,
+       mt.category,
+       (mt.purpose IS NOT DISTINCT FROM 'duyuru' AND mt.commercial_content_absent IS FALSE)::boolean AS promotional,
+       (ml.id IS NOT NULL)::boolean AS to_list,
+       (mt.form_source_id IS NOT NULL)::boolean AS to_form,
+       (mt.own_event_statement IS TRUE AND mt.mail_list_id IS NOT NULL)::boolean AS own_event,
+       (q.source_ref IS NOT NULL)::boolean AS news,
+       mt.self_test,
+       mt.test_send
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+         LEFT JOIN templates t ON t.id = mt.template_id
+         LEFT JOIN mailing_lists ml ON ml.id = mt.mail_list_id
+WHERE q.id IN (SELECT id
+               FROM mail_queue
+               WHERE status = 'pending'
+                 AND priority <= 0
+                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
+               ORDER BY next_attempt_at, created_at, id
+               LIMIT sqlc.arg(max_rows)::int)
+  AND q.channel = 'email'
+  AND (mt.purpose IS NOT DISTINCT FROM 'duyuru' OR ml.id IS NOT NULL)
+ORDER BY q.next_attempt_at, q.created_at, q.id;
+
+-- Which of addresses the sends' mail goes, went or may have gone to, and whether
+-- (mailed) it is the one that went or was let go: a mail that goes by an
+-- account's announcement consent alone waits for the row of the address the
+-- consent mails (internal/mailer/one_mail_a_person.go, consentedRows).
+-- name: GetSendAddresses :many
+SELECT DISTINCT task_id, recipient_email, (status = 'sent' OR person_sub IS NOT NULL)::boolean AS mailed
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND channel = 'email'
+  AND lower(btrim(recipient_email)) = ANY (sqlc.arg(addresses)::text[])
+  AND (status <> 'failed' OR person_sub IS NOT NULL);
+
+-- The people the sends let a mail go to already, whatever became of it, and by
+-- which row (internal/mailer/one_mail_a_person.go).
+-- name: GetSendPeople :many
+SELECT id, task_id, person_sub::uuid AS person_sub
+FROM mail_queue
+WHERE task_id = ANY (sqlc.arg(task_ids)::uuid[])
+  AND person_sub = ANY (sqlc.arg(people)::uuid[]);
+
+-- Writes on the claimed rows whose mail goes now who the person is: people[i]
+-- is ids[i]'s.
+-- name: SetClaimedRowsPerson :execrows
+UPDATE mail_queue q
+SET person_sub = p.person_sub
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(people)::uuid[]) AS person_sub) p
+WHERE q.id = p.id
+  AND q.status = 'processing'
+  AND q.claimed_by = sqlc.arg(claimed_by)::text;
+
 -- Puts claimed rows back to pending, nothing tried and nothing counted,
 -- to be taken again delay_ms from now: their contact consent is not known
 -- yet (internal/mailer/consent_gate.go).
@@ -4581,6 +4708,8 @@ SELECT q.id,
        q.created_at,
        q.preference_checked_at,
        (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
+       (mt.notification_id IS NOT NULL)::boolean AS notification,
+       nt.category AS notification_category,
        t.key,
        coalesce(t.system, false)::boolean AS system,
        mt.purpose,
@@ -4597,6 +4726,40 @@ WHERE q.id = ANY (sqlc.arg(ids)::uuid[])
   AND q.channel = 'email'
   AND q.status = 'processing'
   AND q.claimed_by = sqlc.arg(claimed_by)::text;
+
+-- The rows the bulk lane takes next, as GetPreferenceGateClaimedRows reads
+-- them (GetConsentGateNextRows).
+-- name: GetPreferenceGateNextRows :many
+SELECT q.id,
+       q.recipient_email,
+       q.recipient_sub,
+       q.priority,
+       q.created_at,
+       q.preference_checked_at,
+       (q.list_unsubscribe_url IS NOT NULL)::boolean AS has_link,
+       (mt.notification_id IS NOT NULL)::boolean AS notification,
+       nt.category AS notification_category,
+       t.key,
+       coalesce(t.system, false)::boolean AS system,
+       mt.purpose,
+       mt.category,
+       mt.self_test,
+       mt.test_send,
+       (nt.required IS TRUE)::boolean AS required_notification
+FROM mail_queue q
+         JOIN mail_tasks mt ON mt.id = q.task_id
+         LEFT JOIN templates t ON t.id = mt.template_id
+         LEFT JOIN notifications n ON n.id = mt.notification_id
+         LEFT JOIN notification_types nt ON nt.key = n.type
+WHERE q.id IN (SELECT id
+               FROM mail_queue
+               WHERE status = 'pending'
+                 AND priority <= 0
+                 AND next_attempt_at <= NOW() + INTERVAL '1 minute'
+               ORDER BY next_attempt_at, created_at, id
+               LIMIT sqlc.arg(max_rows)::int)
+  AND q.channel = 'email'
+ORDER BY q.next_attempt_at, q.created_at, q.id;
 
 -- name: SetClaimedRowsPreferenceCheckedAt :execrows
 UPDATE mail_queue
@@ -4889,24 +5052,35 @@ FROM (SELECT COALESCE(q.recipient_sub,
           AND EXISTS (SELECT 1 FROM mail_bounces b WHERE b.queue_id = q.id AND b.kind = 'hard' AND b.recipient_matched))) p
 WHERE p.recipient_sub IS NOT NULL;
 
--- The mailboxes a News send went to as those of members who had no account
--- (their rows name none), for core to say whose they are now: of_record says
--- this record has a row there (whether it counts as received is
--- ListNewsSourcePeople's to say, once ReleaseNewsFailedRows ran), closed_at
--- when the announcements were last turned off there. An address that says
--- neither is left out.
+-- The mailboxes the News record of source_ref has a row to as those of members
+-- who had no account (their rows name none), for core to say whose they are now.
+-- Whether the record counts as received there is ListNewsSourcePeople's to say,
+-- once ReleaseNewsFailedRows ran.
 -- name: ListNewsAddressesWithoutAccount :many
-SELECT g.address, g.of_record, u.created_at AS closed_at
-FROM (SELECT lower(btrim(q.recipient_email))::text AS address,
-             COALESCE(bool_or(q.source_ref = sqlc.arg(source_ref)::text), false)::boolean AS of_record
-      FROM mail_queue q
-      WHERE q.source_ref IS NOT NULL
-        AND q.recipient_sub IS NULL
-      GROUP BY 1) g
-         LEFT JOIN mail_unsubscribes u ON u.address = g.address AND u.stream = 'duyuru'
-WHERE g.of_record
-   OR u.address IS NOT NULL
-ORDER BY g.address;
+SELECT DISTINCT lower(btrim(q.recipient_email))::text AS address
+FROM mail_queue q
+WHERE q.source_ref = sqlc.arg(source_ref)::text
+  AND q.recipient_sub IS NULL
+ORDER BY 1;
+
+-- When the announcements were last closed to an account: the latest record of
+-- any of its verified addresses, whatever mail it was closed from. No row: they
+-- are open.
+-- name: GetNewsAddressClosure :one
+SELECT u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+  AND u.address = ANY (sqlc.arg(addresses)::text[])
+ORDER BY u.created_at DESC
+LIMIT 1;
+
+-- The addresses closed to the duyuru stream, and when: each closes it to
+-- whoever's it is now (unsubscribe.PeopleWhoClosed).
+-- name: ListClosedAddresses :many
+SELECT u.address, u.created_at
+FROM mail_unsubscribes u
+WHERE u.stream = 'duyuru'
+ORDER BY u.address;
 
 -- The News send whose missing recipients are asked for (POST
 -- /v1/news_sends/{id}/resend-missing): what it was made of, whether its

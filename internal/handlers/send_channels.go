@@ -37,11 +37,17 @@ func WithManualInbox(on bool) MailHandlerOption {
 	return func(h *mailHandlerImpl) { h.manualInbox = on }
 }
 
+// WithSendInboxMetrics counts the inbox items a send this handler queues in
+// its own transaction wrote; the mailer counts the others.
+func WithSendInboxMetrics(metrics *InboxMetrics) MailHandlerOption {
+	return func(h *mailHandlerImpl) { h.inboxMetrics = metrics }
+}
+
 var (
 	errInboxNotEnabled = apperrors.New("send.inbox_not_enabled",
 		"SkyNotify's inbox channel for sends made by hand is off (MANUAL_INBOX_CHANNEL): nothing was sent.", fiber.StatusBadRequest)
 	errInboxNeedsAccounts = apperrors.New("send.inbox_needs_accounts",
-		"The inbox needs the recipients' accounts: a Keycloak group or a News send. An internal list, a Forms source and people named by address hold addresses only.", fiber.StatusBadRequest)
+		"The inbox needs the recipients' accounts: a Keycloak group, a Forms source or a News send. An internal list and people named by address hold addresses only.", fiber.StatusBadRequest)
 	errInboxNotSupported = apperrors.New("send.inbox_not_supported",
 		"This send has no inbox channel.", fiber.StatusBadRequest)
 	errChannelsInvalid = apperrors.New("send.channels_invalid",
@@ -101,7 +107,8 @@ func asksInbox(on bool, asked requests.SendChannels) (inbox, only bool, err erro
 	return inbox, inbox && !email, nil
 }
 
-// operatorInbox is the inbox channel of a send to a group; nil for none.
+// operatorInbox is the inbox channel of a send to a group or a Forms source;
+// nil for none.
 func operatorInbox(on bool, asked requests.SendChannels, purpose mailer.SendPurpose) (*mailer.InboxSend, error) {
 	inbox, only, err := asksInbox(on, asked)
 	if err != nil || !inbox {

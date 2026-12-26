@@ -483,7 +483,7 @@ func main() {
 	}
 	newsHandler := handlers.NewNewsSendHandler(db, mailerService,
 		news.NewCMS(newsSends.CMSURL, nil), news.NewCore(trackingConfig.CoreURL, kcClient, nil), newsSends.Options)
-	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
+	mailHandler := handlers.NewMailHandler(db, mailerService, kcClient, handlers.WithContentRetentionDays(contentRetentionDays), handlers.WithFormSourceLimit(formsSourceConfig.MaxRecipients), handlers.WithMessageIDDomain(cfg.SMTPFQDN), handlers.WithBounceMailboxes(bounceReaderConfig.Mailboxes), handlers.WithNewsSources(newsCMS), handlers.WithNewsSchedules(newsHandler), handlers.WithManualInbox(manualInbox), handlers.WithSendInboxMetrics(inboxMetrics), handlers.WithNewsApprovalSchedule(newsApprovalSchedule))
 	approvalHandler := handlers.NewMailApprovalHandler(db, mailerService, kcClient, handlers.MailApprovalOptions{
 		ClientID:     cfg.KeycloakClientID,
 		UIURL:        config.Value("SKYNOTIFY_UI_URL"),
@@ -535,10 +535,11 @@ func main() {
 		mail:          mailHandler,
 		formsSource:   formsSourceConfig,
 		approval:      approvalHandler,
-		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics), handlers.WithPush(pushMode)),
+		notification:  handlers.NewNotificationHandler(db, mailerService, kcClient, handlers.WithInboxMetrics(inboxMetrics), handlers.WithPush(pushMode), handlers.WithAddressLink(unsubscribeConfig.Link)),
 		suppression:   handlers.NewSuppressionHandler(db),
 		newsSend:      newsHandler,
 		newsResults:   handlers.NewNewsResultsHandler(db, bounceReaderConfig.Mailboxes),
+		newsClosure:   handlers.NewNewsAddressClosureHandler(db),
 	})
 
 	// Paused (MAIL_SENDER=paused), this only puts back the processing rows
@@ -758,6 +759,7 @@ type apiHandlers struct {
 	suppression   handlers.SuppressionHandler
 	newsSend      handlers.NewsSendHandler
 	newsResults   *handlers.NewsResultsHandler
+	newsClosure   *handlers.NewsAddressClosureHandler
 }
 
 // registerPersonAndAPIRoutes serves a person's own routes and Team mail's,
@@ -790,6 +792,7 @@ func registerPersonAndAPIRoutes(app *fiber.App, auth middlewares.AuthMiddleware,
 	registerNewsSendRoutes(api, auth, h.newsSend)
 	registerApprovedNewsRoutes(api, auth, h.newsSend, h.mail)
 	registerNewsResultsRoutes(api, auth, h.newsResults)
+	registerNewsAddressClosureRoute(api, auth, h.newsClosure)
 }
 
 // registerListRoutes serves the mailing lists: written with

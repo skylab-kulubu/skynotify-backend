@@ -89,3 +89,26 @@ func TestCheckContent(t *testing.T) {
 		}
 	}
 }
+
+// A part that comes out with half a letter does not render, whichever part it
+// is; one that cuts by letters does.
+func TestHalfALetterDoesNotRender(t *testing.T) {
+	const cut, whole = `{{slice .FullName 0 1}}`, `{{printf "%.1s" .FullName}}`
+	to := RecipientInfo{FullName: "Şule Kaya", Email: "sule@example.com"}
+	for part, tc := range map[MailPart][3]string{
+		PartSubject:   {cut, "x", "x"},
+		PartPlainText: {"x", cut, "x"},
+		PartHTML:      {"x", "x", cut},
+	} {
+		if got, err := Render(tc[0], tc[1], tc[2], []byte(`{}`), to); err == nil || !strings.HasPrefix(err.Error(), "render "+string(part)+": ") {
+			t.Errorf("%s: %+v, %v; want it refused", part, got, err)
+		}
+	}
+	if got, err := Render(whole, whole, whole, []byte(`{}`), to); err != nil || got.Subject != "Ş" || got.PlainText != "Ş" || got.HTML != "Ş" {
+		t.Errorf("cut by letters: %+v, %v", got, err)
+	}
+	// A list's mail is tried for such a name before it is scheduled.
+	if err := CheckContent("x", "x", cut, []byte(`{}`), nil, nil); !errors.Is(err, ErrScheduleContent) {
+		t.Errorf("scheduled for a list: %v, want %v", err, ErrScheduleContent)
+	}
+}

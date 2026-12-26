@@ -70,6 +70,8 @@ type RetryLeft struct {
 	Suppressed int64 `json:"suppressed"`
 	// The person said no (a category turned off, an inactive account, the duyuru stream left, no contact consent).
 	Preference int64 `json:"preference"`
+	// The send mails the same person at another of their addresses.
+	SamePerson int64 `json:"same_person"`
 	// An address in a domain reserved for examples and tests.
 	Reserved int64 `json:"reserved"`
 	// The recipient's mail did not render.

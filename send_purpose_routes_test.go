@@ -461,3 +461,45 @@ func TestTheOwnEventStatementIsKeptWhileListConsentIsOn(t *testing.T) {
 		}
 	}
 }
+
+// A request whose people Forms' older transfer brought says so to every
+// reader and is never a duyuru: not named, not by default, and not when it is
+// resubmitted without saying where they came from. To a list, or without the
+// people, the field is nothing.
+func TestAFormTransfersPeopleGetNoAnnouncement(t *testing.T) {
+	w := newApprovalWorldWithPool(t, 0, purposesOn())
+	fromForm := map[string]any{"from_form": true}
+	announcement := map[string]any{"purpose": "duyuru", "category": "club:duyuru"}
+	refused := func(name, path string, send map[string]any) {
+		t.Helper()
+		var failure apiError
+		if status, raw := w.call("elif", http.MethodPost, path, send, &failure); status != fiber.StatusBadRequest || failure.Code != "mail_task.purpose_not_allowed" {
+			t.Errorf("%s = %d %s, want 400 mail_task.purpose_not_allowed", name, status, raw)
+		}
+	}
+	people := w.peopleSend(ayseKaya, mehmetDemir)
+	refused("a duyuru", "/v1/mail_approvals", with(with(people, fromForm), announcement))
+	refused("no purpose", "/v1/mail_approvals", with(people, fromForm))
+
+	submitted := w.submit("elif", with(with(people, fromForm), islemFields))
+	if _, read := w.get("fatih", submitted.ID); !submitted.FromForm || !read.FromForm {
+		t.Errorf("from_form = %v, read %v, want true", submitted.FromForm, read.FromForm)
+	}
+	w.act("fatih", submitted.ID, "reject", map[string]any{"reason": "Saat eksik."})
+	resubmit := "/v1/mail_approvals/" + submitted.ID.String() + "/resubmit"
+	refused("a duyuru, resubmitted", resubmit, with(people, announcement))
+	if status, again, failure := w.act("elif", submitted.ID, "resubmit", with(people, islemFields)); status != fiber.StatusOK || !again.FromForm {
+		t.Errorf("resubmit = %d %+v, from_form %v, want true", status, failure, again.FromForm)
+	}
+	w.act("fatih", submitted.ID, "reject", map[string]any{"reason": "Listeye gitsin."})
+	if status, list, failure := w.act("elif", submitted.ID, "resubmit", with(w.listSend(), announcement)); status != fiber.StatusOK || list.FromForm {
+		t.Errorf("resubmit to a list = %d %+v, from_form %v, want false", status, failure, list.FromForm)
+	}
+
+	if typed := w.submit("elif", with(people, announcement)); typed.FromForm {
+		t.Error("people typed in: from_form true")
+	}
+	if list := w.submit("elif", with(w.listSend(), fromForm)); list.FromForm {
+		t.Error("a list: from_form true")
+	}
+}

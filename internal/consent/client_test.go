@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
@@ -32,7 +33,7 @@ func TestAudienceReadsEveryPage(t *testing.T) {
 			fmt.Fprint(w, `{"items":[{"id":"1","email":" Ayse@Example.com ","subject":"address","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=a","renewalDue":false}],"next":"1"}`)
 			return
 		}
-		fmt.Fprint(w, `{"items":[{"id":"2","email":"deniz@example.com","subject":"account","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=d","renewalDue":true}],"next":null}`)
+		fmt.Fprint(w, `{"items":[{"id":"2","email":"deniz@example.com","subject":"account","sub":"7d3c1f6e-0000-4000-8000-000000000001","textVersion":"tanitim-v1","withdrawUrl":"https://api.example.org/v1/consents/withdraw?token=d","renewalDue":true}],"next":null}`)
 	}))
 	defer core.Close()
 
@@ -41,7 +42,8 @@ func TestAudienceReadsEveryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(items) != 2 || items[0].Email != "ayse@example.com" || items[0].WithdrawURL != "https://api.example.org/v1/consents/withdraw?token=a" ||
-		items[1].Email != "deniz@example.com" || !items[1].RenewalDue {
+		items[1].Email != "deniz@example.com" || !items[1].RenewalDue ||
+		items[0].Sub != "" || items[1].Sub != "7d3c1f6e-0000-4000-8000-000000000001" {
 		t.Errorf("items %+v", items)
 	}
 	if len(asked) != 2 || asked[0] != "limit=1000&purpose=promotional" || asked[1] != "after=1&limit=1000&purpose=promotional" {
@@ -198,6 +200,7 @@ func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 		"a year member in no team":              {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":true,"reason":null}`, consent.Match{Matched: true, YearMember: true}},
 		"a Member who did not pay":              {`{"matched":true,` + sub + `,"member":true,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true, Member: true}},
 		"an account alone":                      {`{"matched":true,` + sub + `,"member":false,"yearMember":false,"allowed":true,"reason":null}`, consent.Match{Matched: true}},
+		"an account that turned it on itself":   {`{"matched":true,` + sub + `,"member":false,"allowed":true,"reason":null,"turnedOnAt":"2026-12-25T09:00:00Z"}`, consent.Match{Matched: true, TurnedOnAt: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}},
 		"a year member who turned it off":       {`{"matched":true,` + sub + `,"member":false,"yearMember":true,"allowed":false,"reason":"opted_out"}`, consent.Match{Matched: true, Refused: "opted_out"}},
 		"a year member without an account":      {`{"matched":false,"yearMember":true}`, consent.Match{YearMember: true}},
 		"a stranger":                            {`{"matched":false,"yearMember":false}`, consent.Match{}},
@@ -209,6 +212,9 @@ func TestMatchedSaysWhoIsAMemberOnlyAsCoreDoes(t *testing.T) {
 				fmt.Fprint(w, `{"results":[`+tc.result+`]}`)
 			}))
 			defer core.Close()
+			if strings.Contains(tc.result, sub) {
+				tc.want.Sub = "7d3c1f6e-0000-4000-8000-000000000001"
+			}
 			matched, err := consent.NewClient(core.URL, token("svc"), nil).Matched(context.Background(), "club:duyuru", []string{"a@example.com"})
 			if err != nil || matched["a@example.com"] != tc.want {
 				t.Errorf("%+v %v, want %+v", matched, err, tc.want)
@@ -229,7 +235,7 @@ func TestResolveReadsTheWholeAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		fmt.Fprint(w, `{"results":[
-			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000001","allowed":true,"reason":null,"unsubscribeUrl":"https://api.example.org/v1/communication-preferences/unsubscribe?t=a"},
+			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000001","allowed":true,"reason":null,"unsubscribeUrl":"https://api.example.org/v1/communication-preferences/unsubscribe?t=a","turnedOnAt":"2026-12-25T09:00:00Z"},
 			{"matched":false},
 			{"matched":true,"sub":"7d3c1f6e-0000-4000-8000-000000000002","allowed":false,"reason":"opted_out"},
 			{"matched":true,"allowed":false,"reason":"ambiguous"}]}`)
@@ -249,7 +255,8 @@ func TestResolveReadsTheWholeAnswer(t *testing.T) {
 		t.Errorf("recipients %s", asked)
 	}
 	want := []consent.Result{
-		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000001", Allowed: true, UnsubscribeURL: "https://api.example.org/v1/communication-preferences/unsubscribe?t=a"},
+		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000001", Allowed: true, UnsubscribeURL: "https://api.example.org/v1/communication-preferences/unsubscribe?t=a",
+			TurnedOnAt: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)},
 		{},
 		{Matched: true, Sub: "7d3c1f6e-0000-4000-8000-000000000002", Reason: "opted_out"},
 		{Matched: true, Reason: "ambiguous"},

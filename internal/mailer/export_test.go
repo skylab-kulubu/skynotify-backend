@@ -62,6 +62,10 @@ func WindowRoom(limit int, elapsed float64, curBulk, curSystem, prevBulk, prevSy
 // Call it before Start.
 func SetClock(m Transactional, now func() time.Time) { m.(*mailerImpl).clock = now }
 
+// SetRowCheck has the gates call check with each row they read: one that
+// panics is a row they cannot read.
+func SetRowCheck(m Transactional, check func(id uuid.UUID)) { m.(*mailerImpl).checkRow = check }
+
 // PrepareTurns readies m to take rows a turn at a time (Turn) for slots
 // workers, none of them running.
 func PrepareTurns(m Transactional, slots int) {

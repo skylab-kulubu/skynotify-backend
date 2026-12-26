@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/bounce"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
 // maxSendPage bounds one page of the send list, of its report and of the CSV
@@ -30,6 +31,8 @@ type SendReportItem struct {
 	Audience     SendAudience `json:"audience"`
 	// Every recipient, skipped ones included.
 	Recipients int64 `json:"recipients"`
+	// The recipients not sent to on purpose, nothing tried (recipient_counts.skipped of the send list).
+	Skipped int64 `json:"skipped"`
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
 	// The recipients whose mail has not gone out yet: waiting in the queue or being sent. 0 once the send is done, and for a scheduled send that has not gone out.
@@ -48,6 +51,8 @@ type SendReportItem struct {
 	Tracking *SendReportTracking `json:"tracking" extensions:"x-nullable"`
 	// The recipients whose address left the duyuru stream after this mail and before any later duyuru mail: the unsubscribe link names no send. A reversed unsubscribe is not counted. Null for a send outside the duyuru stream, and once the send's content is deleted.
 	Unsubscribed *int64 `json:"unsubscribed" extensions:"x-nullable"`
+	// How many inbox items the send wrote, as the send list says; 0 without the inbox channel. A send whose every recipient was skipped but that wrote some did go out.
+	InboxWritten int `json:"inbox_written"`
 }
 
 // SendReportTracking is a send's opening and click totals, as
@@ -69,7 +74,7 @@ type SendReportTracking struct {
 //	@Produce		json
 //	@Param			_start		query		int			false	"Start index"
 //	@Param			_end		query		int			false	"End index (at most 100 rows a page)"
-//	@Param			status		query		string		false	"Derived send status"	Enums(failed,sending,sent,scheduled,fire_failed,cancelled)
+//	@Param			status		query		string		false	"Derived send status"	Enums(failed,skipped,sending,sent,scheduled,fire_failed,cancelled)
 //	@Param			q			query		string		false	"Text to find (at most 200 characters)"
 //	@Param			from		query		string		false	"Sends created on or after this date (YYYY-MM-DD, Europe/Istanbul) or RFC 3339 time"
 //	@Param			to			query		string		false	"Sends created on or before this date (YYYY-MM-DD, Europe/Istanbul, the whole day) or RFC 3339 time"
@@ -150,6 +155,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 			TemplateKey:       send.TemplateKey,
 			Audience:          sendAudience(send, groupNames),
 			Recipients:        send.Pending + send.Processing + send.Sent + send.Failed,
+			Skipped:           send.Skipped,
 			Sent:              send.Sent,
 			Pending:           send.Pending + send.Processing,
 			CancelledAt:       send.CancelledAt,
@@ -159,6 +165,7 @@ func (h *mailHandlerImpl) sendReport(ctx context.Context, sends []database.ListM
 			Refused:           knownCount(bounce.RefusalsKnown(send.FirstSentAt, now), send.Refused),
 			Unsubscribed:      knownCount(total.UnsubscribesKnown, total.Unsubscribed),
 		}
+		items[i].InboxWritten = inboxWritten(inboxOf[mailer.InboxCounts](send.InboxCounts))
 		if total.TrackingKnown {
 			items[i].Tracking = &SendReportTracking{
 				Retained:               total.Retained,

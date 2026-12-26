@@ -550,6 +550,7 @@ type approvalEvent struct {
 
 type approvalAnswer struct {
 	ID        uuid.UUID `json:"id"`
+	FromForm  bool      `json:"from_form"`
 	Revision  int       `json:"revision"`
 	State     string    `json:"state"`
 	Submitter struct {

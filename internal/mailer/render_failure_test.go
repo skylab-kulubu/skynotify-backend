@@ -2,6 +2,7 @@ package mailer_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -204,4 +205,70 @@ func TestSingleMailThatDoesNotRenderIsRefusedAndLeavesNothing(t *testing.T) {
 	if n := count(t, db, `SELECT count(*) FROM mail_queue WHERE status = 'pending'`); n != 1 {
 		t.Errorf("pending rows = %d, want 1", n)
 	}
+}
+
+// slice counts bytes: the initial of Şule it cuts is half a letter, which the
+// database refuses as text. Only her mail fails, in a list and in a group, and
+// a single or a test mail is refused with the renderer's reason.
+func TestANameCutInsideALetterFailsOnlyItsRecipient(t *testing.T) {
+	captureMailerLogs(t)
+	db := initialQueue(t)
+	m := mailer.NewMailer(db, startFakeSMTP(t).config(), mailer.SenderOn)
+	ctx := context.Background()
+	template, list := initialTemplate, initialList
+	if _, err := db.Conn.Exec(ctx, `
+		WITH sule AS (INSERT INTO recipients (full_name, email) VALUES ('Şule', 'sule@example.com') RETURNING id)
+		INSERT INTO mailing_list_recipients (mail_list_id, recipient_id) SELECT $1, id FROM sule`, initialList); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(t *testing.T, task uuid.UUID, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("the send was refused, nobody gets it: %v", err)
+		}
+		rows := rowsOf(t, db, task)
+		if rows["ayse@example.com"].status != "pending" || rows["mehmet@example.com"].status != "pending" {
+			t.Errorf("rows %v, want Ayşe and Mehmet pending", rows)
+		}
+		if sule := rows["sule@example.com"]; sule.status != "failed" || !strings.HasPrefix(sule.error, "render html: ") {
+			t.Errorf("Şule: %+v, want failed with the render error", sule)
+		}
+		expectClass(t, db, "render %", "render")
+	}
+
+	t.Run("a mailing list", func(t *testing.T) {
+		task, err := m.Enqueue(ctx, database.CreateMailTaskParams{
+			SentBy: laneSender, TemplateID: &template, MailListID: &list, BodyVariables: []byte(`{}`),
+		})
+		expect(t, task, err)
+	})
+
+	t.Run("a Keycloak group", func(t *testing.T) {
+		task, err := m.EnqueueWithRecipients(ctx, mailer.EnqueueWithRecipientsParams{
+			SentBy: laneSender, TemplateID: initialTemplate, BodyVariables: []byte(`{}`),
+			Recipients: []mailer.RecipientInfo{
+				{FullName: "Ayşe", Email: "ayse@example.com"},
+				{FullName: "Şule", Email: "sule@example.com"},
+				{FullName: "Mehmet", Email: "mehmet@example.com"},
+			},
+		})
+		expect(t, task, err)
+	})
+
+	t.Run("a single mail", func(t *testing.T) {
+		if _, err := m.EnqueueSingle(ctx, database.CreateSingleMailTaskParams{
+			SentBy: laneSender, TemplateID: &template, BodyVariables: []byte(`{}`),
+			RecipientFullName: "Şule", RecipientEmail: "sule@example.com",
+		}); err == nil || !strings.Contains(err.Error(), "render html: ") {
+			t.Errorf("EnqueueSingle error = %v, want the render error", err)
+		}
+	})
+
+	t.Run("a test mail", func(t *testing.T) {
+		test := testMail(initialTemplate, mailer.SendPurpose{}, "deneme@example.com")
+		test.Sample.FullName = "Şule"
+		if _, err := m.SendTest(ctx, test); !errors.Is(err, mailer.ErrTestMailContent) {
+			t.Errorf("SendTest error = %v, want %v", err, mailer.ErrTestMailContent)
+		}
+	})
 }
