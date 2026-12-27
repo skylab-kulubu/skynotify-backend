@@ -211,14 +211,15 @@ func (h *mailHandlerImpl) DownloadRecipients(c fiber.Ctx) error {
 		kind: csvRecipients, taskID: &id, filters: filters, rows: int64(len(ids)), name: name,
 		header: []string{"Ad", "E-posta", "Teslim", "Açtı", "Tıkladı", "Not"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
-			if len(ids) == 0 {
-				return nil, nil
-			}
-			next := ids[:min(csvPageRows, len(ids))]
-			ids = ids[len(next):]
-			rows, err := h.db.ListSendRecipientsCSV(ctx, next)
-			if err != nil {
-				return nil, err
+			// A page none of whose people are left is not the end of the file.
+			var rows []database.ListSendRecipientsCSVRow
+			for len(rows) == 0 && len(ids) > 0 {
+				next := ids[:min(csvPageRows, len(ids))]
+				ids = ids[len(next):]
+				var err error
+				if rows, err = h.db.ListSendRecipientsCSV(ctx, next); err != nil {
+					return nil, err
+				}
 			}
 			page := make([][]csvfile.Cell, len(rows))
 			for i, row := range rows {

@@ -4781,6 +4781,8 @@ type GetMailQueueItemsByTaskIdRow struct {
 // the row's own address) after the relay took the mail. failure_class: a
 // failed row's class (its own, or mail_failure_class for a row failed before
 // the column); ” for any other status (served as null, handlers.QueueItem).
+// The conditions are written again in CountMailQueueItemsByTaskId (X-Total-Count)
+// and ListSendRecipientIDsCSV (the CSV file): change them together.
 func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueueItemsByTaskIdParams) ([]GetMailQueueItemsByTaskIdRow, error) {
 	rows, err := q.db.Query(ctx, getMailQueueItemsByTaskId,
 		arg.TaskID,
@@ -8779,7 +8781,13 @@ SELECT mt.id,
        mt.channels,
        mt.inbox,
        mt.inbox_counts,
-       mt.erase_after_send
+       mt.erase_after_send,
+       -- Ekip postası: an approved Team mail request's send to one of its Teams.
+       EXISTS (SELECT 1
+               FROM mail_approval_tasks mat
+                        JOIN mail_approvals a ON a.id = mat.approval_id
+               WHERE mat.task_id = mt.id
+                 AND a.team_ids IS NOT NULL)::boolean AS team_mail
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -8907,6 +8915,7 @@ type ListMailTaskSendsRow struct {
 	Inbox                   []byte     `json:"inbox"`
 	InboxCounts             []byte     `json:"inbox_counts"`
 	EraseAfterSend          bool       `json:"erase_after_send"`
+	TeamMail                bool       `json:"team_mail"`
 }
 
 // A send as every screen shows it — the home screen, the send list and a
@@ -9023,6 +9032,7 @@ func (q *Queries) ListMailTaskSends(ctx context.Context, arg ListMailTaskSendsPa
 			&i.Inbox,
 			&i.InboxCounts,
 			&i.EraseAfterSend,
+			&i.TeamMail,
 		); err != nil {
 			return nil, err
 		}
@@ -9189,7 +9199,13 @@ SELECT mt.id,
        mt.channels,
        mt.inbox,
        mt.inbox_counts,
-       mt.erase_after_send
+       mt.erase_after_send,
+       -- Ekip postası: an approved Team mail request's send to one of its Teams.
+       EXISTS (SELECT 1
+               FROM mail_approval_tasks mat
+                        JOIN mail_approvals a ON a.id = mat.approval_id
+               WHERE mat.task_id = mt.id
+                 AND a.team_ids IS NOT NULL)::boolean AS team_mail
 FROM page
          JOIN mail_tasks mt ON mt.id = page.id
          LEFT JOIN templates t ON mt.template_id = t.id
@@ -9323,6 +9339,7 @@ type ListMailTaskSendsSortedRow struct {
 	Inbox                   []byte     `json:"inbox"`
 	InboxCounts             []byte     `json:"inbox_counts"`
 	EraseAfterSend          bool       `json:"erase_after_send"`
+	TeamMail                bool       `json:"team_mail"`
 }
 
 // ListMailTaskSends in another order (GET /mail_tasks _sort=open_rate or
@@ -9425,6 +9442,7 @@ func (q *Queries) ListMailTaskSendsSorted(ctx context.Context, arg ListMailTaskS
 			&i.Inbox,
 			&i.InboxCounts,
 			&i.EraseAfterSend,
+			&i.TeamMail,
 		); err != nil {
 			return nil, err
 		}
@@ -11138,7 +11156,8 @@ type ListTrackingRecipientsParams struct {
 // last_clicked_at and the clicked filter count clicks on the mail's own links
 // only (role content); clicked_links lists every link clicked, the screen
 // reads its role. A click on any link still says the mail was opened; of a
-// mail not tracked nobody knows, so not_opened leaves it out.
+// mail not tracked nobody knows, so not_opened leaves it out. The filters are
+// written again in ListSendRecipientIDsCSV (the CSV file): change them together.
 func (q *Queries) ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, listTrackingRecipients,
 		arg.TaskID,

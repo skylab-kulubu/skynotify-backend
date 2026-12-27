@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/skylab-kulubu/skynotify-backend/internal/consent"
+	"github.com/skylab-kulubu/skynotify-backend/internal/database"
 	"github.com/skylab-kulubu/skynotify-backend/internal/handlers"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -310,6 +314,62 @@ func TestApprovedTeamMailIsOneSendPerTeamAndOneMailPerPerson(t *testing.T) {
 		}
 		if category != "team:"+list.String()+":duyuru" {
 			t.Errorf("send to %s has category %s", list, category)
+		}
+	}
+	// Each send says it is Team mail; one to a Team's group that no Team
+	// request made does not, though the rest of it reads the same.
+	var toGroup uuid.UUID
+	if err := w.store.Conn.QueryRow(context.Background(), `INSERT INTO mail_tasks (sent_by, template_id, mail_list_id, body_variables, purpose, category)
+		SELECT sent_by, template_id, mail_list_id, body_variables, purpose, category FROM mail_tasks WHERE id = $1 RETURNING id`, approved.TaskIDs[0]).Scan(&toGroup); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range append(slices.Clone(approved.TaskIDs), toGroup) {
+		want := id != toGroup
+		sends, err := w.store.ListMailTaskSends(context.Background(), database.ListMailTaskSendsParams{TaskID: &id, Limit: 1})
+		if err != nil || len(sends) != 1 || sends[0].TeamMail != want {
+			t.Errorf("send %s: %+v (%v), want team_mail %v", id, sends, err, want)
+		}
+		sorted, err := w.store.ListMailTaskSendsSorted(context.Background(), database.ListMailTaskSendsSortedParams{TaskID: &id, Limit: 1, Ascending: true})
+		if err != nil || len(sorted) != 1 || sorted[0].TeamMail != want {
+			t.Errorf("send %s, sorted: %+v (%v), want team_mail %v", id, sorted, err, want)
+		}
+	}
+	// The API says so on the send's page and in the list.
+	auth := middlewares.NewAuthMiddleware("skynotify", "http://keycloak.invalid/realms/skylab", middlewares.AudienceOff)
+	sends := fiber.New(fiber.Config{ErrorHandler: errorHandler})
+	api := sends.Group("/v1", func(c fiber.Ctx) error {
+		c.Locals("roles", []string{"skynotify:access", "skynotify:mails:read"})
+		return c.Next()
+	})
+	registerMailTaskRoutes(api, auth, handlers.NewMailHandler(w.store, w.mail, w.directory))
+	read := func(path string, into any) {
+		t.Helper()
+		response, err := sends.Test(httptest.NewRequest("GET", path, nil), fiber.TestConfig{Timeout: 30 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(response.Body)
+		if response.StatusCode != fiber.StatusOK {
+			t.Fatalf("%s = %d %s", path, response.StatusCode, raw)
+		}
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type sendSays struct {
+		ID       uuid.UUID `json:"id"`
+		TeamMail *bool     `json:"team_mail"`
+	}
+	var list []sendSays
+	read("/v1/mail_tasks?_start=0&_end=50", &list)
+	for _, id := range append(slices.Clone(approved.TaskIDs), toGroup) {
+		var page sendSays
+		read("/v1/mail_tasks/"+id.String(), &page)
+		row := list[slices.IndexFunc(list, func(s sendSays) bool { return s.ID == id })]
+		for where, says := range map[string]*bool{"page": page.TeamMail, "list": row.TeamMail} {
+			if says == nil || *says != (id != toGroup) {
+				t.Errorf("send %s, %s: team_mail %v, want %v", id, where, says, id != toGroup)
+			}
 		}
 	}
 

@@ -468,6 +468,8 @@ type Querier interface {
 	// the row's own address) after the relay took the mail. failure_class: a
 	// failed row's class (its own, or mail_failure_class for a row failed before
 	// the column); '' for any other status (served as null, handlers.QueueItem).
+	// The conditions are written again in CountMailQueueItemsByTaskId (X-Total-Count)
+	// and ListSendRecipientIDsCSV (the CSV file): change them together.
 	GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueueItemsByTaskIdParams) ([]GetMailQueueItemsByTaskIdRow, error)
 	// The Mail onayı request a send was queued from, and its submitter as the
 	// request names them (Silinmiş kullanıcı once erased). No row: a direct send.
@@ -968,7 +970,8 @@ type Querier interface {
 	// last_clicked_at and the clicked filter count clicks on the mail's own links
 	// only (role content); clicked_links lists every link clicked, the screen
 	// reads its role. A click on any link still says the mail was opened; of a
-	// mail not tracked nobody knows, so not_opened leaves it out.
+	// mail not tracked nobody knows, so not_opened leaves it out. The filters are
+	// written again in ListSendRecipientIDsCSV (the CSV file): change them together.
 	ListTrackingRecipients(ctx context.Context, arg ListTrackingRecipientsParams) ([]byte, error)
 	// The reactivations, newest first.
 	ListUnsubscribeReactivations(ctx context.Context, arg ListUnsubscribeReactivationsParams) ([]MailUnsubscribeReactivation, error)
