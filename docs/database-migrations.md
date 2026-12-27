@@ -221,6 +221,10 @@ bununla anlar. Dosyanın varlığına ve biçimine Migrations iş akışı, verd
 yanıta gerçek Postgres'te `internal/migrations/verify_files_test.go` bakar.
 Eski göçlerden istenmez.
 
+Sorgu `information_schema` yerine `pg_catalog`'u okusun (sütun için
+`pg_attribute`, `NOT attisdropped`): `information_schema` yalnız rolün yetkili
+olduğu nesneleri gösterir, göç uygulanmışken `0` dönebilir.
+
 ## Kirli (dirty) sürüm
 
 Bir migration yarıda kalırsa golang-migrate sürümü `dirty` bırakır ve servis
