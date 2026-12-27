@@ -216,10 +216,14 @@ tek istisna, tek ifadesi `CREATE`/`DROP INDEX CONCURRENTLY` olan dosyadır:
 
 Her yeni göçün yanında `<sürüm>.verify.sql` durur: tek deyim,
 `SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. Göçten hemen önce `0`, sonra
-`1` döner ve sonraki göçlerden sonra da `1` kalır; yayın göçün uygulandığını
-bununla anlar. Dosyanın varlığına ve biçimine Migrations iş akışı, verdiği
+`1` döner ve aynı yayındaki sonraki göçlerden sonra da `1` kalır; yayın göçün
+uygulandığını bununla anlar. Dosyanın varlığına ve biçimine Migrations iş akışı, verdiği
 yanıta gerçek Postgres'te `internal/migrations/verify_files_test.go` bakar.
 Eski göçlerden istenmez.
+
+Daha sonraki bir yayın dosyanın baktığı tabloyu ya da sütunu kaldırırsa dosya
+`0`'a döner. Yayımlanmış dosya değişmez ve silinmez; kaldıran göçün PR'ı
+testteki `removedLater` listesine eski sürümü, kaldıran göçü ve nedenini yazar.
 
 Sorgu `information_schema` yerine `pg_catalog`'u okusun (sütun için
 `pg_attribute`, `NOT attisdropped`): `information_schema` yalnız rolün yetkili

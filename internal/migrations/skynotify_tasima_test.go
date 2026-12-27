@@ -205,26 +205,39 @@ func schemaDump(t *testing.T, db testpostgres.Database, dbName string) string {
 	return strings.Join(kept, "\n")
 }
 
-// embeddedBefore is the embedded migration set without version and the ones
+// migrationsBefore is fsys's migration set without version and the ones
 // after it: what an image from before it embeds.
-func embeddedBefore(t *testing.T, version uint) fs.FS {
+func migrationsBefore(t *testing.T, fsys fs.FS, version uint) fs.FS {
 	t.Helper()
-	entries, err := fs.ReadDir(dbmigrations.Files, ".")
+	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	older := fstest.MapFS{}
 	for _, entry := range entries {
-		if migrationVersion(t, entry.Name()) >= version {
+		// The release reads <version>.verify.sql; it is no migration.
+		if strings.HasSuffix(entry.Name(), ".verify.sql") || migrationVersion(t, entry.Name()) >= version {
 			continue
 		}
-		data, err := fs.ReadFile(dbmigrations.Files, entry.Name())
+		data, err := fs.ReadFile(fsys, entry.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
 		older[entry.Name()] = &fstest.MapFile{Data: data}
 	}
 	return older
+}
+
+func TestMigrationsBeforeLeavesVerifyFilesOut(t *testing.T) {
+	names, err := fs.Glob(migrationsBefore(t, fstest.MapFS{
+		"1_old.up.sql": sqlFile("SELECT 1;"),
+		"1.verify.sql": sqlFile("SELECT 1;"),
+		"2_new.up.sql": sqlFile("SELECT 1;"),
+		"2.verify.sql": sqlFile("SELECT 1;"),
+	}, 2), "*")
+	if err != nil || !slices.Equal(names, []string{"1_old.up.sql"}) {
+		t.Fatalf("%q, %v", names, err)
+	}
 }
 
 // sema-geri.sql leaves exactly the schema the image from before builds, at
@@ -274,7 +287,7 @@ func TestSchemaRollbackFileLeavesTheOldImagesSchema(t *testing.T) {
 	}
 
 	// The old image starts: its migrations find nothing to do, its fold works.
-	source, err := iofs.New(embeddedBefore(t, renameToSkyNotify), ".")
+	source, err := iofs.New(migrationsBefore(t, dbmigrations.Files, renameToSkyNotify), ".")
 	if err != nil {
 		t.Fatal(err)
 	}
