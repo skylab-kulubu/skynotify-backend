@@ -212,6 +212,15 @@ taşımayan yeni bir dosya CI'da kırmızıdır
 tek istisna, tek ifadesi `CREATE`/`DROP INDEX CONCURRENTLY` olan dosyadır:
 `SET` eklenirse dosya işlemde koşar ve `CONCURRENTLY` çalışmaz.
 
+## Doğrulama dosyası
+
+Her yeni göçün yanında `<sürüm>.verify.sql` durur: tek deyim,
+`SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. Göçten hemen önce `0`, sonra
+`1` döner ve sonraki göçlerden sonra da `1` kalır; yayın göçün uygulandığını
+bununla anlar. Dosyanın varlığına ve biçimine Migrations iş akışı, verdiği
+yanıta gerçek Postgres'te `internal/migrations/verify_files_test.go` bakar.
+Eski göçlerden istenmez.
+
 ## Kirli (dirty) sürüm
 
 Bir migration yarıda kalırsa golang-migrate sürümü `dirty` bırakır ve servis
