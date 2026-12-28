@@ -215,11 +215,30 @@ tek istisna, tek ifadesi `CREATE`/`DROP INDEX CONCURRENTLY` olan dosyadır:
 ## Doğrulama dosyası
 
 Her yeni göçün yanında `<sürüm>.verify.sql` durur: tek deyim,
-`SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. Göçten hemen önce `0`, sonra
+`SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. Göçten önce `0`, sonra
 `1` döner ve aynı yayındaki sonraki göçlerden sonra da `1` kalır; yayın göçün
 uygulandığını bununla anlar. Dosyanın varlığına ve biçimine Migrations iş akışı, verdiği
 yanıta gerçek Postgres'te `internal/migrations/verify_files_test.go` bakar.
 Eski göçlerden istenmez.
+
+Yayın, getirdiği bütün göçlerin sorgularını ilk göç uygulanmadan önce koşar.
+Bu yüzden sorgu, aynı yayındaki önceki göçler henüz yokken de hata vermeden
+`0` dönmelidir. Örnek: bir göç `notes` tablosunu açıyor, sonraki ona sütun
+ekliyor. Sütunun sorgusunda `'public.notes'::regclass` tablo yokken hata verir
+ve yayın durur; `to_regclass('public.notes')` ise `NULL` döner, sorgu `0` der:
+
+```sql
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM pg_catalog.pg_attribute
+    WHERE attrelid = to_regclass('public.notes') AND attname = 'pinned' AND NOT attisdropped)
+THEN 1 ELSE 0 END;
+```
+
+Test her dosyayı, dosyası olan en eski göçe kadar önceki her göçten önce de
+sorar. Sorgu önceki bir göç olmadan `0` diyemiyorsa (ör. düşürülen sütunu
+arıyorsa ya da bir tablonun satırlarını okuyorsa) o önceki göç production'a
+ayrı bir yayında çıkar; sonra testteki `needsReleased` listesine dosyanın
+sürümü, o göç ve nedeni yazılır.
 
 Daha sonraki bir yayın dosyanın baktığı tabloyu ya da sütunu kaldırırsa dosya
 `0`'a döner. Yayımlanmış dosya değişmez ve silinmez; kaldıran göçün PR'ı
