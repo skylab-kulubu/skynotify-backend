@@ -20,13 +20,13 @@ func TestPushResultMetrics(t *testing.T) {
 	check := func(results map[string]string, apple string) {
 		t.Helper()
 		body := m.Prometheus()
-		if strings.Count(body, "skynotify_push_deliveries_total{") != 7 ||
+		if strings.Count(body, "skynotify_push_deliveries_total{") != 8 ||
 			!strings.Contains(body, "skynotify_push_apple_auth_errors_total "+apple+"\n") ||
 			!strings.Contains(body, "skynotify_push_fcm_auth_unavailable_total 0\n") ||
 			strings.Contains(body, "private") {
 			t.Fatal("unexpected series")
 		}
-		for _, result := range []string{"sent", "validated", "retry", "failed", "expired", "unregistered", "refused"} {
+		for _, result := range []string{"sent", "validated", "retry", "failed", "expired", "unregistered", "refused", "core_category_refused"} {
 			want := results[result]
 			if want == "" {
 				want = "0"
@@ -43,8 +43,9 @@ func TestPushResultMetrics(t *testing.T) {
 	}
 	m.record("failed", "unregistered")
 	m.record("failed", "refused")
+	m.record("failed", "core_category_refused")
 	m.record("failed", "third_party_auth_error")
-	check(map[string]string{"sent": "1", "validated": "1", "retry": "1", "failed": "2", "expired": "1", "unregistered": "1", "refused": "1"}, "1")
+	check(map[string]string{"sent": "1", "validated": "1", "retry": "1", "failed": "2", "expired": "1", "unregistered": "1", "refused": "1", "core_category_refused": "1"}, "1")
 }
 
 func TestPushWorkerMetrics(t *testing.T) {

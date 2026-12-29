@@ -615,3 +615,37 @@ func TestATextAPhoneMayNotShowIsNotPushed(t *testing.T) {
 		}
 	}
 }
+
+// The account's and the tasks' types go to a phone only where core says so: a
+// core without the phone preferences, or with them off, sends no push among
+// the channels and nothing changes. A task's title, in the inbox text's
+// summary, holds the push back no more: the phone gets a fixed sentence.
+func TestPushOfTheAccountAndTheTasks(t *testing.T) {
+	w := newPushWorld(t, push.On)
+	w.exec(`
+		INSERT INTO notification_types (key, category, required, default_channels, lane)
+		VALUES ('club.app-role', NULL, true, '{inbox,push}', 'system'),
+		       ('team.task.assigned', 'team.calisma', false, '{inbox,push}', 'system');
+		INSERT INTO notification_variants (type, channel, title, summary, link)
+		VALUES ('club.app-role', 'inbox', 'Uygulama yetkin değişti', '{{.AppName}} · {{.RoleName}} rolü {{if eq .Action "added"}}verildi{{else}}kaldırıldı{{end}}', 'https://my.yildizskylab.com/permissions'),
+		       ('team.task.assigned', 'inbox', '{{.TeamName}}: sana görev verildi', '{{.TaskTitle}}', 'https://admin.yildizskylab.com/my-teams/{{.TeamId}}/tasks/{{.TeamTaskId}}')`)
+	w.phone(personAyse, "granted")
+	for typ, variables := range map[string]map[string]any{
+		"club.app-role":      {"AppName": "Formlar", "RoleName": "Yönetici", "Action": "added"},
+		"team.task.assigned": {"TeamName": "WEBLAB", "TaskTitle": "Afiş", "TeamId": "0b6f1c1e-6a1a-4c55-9b0e-0f0f0f0f0f0f", "TeamTaskId": "t-1"},
+	} {
+		send := func(key string, channels ...string) handlers.NotificationResult {
+			body := notification(typ, recipient(personAyse, "", channels...))
+			body["variables"] = variables
+			return w.send(typ+key, body)
+		}
+		written := func() int { return w.count(`SELECT count(*) FROM push_deliveries WHERE data ->> 'type' = $1`, typ) }
+		old := send("old", "email")
+		if got := old.Channels["push"]; !reflect.DeepEqual(got, handlers.ChannelResult{Skipped: map[string]int{"not_allowed": 1}}) || written() != 0 {
+			t.Errorf("%s, not allowed: %+v, %d deliveries", typ, got, written())
+		}
+		if got := send("new", "email", "push").Channels["push"]; got.Queued != 1 || written() != 1 {
+			t.Errorf("%s, allowed: %+v, %d deliveries", typ, got, written())
+		}
+	}
+}
