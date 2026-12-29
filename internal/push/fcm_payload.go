@@ -38,6 +38,9 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	// Match the queue writer, which trims the same Unicode whitespace. Rows
 	// written by older versions may still have it.
 	in.Title, in.Body = strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)
+	if body := FixedBody(in.Type); body != "" {
+		in.Body = body
+	}
 	channel := eventChannel(in.Type)
 	threadID := in.EventID
 	isMessage := in.Type == "event.message"
@@ -179,19 +182,41 @@ func validMessageID(value string) bool {
 }
 
 // Sends says whether push can carry the type: the phone app has a notification
-// channel, and core a preference, only for event types.
+// channel, and core a preference, for these alone. For the account's and the
+// tasks' types core allows push only while its phone preferences are on.
 func Sends(typ string) bool { return eventChannel(typ) != "" }
 
 func eventChannel(typ string) string {
 	switch typ {
 	case "event.ticket-created", "event.ticket-cancelled", "event.waitlist-promoted",
 		"event.updated", "event.changed", "core.event-cancelled", "core.event-reinstated",
-		"event.door-staff-added", "core.event-co-organizer-added", "core.event-co-organizer-removed":
+		"event.door-staff-added", "core.event-co-organizer-added", "core.event-co-organizer-removed",
+		"core.certificate", "core.award-certificate", "core.certificate-revoked",
+		"competition.entry-added", "competition.entry-removed":
 		return "event_updates"
 	case "event.reminder", "core.feedback-request", "core.feedback-reminder":
 		return "event_reminders"
 	case "event.message":
 		return "event_messages"
+	case "club.team-membership", "club.role-membership", "club.group-membership", "club.app-role", "club.management-term":
+		return "account_membership"
+	case "account.security-alert":
+		return "account_security"
+	case "team.task.assigned", "team.task.returned", "team.task.reviewed", "team.task.due-soon", "team.task.changed":
+		return teamTasks
+	}
+	return ""
+}
+
+// teamTasks is the phone's channel of a team's tasks.
+const teamTasks = "team_tasks"
+
+// FixedBody is what the phone shows under the title instead of the inbox
+// item's summary, for the types whose summary is text somebody typed (a
+// task's title); empty for every other type.
+func FixedBody(typ string) string {
+	if eventChannel(typ) == teamTasks {
+		return "Görevin ayrıntısı uygulamada"
 	}
 	return ""
 }

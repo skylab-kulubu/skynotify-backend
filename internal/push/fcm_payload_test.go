@@ -195,8 +195,12 @@ func TestFCMChannels(t *testing.T) {
 			"event.ticket-created", "event.ticket-cancelled", "event.waitlist-promoted", "event.updated",
 			"event.changed", "core.event-cancelled", "core.event-reinstated", "event.door-staff-added",
 			"core.event-co-organizer-added", "core.event-co-organizer-removed",
+			"core.certificate", "core.award-certificate", "core.certificate-revoked", "competition.entry-added", "competition.entry-removed",
 		},
-		"event_reminders": {"event.reminder", "core.feedback-request", "core.feedback-reminder"},
+		"event_reminders":    {"event.reminder", "core.feedback-request", "core.feedback-reminder"},
+		"account_membership": {"club.team-membership", "club.role-membership", "club.group-membership", "club.app-role", "club.management-term"},
+		"account_security":   {"account.security-alert"},
+		"team_tasks":         {"team.task.assigned", "team.task.returned", "team.task.reviewed", "team.task.due-soon", "team.task.changed"},
 	} {
 		for _, typ := range types {
 			in := sampleInput()
@@ -395,5 +399,36 @@ func checkWire(t *testing.T, in fcmInput, want []byte) {
 	body, err := fcmPayload(Validate, in, sampleNow)
 	if err != nil || !bytes.Equal(body, want) {
 		t.Fatalf("%s: unexpected request, got %d bytes, want %d", in.Platform, len(body), len(want))
+	}
+}
+
+// A task's title is what somebody typed: the phone shows a fixed sentence.
+func TestFCMTaskBodyIsFixed(t *testing.T) {
+	for _, platform := range []string{"ios", "android"} {
+		in := sampleInput()
+		in.Platform, in.Type, in.EventID, in.Unseen = platform, "team.task.assigned", "team_tasks", new(int)
+		in.Title, in.Body = "WEBLAB: sana görev verildi", "Gizli taslak · Son tarih 10.01.2027 23:59"
+		body, err := fcmPayload(On, in, sampleNow)
+		if err != nil || strings.Contains(string(body), "Gizli taslak") || !strings.Contains(string(body), "Görevin ayrıntısı uygulamada") ||
+			!strings.Contains(string(body), "WEBLAB: sana görev verildi") {
+			t.Errorf("%s: %s %v", platform, body, err)
+		}
+	}
+	if FixedBody("event.updated") != "" || FixedBody("club.app-role") != "" || FixedBody("team.poll.opened") != "" {
+		t.Error("another type's body is replaced")
+	}
+}
+
+// Core has other notifications, and some it lets push for, that the phone has
+// no channel for.
+func TestPushDoesNotSendOtherTypes(t *testing.T) {
+	for _, typ := range []string{
+		"", "account.primary-email-changed", "club.privilege-change", "core.guest-items-linked", "club.access-review", "app.problem-reported",
+		"app.problem-answered", "news.approval-requested", "team.meeting.reminder", "team.poll.opened", "team.notice.posted",
+		"team.leader.weekly-digest", "club.membership-invite", "competition.result-published",
+	} {
+		if Sends(typ) {
+			t.Errorf("%q is sent", typ)
+		}
 	}
 }

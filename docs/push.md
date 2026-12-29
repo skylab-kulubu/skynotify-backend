@@ -66,7 +66,15 @@ yalnız şu alanları okur; liste kodda sabittir (`lockScreenFields`,
 `EventId`, `EventName`, `EventDate`, `EventStart`, `StartsAt`, `EndsAt`, `Venue`,
 `NewStartsAt`, `NewEndsAt`, `NewVenue`, `ChangeSummary`, `ChangedFields`,
 `CancelledBy`, `TeamName`, `OwnerTeam`, `Items` ve öğenin `Title`'ı;
-`event.message`'da ayrıca `Message`.
+`event.message`'da ayrıca `Message`. Üyelik, yetki, güvenlik ve sertifika türleri
+yalnız kendi alanlarını da okur (`lockScreenTypeFields`: `GroupName`, `Action`,
+`EventTitle`, `AwardName` gibi). Telefonun göstermeyip yalnız açtığı bağlantı
+ayrıca grup, görev ve sertifika kimliğini alabilir (`lockScreenLinkFields`).
+
+**Ekip görevlerinde** (`team.task.*`) özet görevin elle yazılan başlığını taşır.
+Telefon onun yerine sabit bir cümle gösterir (`push.FixedBody`: “Görevin ayrıntısı
+uygulamada”); özet kutuda ve e-postada olduğu gibi kalır ve bu kurala bağlı
+değildir.
 
 - Bilet kodu ve bağlantısı, neden, not, kişi adı ve kişiye özel bağlantı
   geçmez. Alan adı yazmadan bütün veriyi ya da bir öğeyi basan biçim de geçmez:
@@ -91,7 +99,7 @@ kutu metni render edilemediği için bir şey almayanlar, `skipped`:
 | `not_allowed` | `allowed_channels`'ta `push` yok ya da alan gönderilmedi |
 | `no_device` | Kayıtlı telefonu yok |
 | `permission_denied` | Telefonlarının hiçbirinde bildirim izni yok |
-| `type_unsupported` | Uygulamada bu türün bildirim kanalı yok: yalnız etkinlik türleri push taşır |
+| `type_unsupported` | Uygulamada bu türün [bildirim kanalı](#telefonun-bildirim-kanalları) yok |
 | `text_not_allowed` | Türün kutu metni telefonda görünmemesi gereken bir şey okuyor ([kural](#kutu-metni-telefonda)) |
 | `unknown_person` | Keycloak'ta kişi yok |
 | `disabled` | Hesabı kapalı ya da core hesabı siliyor |
@@ -103,6 +111,21 @@ push'u atlanır; e-posta, kutu ve öteki alıcılar sürer. Üç kişide yanıt 
 bildirimde başkası sorulmaz. Atlanan push aynı anahtarla yeniden denenmez.
 E-postanın adresi için sorulan kişide yanıt gelmezse hiçbir şey saklanmaz
 (`503 notification.directory_unavailable`).
+
+### Telefonun bildirim kanalları
+
+| Kanal (`channel_id`) | Türler | core'daki tercih |
+|---|---|---|
+| `event_updates` | bilet, etkinlik değişikliği, görevlilik; sertifika (`core.certificate`, `core.award-certificate`, `core.certificate-revoked`), yarışma kaydı (`competition.entry-added`, `competition.entry-removed`) | `event:updates` |
+| `event_reminders` | hatırlatma, geri bildirim formu | `event:reminders` |
+| `event_messages` | düzenleyici mesajı | `event:messages` |
+| `account_membership` | `club.team-membership`, `club.role-membership`, `club.group-membership`, `club.app-role`, `club.management-term` | `account:membership` |
+| `account_security` | `account.security-alert` | `account:security` |
+| `team_tasks` | `team.task.*` | `team:<groupId>:calisma`; ekip, kutu öğesinin `/my-teams/{id}/tasks/{id}` bağlantısından okunur |
+
+core, son üç kanalın türlerine ve sertifika ile yarışma kaydına `push` iznini
+yalnız `COMMUNICATION_PREFERENCE_PHONE=on` iken yazar. Kapalıyken ya da core
+eskiyken bu türler telefona gitmez, posta ve kutu değişmez.
 
 ## Teslim satırı
 
@@ -191,13 +214,16 @@ Satır yazıldıktan sonra değişenler, istek hazır olduktan sonra yeniden oku
 
 **Tercih** core'a `POST /v1/audiences/recipients/resolve` ile, `channel: "push"`
 ve türün tercih kategorisiyle (`event:updates`, `event:reminders`,
-`event:messages`) sorulur. Bir dakikadan yeni satırda bildirimin kendi
+`event:messages` ve [ötekiler](#telefonun-bildirim-kanalları)) sorulur. Bir
+dakikadan yeni satırda bildirimin kendi
 `allowed_channels`'ı geçerlidir, sorulmaz; core'un yanıtı da bir dakika
 kullanılır. Bir soru, o türden bekleyen en çok 1000 kişiyi birlikte sorar.
 core'un henüz tanımadığı yeni hesabın satırı da yanıt gelmemiş gibi bekler.
 core `push` kanalını tanımıyorsa (`400`) satır aynı biçimde bekler, hata kodu
-`core_channel_refused`. core'da tercih anahtarı (`COMMUNICATION_PREFERENCE_KEY`)
-yoksa uç `503` verir ve push bekler.
+`core_channel_refused`. Yalnız core'un telefon tercihleri açıkken bildiği bir
+kategoriye (`account:…`, `team:…`) `400` gelirse satır beklemez, `failed` ve
+`core_category_refused` ile kapanır; etkinlik satırları etkilenmez. core'da
+tercih anahtarı (`COMMUNICATION_PREFERENCE_KEY`) yoksa uç `503` verir ve push bekler.
 
 Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
 satırları da silinir. Son okumayla ağ isteği arasında kısa bir aralık kalır:

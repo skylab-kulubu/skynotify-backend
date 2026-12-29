@@ -41,10 +41,25 @@ type preference struct {
 }
 
 // preferenceCategory is core's preference category of a type's pushes. The
-// phone's channels are the same three groups.
-func preferenceCategory(typ string) string {
-	return strings.Replace(eventChannel(typ), "event_", "event:", 1)
+// phone's channels are the same groups, but a task's switch is its team's own:
+// the team is the one the item's link opens (.../my-teams/{id}/tasks/{id}).
+// Empty when the link names none: the push cannot be asked about.
+func preferenceCategory(typ, link string) string {
+	channel := eventChannel(typ)
+	if channel == teamTasks {
+		_, rest, _ := strings.Cut(link, "/my-teams/")
+		team, _, ok := strings.Cut(rest, "/tasks/")
+		if !ok || !validMessageID(team) {
+			return ""
+		}
+		return "team:" + team + ":calisma"
+	}
+	return strings.Replace(channel, "_", ":", 1)
 }
+
+// optionalCategory is a category core has only while its phone preferences
+// are on.
+func optionalCategory(category string) bool { return !strings.HasPrefix(category, "event:") }
 
 // checkPreference refuses the delivery of a person who turned the type's push
 // off after it was written. Asking about one person asks about the others
@@ -54,7 +69,10 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 	if d.Fresh {
 		return nil
 	}
-	category := preferenceCategory(d.Input.Type)
+	category := preferenceCategory(d.Input.Type, d.Input.Link)
+	if category == "" {
+		return errFCMInput
+	}
 	key := preferenceKey{category, d.UserID}
 	known, ok := w.allowed[key]
 	if !ok || now.Sub(known.at) >= preferenceTTL {
@@ -70,6 +88,9 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 		defer cancel()
 		answers, err := w.preferences.PushAllowed(ask, category, people)
 		if errors.Is(err, consent.ErrPushRefused) {
+			if optionalCategory(category) {
+				return errCategoryRefused
+			}
 			return errChannelRefused
 		}
 		if err != nil || ask.Err() != nil {

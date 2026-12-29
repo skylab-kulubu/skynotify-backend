@@ -37,7 +37,7 @@ func (m *ResultMetrics) record(status, code string) {
 		switch code {
 		case "refused", "unregistered":
 			result = code
-		case "opted_out":
+		case "opted_out", "core_category_refused":
 			result = "refused"
 		}
 	default:

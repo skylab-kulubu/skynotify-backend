@@ -102,6 +102,11 @@ var errOptedOut = errors.New("push turned off by its recipient")
 var errPreferenceUnavailable = errors.New("push preference unavailable")
 var errChannelRefused = errors.New("push channel unknown to core")
 
+// errCategoryRefused: core does not have the switch, being older or with its
+// phone preferences turned off since. The push is closed, as if its type had
+// none; it does not hold the event types' back.
+var errCategoryRefused = errors.New("push preference unknown to core")
+
 // How long the whole queue waits, not only the delivery that met the error.
 const (
 	authPause      = time.Minute
@@ -275,6 +280,8 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		result = deliveryResult{Status: "failed", ErrorCode: "refused"}
 	case errOptedOut:
 		result = deliveryResult{Status: "failed", ErrorCode: "opted_out"}
+	case errCategoryRefused:
+		result = deliveryResult{Status: "failed", ErrorCode: "core_category_refused"}
 	case errDirectoryUnavailable, errPreferenceUnavailable, errChannelRefused:
 		unavailable = err
 		result = w.result(l, d, fcmRetry, 0, now)
