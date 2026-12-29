@@ -41,6 +41,9 @@ func fcmPayload(mode Mode, in fcmInput, now time.Time) ([]byte, error) {
 	if body := FixedBody(in.Type); body != "" {
 		in.Body = body
 	}
+	if numbered(in.Type) {
+		in.Link = ownNotifications
+	}
 	channel := eventChannel(in.Type)
 	threadID := in.EventID
 	isMessage := in.Type == "event.message"
@@ -211,12 +214,26 @@ func eventChannel(typ string) string {
 // teamTasks is the phone's channel of a team's tasks.
 const teamTasks = "team_tasks"
 
+// ownNotifications is the person's own notifications in Account center, behind
+// their login: the item there still opens the certificate itself.
+const ownNotifications = "https://my.yildizskylab.com/notifications"
+
+// numbered reports whether the inbox item's link carries a certificate's
+// verification number, which does not go through Google and Apple.
+func numbered(typ string) bool {
+	switch typ {
+	case "core.certificate", "core.award-certificate", "core.certificate-revoked":
+		return true
+	}
+	return false
+}
+
 // FixedBody is what the phone shows under the title instead of the inbox
 // item's summary, for the types whose summary is text somebody typed (a
 // task's title); empty for every other type.
 func FixedBody(typ string) string {
 	if eventChannel(typ) == teamTasks {
-		return "Görevin ayrıntısı uygulamada"
+		return "Ekibinde bir görev güncellendi."
 	}
 	return ""
 }

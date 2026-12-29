@@ -37,7 +37,8 @@ var lockScreenTypeFields = map[string][]string{
 }
 
 // lockScreenLinkFields are what a type's link alone may read: the phone opens
-// it and does not show it.
+// it and does not show it. A certificate's Serial is in the inbox item's link
+// alone; the push has another (internal/push, numbered).
 var lockScreenLinkFields = map[string][]string{
 	"club.management-term":     {"GroupId"},
 	"core.certificate":         {"Serial"},

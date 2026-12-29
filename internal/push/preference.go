@@ -25,7 +25,8 @@ const (
 
 // PreferenceReader says which of people let a push of category reach them now;
 // one it does not know is not in the answer (consent.Client). The error of a
-// core that does not take the push channel wraps consent.ErrPushRefused.
+// core that does not take the push channel wraps consent.ErrPushRefused; of
+// one that says it has no such category, consent.ErrPushCategoryRefused.
 type PreferenceReader interface {
 	PushAllowed(ctx context.Context, category string, people []uuid.UUID) (map[uuid.UUID]bool, error)
 }
@@ -73,6 +74,9 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 	if category == "" {
 		return errFCMInput
 	}
+	if at, refused := w.refused[category]; refused && now.Sub(at) < preferenceTTL {
+		return errCategoryRefused
+	}
 	key := preferenceKey{category, d.UserID}
 	known, ok := w.allowed[key]
 	if !ok || now.Sub(known.at) >= preferenceTTL {
@@ -88,10 +92,14 @@ func (w *worker) checkPreference(ctx context.Context, d preparedDelivery, now ti
 		defer cancel()
 		answers, err := w.preferences.PushAllowed(ask, category, people)
 		if errors.Is(err, consent.ErrPushRefused) {
-			if optionalCategory(category) {
-				return errCategoryRefused
+			if !optionalCategory(category) {
+				return errChannelRefused
 			}
-			return errChannelRefused
+			if !errors.Is(err, consent.ErrPushCategoryRefused) {
+				return errPreferenceUnavailable
+			}
+			w.rememberRefusal(category, now)
+			return errCategoryRefused
 		}
 		if err != nil || ask.Err() != nil {
 			return errPreferenceUnavailable
@@ -140,6 +148,20 @@ func (w *worker) channelRefused(now time.Time) {
 	w.metrics.recordCause("core_channel_refused")
 	w.warn(&w.nextChannelWarning, now, "push_core_channel_refused",
 		"core does not know the push channel, so deliveries older than a minute wait. Release core's push preferences.")
+}
+
+// rememberRefusal keeps core's word that it has no such category as long as an
+// answer, so the deliveries waiting for it do not each ask.
+func (w *worker) rememberRefusal(category string, now time.Time) {
+	if w.refused == nil {
+		w.refused = map[string]time.Time{}
+	}
+	for other, at := range w.refused {
+		if now.Sub(at) >= preferenceTTL {
+			delete(w.refused, other)
+		}
+	}
+	w.refused[category] = now
 }
 
 // remember keeps core's answers and forgets those too old to use.

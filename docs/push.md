@@ -69,11 +69,16 @@ yalnız şu alanları okur; liste kodda sabittir (`lockScreenFields`,
 `event.message`'da ayrıca `Message`. Üyelik, yetki, güvenlik ve sertifika türleri
 yalnız kendi alanlarını da okur (`lockScreenTypeFields`: `GroupName`, `Action`,
 `EventTitle`, `AwardName` gibi). Telefonun göstermeyip yalnız açtığı bağlantı
-ayrıca grup, görev ve sertifika kimliğini alabilir (`lockScreenLinkFields`).
+ayrıca grup ve görev kimliğini alabilir (`lockScreenLinkFields`).
+
+**Sertifikalarda** kutu öğesinin bağlantısı doğrulama numarasını taşır; push'un
+bağlantısı onun yerine kişinin Hesap Merkezi'ndeki bildirimleridir
+(`https://my.yildizskylab.com/notifications`, giriş ister). Numara Google ve
+Apple'dan geçmez, kutudaki ve postadaki bağlantı değişmez.
 
 **Ekip görevlerinde** (`team.task.*`) özet görevin elle yazılan başlığını taşır.
-Telefon onun yerine sabit bir cümle gösterir (`push.FixedBody`: “Görevin ayrıntısı
-uygulamada”); özet kutuda ve e-postada olduğu gibi kalır ve bu kurala bağlı
+Telefon onun yerine sabit bir cümle gösterir (`push.FixedBody`:
+“Ekibinde bir görev güncellendi.”); özet kutuda ve e-postada olduğu gibi kalır ve bu kurala bağlı
 değildir.
 
 - Bilet kodu ve bağlantısı, neden, not, kişi adı ve kişiye özel bağlantı
@@ -221,9 +226,11 @@ kullanılır. Bir soru, o türden bekleyen en çok 1000 kişiyi birlikte sorar.
 core'un henüz tanımadığı yeni hesabın satırı da yanıt gelmemiş gibi bekler.
 core `push` kanalını tanımıyorsa (`400`) satır aynı biçimde bekler, hata kodu
 `core_channel_refused`. Yalnız core'un telefon tercihleri açıkken bildiği bir
-kategoriye (`account:…`, `team:…`) `400` gelirse satır beklemez, `failed` ve
-`core_category_refused` ile kapanır; etkinlik satırları etkilenmez. core'da
-tercih anahtarı (`COMMUNICATION_PREFERENCE_KEY`) yoksa uç `503` verir ve push bekler.
+kategoriye (`account:…`, `team:…`) core `400` ve `recipients_resolve_invalid`
+derse satır beklemez, `failed` ve `core_category_refused` ile kapanır; bu yanıt da
+bir dakika kullanılır. Başka bir `400`'de satır bekler. Etkinlik satırları
+etkilenmez. core'da tercih anahtarı (`COMMUNICATION_PREFERENCE_KEY`) yoksa uç
+`503` verir ve push bekler.
 
 Telefona başka bir hesap girince ya da kayıt silinince eski kişinin bekleyen
 satırları da silinir. Son okumayla ağ isteği arasında kısa bir aralık kalır:
@@ -243,7 +250,7 @@ Kabın içinden erişilen `GET /v1/metrics`, `validate` ve `on` modlarında
 |---|---|
 | `skynotify_push_pending` | Geçerli modda süresi dolmamış bekleyen satırlar. Kiradakiler ve tekrar sırasındakiler dahil |
 | `skynotify_push_oldest_pending_age_seconds` | Aynı kümedeki en eski satırın saniye cinsinden yaşı. Kuyruk boşsa sıfır |
-| `skynotify_push_deliveries_total{result="…"}` | İşçinin kaydettiği sonuçlar. `sent`, `validated`, `retry`, `failed`, `expired`, `unregistered`, `refused` (hesap, izin ya da tercih) |
+| `skynotify_push_deliveries_total{result="…"}` | İşçinin kaydettiği sonuçlar. `sent`, `validated`, `retry`, `failed`, `expired`, `unregistered`, `refused` (hesap, izin ya da tercih), `core_category_refused` (core'da tercihi olmadığı için gönderilmeden kapanan üyelik, güvenlik ve görev push'ları; artıyorsa `COMMUNICATION_PREFERENCE_PHONE` kapanmıştır) |
 | `skynotify_push_apple_auth_errors_total` | Apple kimlik hataları. Bunlar ayrıca `failed` içinde sayılır |
 | `skynotify_push_fcm_auth_unavailable_total` | Yetkilendirme hazırlanamadığı için FCM'e gidemeyen denemeler. Bunlar ayrıca `retry` ya da `expired` içinde sayılır |
 | `skynotify_push_fcm_forbidden_total` | FCM'in 403 yanıtları: servis hesabının izni ya da projesi yanlış |
@@ -269,7 +276,8 @@ belirteç veya Google'ın yanıtı yer almaz. Servis hesabını, anahtarın
 geçerliliğini ve `oauth2.googleapis.com` erişimini kontrol edin.
 
 Aynı biçimde, sabit metinle ve en çok beş dakikada bir: `push_fcm_forbidden`
-(403) ve `push_core_channel_refused` (core `push` kanalını tanımıyor). İşçi
+(403), `push_core_channel_refused` (core `push` kanalını tanımıyor) ve
+`push_core_category_refused` (core'da bu tercih yok). İşçi
 açılışta core'a boş bir tercih sorusu sorar ve yanıt alana kadar dakikada bir
 yineler: yanıt gelirse `push_core_ready`, core'a ulaşılamazsa
 `push_core_unavailable` yazar.

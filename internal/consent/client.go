@@ -167,6 +167,11 @@ var ErrCategoryUnknown = errors.New("recipients resolve: the category names no t
 // is older than its push preferences.
 var ErrPushRefused = errors.New("recipients resolve: core does not take the push channel")
 
+// ErrPushCategoryRefused is the ErrPushRefused core itself gave with its code
+// for a question it does not take. Any other 400 may be anybody's on the way,
+// and says nothing lasting of the category.
+var ErrPushCategoryRefused = fmt.Errorf("%w: the category is not one it has", ErrPushRefused)
+
 // Recipient is one recipient asked about: by Keycloak subject when the send
 // knows it, else by address. Exactly one is set.
 type Recipient struct {
@@ -281,6 +286,9 @@ func (c *Client) PushAllowed(ctx context.Context, category string, people []uuid
 	items, err := c.resolve(ctx, "push", category, asked)
 	var refused *StatusError
 	if errors.As(err, &refused) && refused.Status == http.StatusBadRequest {
+		if refused.Code == "recipients_resolve_invalid" {
+			return nil, ErrPushCategoryRefused
+		}
 		return nil, ErrPushRefused
 	}
 	if err != nil {

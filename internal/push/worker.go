@@ -66,19 +66,21 @@ type RecipientResolver interface {
 }
 
 type worker struct {
-	mode               Mode
-	paused             bool
-	store              deliveryStore
-	recipients         RecipientResolver
-	preferences        PreferenceReader
-	allowed            map[preferenceKey]preference
-	metrics            *ResultMetrics
-	logger             *zerolog.Logger
-	nextAppleWarning   time.Time
-	nextAuthWarning    time.Time
-	nextForbidden      time.Time
-	nextCoreWarning    time.Time
-	nextChannelWarning time.Time
+	mode                Mode
+	paused              bool
+	store               deliveryStore
+	recipients          RecipientResolver
+	preferences         PreferenceReader
+	allowed             map[preferenceKey]preference
+	refused             map[string]time.Time
+	metrics             *ResultMetrics
+	logger              *zerolog.Logger
+	nextAppleWarning    time.Time
+	nextAuthWarning     time.Time
+	nextForbidden       time.Time
+	nextCoreWarning     time.Time
+	nextChannelWarning  time.Time
+	nextCategoryWarning time.Time
 	// resume is when the next delivery may be claimed: FCM asked for time, or
 	// refuses whatever is sent.
 	resume time.Time
@@ -323,6 +325,10 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 			w.metrics.recordCause("fcm_auth_unavailable")
 			w.warn(&w.nextAuthWarning, clock(), "push_fcm_auth_unavailable",
 				"FCM authorization is unavailable. Check the service account and its token exchange.")
+		}
+		if status == "failed" && result.ErrorCode == "core_category_refused" {
+			w.warn(&w.nextCategoryWarning, clock(), "push_core_category_refused",
+				"core has no push preference for an account or a team task push, so it was closed unsent. Check that core's phone preferences are on.")
 		}
 		if outcome == fcmForbidden || outcome == fcmSenderMismatch {
 			w.metrics.recordCause("fcm_forbidden")

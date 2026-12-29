@@ -270,7 +270,7 @@ func TestPushPreferenceOfAnOldCore(t *testing.T) {
 			if category != tc.category {
 				t.Errorf("%s: asked about %q", tc.typ, category)
 			}
-			return nil, consent.ErrPushRefused
+			return nil, consent.ErrPushCategoryRefused
 		})
 		if applied, err := w.step(t.Context()); !applied || err != tc.err || s.finished.Status != tc.status || s.finished.ErrorCode != tc.code {
 			t.Errorf("%s: %q %q, applied %v, error %v", tc.typ, s.finished.Status, s.finished.ErrorCode, applied, err)
@@ -278,5 +278,33 @@ func TestPushPreferenceOfAnOldCore(t *testing.T) {
 		if refused := strings.Contains(w.metrics.Prometheus(), "skynotify_push_core_channel_refused_total 1\n"); refused != (tc.err != nil) {
 			t.Errorf("%s: channel refusal counted %v", tc.typ, refused)
 		}
+		if closed := strings.Contains(w.metrics.Prometheus(), `skynotify_push_deliveries_total{result="core_category_refused"} 1`+"\n"); closed != (tc.code == "core_category_refused") {
+			t.Errorf("%s: category refusal counted %v", tc.typ, closed)
+		}
 	}
+}
+
+// Core's refusal of a category is asked about once a minute, whoever waits; a
+// 400 that does not say so closes nothing.
+func TestPushCategoryRefusalIsRemembered(t *testing.T) {
+	refusal, asked := consent.ErrPushCategoryRefused, 0
+	w := worker{mode: On, store: testDeliveries()}
+	w.preferences = testPreferences(func(context.Context, string, []uuid.UUID) (map[uuid.UUID]bool, error) {
+		asked++
+		return nil, refusal
+	})
+	check := func(kind string, after time.Duration, want error, questions int) {
+		t.Helper()
+		d := preparedDelivery{UserID: uuid.New(), Input: fcmInput{Type: kind}}
+		if err := w.checkPreference(t.Context(), d, sampleNow.Add(after)); err != want || asked != questions {
+			t.Fatalf("%s after %s: %v with %d questions, want %v with %d", kind, after, err, asked, want, questions)
+		}
+	}
+	check("club.app-role", 0, errCategoryRefused, 1)
+	check("club.team-membership", 59*time.Second, errCategoryRefused, 1)
+	check("account.security-alert", 59*time.Second, errCategoryRefused, 2)
+	check("club.app-role", time.Minute, errCategoryRefused, 3)
+	refusal = consent.ErrPushRefused
+	check("club.app-role", 2*time.Minute, errPreferenceUnavailable, 4)
+	check("club.app-role", 2*time.Minute, errPreferenceUnavailable, 5)
 }

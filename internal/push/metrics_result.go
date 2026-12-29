@@ -35,9 +35,9 @@ func (m *ResultMetrics) record(status, code string) {
 		result = "retry"
 	case "failed":
 		switch code {
-		case "refused", "unregistered":
+		case "refused", "unregistered", "core_category_refused":
 			result = code
-		case "opted_out", "core_category_refused":
+		case "opted_out":
 			result = "refused"
 		}
 	default:
@@ -78,7 +78,7 @@ func (m *ResultMetrics) Prometheus() string {
 	var b strings.Builder
 	b.WriteString("# HELP skynotify_push_deliveries_total Committed push worker outcomes by result.\n")
 	b.WriteString("# TYPE skynotify_push_deliveries_total counter\n")
-	for _, result := range []string{"sent", "validated", "retry", "failed", "expired", "unregistered", "refused"} {
+	for _, result := range []string{"sent", "validated", "retry", "failed", "expired", "unregistered", "refused", "core_category_refused"} {
 		fmt.Fprintf(&b, "skynotify_push_deliveries_total{result=%q} %d\n", result, m.results[result])
 	}
 	b.WriteString("# HELP skynotify_push_apple_auth_errors_total Committed iOS third-party authentication failures.\n")

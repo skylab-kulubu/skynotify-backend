@@ -409,7 +409,7 @@ func TestFCMTaskBodyIsFixed(t *testing.T) {
 		in.Platform, in.Type, in.EventID, in.Unseen = platform, "team.task.assigned", "team_tasks", new(int)
 		in.Title, in.Body = "WEBLAB: sana görev verildi", "Gizli taslak · Son tarih 10.01.2027 23:59"
 		body, err := fcmPayload(On, in, sampleNow)
-		if err != nil || strings.Contains(string(body), "Gizli taslak") || !strings.Contains(string(body), "Görevin ayrıntısı uygulamada") ||
+		if err != nil || strings.Contains(string(body), "Gizli taslak") || !strings.Contains(string(body), "Ekibinde bir görev güncellendi.") ||
 			!strings.Contains(string(body), "WEBLAB: sana görev verildi") {
 			t.Errorf("%s: %s %v", platform, body, err)
 		}
@@ -429,6 +429,23 @@ func TestPushDoesNotSendOtherTypes(t *testing.T) {
 	} {
 		if Sends(typ) {
 			t.Errorf("%q is sent", typ)
+		}
+	}
+}
+
+// A certificate's verification number stays out of what Google and Apple
+// carry: the push opens the person's own notifications.
+func TestFCMCertificateLinkHasNoNumber(t *testing.T) {
+	const serial = "9F86D081884C7D659A2FEAA0C55AD015"
+	for _, platform := range []string{"ios", "android"} {
+		for _, typ := range []string{"core.certificate", "core.award-certificate", "core.certificate-revoked"} {
+			in := sampleInput()
+			in.Platform, in.Type, in.EventID, in.Unseen = platform, typ, "event_updates", new(int)
+			in.Link = "https://yildizskylab.com/sertifika/" + serial
+			body, err := fcmPayload(On, in, sampleNow)
+			if err != nil || strings.Contains(string(body), serial) || !strings.Contains(string(body), `"https://my.yildizskylab.com/notifications"`) {
+				t.Errorf("%s %s: %s %v", platform, typ, body, err)
+			}
 		}
 	}
 }
