@@ -248,6 +248,25 @@ func TestABouncedMailHasItsReportsAndSuppression(t *testing.T) {
 	}
 }
 
+// A refusal for another reason than a missing address: the mail did not reach
+// Bora either, and says why.
+func TestARefusedMailSaysWhy(t *testing.T) {
+	for status, want := range map[string]string{"5.2.2": "mailbox_full", "5.7.1": "refused"} {
+		t.Run(status, func(t *testing.T) {
+			app, store := recipientMailApp(t, "skynotify:access", "skynotify:mails:read")
+			if _, err := store.Conn.Exec(context.Background(),
+				`UPDATE mail_bounces SET kind = 'soft', status = $2, smtp_code = 552 WHERE queue_id = $1 AND action = 'failed'`, mailBora, status); err != nil {
+				t.Fatal(err)
+			}
+			var mail handlers.RecipientMail
+			code, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailSend+"/queue/"+mailBora, &mail)
+			if code != 200 || !mail.Undelivered || mail.UndeliveredReason == nil || *mail.UndeliveredReason != want {
+				t.Errorf("%d %s, want undelivered for %s", code, raw, want)
+			}
+		})
+	}
+}
+
 // Cem's address was suppressed before the send: his row was skipped when it
 // was queued. Fuat's row was pending when the send was cancelled: skipped at
 // the cancellation.

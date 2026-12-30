@@ -271,7 +271,7 @@ func TestSendsCSV(t *testing.T) {
 	app, _, exec := csvApp(t)
 	rows := download(t, app, searchReader, "/v1/mail_tasks.csv?kind=bulk")
 	want := [][]string{
-		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
+		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Ulaşmayan", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "0", "0", "2", "0", "0", "", "", "", "1"},
 		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "0", "0", "1", "0", "0", "10", "5", "1", "0"},
 		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "0", "10", "2", "0", "12", "3", "1", "1"},
