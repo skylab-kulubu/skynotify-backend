@@ -270,8 +270,7 @@ Açılış logu `promotional`, `list_consent` ve `core` alanlarını yazar.
 istemcisi rolü `consent:audience:read`; sayfa 1000) ve
 `POST /v1/audiences/recipients/resolve` (rol `audience:read`;
 tur başına en çok 1000 adres). Rıza kaydı core'da `CONTACT_CONSENT_KEY` ile
-açılır; anahtar yokken kitle `503` döner. Bu yüzden production'da iki bayrak
-da rıza kaydı açılana (data-lifecycle 10) kadar kapalı kalır.
+açılır; anahtar yokken kitle `503` döner.
 
 **Açılış sırası.** core rıza kaydı canlı + SkyNotify servis hesabına iki rol →
 `SKYNOTIFY_PROMOTIONAL=on` → arayüz (skynotify-frontend: "Bu posta tanıtım
