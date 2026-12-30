@@ -45,9 +45,10 @@ request tells the two cases apart, never the error's text:
   own trace says (`internal/mailer/lost_answer.go`), or the relay the mail's
   last line, and the connection dropped or the send's time ran out. The mail may
   have gone out. A bulk row is not tried again: `uncertain`, at once. A system
-  row is, as a second login code is better than none. In doubt (the client gave
-  up before it knew whether the writing ended) the request counts as handed
-  over.
+  row is, as a second login code is better than none. In doubt (the send's time
+  ran out before the client knew whether the writing ended) the request counts
+  as handed over. Without a time-out, only a request the client wrote whole
+  does: one that failed on a dead HTTP/2 connection is tried again.
 
 An answer that says "not now" (429, 5xx, a 4xx reply) is an answer: tried again.
 Uncertain rows count in the send's failure rate, so an outage pauses a list

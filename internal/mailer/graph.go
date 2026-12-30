@@ -237,7 +237,7 @@ func (s *emailSender) postSendMail(ctx context.Context, job database.MailQueue, 
 			err = urlErr.Err
 		}
 		err = fmt.Errorf("send failed: graph: %w", err)
-		if trace.mayHaveArrived() {
+		if trace.mayHaveArrived(send.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
 			// Graph had the whole request: it may have sent the mail.
 			return lostAnswerError{err}
 		}
