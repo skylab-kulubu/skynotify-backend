@@ -366,7 +366,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	groupNames := map[uuid.UUID]*string{}
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
-		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret",
+		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Ulaşmayan",
 			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)
