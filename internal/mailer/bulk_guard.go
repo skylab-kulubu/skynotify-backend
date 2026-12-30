@@ -111,6 +111,12 @@ var throttleText = regexp.MustCompile(`\b(421|432)\b|\b4\.7\.\d{1,3}\b`)
 // (service not available, Exchange Online's "too many connections" and
 // "concurrent submissions"), 432, or any 4.7.x; Graph 429 or 503.
 func throttled(err error) bool {
+	// No one answered, and the address in the connection's error can read
+	// like a 4.7.x.
+	var lost lostAnswerError
+	if errors.As(err, &lost) {
+		return false
+	}
 	var smtp smtpReply
 	if errors.As(err, &smtp) {
 		return smtp.code == 421 || smtp.code == 432 || strings.HasPrefix(smtp.enhanced, "4.7.")

@@ -215,7 +215,8 @@ func (s *emailSender) postSendMail(ctx context.Context, job database.MailQueue, 
 		return fmt.Errorf("send failed: graph token: %w", err)
 	}
 	endpoint := s.graphURL + "/users/" + url.PathEscape(config.From.Address) + "/sendMail"
-	req, err := http.NewRequestWithContext(send, http.MethodPost, endpoint, bytes.NewReader(payload))
+	traced, trace := withRequestTrace(send)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("send failed: %w", err)
 	}
@@ -235,7 +236,12 @@ func (s *emailSender) postSendMail(ctx context.Context, job database.MailQueue, 
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("send failed: graph: %w", err)
+		err = fmt.Errorf("send failed: graph: %w", err)
+		if trace.mayHaveArrived() {
+			// Graph had the whole request: it may have sent the mail.
+			return lostAnswerError{err}
+		}
+		return err
 	}
 	defer resp.Body.Close()
 	// Graph answers 202; any 2xx took the mail, and retrying it would send

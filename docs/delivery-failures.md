@@ -9,7 +9,7 @@ both from a mail that may have gone out.
 
 | Class | What happened | Written by | Retryable ([below](#retrying-a-sends-failures)) |
 |---|---|---|---|
-| `transient` | The relay, Graph or core did not take the mail now and the five automatic attempts ran out: a 4xx, a 5xx about the sender, the account or the relay's policy (`smtp_deferred:`), a Graph refusal other than the two below (`graph_deferred:`, 429/503 included), a dropped connection (`send failed:`, `dial failed:`), core never answering about a preference or a consent (`preference: unavailable`, `consent: unavailable`). | `recordSendFailure`; the bulk preference and consent checks | **Yes** |
+| `transient` | The relay, Graph or core did not take the mail now and the five automatic attempts ran out: a 4xx, a 5xx about the sender, the account or the relay's policy (`smtp_deferred:`), a Graph refusal other than the two below (`graph_deferred:`, 429/503 included), a connection that was not made or dropped before the mail was handed over, no token (`send failed:`, `dial failed:`), core never answering about a preference or a consent (`preference: unavailable`, `consent: unavailable`). | `recordSendFailure`; the bulk preference and consent checks | **Yes** |
 | `permanent` | The same mail would be refused again: the relay's 5xx about the recipient's address (`smtp_rejected:`, `smtpReply.permanent`), Graph's `400 ErrorInvalidRecipients` or `413` (`graph_rejected:`), an address that cannot be parsed (`invalid_recipient:`), a channel this image cannot send, a team category that is gone, a duyuru mail without an unsubscribe link, a row a restore closed (`restore: gönderilmedi`). Also any reason no rule knows. | `recordSendFailure` (`permanentError`); the checks; `queue-close-restored` | No |
 | `suppressed` | The address is suppressed (a hard bounce, a complaint, an operator's entry). | queueing (`renderAndQueue`); a retry, for an address suppressed since the row failed | No |
 | `preference` | The person said no: a category turned off in core, an inactive or ambiguous account, the address left the duyuru stream, no promotional or announcement consent. | queueing; the dispatcher's checks | No |
@@ -17,7 +17,7 @@ both from a mail that may have gone out.
 | `reserved` | An address in a domain reserved for examples and tests (RFC 2606/6761). | queueing | No |
 | `render` | The recipient's mail did not render (a template that slices an empty name, or cuts one inside a letter: `slice` counts bytes). | queueing | No |
 | `cancelled` | The send was cancelled while the row was pending or taken. | cancel; the reaper's sweep | No |
-| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome, or whose send [panicked](#a-panic) (`send failed: internal error`): the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`); `recordSendFailure` for a panic | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
+| `uncertain` | A bulk row whose send began and whose process went away before writing the outcome, whose mail was handed over and [never answered for](#a-lost-answer) (`send failed:`), or whose send [panicked](#a-panic) (`send failed: internal error`): the mail may have gone out. See below. | the lease reaper (`ResetDeadJobs`); `recordSendFailure` for a lost answer or a panic | Only by hand, with `include_uncertain` and the role that oversees every send (`skynotify:mails:approve`) |
 
 Which SMTP replies and Graph statuses are permanent is decided in one place
 each: `smtpReply.permanent` (`internal/mailer/smtp_refusal.go`) and
@@ -31,7 +31,27 @@ throttled past `maxRowThrottles` is retried like any failure, so it too ends
 Cancelled, suppressed, preference, same_person and reserved rows are skipped, not failed:
 they never make a send read failed (`mail_task_status()`, unchanged). An
 `uncertain` row does, as its error (`uncertain: lease_expired` or
-`send failed: internal error`) is none of the skipped reasons: the sender sees the send needs a look.
+`send failed: …`) is none of the skipped reasons: the sender sees the send needs a look.
+
+### A lost answer
+
+A send can end without the relay's or Graph's answer. What happened to the
+request tells the two cases apart, never the error's text:
+
+- **Not handed over:** no token, no connection, TLS that did not come up, or
+  the request (SMTP: anything before the mail's last line) cut while it was
+  written. Nothing went out: tried again.
+- **Handed over, no answer:** Graph had the whole request, as the HTTP client's
+  own trace says (`internal/mailer/lost_answer.go`), or the relay the mail's
+  last line, and the connection dropped or the send's time ran out. The mail may
+  have gone out. A bulk row is not tried again: `uncertain`, at once. A system
+  row is, as a second login code is better than none. In doubt (the client gave
+  up before it knew whether the writing ended) the request counts as handed
+  over.
+
+An answer that says "not now" (429, 5xx, a 4xx reply) is an answer: tried again.
+Uncertain rows count in the send's failure rate, so an outage pauses a list
+after the first ones instead of leaving all of it uncertain.
 
 ### A panic
 
@@ -95,7 +115,9 @@ retry of uncertain rows can still send a mail twice.
   its send never began) goes back to `pending` as before. The system lane is
   unchanged.
 - A retry (`RescheduleMailQueueItem`) and a throttled put-back clear the stamp:
-  the relay refused the mail, so nothing went out.
+  the relay refused the mail or never had it, so nothing went out.
+- A mail handed over and [never answered for](#a-lost-answer) makes its row
+  uncertain at once, with no lease to wait for.
 - The uncertain row keeps the claim that began its send. If that process was
   only slow, its late `sent` still lands (`SetMailQueueItemSent`) and the row is
   sent; its late refusal for good lands too (`SetMailQueueItemFailed`), with its

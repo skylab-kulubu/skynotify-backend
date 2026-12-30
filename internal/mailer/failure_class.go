@@ -13,8 +13,8 @@ import (
 // from its error (mail_failure_class(), failureClassOf).
 const (
 	// FailureTransient: the relay, Graph or core did not take the mail now
-	// (a 4xx, a 5xx about the sender or the account, a dropped connection,
-	// throttling past its pauses) and the automatic attempts ran out. Trying
+	// (a 4xx, a 5xx about the sender or the account, a connection dropped
+	// before the mail was handed over, throttling past its pauses) and the automatic attempts ran out. Trying
 	// again later may send it: the one class "retry the failed" requeues.
 	FailureTransient = "transient"
 	// FailurePermanent: the same mail would be refused again (the relay's 5xx
@@ -40,8 +40,10 @@ const (
 	// FailureCancelled: the send was cancelled while the row was pending.
 	FailureCancelled = "cancelled"
 	// FailureUncertain: a bulk row whose send began (send_started_at) and
-	// whose process went away before writing the outcome, or whose send
-	// panicked (errSendPanicked): the mail may have gone out. Never sent again on its own (docs/delivery-failures.md).
+	// whose process went away before writing the outcome, whose send panicked
+	// (errSendPanicked), or whose answer was lost after the mail was handed
+	// over (lostAnswerError): the mail may have gone out. Never sent again on
+	// its own (docs/delivery-failures.md).
 	FailureUncertain = "uncertain"
 )
 
@@ -69,9 +71,10 @@ func sendFailureClass(err error) string {
 
 // SendFailedPrefix starts the error of an attempt that ended without the
 // relay's or Graph's answer. Mostly nothing went out, so its class is
-// transient and it is tried again; but the answer may be what was lost, after
-// the mail was taken. A News record's row that failed so is never given to
-// another send (ReleaseNewsFailedRows).
+// transient and it is tried again. When the answer is what was lost, a bulk
+// row is uncertain (lostAnswerError) and a system row is tried again. A News
+// record's row that failed so is never given to another send
+// (ReleaseNewsFailedRows).
 const SendFailedPrefix = "send failed:"
 
 // failureClassOf is the class of a row failed with reason, as

@@ -79,8 +79,10 @@ var enhancedCode = regexp.MustCompile(`\b[45]\d\d[ -]"?([245]\.\d{1,3}\.\d{1,3})
 // smtpFailure is how a send the relay did not take fails. A refusal of the
 // recipient (smtpReply.permanent) fails the row for good at once
 // (permanentError): the address is refused again in four minutes. Any other
-// reply, or a failure with no reply (the connection dropped, the send budget
-// ran out), is tried again later, up to maxSendAttempts.
+// reply, or a failure with no reply before the mail was handed over (the
+// connection dropped, the send budget ran out), is tried again later, up to
+// maxSendAttempts. No reply to the mail's last line is a lost answer
+// (lostAnswerError): the relay may have taken the mail.
 func smtpFailure(err error) error {
 	var sendErr *mail.SendError
 	if !errors.As(err, &sendErr) {
@@ -92,7 +94,11 @@ func smtpFailure(err error) error {
 		// Message-ID it appends.
 		text, _, _ := strings.Cut(sendErr.Error(), ", affected recipient(s): ")
 		text, _, _ = strings.Cut(text, ", affected message ID: ")
-		return errors.New("send failed: " + text)
+		failure := errors.New("send failed: " + text)
+		if sendErr.Reason == mail.ErrSMTPDataClose {
+			return lostAnswerError{failure}
+		}
+		return failure
 	}
 	reply := smtpReply{stage: smtpStage(sendErr.Reason), code: code, enhanced: sendErr.EnhancedStatusCode()}
 	if reply.enhanced == "" {
