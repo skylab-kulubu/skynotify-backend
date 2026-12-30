@@ -33,7 +33,9 @@ func graphBulkMailer(t *testing.T, db *database.Store, url string, client *http.
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := mailer.NewMailer(db, mailer.SMTPConfig{FromEmail: "info@example.org", FQDN: "example.com"}, mailer.SenderOn, mailer.WithSendLanes(lanes))
+	// A worker needs a relay's name to start; no mail of these goes to it.
+	m := mailer.NewMailer(db, mailer.SMTPConfig{FromEmail: "info@example.org", Host: "127.0.0.1", Port: 1, FQDN: "example.com"},
+		mailer.SenderOn, mailer.WithSendLanes(lanes))
 	mailer.SetGraph(m, url, client, staticToken{tokenErr})
 	mailer.SetTemplateKeys(m, func(context.Context, uuid.UUID) (*string, bool, error) { return nil, false, nil })
 	mailer.SetSendBudget(m, 8*time.Second)
