@@ -43,7 +43,8 @@ reddi) bütün toplu gönderimi bir anda düşürmesin diye geçici sayılır (`
 | ek kodsuz başka 5xx (ör. 554, 501) | `RCPT TO`, `DATA` sonu | geçici |
 | 5xx (ör. `554 5.2.0` SubmissionQuotaExceeded, 5.7.x gönderen reddi) | `MAIL FROM` | geçici |
 | 4xx (greylisting, dolu kutu, kısma) | her adım | geçici |
-| yanıtsız hata (bağlantı kopması, 1 dakikalık sınır) | her adım | geçici |
+| yanıtsız hata (bağlantı kopması, 1 dakikalık sınır) | posta bütünüyle verilmeden | geçici |
+| yanıtsız hata, posta bütünüyle verildikten sonra (Graph'ta istek tam gitti) | `DATA` sonu | toplu şeritte belirsiz (`uncertain`, yeniden denenmez), sistem şeridinde geçici ([ayrıntı](delivery-failures.md#a-lost-answer)) |
 
 Geçici hata en çok 5 denemeye kadar yeniden denenir, sonra `failed` olur.
 Satırın `error`'ı yalnız adım ve kodlardır, ör. `smtp_rejected: RCPT TO 550

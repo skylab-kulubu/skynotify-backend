@@ -21,8 +21,8 @@ const (
 	EngineFailurePause = "failure_pause"
 	// EngineRetryRequested: someone put a send's failures back.
 	EngineRetryRequested = "retry_requested"
-	// EngineUncertain: a bulk row's send panicked, and its mail may have gone
-	// out.
+	// EngineUncertain: a bulk row's send panicked or its answer was lost, and
+	// its mail may have gone out.
 	EngineUncertain = "uncertain"
 	// EngineScheduleFired: a scheduled send's rows were written.
 	// EngineScheduleFireFailed: one was given up, and nothing went out.

@@ -1722,9 +1722,11 @@ func (m *mailerImpl) recordSendFailure(ctx context.Context, logger *zerolog.Logg
 	// relay or Graph refused the address (permanentError), else transient
 	// once the attempts ran out, or uncertain.
 	class := sendFailureClass(sendErr)
-	// A bulk row whose send panicked may have gone out: a second copy is worse
-	// than a missing one. A login code is tried again.
-	if errors.Is(sendErr, errSendPanicked) && Priority(job.Priority) <= PriorityBulk {
+	// A bulk row whose send panicked, or whose answer was lost once the mail
+	// was handed over, may have gone out: a second copy is worse than a
+	// missing one. A login code is tried again.
+	var lost lostAnswerError
+	if (errors.Is(sendErr, errSendPanicked) || errors.As(sendErr, &lost)) && Priority(job.Priority) <= PriorityBulk {
 		class = FailureUncertain
 	}
 	givingUp := class != FailureTransient || job.Attempts+1 >= maxSendAttempts
