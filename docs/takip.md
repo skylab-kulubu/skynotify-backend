@@ -6,7 +6,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 Kişi bazında açılma ve tıklama takibi. **Varsayılan kapalı.** Bu sürümde takip verisi, SMTP anında
 yerleştirme, kimliksiz piksel/tıklama, yetkili okuma uçları, core'dan geri
-alma ucu ve saklama işi vardır. `on` geçerli adreslerle başlatılabilir.
+alma ucu ve saklama işi vardır.
 
 **Her posta takipli (2026-11-24'ten beri, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)).** Takip uygulanan
 gönderimde her alıcı takip edilir: hesabı olmayan adres (liste, Forms,
