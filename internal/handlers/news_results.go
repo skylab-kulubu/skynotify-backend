@@ -20,7 +20,7 @@ type NewsResults struct {
 	Recipients int64 `json:"recipients"`
 	// The recipients whose mail went out.
 	Sent int64 `json:"sent"`
-	// The recipients whose mail was refused for good (a hard bounce), at the relay or later. Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).
+	// The recipients the mail definitely did not reach, refused by the relay or reported so later (GET /mail_tasks/report, undelivered). Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// The recipients whose mail went out and is still tracked: who deleted their account is not in it, nor in openers and clickers. Null when no mail of the record went out tracked, when tracking was off as one went out or was deleted for everyone since, and once the first tracked mail is 90 days old: its events are deleted from then on.
 	Tracked *int64 `json:"tracked" extensions:"x-nullable"`

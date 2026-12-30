@@ -145,7 +145,7 @@ type QueueCounts struct {
 // suppression list touched: suppressed (written failed, never sent: their
 // address is suppressed; counted in failed too), suppressed_but_sent (account
 // mail sent to a suppressed address anyway, flagged; counted in their status),
-// undelivered (the address does not take the mail, refused while sending or
+// undelivered (the mail definitely did not reach, refused while sending or
 // reported so later) and refused (the ones refused while sending).
 type QueueTotals struct {
 	QueueCounts
@@ -165,7 +165,7 @@ type QueueTotals struct {
 	Ambiguous int64 `json:"ambiguous"`
 	// Account mail sent to a suppressed address anyway, flagged (in its status too).
 	SuppressedButSent int64 `json:"suppressed_but_sent"`
-	// The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
+	// The mail definitely did not reach: the relay refused the address while sending (refused; in failed too), or a report said later that the delivery failed (no such address, a full mailbox, a refusal, a server not reached; in sent too). A delay report does not count. Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
 	// The relay refused the address for good while sending (in failed and undelivered too). Known without the NDR reader; null for a send whose first mail is from before 21 October 2026, when SkyNotify began to record refusals, or more than a year old.
 	Refused *int64 `json:"refused" extensions:"x-nullable"`

@@ -1841,12 +1841,12 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "returned": {
-                        "description": "Recipients whose mail went out and came back later with a hard bounce: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.",
+                        "description": "Recipients whose mail went out and came back later: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.",
                         "type": "integer",
                         "x-nullable": true
                     },
                     "sent": {
-                        "description": "Recipients it went out to (one a delivery report later said does not exist included).",
+                        "description": "Recipients it went out to (one a report later said it was not delivered to included).",
                         "type": "integer"
                     },
                     "skipped": {
@@ -1861,7 +1861,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "undelivered": {
-                        "description": "Recipients whose mail was refused for good (a hard bounce), at the relay or later: in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).",
+                        "description": "Recipients the mail definitely did not reach, refused by the relay or reported so later (GET /mail_tasks/report, undelivered): in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).",
                         "type": "integer",
                         "x-nullable": true
                     }
@@ -2470,7 +2470,7 @@ const docTemplate = `{
             "handlers.MailTaskEventCounts": {
                 "properties": {
                     "bounced": {
-                        "description": "bounced: the recipients a report said do not exist (a hard bounce naming the row's own address), after their mail was sent.",
+                        "description": "bounced: the recipients whose mail came back: a report naming the row's own address said the delivery failed (a delay report does not count).",
                         "type": "integer"
                     },
                     "cancelled": {
@@ -2735,7 +2735,7 @@ const docTemplate = `{
                         "x-nullable": true
                     },
                     "undelivered": {
-                        "description": "The recipients whose mail was refused for good (a hard bounce), at the relay or later. Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).",
+                        "description": "The recipients the mail definitely did not reach, refused by the relay or reported so later (GET /mail_tasks/report, undelivered). Null while the bounces of any of the sends are not known (GET /mail_tasks/report, delivered).",
                         "type": "integer",
                         "x-nullable": true
                     }
@@ -3329,6 +3329,17 @@ const docTemplate = `{
                     },
                     "undelivered": {
                         "type": "boolean"
+                    },
+                    "undelivered_reason": {
+                        "description": "Why the mail did not reach an undelivered recipient, by its report's codes: no_address (the address does not exist), mailbox_full, mailbox_disabled, unreachable (the recipient's server was not reached in time) or refused (any other refusal). Null unless undelivered.",
+                        "enum": [
+                            "no_address",
+                            "mailbox_full",
+                            "mailbox_disabled",
+                            "unreachable",
+                            "refused"
+                        ],
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -3398,7 +3409,7 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "undelivered": {
-                        "description": "The address does not take the mail: the relay refused it while sending (refused; in failed too), or a delivery status notification said so later (in sent too). Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
+                        "description": "The mail definitely did not reach: the relay refused the address while sending (refused; in failed too), or a report said later that the delivery failed (no such address, a full mailbox, a refusal, a server not reached; in sent too). A delay report does not count. Null when they are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -3535,7 +3546,7 @@ const docTemplate = `{
                         "description": "Openings and clicks."
                     },
                     "undelivered": {
-                        "description": "Sent, then a report said the address does not exist (a hard bounce naming the row's own address).",
+                        "description": "It definitely did not reach: a report naming the row's own address said the delivery failed, or the relay refused the address for good (status failed then). A delay report does not count.",
                         "type": "boolean"
                     }
                 },
@@ -3748,8 +3759,19 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "undelivered": {
-                        "description": "Sent, then a report said the address does not exist (a hard bounce naming the row's own address).",
+                        "description": "It definitely did not reach: a report naming the row's own address said the delivery failed, or the relay refused the address for good (status failed then). A delay report does not count.",
                         "type": "boolean"
+                    },
+                    "undelivered_reason": {
+                        "description": "Why it did not reach an undelivered recipient, as GET /mail_tasks/{id}/queue says it: no_address, mailbox_full, mailbox_disabled, unreachable or refused; null unless undelivered.",
+                        "enum": [
+                            "no_address",
+                            "mailbox_full",
+                            "mailbox_disabled",
+                            "unreachable",
+                            "refused"
+                        ],
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -3769,7 +3791,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "bounce_kind": {
-                        "description": "bounced: hard (the address does not exist), soft or delay.",
+                        "description": "bounced: hard (the address does not exist), soft (any other failed delivery: a full mailbox, a refusal, a server not reached) or delay (not a failure yet).",
                         "enum": [
                             "hard",
                             "soft",
@@ -4262,7 +4284,7 @@ const docTemplate = `{
                         "type": "string"
                     },
                     "delivered": {
-                        "description": "sent without the ones that came back with a hard bounce. Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
+                        "description": "sent without the ones that came back (undelivered). Null when its bounces are not known: the NDR reader had not begun to record bounces when the send's first mail went out (it is off, or first read one of its mailboxes more than 30 days later), one of them has not been read for a day, or the first mail is more than a year old and they are deleted.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -4346,7 +4368,7 @@ const docTemplate = `{
                         "type": "boolean"
                     },
                     "undelivered": {
-                        "description": "The recipients the send's mail was refused for good (a hard bounce), at the relay or later. Null as delivered is.",
+                        "description": "The recipients the send's mail definitely did not reach: the relay refused the address for good, or a report said later that the delivery failed (no such address, a full mailbox, a refusal, a server not reached). A delay report does not count. Null as delivered is.",
                         "type": "integer",
                         "x-nullable": true
                     },
@@ -10334,7 +10356,7 @@ const docTemplate = `{
         },
         "/mail_tasks/report": {
             "get": {
-                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, refused for good (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait, paused_at since when they wait for the send to be resumed, and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
+                "description": "The send list's sends (GET /mail_tasks) with the same filters and order, each with its totals: delivered, not delivered (undelivered, and the ones refused while sending: refused), likely opened, clicked and unsubscribed. pending says how many recipients still wait, paused_at since when they wait for the send to be resumed, and cancelled_at when a send was cancelled: until pending is 0 the totals still grow. Counts only. A count SkyNotify no longer knows is null, never 0: delivered and undelivered while the NDR reader does not record what comes back, or cannot read one of its mailboxes, of a send from more than 30 days before it first read them and of one more than a year old, tracking when the send was not tracked or its counts are gone, unsubscribed outside the duyuru stream or once the send's content is deleted. 90 days after a send's last mail its tracking totals are the ones kept without people (retained). Requires skynotify:mails:read.",
                 "operationId": "getMailTaskReport",
                 "parameters": [
                     {
@@ -11567,7 +11589,7 @@ const docTemplate = `{
         },
         "/mail_tasks/{id}/queue": {
             "get": {
-                "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one a hard bounce came back for); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
+                "description": "Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one that came back, undelivered); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.",
                 "operationId": "listMailTaskQueueItems",
                 "parameters": [
                     {

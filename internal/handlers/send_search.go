@@ -288,7 +288,7 @@ const recipientStatusSkipped = "skipped"
 
 // recipientStatusNotReached is the recipient filter for the mail that was
 // tried and did not reach: the failed rows that were not skipped, and the
-// sent ones a hard bounce came back for (undelivered).
+// sent ones that came back (undelivered).
 const recipientStatusNotReached = "not_reached"
 
 // recipientListFilter is a send's recipients to list: those in a queue

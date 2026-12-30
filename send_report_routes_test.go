@@ -13,8 +13,9 @@ import (
 )
 
 // reportApp is searchApp with what the report counts:
-//   - A (a list, duyuru by its lane; sent yesterday): Üye 5 bounced hard and
-//     Üye 6 soft; Üye 1 clicked the mail's own link, Üye 2 only the theme's;
+//   - A (a list, duyuru by its lane; sent yesterday): Üye 5 has no such
+//     address and Üye 6 a full mailbox; Üye 7's mail is late and Üye 8's came
+//     back about another address, so both count as delivered; Üye 1 clicked the mail's own link, Üye 2 only the theme's;
 //     Üye 1 left the stream an hour ago, Üye 3 had left before the mail;
 //   - N (a News send, sent 12 hours ago): Üye 2 left an hour ago, after both
 //     mails, so N is the last one they had;
@@ -31,9 +32,13 @@ func reportApp(t *testing.T) (*fiber.App, *database.Store, func(sql string, args
 			t.Fatalf("%v\n%s", err, sql)
 		}
 	}
-	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, ndr_id_sha256)
-	      SELECT id, 'dsn', CASE WHEN recipient_email LIKE 'uye5@%' THEN 'hard' ELSE 'soft' END, 'failed', '5.1.1', md5(id::text) || md5(id::text)
-	      FROM mail_queue WHERE task_id = $1 AND recipient_email ~ '^uye[56]@'`, searchSendA)
+	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, recipient_matched, ndr_id_sha256)
+	      SELECT q.id, 'dsn', r.kind, r.action, r.status, r.matched, md5(q.id::text) || md5(q.id::text)
+	      FROM (VALUES ('uye5@%', 'hard', 'failed', '5.1.1', true), ('uye6@%', 'soft', 'failed', '5.2.2', true),
+	                   ('uye7@%', 'delay', 'delayed', '4.4.7', true), ('uye8@%', 'hard', 'failed', '5.1.1', false))
+	               AS r (address, kind, action, status, matched)
+	               JOIN mail_queue q ON q.recipient_email LIKE r.address
+	      WHERE q.task_id = $1`, searchSendA)
 	exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code)
 	      SELECT id, 'smtp', 'hard', 'failed', '5.1.1', 550 FROM mail_queue WHERE task_id = $1 AND recipient_email LIKE 'ali@%'`, searchSendD)
 	exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since) VALUES
@@ -110,7 +115,7 @@ func TestSendReportCountsWhatCameOfEachSend(t *testing.T) {
 	// The ones none of whose mail went out are asked by when they were made.
 	exec(`UPDATE mail_tasks SET created_at = now() - interval '2 days' WHERE id = ANY ($1::uuid[])`, []string{searchSendD, searchSendF, searchSendG})
 	expect("first year", map[string]string{
-		"A": `{"Recipients":12,"Sent":12,"Delivered":11,"Undelivered":1,"Refused":0,"Unsubscribed":1,"Tracking":{"retained":false,"tracked_recipients":12,"unique_likely_human_opens":3,"unique_clickers":1}}`,
+		"A": `{"Recipients":12,"Sent":12,"Delivered":10,"Undelivered":2,"Refused":0,"Unsubscribed":1,"Tracking":{"retained":false,"tracked_recipients":12,"unique_likely_human_opens":3,"unique_clickers":1}}`,
 		// Outside the duyuru stream: Ayşe's leaving is not this mail's.
 		"B": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Refused":0,"Unsubscribed":null,"Tracking":{"retained":false,"tracked_recipients":1,"unique_likely_human_opens":1,"unique_clickers":0}}`,
 		"C": `{"Recipients":1,"Sent":1,"Delivered":1,"Undelivered":0,"Refused":0,"Unsubscribed":null,"Tracking":null}`,

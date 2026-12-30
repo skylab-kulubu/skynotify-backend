@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"strconv"
@@ -428,13 +429,28 @@ func TestSkippedRecipientsAreWhatTheSendStatusLeavesOut(t *testing.T) {
 	}
 }
 
-// A mail that went out and came back did not reach: not_reached lists it
-// beside the failed ones, though its row is sent.
+// A mail that went out and came back did not reach, whatever the refusal: not_reached
+// lists it beside the failed ones, though its row is sent, and its row says
+// why. A late one, and one that came back about another address, did.
 func TestNotReachedRecipientsIncludeTheReturnedMail(t *testing.T) {
 	app, _, _ := csvApp(t)
 	status, raw, total := searchGet(t, app, searchReader, "/v1/mail_tasks/"+searchSendA+"/queue?status=not_reached")
-	if status != 200 || total != "1" || !strings.Contains(raw, "uye5@ornek.example.net") {
-		t.Errorf("%d, X-Total-Count %s: %s; want uye5 alone", status, total, raw)
+	var rows []struct {
+		RecipientEmail    string  `json:"recipient_email"`
+		Undelivered       bool    `json:"undelivered"`
+		UndeliveredReason *string `json:"undelivered_reason"`
+	}
+	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	reasons := map[string]string{}
+	for _, row := range rows {
+		if row.Undelivered && row.UndeliveredReason != nil {
+			reasons[row.RecipientEmail] = *row.UndeliveredReason
+		}
+	}
+	if want := map[string]string{"uye5@ornek.example.net": "no_address", "uye6@ornek.example.net": "mailbox_full"}; status != 200 || total != "2" || !maps.Equal(reasons, want) {
+		t.Errorf("%d, X-Total-Count %s: %v; want %v", status, total, reasons, want)
 	}
 }
 

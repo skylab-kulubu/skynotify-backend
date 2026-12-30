@@ -87,6 +87,28 @@ func historyCall(t *testing.T, app *fiber.App, query string, out any) (int, stri
 	return response.StatusCode, string(raw), response.Header.Get("X-Total-Count")
 }
 
+// A mail the recipient's server refused after it went out did not reach her,
+// whatever the refusal; one only late did.
+func TestARecipientsHistorySaysWhatCameBack(t *testing.T) {
+	app, store := historyApp(t, "skynotify:access", "skynotify:mails:read")
+	if _, err := store.Conn.Exec(context.Background(), `
+		INSERT INTO mail_bounces (queue_id, source, kind, action, status, ndr_id_sha256) VALUES
+		    ('50000000-0000-4000-8000-0000000000c1', 'dsn', 'soft', 'failed', '5.7.1', repeat('a', 64)),
+		    ('50000000-0000-4000-8000-0000000000c4', 'dsn', 'delay', 'delayed', '4.4.7', repeat('b', 64))`); err != nil {
+		t.Fatal(err)
+	}
+	var items []handlers.RecipientHistoryItem
+	if status, raw, _ := historyCall(t, app, "email=ayse@example.com", &items); status != 200 || len(items) != 4 {
+		t.Fatalf("history: %d %s", status, raw)
+	}
+	if refused := items[3]; !refused.Undelivered {
+		t.Errorf("the refused mail = %+v", refused)
+	}
+	if late := items[0]; late.Undelivered {
+		t.Errorf("the late mail = %+v", late)
+	}
+}
+
 // Every mail queued to Ayşe, whatever case her address was written in (a +
 // sent unencoded, read as a blank, is a + again), newest first, with its send, its delivery and her openings and clicks;
 // Mehmet's mail is not in it. The read is recorded, by whom and whose (the

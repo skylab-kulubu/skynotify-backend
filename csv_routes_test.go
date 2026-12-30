@@ -88,8 +88,8 @@ func TestRecipientsCSV(t *testing.T) {
 		"uye1@ornek.example.net": {"Üye 1", "Gönderildi", "Evet", "Evet", ""},
 		"uye2@ornek.example.net": {"Üye 2", "Gönderildi", "Evet", "Hayır", ""},  // only the theme's link
 		"uye4@ornek.example.net": {"Üye 4", "Gönderildi", "Hayır", "Hayır", ""}, // opened by a proxy alone
-		"uye5@ornek.example.net": {"Üye 5", "Geri döndü", "Hayır", "Hayır", "Kalıcı ret"},
-		"uye6@ornek.example.net": {"Üye 6", "Gönderildi", "Hayır", "Hayır", ""}, // a soft bounce
+		"uye5@ornek.example.net": {"Üye 5", "Geri döndü", "Hayır", "Hayır", "Adres yok"},
+		"uye6@ornek.example.net": {"Üye 6", "Geri döndü", "Hayır", "Hayır", "Posta kutusu dolu"},
 		"uye7@ornek.example.net": {`'=HYPERLINK("https://kotu.example","Üye 7")`, "Gönderildi", "Hayır", "Hayır", ""},
 	} {
 		row := byAddress[address]
@@ -169,7 +169,7 @@ func TestRecipientsCSVFollowsTheFilter(t *testing.T) {
 	}
 	for _, tc := range []struct{ send, query, page, want string }{
 		{searchSendA, "?status=sent", "/queue?status=sent&_end=50", "uye1 uye10 uye11 uye12 uye2 uye3 uye4 uye5 uye6 uye7 uye8 uye9"},
-		{searchSendA, "?status=not_reached", "/queue?status=not_reached&_end=50", "uye5"},
+		{searchSendA, "?status=not_reached", "/queue?status=not_reached&_end=50", "uye5 uye6"},
 		{searchSendA, "?status=skipped", "/queue?status=skipped&_end=50", ""},
 		{searchSendD, "?status=skipped", "/queue?status=skipped&_end=50", "zeynep"},
 		{searchSendD, "?status=not_reached", "/queue?status=not_reached&_end=50", "ali"},
@@ -180,7 +180,7 @@ func TestRecipientsCSVFollowsTheFilter(t *testing.T) {
 		{searchSendA, "?filter=not_opened", "/tracking/recipients?filter=not_opened", "uye10 uye11 uye5 uye6 uye7 uye8 uye9"},
 		{searchSendA, "?filter=clicked", "/tracking/recipients?filter=clicked", "uye1"},
 		{searchSendA, "?filter=automated_only", "/tracking/recipients?filter=automated_only", "uye4"},
-		{searchSendA, "?status=not_reached&filter=not_opened", "", "uye5"},
+		{searchSendA, "?status=not_reached&filter=not_opened", "", "uye5 uye6"},
 	} {
 		send := "/v1/mail_tasks/" + tc.send
 		if got := addresses(download(t, app, searchReader, send+"/recipients.csv"+tc.query)); got != tc.want {
@@ -196,7 +196,7 @@ func TestRecipientsCSVFollowsTheFilter(t *testing.T) {
 	if err := store.Conn.QueryRow(context.Background(), `SELECT string_agg(filters::text || ' ' || row_count, E'\n' ORDER BY id) FROM (SELECT * FROM csv_downloads ORDER BY id DESC LIMIT 3) last`).Scan(&filters); err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"filter": "clicked"} 1` + "\n" + `{"filter": "automated_only"} 1` + "\n" + `{"filter": "not_opened", "status": "not_reached"} 1`; filters != want {
+	if want := `{"filter": "clicked"} 1` + "\n" + `{"filter": "automated_only"} 1` + "\n" + `{"filter": "not_opened", "status": "not_reached"} 2`; filters != want {
 		t.Errorf("records\n%s\nwant\n%s", filters, want)
 	}
 
@@ -211,7 +211,7 @@ func TestRecipientsCSVFollowsTheFilter(t *testing.T) {
 	if status, raw, _ := searchGet(t, app, searchReader, recipients+"?filter=opened"); status != 410 || !strings.Contains(raw, "mail.tracking_expired") {
 		t.Errorf("91 days on, opened: %d %s, want 410", status, raw)
 	}
-	if got := addresses(download(t, app, searchReader, recipients+"?status=not_reached")); got != "uye5" {
+	if got := addresses(download(t, app, searchReader, recipients+"?status=not_reached")); got != "uye5 uye6" {
 		t.Errorf("91 days on, not reached: %q", got)
 	}
 }
@@ -274,7 +274,7 @@ func TestSendsCSV(t *testing.T) {
 		{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret", "Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		{"12.11.2026 10:00", "Kulüp haberi", "Kayıtlı herkes", "Toplu", "Gönderildi", "2", "2", "0", "0", "2", "0", "0", "", "", "", "1"},
 		{"05.11.2026 10:00", "Duyuru şablonu", "Ece Su", "Toplu", "Gönderildi", "1", "1", "0", "0", "1", "0", "0", "10", "5", "1", "0"},
-		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "0", "11", "1", "0", "12", "3", "1", "1"},
+		{"01.11.2026 10:00", "Duyuru şablonu", "Tüm üyeler", "Toplu", "Gönderildi", "12", "12", "0", "0", "10", "2", "0", "12", "3", "1", "1"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("%d rows, want %d: %q", len(rows), len(want), rows)
@@ -346,7 +346,7 @@ func TestCSVTextsThatLookLikeDatesStayText(t *testing.T) {
 	for _, row := range download(t, app, searchReader, "/v1/mail_tasks.csv") {
 		if row[0] == "01.11.2026 10:00" {
 			found = true
-			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[9] != "11" {
+			if row[1] != "'Kasım 2026" || row[2] != "'3/4" || row[5] != "12" || row[9] != "10" {
 				t.Errorf("row %q, want the template's and the list's names as text and the counts as numbers", row)
 			}
 		}

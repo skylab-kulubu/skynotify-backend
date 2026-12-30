@@ -447,7 +447,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | `paused_at`, `paused_reason` | duraklatıldığı an ve nedeni (`operator` ya da `failure_rate`); bekleyenler sürdürülünce gider | duraklatılmamışsa |
   | `cancelled_at` | gönderimin iptal edildiği an; bekleyenler atlanır, çıkan postanın sayıları kalır | iptal edilmediyse |
   | `tracking_requested` | gönderim takipli mi kuyruğa alındı: `false` ise hiç izlenmedi, `true` iken `tracking` `null` ise toplam artık yok | — |
-  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `delivered`, `undelivered` | postası çıkıp geri dönmeyenler; posta kesin ulaşmayanlar (gönderirken ya da sonradan reddedilen, gecikme hariç) | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
   | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
   | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
   | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
@@ -489,7 +489,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   onaycı ya da isteğin sahibi). Yalnız toplamlar: `sent`, `skipped`
   (kuralla gönderilmeyen: bastırılmış ya da çıkmış adres, kapatılmış
   kategori, etkin olmayan hesap, ortak adres, ayrılmış alan adı, iptal),
-  `failed`, `pending` (işlenen dahil), `undelivered` (kalıcı geri dönen;
+  `failed`, `pending` (işlenen dahil), `undelivered` (kesin ulaşmayan;
   bilinmiyorsa `null`, `GET /mail_tasks/report` ile aynı kural), `returned`
   (postası çıkıp sonra geri dönen; `sent` ve `undelivered` içinde de); kişi kişi gönderimde bütün
   gönderimlerin tek toplamı, gönderim başına satır yok; ad ve adres yok.

@@ -162,7 +162,7 @@ func TestARecipientsMailHasItsEventsInOrder(t *testing.T) {
 	}
 	if mail.RecipientFullName != "Ayşe Kaya" || mail.RecipientEmail != "ayse@example.com" || mail.Status != "sent" ||
 		mail.FailureClass != nil || mail.Attempts != 1 || mail.ManualRetries != 1 || mail.LastFailure == nil ||
-		mail.NextAttemptAt != nil || mail.QueuedAt == nil || mail.SentAt == nil || mail.Undelivered || mail.Skipped {
+		mail.NextAttemptAt != nil || mail.QueuedAt == nil || mail.SentAt == nil || mail.Undelivered || mail.UndeliveredReason != nil || mail.Skipped {
 		t.Errorf("delivery = %s", raw)
 	}
 	if !mail.Tracked || mail.TrackingExpired || mail.TrackingSkipReason != nil {
@@ -243,7 +243,7 @@ func TestABouncedMailHasItsReportsAndSuppression(t *testing.T) {
 	if *suppressed.Source != "dsn" || *suppressed.ReasonCode != "5.1.1" || !suppressed.At.Equal(hard.At) {
 		t.Errorf("suppression = %+v", suppressed)
 	}
-	if !mail.Undelivered || mail.Tracked || mail.TrackingSkipReason == nil || *mail.TrackingSkipReason != "no_account" || mail.TrackingExpired {
+	if !mail.Undelivered || mail.UndeliveredReason == nil || *mail.UndeliveredReason != "no_address" || mail.Tracked || mail.TrackingSkipReason == nil || *mail.TrackingSkipReason != "no_account" || mail.TrackingExpired {
 		t.Errorf("mail = %s", raw)
 	}
 }

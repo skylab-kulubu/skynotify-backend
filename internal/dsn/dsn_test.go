@@ -269,6 +269,31 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestFailureReason(t *testing.T) {
+	for _, tc := range []struct {
+		kind   dsn.Kind
+		status string
+		want   string
+	}{
+		{dsn.KindHard, "5.1.1", dsn.ReasonNoAddress},
+		{dsn.KindHard, "5.4.1", dsn.ReasonNoAddress},
+		{dsn.KindHard, "", dsn.ReasonNoAddress},
+		{dsn.KindSoft, "5.2.2", dsn.ReasonMailboxFull},
+		{dsn.KindSoft, "4.2.2", dsn.ReasonMailboxFull},
+		{dsn.KindSoft, "5.2.1", dsn.ReasonMailboxDisabled},
+		{dsn.KindSoft, "4.4.7", dsn.ReasonUnreachable},
+		{dsn.KindSoft, "5.4.7", dsn.ReasonUnreachable},
+		{dsn.KindSoft, "5.4.1", dsn.ReasonRefused},
+		{dsn.KindSoft, "5.2.21", dsn.ReasonRefused},
+		{dsn.KindSoft, "5.7.1", dsn.ReasonRefused},
+		{dsn.KindSoft, "", dsn.ReasonRefused},
+	} {
+		if got := dsn.FailureReason(tc.kind, tc.status); got != tc.want {
+			t.Errorf("FailureReason(%s, %q) = %q, want %q", tc.kind, tc.status, got, tc.want)
+		}
+	}
+}
+
 // Malformed reports fail without a panic, and fields that are not what
 // they claim are left empty.
 func TestParseIsStrictAboutFields(t *testing.T) {

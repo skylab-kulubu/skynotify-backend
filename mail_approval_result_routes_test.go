@@ -125,7 +125,7 @@ func TestAnApprovedRequestTellsHowItWentInTotalsOnly(t *testing.T) {
 		 VALUES ('hesap@bildirim.example.org', 'on', $2::timestamptz, $2::timestamptz - interval '200 days')`,
 		`UPDATE mail_queue SET sent_at = $2::timestamptz WHERE status = 'sent' AND task_id = ANY($1)`,
 		`INSERT INTO mail_bounces (queue_id, source, kind, action, status, ndr_id_sha256)
-		 SELECT id, 'dsn', 'hard', 'failed', '5.1.1', md5(id::text) || md5(id::text)
+		 SELECT id, 'dsn', CASE status WHEN 'sent' THEN 'soft' ELSE 'hard' END, 'failed', '5.1.1', md5(id::text) || md5(id::text)
 		 FROM mail_queue WHERE task_id = ANY($1) AND (status = 'sent' OR error LIKE 'smtp%') AND $2::timestamptz IS NOT NULL`,
 	} {
 		if _, err := w.store.Conn.Exec(ctx, `WITH args AS (SELECT $1::uuid[], $2::timestamptz) `+sql, approved.TaskIDs, w.now()); err != nil {
