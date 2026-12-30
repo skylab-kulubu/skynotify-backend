@@ -66,8 +66,10 @@ type RecipientMail struct {
 	QueuedAt *time.Time `json:"queued_at"`
 	// When the relay (or Graph) took the mail; null when it was not sent, or sent by an image from before sent_at.
 	SentAt *time.Time `json:"sent_at"`
-	// Sent, then a report said the address does not exist (a hard bounce naming the row's own address).
+	// It definitely did not reach: a report naming the row's own address said the delivery failed, or the relay refused the address for good (status failed then). A delay report does not count.
 	Undelivered bool `json:"undelivered"`
+	// Why it did not reach an undelivered recipient, as GET /mail_tasks/{id}/queue says it: no_address, mailbox_full, mailbox_disabled, unreachable or refused; null unless undelivered.
+	UndeliveredReason *string `json:"undelivered_reason" enums:"no_address,mailbox_full,mailbox_disabled,unreachable,refused"`
 	// Account mail sent to a suppressed address anyway.
 	SuppressedButSent bool `json:"suppressed_but_sent"`
 	// The row had a tracking token: its openings and clicks were recorded.
@@ -94,7 +96,7 @@ type RecipientMailEvent struct {
 	Kind string `json:"kind" enums:"queued,sent,bounced,suppressed,skipped,open,click,content_viewed"`
 	// When it happened. A skipped row other than a cancelled one carries the time it was queued: the row keeps no time of its own for the skip.
 	At time.Time `json:"at"`
-	// bounced: hard (the address does not exist), soft or delay.
+	// bounced: hard (the address does not exist), soft (any other failed delivery: a full mailbox, a refusal, a server not reached) or delay (not a failure yet).
 	BounceKind *string `json:"bounce_kind,omitempty" enums:"hard,soft,delay"`
 	// bounced: the enhanced status code (5.1.1).
 	Status *string `json:"status,omitempty"`
@@ -220,6 +222,7 @@ func (h *mailHandlerImpl) recipientMailOf(row database.GetMailQueueItemDetailRow
 		QueuedAt:           row.CreatedAt,
 		SentAt:             row.SentAt,
 		Undelivered:        row.Undelivered,
+		UndeliveredReason:  undeliveredReason(row.UndeliveredReason),
 		SuppressedButSent:  row.SuppressedButSent,
 		Tracked:            row.Tracked,
 		TrackingSkipReason: row.TrackingSkipReason,

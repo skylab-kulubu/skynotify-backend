@@ -430,6 +430,36 @@ func Classify(r Recipient) Kind {
 	}
 }
 
+// Why a failed delivery did not reach, as people are told it (FailureReason).
+const (
+	ReasonNoAddress       = "no_address"
+	ReasonMailboxFull     = "mailbox_full"
+	ReasonMailboxDisabled = "mailbox_disabled"
+	ReasonUnreachable     = "unreachable"
+	ReasonRefused         = "refused"
+)
+
+// FailureReason names a failed delivery's reason from its kind and its
+// enhanced code (RFC 3463): a hard one is an address that does not exist;
+// x.2.2 a full mailbox; 5.2.1 a disabled one; x.4.x the network or a server
+// not reached in time (4.4.7), but for 5.4.1, Exchange Online's "recipient
+// address rejected". Anything else, a report without a code included, is a
+// refusal. It decides nothing: whether an address is suppressed is Classify's.
+func FailureReason(kind Kind, status string) string {
+	_, detail, _ := strings.Cut(status, ".")
+	switch {
+	case kind == KindHard:
+		return ReasonNoAddress
+	case detail == "2.2":
+		return ReasonMailboxFull
+	case status == "5.2.1":
+		return ReasonMailboxDisabled
+	case strings.HasPrefix(detail, "4.") && status != "5.4.1":
+		return ReasonUnreachable
+	}
+	return ReasonRefused
+}
+
 // RecipientAddressStatus says an enhanced code is a permanent status of the
 // recipient's address: 5.1.0 to 5.1.6 (RFC 3463: other, bad mailbox, bad
 // system, bad syntax, ambiguous, valid, moved) or 5.1.10 (null MX, RFC 7505;

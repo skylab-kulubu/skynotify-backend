@@ -43,7 +43,7 @@ type RecipientHistoryItem struct {
 	Attempts int     `json:"attempts"`
 	// Not sent on purpose (a reserved domain, a suppressed or unsubscribed address, core's no, a cancelled send): failed, never making the send read failed.
 	Skipped bool `json:"skipped"`
-	// Sent, then a report said the address does not exist (a hard bounce naming the row's own address).
+	// It definitely did not reach: a report naming the row's own address said the delivery failed, or the relay refused the address for good (status failed then). A delay report does not count.
 	Undelivered bool `json:"undelivered"`
 	// Account mail sent to a suppressed address anyway.
 	SuppressedButSent bool       `json:"suppressed_but_sent"`

@@ -83,6 +83,9 @@ reddidir (aşağıda).
   adres tek seferde `mail_suppressions`'a girer. Öteki her ret (5.2.x dolu
   kutu, 5.7.x politika, 4.x.x süre aşımı) yumuşaktır, `delayed` gecikmedir:
   ikisi de yalnız `mail_bounces`'a yazılır. Kendiliğinden düşme yoktur.
+  Sınıf yalnız bastırmayı belirler. **Ulaşmadı** sayımı daha geniştir:
+  satırın kendi adresini adlandıran her kesin ret (`Action: failed`,
+  yumuşağı da) ulaşmamış sayılır, gecikme sayılmaz.
 - **Kayıt**: `mail_bounces` kuyruk satırına bağlıdır (`ON DELETE CASCADE`),
   adres ve metin tutmaz: tür, `Action`, ek kod, SMTP kodu, `AS` belirteci,
   zaman, rapor kimliğinin SHA-256'sı. Bir yıl saklanır (içerik süpürmesi her
@@ -119,8 +122,9 @@ reddidir (aşağıda).
   şeridinde Forms ve Mail onayı bildirimleri de var.
 - **Sayılar**: `GET /v1/mail_tasks` ve `/{id}` `recipient_counts`'ta
   `suppressed` (kuyruğa alırken bastırılan, `failed` içinde de),
-  `suppressed_but_sent`, `undelivered` (adres postayı almıyor: gönderirken
-  reddedildi ya da sonradan rapor geldi) ve `refused` (gönderirken
+  `suppressed_but_sent`, `undelivered` (posta kesin ulaşmadı: gönderirken
+  reddedildi ya da sonradan kesin ret raporu geldi; dolu kutu, politika reddi
+  ve süre aşımı dahil, gecikme hariç) ve `refused` (gönderirken
   reddedilenler; `failed` ve `undelivered` içinde de) döner. `undelivered`
   yalnız okuyucu raporları kaydederken bilinir; bilinmiyorsa `0` değil
   `null`'dır. Karar her kutunun son **başarılı** okumasından çıkar
@@ -142,8 +146,14 @@ reddidir (aşağıda).
   değildir; yalnız 21 Ekim 2026'dan önceki (kayıt o gün başladı) ve 1
   yıldan eski gönderimde `null`'dır. Hiç postası çıkmamış gönderimde
   oluşturulma zamanına bakılır. `GET
-  /v1/mail_tasks/{id}/queue` her satırda `suppressed_but_sent` ve
-  `undelivered` döner.
+  /v1/mail_tasks/{id}/queue` her satırda `suppressed_but_sent`,
+  `undelivered` ve ulaşmama nedenini (`undelivered_reason`) döner:
+  `no_address` (kalıcı sınıf: adres yok), `mailbox_full` (x.2.2),
+  `mailbox_disabled` (5.2.1), `unreachable` (x.4.x: alıcının sunucusuna
+  ulaşılamadı; 5.4.1 hariç) ya da `refused` (öteki her ret). Neden yalnız
+  gösterilir (`dsn.FailureReason`), hiçbir gönderim kararına girmez. Tek posta
+  ve alıcıların CSV dosyası da nedeni söyler; aynı sayım kuralı kişi
+  geçmişinde, onay ve haber sonuçlarında ve gönderim raporunda da geçerlidir.
 - **Operatör uçları** (`skynotify:suppressions:manage`, `skynotify` istemci
   rolü, gruba verilir): `GET /v1/suppressions?reason=&q=&_start=&_end=` (en
   yeni önce, `q` adresin bir parçası, sayfa en çok 100, `X-Total-Count`)
