@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -224,6 +225,71 @@ func TestABulkMailCutWhileItIsWrittenIsSentAgain(t *testing.T) {
 	got := outcomeOf(t, db, graphBulkMailer(t, db, "http://"+listener.Addr().String(), &http.Client{}, nil), id)
 	if got.status != "pending" {
 		t.Errorf("%+v, want pending again", got)
+	}
+}
+
+// breakingConn is a connection that dies: once broken it takes left more
+// writes and refuses the rest, as one whose other end is long gone.
+type breakingConn struct {
+	net.Conn
+	broken *atomic.Bool
+	left   *atomic.Int32
+}
+
+func (c breakingConn) Write(p []byte) (int, error) {
+	if c.broken.Load() && c.left.Add(-1) < 0 {
+		return 0, &net.OpError{Op: "write", Net: "tcp", Err: syscall.ETIMEDOUT}
+	}
+	return c.Conn.Write(p)
+}
+
+// On the HTTP/2 connection the mails share, a request whose headers or body
+// could not be written is none Graph has: tried again. The client says
+// WroteHeaders there even when writing them failed.
+func TestABulkMailADeadHTTP2ConnectionDidNotTakeIsSentAgain(t *testing.T) {
+	for name, writes := range map[string]int32{"headers": 0, "body": 1} {
+		t.Run(name, func(t *testing.T) {
+			captureMailerLogs(t)
+			db, id := queuedAt(t, mailer.PriorityBulk)
+			var mails atomic.Int32
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := io.Copy(io.Discard, r.Body); err == nil && r.Method == http.MethodPost {
+					mails.Add(1)
+				}
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			var broken atomic.Bool
+			var left, dials atomic.Int32
+			left.Store(writes)
+			client := server.Client()
+			client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				dials.Add(1)
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+				return breakingConn{conn, &broken, &left}, err
+			}
+			// The connection is up and has carried a request before it dies.
+			resp, err := client.Get(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.ProtoMajor != 2 {
+				t.Fatalf("the client speaks %s, want HTTP/2", resp.Proto)
+			}
+			broken.Store(true)
+
+			got := outcomeOf(t, db, graphBulkMailer(t, db, server.URL, client, nil), id)
+			if got.status != "pending" || !strings.HasPrefix(got.failure, "send failed: graph: ") {
+				t.Errorf("%+v, want pending again", got)
+			}
+			if m, d := mails.Load(), dials.Load(); m != 0 || d != 1 {
+				t.Errorf("Graph had %d mails over %d connections, want none over the one that died", m, d)
+			}
+		})
 	}
 }
 
