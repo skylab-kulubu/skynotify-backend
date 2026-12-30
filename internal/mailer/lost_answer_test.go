@@ -216,8 +216,9 @@ func TestABulkMailCutWhileItIsWrittenIsSentAgain(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
+	// More than the connection holds unread, under Graph's limit.
 	db, id := queuedAt(t, mailer.PriorityBulk)
-	if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_queue SET body = repeat('Gövde ', 2000000)`); err != nil {
+	if _, err := db.Conn.Exec(context.Background(), `UPDATE mail_queue SET body = repeat('Text ', 500000)`); err != nil {
 		t.Fatal(err)
 	}
 	got := outcomeOf(t, db, graphBulkMailer(t, db, "http://"+listener.Addr().String(), &http.Client{}, nil), id)
