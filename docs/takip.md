@@ -6,9 +6,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 Kişi bazında açılma ve tıklama takibi. **Varsayılan kapalı.** Bu sürümde takip verisi, SMTP anında
 yerleştirme, kimliksiz piksel/tıklama, yetkili okuma uçları, core'dan geri
-alma ucu ve saklama işi vardır. core tercihleri/rolleri ve
-aydınlatma metni tamamlanmadan hiçbir ortamda bayrak açılmaz. `on` geçerli adreslerle başlatılabilir,
-ancak bu bir açılış izni değildir.
+alma ucu ve saklama işi vardır. `on` geçerli adreslerle başlatılabilir.
 
 **Her posta takipli (2026-11-24'ten beri, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)).** Takip uygulanan
 gönderimde her alıcı takip edilir: hesabı olmayan adres (liste, Forms,
@@ -201,8 +199,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 ### Sistem postaları (`SKYNOTIFY_TRACKING_SYSTEM`)
 
 Takip bütün postalardadır; gizli anahtarlı
-bağlantılar takibe girmez. **Varsayılan kapalı**; açılış, aydınlatma
-metni bu kapsamla yayımlandıktan sonra. Yalnız
+bağlantılar takibe girmez. **Varsayılan kapalı.** Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir: `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır (takibi kapatmak SkyNotify'ın
 açılmasını hiçbir zaman engellemez).
@@ -289,8 +286,7 @@ da gönderim başına kapatmaya izin verir; burada gönderim başına kapatma
 yoktur. 2026-11-24'ten beri alıcı tarafında da kapatma yoktur (my.'daki itiraz
 ayarı kalktı); kapatma yalnız işletmenin anahtarlarıyladır (bayraklar,
 core'un `COMMUNICATION_TRACKING_MODE=opt_in` freni).
-**Varsayılan kapalı**; açılış, aydınlatma metni bu kapsamla
-yayımlandıktan sonra. Yalnız
+**Varsayılan kapalı.** Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir; `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır.
 `SKYNOTIFY_TRACKING_SYSTEM`'den bağımsızdır: biri açılıp öteki kapalı
