@@ -343,12 +343,16 @@ func TestPushAllowed(t *testing.T) {
 		body   string
 	}{
 		{http.StatusBadRequest, `{"code":"recipients_resolve_invalid"}`},
+		{http.StatusBadRequest, `{"code":"other"}`},
+		{http.StatusBadRequest, ``},
 		{http.StatusServiceUnavailable, ``},
 		{http.StatusOK, `{"results":[]}`},
 	} {
 		status, answer = bad.status, bad.body
 		if allowed, err := client.PushAllowed(context.Background(), "event:messages", people); err == nil || allowed != nil || errors.Is(err, consent.ErrPushRefused) != (bad.status == http.StatusBadRequest) {
 			t.Errorf("%d %q: allowed %v, error %v", bad.status, bad.body, allowed, err)
+		} else if errors.Is(err, consent.ErrPushCategoryRefused) != strings.Contains(bad.body, "recipients_resolve_invalid") {
+			t.Errorf("%d %q: the category's refusal: %v", bad.status, bad.body, err)
 		}
 	}
 }
