@@ -114,6 +114,10 @@ func IsPermanent(err error) bool {
 	return errors.As(err, &permanent)
 }
 
+// LostAnswer is err as the failure of a send whose mail was handed over whole
+// and never answered for.
+func LostAnswer(err error) error { return lostAnswerError{err} }
+
 // ReservedDomain says address is in a domain reserved for tests and examples.
 var ReservedDomain = reservedDomain
 
