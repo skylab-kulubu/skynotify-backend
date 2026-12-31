@@ -14,6 +14,7 @@ import (
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/csvfile"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/dsn"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 )
 
@@ -270,6 +271,22 @@ var preferenceNotes = map[string]string{
 	"preference: ambiguous":               "Adres birden çok hesapta",
 }
 
+// undeliveredNotes are dsn.FailureReason's, in the panel's words.
+var undeliveredNotes = map[string]string{
+	dsn.ReasonNoAddress:       "Adres yok",
+	dsn.ReasonMailboxFull:     "Posta kutusu dolu",
+	dsn.ReasonMailboxDisabled: "Posta kutusu kapalı",
+	dsn.ReasonUnreachable:     "Alıcının sunucusuna ulaşılamadı",
+	dsn.ReasonRefused:         "Alıcının sunucusu reddetti",
+}
+
+func undeliveredNote(report string) string {
+	if reason := undeliveredReason(report); reason != nil {
+		return undeliveredNotes[*reason]
+	}
+	return ""
+}
+
 // recipientOutcome is a recipient's delivery and note cells.
 func recipientOutcome(row database.ListSendRecipientsCSVRow) (delivery, note string) {
 	switch row.Status {
@@ -282,7 +299,7 @@ func recipientOutcome(row database.ListSendRecipientsCSVRow) (delivery, note str
 			note = "Engellenen adrese hesap postası"
 		}
 		if row.Undelivered {
-			return "Geri döndü", "Kalıcı ret"
+			return "Geri döndü", undeliveredNote(row.UndeliveredReason)
 		}
 		return "Gönderildi", note
 	}
@@ -349,7 +366,7 @@ func (h *mailHandlerImpl) DownloadSends(c fiber.Ctx) error {
 	groupNames := map[uuid.UUID]*string{}
 	return sendCSV(c, h.db, csvDownload{
 		kind: csvSends, filters: sendFiltersRecorded(query.filter), rows: count, name: "gonderimler",
-		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Kalıcı ret",
+		header: []string{"Tarih", "Şablon", "Kime", "Tür", "Durum", "Alıcı", "Gönderilen", "Gönderilmeyen", "Bekleyen", "Teslim", "Ulaşmayan",
 			"Gönderimde ret", "Takip edilen", "Açan", "Tıklayan", "Çıkan"},
 		page: func(ctx context.Context) ([][]csvfile.Cell, error) {
 			sends, err := pages.next(ctx, h.db)

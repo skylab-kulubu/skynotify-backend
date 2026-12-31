@@ -1140,7 +1140,7 @@ WHERE task_id = $1
        OR EXISTS (SELECT 1
                   FROM mail_bounces b
                   WHERE b.queue_id = mail_queue.id
-                    AND b.kind = 'hard'
+                    AND b.action = 'failed'
                     AND b.recipient_matched))
   AND ($5::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($5::text)) > 0
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($5::text)) > 0)
@@ -1381,7 +1381,7 @@ WITH outcomes AS (SELECT q.status,
                      EXISTS (SELECT 1
                              FROM mail_bounces b
                              WHERE b.queue_id = q.id
-                               AND b.kind = 'hard'
+                               AND b.action = 'failed'
                                AND b.recipient_matched) AS undelivered,
                      q.status = 'failed'
                          AND (COALESCE(q.error, '') LIKE 'reserved\_domain:%'
@@ -1415,8 +1415,8 @@ type CountMailTasksOutcomesRow struct {
 // /mail_approvals/{id} result): one row per recipient. A skipped row is
 // mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 // preference: opted_out, inactive or ambiguous, cancelled); failed is every
-// other failed row; pending counts processing too. undelivered: a hard bounce
-// came, whatever the row says; returned is those among them whose mail had
+// other failed row; pending counts processing too. undelivered: a
+// report said the delivery failed, whatever the row says; returned is those among them whose mail had
 // gone out, so in sent; first_sent_at and last_sent_at are for
 // bounce.Reader.Known, now while none went out.
 func (q *Queries) CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error) {
@@ -4614,8 +4614,15 @@ SELECT q.id,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = q.id
-                 AND b.kind = 'hard'
+                 AND b.action = 'failed'
                  AND b.recipient_matched)::boolean               AS undelivered,
+       COALESCE((SELECT concat_ws(' ', b.kind, b.status)
+                 FROM mail_bounces b
+                 WHERE b.queue_id = q.id
+                   AND b.action = 'failed'
+                   AND b.recipient_matched
+                 ORDER BY (b.kind = 'hard') DESC, b.received_at DESC, b.id DESC
+                 LIMIT 1), '')::text AS undelivered_reason,
        (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
        q.tracking_skip_reason,
        (q.subject = '' AND q.body = '' AND COALESCE(q.body_html, '') = '')::boolean AS body_gone,
@@ -4654,6 +4661,7 @@ type GetMailQueueItemDetailRow struct {
 	FailureClass       string              `json:"failure_class"`
 	Skipped            bool                `json:"skipped"`
 	Undelivered        bool                `json:"undelivered"`
+	UndeliveredReason  string              `json:"undelivered_reason"`
 	Tracked            bool                `json:"tracked"`
 	TrackingSkipReason *string             `json:"tracking_skip_reason"`
 	BodyGone           bool                `json:"body_gone"`
@@ -4667,7 +4675,7 @@ type GetMailQueueItemDetailRow struct {
 // One recipient's mail as its page shows it (Posta takibi; GET
 // /mail_tasks/{id}/queue/{itemId}): the queue row with its delivery, as
 // GetMailQueueItemsByTaskId and ListRecipientHistory read it (failure_class,
-// skipped, undelivered), whether it was tracked, and what decides how its
+// skipped, undelivered, undelivered_reason), whether it was tracked, and what decides how its
 // content is shown, as GetMailQueueItemContent reads it. body_gone: the row's
 // own mail holds nothing (Account erasure emptied it, or it never rendered).
 // No tracking token, unsubscribe link or body is selected.
@@ -4693,6 +4701,7 @@ func (q *Queries) GetMailQueueItemDetail(ctx context.Context, arg GetMailQueueIt
 		&i.FailureClass,
 		&i.Skipped,
 		&i.Undelivered,
+		&i.UndeliveredReason,
 		&i.Tracked,
 		&i.TrackingSkipReason,
 		&i.BodyGone,
@@ -4711,8 +4720,15 @@ SELECT id, channel, recipient_full_name, recipient_email, status, error, attempt
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = mail_queue.id
-                 AND b.kind = 'hard'
+                 AND b.action = 'failed'
                  AND b.recipient_matched)::boolean AS undelivered,
+       COALESCE((SELECT concat_ws(' ', b.kind, b.status)
+                 FROM mail_bounces b
+                 WHERE b.queue_id = mail_queue.id
+                   AND b.action = 'failed'
+                   AND b.recipient_matched
+                 ORDER BY (b.kind = 'hard') DESC, b.received_at DESC, b.id DESC
+                 LIMIT 1), '')::text AS undelivered_reason,
        (CASE
             WHEN status = 'failed' THEN COALESCE(failure_class, mail_failure_class(error))
             ELSE '' END)::text AS failure_class
@@ -4732,7 +4748,7 @@ WHERE task_id = $1
        OR EXISTS (SELECT 1
                   FROM mail_bounces b
                   WHERE b.queue_id = mail_queue.id
-                    AND b.kind = 'hard'
+                    AND b.action = 'failed'
                     AND b.recipient_matched))
   AND ($7::text IS NULL OR strpos(skynotify_search_fold(recipient_email), skynotify_search_fold($7::text)) > 0
        OR strpos(skynotify_search_fold(recipient_full_name), skynotify_search_fold($7::text)) > 0)
@@ -4764,6 +4780,7 @@ type GetMailQueueItemsByTaskIdRow struct {
 	LastFailure       *string             `json:"last_failure"`
 	ManualRetries     int16               `json:"manual_retries"`
 	Undelivered       bool                `json:"undelivered"`
+	UndeliveredReason string              `json:"undelivered_reason"`
 	FailureClass      string              `json:"failure_class"`
 }
 
@@ -4773,12 +4790,15 @@ type GetMailQueueItemsByTaskIdRow struct {
 // failed rows that were not sent on purpose, as mail_task_status() reads them
 // (a reserved domain, a suppressed or unsubscribed address, a preference, a
 // cancelled send). not_reached keeps the mail that was tried and did not reach:
-// the other failed rows, and those a hard bounce came back for (undelivered).
+// the other failed rows, and those that came back (undelivered).
 // A NULL search lists every recipient; else those whose
 // address or name contains it, as skynotify_search_fold() compares them.
 // suppressed_but_sent: account mail sent to a suppressed address, flagged.
-// undelivered: a report said the address does not exist (a hard bounce of
-// the row's own address) after the relay took the mail. failure_class: a
+// undelivered: a report said the delivery to the row's own address failed (an
+// address that does not exist, a full mailbox, a refusal, a server not
+// reached), or the relay refused the address for good. A delay is not one.
+// undelivered_reason: that report's kind and code (a hard one first, else the
+// last), which handlers.undeliveredReason names; ” without one. failure_class: a
 // failed row's class (its own, or mail_failure_class for a row failed before
 // the column); ” for any other status (served as null, handlers.QueueItem).
 // The conditions are written again in CountMailQueueItemsByTaskId (X-Total-Count)
@@ -4814,6 +4834,7 @@ func (q *Queries) GetMailQueueItemsByTaskId(ctx context.Context, arg GetMailQueu
 			&i.LastFailure,
 			&i.ManualRetries,
 			&i.Undelivered,
+			&i.UndeliveredReason,
 			&i.FailureClass,
 		); err != nil {
 			return nil, err
@@ -5139,8 +5160,8 @@ SELECT mt.id,
        rc.cancelled,
        rc.retried,
        rc.last_outcome_at,
-       hard.bounced,
-       hard.last_bounced_at
+       returned.bounced,
+       returned.last_bounced_at
 FROM mail_tasks mt
          CROSS JOIN LATERAL (SELECT count(*)                                                       AS recipients,
                                     COALESCE(min(q.created_at), mt.created_at)::timestamptz        AS first_queued_at,
@@ -5168,8 +5189,8 @@ FROM mail_tasks mt
                              FROM mail_queue q
                                       JOIN mail_bounces b ON b.queue_id = q.id
                              WHERE q.task_id = mt.id
-                               AND b.kind = 'hard'
-                               AND b.recipient_matched) hard
+                               AND b.action = 'failed'
+                               AND b.recipient_matched) returned
 WHERE mt.id = $1
 `
 
@@ -5202,8 +5223,9 @@ type GetMailTaskEventFactsRow struct {
 
 // What GET /mail_tasks/{id}/events reads from the send's own rows: who
 // queued it and when, its recipients by outcome, when the last of them was
-// answered, the permanent failures reported after sending (a hard bounce
-// naming the row's own address). With no row, the times are the send's.
+// answered, the definite failures reported after sending (a report that the
+// delivery failed, naming the row's own address; a delay is not one). With no
+// row, the times are the send's.
 // skipped is what mail_task_status() does not count as a failure (a reserved
 // domain, a suppressed address, core's no), cancelled apart; failed is the
 // rest of the failed rows. retried counts the recipients tried more than
@@ -5601,7 +5623,7 @@ WITH linked AS (SELECT q.id, q.task_id
                        count(*) FILTER (WHERE EXISTS (SELECT 1
                                                       FROM mail_bounces b
                                                       WHERE b.queue_id = r.id
-                                                        AND b.kind = 'hard'
+                                                        AND b.action = 'failed'
                                                         AND b.recipient_matched)) AS undelivered,
                        COALESCE(bool_or(r.status IN ('pending', 'processing')), false) AS waiting,
                        COALESCE(min(r.sent_at), min(r.created_at), now())    AS first_sent_at,
@@ -8813,7 +8835,7 @@ FROM page
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
-                                                                     AND b.kind = 'hard'
+                                                                     AND b.action = 'failed'
                                                                      AND b.recipient_matched)) AS undelivered,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
@@ -9231,7 +9253,7 @@ FROM page
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
                                                                    WHERE b.queue_id = q.id
-                                                                     AND b.kind = 'hard'
+                                                                     AND b.action = 'failed'
                                                                      AND b.recipient_matched)) AS undelivered,
                                     count(*) FILTER (WHERE EXISTS (SELECT 1
                                                                    FROM mail_bounces b
@@ -10055,7 +10077,7 @@ SELECT q.id,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = q.id
-                 AND b.kind = 'hard'
+                 AND b.action = 'failed'
                  AND b.recipient_matched)::boolean               AS undelivered,
        (q.tracking_token IS NOT NULL OR q.tracking_disabled_at IS NOT NULL)::boolean AS tracked,
        q.tracking_skip_reason,
@@ -10142,8 +10164,7 @@ type ListRecipientHistoryRow struct {
 // address, compared whole and case-insensitively, newest first with the row
 // id breaking ties, down idx_mail_queue_recipient_address. Each row with its
 // send, its delivery (skipped: not sent on purpose, as mail_task_status()
-// reads it; undelivered: a report said the address does not exist after it
-// was sent) and its openings and clicks within the recipient's 90-day window
+// reads it; undelivered as GetMailQueueItemsByTaskId does) and its openings and clicks within the recipient's 90-day window
 // (tracking.EventRetentionDays), as ListTrackingRecipients counts them:
 // clicks only on the mail's own links (role content); clicks_known is false
 // for a send with links none of which has a role. content_gone: the send's content was emptied (retention, a sensitive send
@@ -10229,7 +10250,7 @@ WHERE m.task_id = $2
        OR EXISTS (SELECT 1
                   FROM mail_bounces b
                   WHERE b.queue_id = m.id
-                    AND b.kind = 'hard'
+                    AND b.action = 'failed'
                     AND b.recipient_matched))
   AND ($1::text = ''
        OR ($1::text = 'opened' AND seen.opened)
@@ -10295,8 +10316,15 @@ SELECT q.id,
        EXISTS (SELECT 1
                FROM mail_bounces b
                WHERE b.queue_id = q.id
-                 AND b.kind = 'hard'
+                 AND b.action = 'failed'
                  AND b.recipient_matched)::boolean AS undelivered,
+       COALESCE((SELECT concat_ws(' ', b.kind, b.status)
+                 FROM mail_bounces b
+                 WHERE b.queue_id = q.id
+                   AND b.action = 'failed'
+                   AND b.recipient_matched
+                 ORDER BY (b.kind = 'hard') DESC, b.received_at DESC, b.id DESC
+                 LIMIT 1), '')::text AS undelivered_reason,
        observed.known::boolean AS opens_known,
        (observed.known AND EXISTS (SELECT 1
                                    FROM mail_tracking_events e
@@ -10328,14 +10356,15 @@ type ListSendRecipientsCSVRow struct {
 	FailureClass      string    `json:"failure_class"`
 	PreferenceError   string    `json:"preference_error"`
 	Undelivered       bool      `json:"undelivered"`
+	UndeliveredReason string    `json:"undelivered_reason"`
 	OpensKnown        bool      `json:"opens_known"`
 	Opened            bool      `json:"opened"`
 	ClicksKnown       bool      `json:"clicks_known"`
 	Clicked           bool      `json:"clicked"`
 }
 
-// One page of those recipients. undelivered and failure_class as
-// GetMailQueueItemsByTaskId reads them; opened and clicked as
+// One page of those recipients. undelivered, undelivered_reason and
+// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
 // ListTrackingRecipients does (a likely human opening or click; a click on the
 // mail's own links). opens_known is false for a mail not tracked, not sent or
 // past its 90 days, clicks_known also for a send with links none of which has
@@ -10358,6 +10387,7 @@ func (q *Queries) ListSendRecipientsCSV(ctx context.Context, ids []uuid.UUID) ([
 			&i.FailureClass,
 			&i.PreferenceError,
 			&i.Undelivered,
+			&i.UndeliveredReason,
 			&i.OpensKnown,
 			&i.Opened,
 			&i.ClicksKnown,
@@ -10389,7 +10419,7 @@ WITH people AS (SELECT q.id,
      bounced AS (SELECT DISTINCT b.queue_id
                  FROM mail_bounces b
                  WHERE b.queue_id IN (SELECT id FROM people)
-                   AND b.kind = 'hard'
+                   AND b.action = 'failed'
                    AND b.recipient_matched),
      counts AS (SELECT p.task_id,
                        count(*) FILTER (WHERE p.status = 'sent' AND b.queue_id IS NULL) AS delivered,
@@ -10478,7 +10508,7 @@ type ListSendReportTotalsRow struct {
 // read in one pass over the sends asked for.
 //
 // delivered and undelivered: the recipients whose mail went out and never came
-// back with a hard bounce, and those with one (the send list's undelivered).
+// back, and those that did (the send list's undelivered).
 // Whether they are known is the caller's to say (bounce.Reader.Known).
 //
 // tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the

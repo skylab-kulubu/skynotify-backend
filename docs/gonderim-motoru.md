@@ -425,7 +425,7 @@ geçmişini eskiden yeniye verir:
 | `retried` | saat başına bir satır: o saatte planlanan yeniden denemeler | `at` ilk, `until` son deneme, `counts.retries` |
 | `cancelled` | iptal edildi | `actor`, `counts.cancelled` (atlanan bekleyenler) |
 | `finished` | bekleyen ya da gönderilmekte olan alıcı kalmadığında; son alıcının yanıt anı (iptalde iptal anı) | `counts.sent`, `failed`, `skipped`, `cancelled`, `retries` |
-| `bounced` | gönderildikten sonra "adres yok" raporu (kalıcı ret) | `at` son rapor, `counts.bounced` |
+| `bounced` | gönderildikten sonra gelen kesin ret raporu (adres yok, dolu kutu, politika, süre aşımı; gecikme değil) | `at` son rapor, `counts.bounced` |
 
 - Aynı andaki olaylar tablodaki sırayla gelir. Hata gövdesi problem+json:
   bilinmeyen gönderim 404, bozuk kimlik 400.
@@ -475,7 +475,7 @@ olaylarıyla döner (`Cache-Control: no-store`). Satır başka gönderimdeyse 40
   aynı değer `X-SkyNotify-Queue-Id` başlığındadır), alıcı (`recipient_full_name`,
   `recipient_email`, `recipient_sub`), teslim (`status`, `failure_class`,
   `error`, `last_failure`, `attempts`, `next_attempt_at`, `manual_retries`,
-  `skipped`, `queued_at`, `sent_at`, `undelivered`, `suppressed_but_sent`),
+  `skipped`, `queued_at`, `sent_at`, `undelivered`, `undelivered_reason`, `suppressed_but_sent`),
   takip (`tracked`, `tracking_skip_reason`, `tracking_expired`), içerik
   (`content`, `content_expires_at`; içerik ucunun `access` değerleri) ve
   `attachments`.

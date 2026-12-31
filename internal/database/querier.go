@@ -140,8 +140,8 @@ type Querier interface {
 	// /mail_approvals/{id} result): one row per recipient. A skipped row is
 	// mail_task_status()'s (never sent, by rule: reserved_domain:, suppressed:,
 	// preference: opted_out, inactive or ambiguous, cancelled); failed is every
-	// other failed row; pending counts processing too. undelivered: a hard bounce
-	// came, whatever the row says; returned is those among them whose mail had
+	// other failed row; pending counts processing too. undelivered: a
+	// report said the delivery failed, whatever the row says; returned is those among them whose mail had
 	// gone out, so in sent; first_sent_at and last_sent_at are for
 	// bounce.Reader.Known, now while none went out.
 	CountMailTasksOutcomes(ctx context.Context, taskIds []uuid.UUID) (CountMailTasksOutcomesRow, error)
@@ -449,7 +449,7 @@ type Querier interface {
 	// One recipient's mail as its page shows it (Posta takibi; GET
 	// /mail_tasks/{id}/queue/{itemId}): the queue row with its delivery, as
 	// GetMailQueueItemsByTaskId and ListRecipientHistory read it (failure_class,
-	// skipped, undelivered), whether it was tracked, and what decides how its
+	// skipped, undelivered, undelivered_reason), whether it was tracked, and what decides how its
 	// content is shown, as GetMailQueueItemContent reads it. body_gone: the row's
 	// own mail holds nothing (Account erasure emptied it, or it never rendered).
 	// No tracking token, unsubscribe link or body is selected.
@@ -460,12 +460,15 @@ type Querier interface {
 	// failed rows that were not sent on purpose, as mail_task_status() reads them
 	// (a reserved domain, a suppressed or unsubscribed address, a preference, a
 	// cancelled send). not_reached keeps the mail that was tried and did not reach:
-	// the other failed rows, and those a hard bounce came back for (undelivered).
+	// the other failed rows, and those that came back (undelivered).
 	// A NULL search lists every recipient; else those whose
 	// address or name contains it, as skynotify_search_fold() compares them.
 	// suppressed_but_sent: account mail sent to a suppressed address, flagged.
-	// undelivered: a report said the address does not exist (a hard bounce of
-	// the row's own address) after the relay took the mail. failure_class: a
+	// undelivered: a report said the delivery to the row's own address failed (an
+	// address that does not exist, a full mailbox, a refusal, a server not
+	// reached), or the relay refused the address for good. A delay is not one.
+	// undelivered_reason: that report's kind and code (a hard one first, else the
+	// last), which handlers.undeliveredReason names; '' without one. failure_class: a
 	// failed row's class (its own, or mail_failure_class for a row failed before
 	// the column); '' for any other status (served as null, handlers.QueueItem).
 	// The conditions are written again in CountMailQueueItemsByTaskId (X-Total-Count)
@@ -491,8 +494,9 @@ type Querier interface {
 	GetMailTaskDraft(ctx context.Context, arg GetMailTaskDraftParams) (GetMailTaskDraftRow, error)
 	// What GET /mail_tasks/{id}/events reads from the send's own rows: who
 	// queued it and when, its recipients by outcome, when the last of them was
-	// answered, the permanent failures reported after sending (a hard bounce
-	// naming the row's own address). With no row, the times are the send's.
+	// answered, the definite failures reported after sending (a report that the
+	// delivery failed, naming the row's own address; a delay is not one). With no
+	// row, the times are the send's.
 	// skipped is what mail_task_status() does not count as a failure (a reserved
 	// domain, a suppressed address, core's no), cancelled apart; failed is the
 	// rest of the failed rows. retried counts the recipients tried more than
@@ -879,8 +883,7 @@ type Querier interface {
 	// address, compared whole and case-insensitively, newest first with the row
 	// id breaking ties, down idx_mail_queue_recipient_address. Each row with its
 	// send, its delivery (skipped: not sent on purpose, as mail_task_status()
-	// reads it; undelivered: a report said the address does not exist after it
-	// was sent) and its openings and clicks within the recipient's 90-day window
+	// reads it; undelivered as GetMailQueueItemsByTaskId does) and its openings and clicks within the recipient's 90-day window
 	// (tracking.EventRetentionDays), as ListTrackingRecipients counts them:
 	// clicks only on the mail's own links (role content); clicks_known is false
 	// for a send with links none of which has a role. content_gone: the send's content was emptied (retention, a sensitive send
@@ -893,8 +896,8 @@ type Querier interface {
 	// Read once for the whole file, so that a page never repeats or skips one
 	// while the send goes on.
 	ListSendRecipientIDsCSV(ctx context.Context, arg ListSendRecipientIDsCSVParams) ([]uuid.UUID, error)
-	// One page of those recipients. undelivered and failure_class as
-	// GetMailQueueItemsByTaskId reads them; opened and clicked as
+	// One page of those recipients. undelivered, undelivered_reason and
+	// failure_class as GetMailQueueItemsByTaskId reads them; opened and clicked as
 	// ListTrackingRecipients does (a likely human opening or click; a click on the
 	// mail's own links). opens_known is false for a mail not tracked, not sent or
 	// past its 90 days, clicks_known also for a send with links none of which has
@@ -905,7 +908,7 @@ type Querier interface {
 	// read in one pass over the sends asked for.
 	//
 	// delivered and undelivered: the recipients whose mail went out and never came
-	// back with a hard bounce, and those with one (the send list's undelivered).
+	// back, and those that did (the send list's undelivered).
 	// Whether they are known is the caller's to say (bounce.Reader.Known).
 	//
 	// tracked, opened, clicked: as GET /mail_tasks/{id}/tracking reads them, the

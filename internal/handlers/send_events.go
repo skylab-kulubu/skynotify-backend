@@ -132,7 +132,7 @@ type MailTaskEventCounts struct {
 	Retries *int64 `json:"retries,omitempty"`
 	// retry_requested: the recipients the retry put back to pending.
 	Requeued *int64 `json:"requeued,omitempty"`
-	// bounced: the recipients a report said do not exist (a hard bounce naming the row's own address), after their mail was sent.
+	// bounced: the recipients whose mail came back: a report naming the row's own address said the delivery failed (a delay report does not count).
 	Bounced *int64 `json:"bounced,omitempty"`
 }
 

@@ -167,7 +167,7 @@ func TestASendsEventsTellItsLife(t *testing.T) {
 	// A bounce report for the sent row, after it went out.
 	if _, err := store.Conn.Exec(context.Background(), `
 		INSERT INTO mail_bounces (queue_id, source, kind, action, recipient_matched, ndr_id_sha256, received_at)
-		VALUES ('50000000-0000-4000-8000-0000000000a3', 'dsn', 'hard', 'failed', true, repeat('a', 64), now() + interval '1 second')`); err != nil {
+		VALUES ('50000000-0000-4000-8000-0000000000a3', 'dsn', 'soft', 'failed', true, repeat('a', 64), now() + interval '1 second')`); err != nil {
 		t.Fatal(err)
 	}
 

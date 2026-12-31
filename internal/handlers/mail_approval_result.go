@@ -28,7 +28,7 @@ import (
 // no comment of its own, which would become its type's description in the
 // OpenAPI document.
 type MailApprovalResult struct {
-	// Recipients it went out to (one a delivery report later said does not exist included).
+	// Recipients it went out to (one a report later said it was not delivered to included).
 	Sent int64 `json:"sent"`
 	// Recipients never sent to, by rule: a suppressed or unsubscribed address, a category the person turned off, an account disabled or being erased, an address two accounts hold, a reserved domain, a cancelled send.
 	Skipped int64 `json:"skipped"`
@@ -36,9 +36,9 @@ type MailApprovalResult struct {
 	Failed int64 `json:"failed"`
 	// Recipients still queued or being sent.
 	Pending int64 `json:"pending"`
-	// Recipients whose mail was refused for good (a hard bounce), at the relay or later: in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).
+	// Recipients the mail definitely did not reach, refused by the relay or reported so later (GET /mail_tasks/report, undelivered): in sent or in failed too. Null while the bounces of any of its sends are not known (GET /mail_tasks/report, delivered).
 	Undelivered *int64 `json:"undelivered" extensions:"x-nullable"`
-	// Recipients whose mail went out and came back later with a hard bounce: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.
+	// Recipients whose mail went out and came back later: in sent and in undelivered too. sent without them is who it reached, failed with them who it did not. Null as undelivered is.
 	Returned *int64 `json:"returned" extensions:"x-nullable"`
 	// The inbox items its sends wrote, and who got none, by why; null when it does not go to the inbox, or the numbers could not be read in time.
 	Inbox    *MailApprovalInbox    `json:"inbox" extensions:"x-nullable"`
