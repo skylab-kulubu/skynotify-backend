@@ -151,8 +151,9 @@ func TestNewsResultsAddEverySendOfTheRecordOnce(t *testing.T) {
 	w.exec(`INSERT INTO mail_bounce_reader_state (mailbox, mode, last_read_at, records_since) VALUES ($1, 'on', now(), now() - interval '200 days')`, resultsMailbox)
 	w.exec(`UPDATE mail_queue SET status = 'sent', sent_at = now() - interval '3 days'`)
 	w.exec(`INSERT INTO mail_bounces (queue_id, source, kind, action, status, smtp_code, recipient_matched, ndr_id_sha256, received_at)
-		SELECT id, 'dsn', kind, 'failed', '5.1.10', 550, true, encode(sha256((kind || id)::bytea), 'hex'), now()
-		FROM mail_queue, unnest(ARRAY['hard', 'soft']) AS kind WHERE recipient_email = 'zeynep@example.org' OR kind = 'soft'`)
+		SELECT id, 'dsn', kind, action, '5.2.2', 550, matched, encode(sha256((kind || id)::bytea), 'hex'), now()
+		FROM mail_queue, (VALUES ('soft', 'failed', true), ('hard', 'failed', false), ('delay', 'delayed', true)) AS r (kind, action, matched)
+		WHERE recipient_email = 'zeynep@example.org' OR action = 'delayed'`)
 	w.expect("untracked", "kayitlar", `{"sends":2,"recipients":3,"sent":3,"undelivered":1,"tracked":null,"openers":null,"clickers":null,"settled":true}`)
 
 	// core's send tracked and never clicked: a real 0. The untracked one is in

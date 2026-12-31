@@ -6,9 +6,7 @@ Bu belgedeki bölümler eskiden README'deydi; metin taşındı, yalnız iç atı
 
 Kişi bazında açılma ve tıklama takibi. **Varsayılan kapalı.** Bu sürümde takip verisi, SMTP anında
 yerleştirme, kimliksiz piksel/tıklama, yetkili okuma uçları, core'dan geri
-alma ucu ve saklama işi vardır. core tercihleri/rolleri ve
-aydınlatma metni tamamlanmadan hiçbir ortamda bayrak açılmaz. `on` geçerli adreslerle başlatılabilir,
-ancak bu bir açılış izni değildir.
+alma ucu ve saklama işi vardır.
 
 **Her posta takipli (2026-11-24'ten beri, [ADR 0074](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0074-skymail-records-opens-and-clicks-per-person-and-members-object-in-account-center.md)).** Takip uygulanan
 gönderimde her alıcı takip edilir: hesabı olmayan adres (liste, Forms,
@@ -201,8 +199,7 @@ saklama kipini, `event_retention_days` ve `max_rows` değerini yazar.
 ### Sistem postaları (`SKYNOTIFY_TRACKING_SYSTEM`)
 
 Takip bütün postalardadır; gizli anahtarlı
-bağlantılar takibe girmez. **Varsayılan kapalı**; açılış, aydınlatma
-metni bu kapsamla yayımlandıktan sonra. Yalnız
+bağlantılar takibe girmez. **Varsayılan kapalı.** Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir: `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır (takibi kapatmak SkyNotify'ın
 açılmasını hiçbir zaman engellemez).
@@ -289,8 +286,7 @@ da gönderim başına kapatmaya izin verir; burada gönderim başına kapatma
 yoktur. 2026-11-24'ten beri alıcı tarafında da kapatma yoktur (my.'daki itiraz
 ayarı kalktı); kapatma yalnız işletmenin anahtarlarıyladır (bayraklar,
 core'un `COMMUNICATION_TRACKING_MODE=opt_in` freni).
-**Varsayılan kapalı**; açılış, aydınlatma metni bu kapsamla
-yayımlandıktan sonra. Yalnız
+**Varsayılan kapalı.** Yalnız
 `SKYNOTIFY_TRACKING=on` iken etkilidir; `on` + `SKYNOTIFY_TRACKING=off` hata
 değildir, hiçbir şey yapmaz, açılış satırı uyarır.
 `SKYNOTIFY_TRACKING_SYSTEM`'den bağımsızdır: biri açılıp öteki kapalı
@@ -447,7 +443,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   | `paused_at`, `paused_reason` | duraklatıldığı an ve nedeni (`operator` ya da `failure_rate`); bekleyenler sürdürülünce gider | duraklatılmamışsa |
   | `cancelled_at` | gönderimin iptal edildiği an; bekleyenler atlanır, çıkan postanın sayıları kalır | iptal edilmediyse |
   | `tracking_requested` | gönderim takipli mi kuyruğa alındı: `false` ise hiç izlenmedi, `true` iken `tracking` `null` ise toplam artık yok | — |
-  | `delivered`, `undelivered` | postası çıkıp kalıcı ret almayanlar; kalıcı ret alanlar | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
+  | `delivered`, `undelivered` | postası çıkıp geri dönmeyenler; posta kesin ulaşmayanlar (gönderirken ya da sonradan reddedilen, gecikme hariç) | okuyucu kutulardan birini okumuyorsa, ilk posta kaydın başlangıcından önceyse ya da 1 yıldan eskiyse ([ayrıntı](geri-donen-posta.md)) |
   | `refused` | gönderirken kalıcı reddedilenler (`undelivered` içinde de); okuyucuya bağlı değil | ilk posta 21 Ekim 2026'dan önceyse ya da 1 yıldan eskiyse |
   | `tracking` | `tracked_recipients`, `unique_likely_human_opens`, `unique_clickers`; son postadan 90 gün sonra kişisiz toplamdan (`retained: true`) | gönderim takipsizse ya da toplam kalmadıysa |
   | `unsubscribed` | bu postadan sonra, başka bir duyuru postası almadan duyuru akışından çıkanlar | duyuru akışında olmayan gönderimde ve içerik silindikten sonra |
@@ -489,7 +485,7 @@ Yetkili okuma uçları ana `/docs` belgesindedir.
   onaycı ya da isteğin sahibi). Yalnız toplamlar: `sent`, `skipped`
   (kuralla gönderilmeyen: bastırılmış ya da çıkmış adres, kapatılmış
   kategori, etkin olmayan hesap, ortak adres, ayrılmış alan adı, iptal),
-  `failed`, `pending` (işlenen dahil), `undelivered` (kalıcı geri dönen;
+  `failed`, `pending` (işlenen dahil), `undelivered` (kesin ulaşmayan;
   bilinmiyorsa `null`, `GET /mail_tasks/report` ile aynı kural), `returned`
   (postası çıkıp sonra geri dönen; `sent` ve `undelivered` içinde de); kişi kişi gönderimde bütün
   gönderimlerin tek toplamı, gönderim başına satır yok; ad ve adres yok.

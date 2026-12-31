@@ -66,19 +66,21 @@ type RecipientResolver interface {
 }
 
 type worker struct {
-	mode               Mode
-	paused             bool
-	store              deliveryStore
-	recipients         RecipientResolver
-	preferences        PreferenceReader
-	allowed            map[preferenceKey]preference
-	metrics            *ResultMetrics
-	logger             *zerolog.Logger
-	nextAppleWarning   time.Time
-	nextAuthWarning    time.Time
-	nextForbidden      time.Time
-	nextCoreWarning    time.Time
-	nextChannelWarning time.Time
+	mode                Mode
+	paused              bool
+	store               deliveryStore
+	recipients          RecipientResolver
+	preferences         PreferenceReader
+	allowed             map[preferenceKey]preference
+	refused             map[string]time.Time
+	metrics             *ResultMetrics
+	logger              *zerolog.Logger
+	nextAppleWarning    time.Time
+	nextAuthWarning     time.Time
+	nextForbidden       time.Time
+	nextCoreWarning     time.Time
+	nextChannelWarning  time.Time
+	nextCategoryWarning time.Time
 	// resume is when the next delivery may be claimed: FCM asked for time, or
 	// refuses whatever is sent.
 	resume time.Time
@@ -101,6 +103,11 @@ var errDirectoryUnavailable = errors.New("push directory unavailable")
 var errOptedOut = errors.New("push turned off by its recipient")
 var errPreferenceUnavailable = errors.New("push preference unavailable")
 var errChannelRefused = errors.New("push channel unknown to core")
+
+// errCategoryRefused: core does not have the switch, being older or with its
+// phone preferences turned off since. The push is closed, as if its type had
+// none; it does not hold the event types' back.
+var errCategoryRefused = errors.New("push preference unknown to core")
 
 // How long the whole queue waits, not only the delivery that met the error.
 const (
@@ -275,6 +282,8 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 		result = deliveryResult{Status: "failed", ErrorCode: "refused"}
 	case errOptedOut:
 		result = deliveryResult{Status: "failed", ErrorCode: "opted_out"}
+	case errCategoryRefused:
+		result = deliveryResult{Status: "failed", ErrorCode: "core_category_refused"}
 	case errDirectoryUnavailable, errPreferenceUnavailable, errChannelRefused:
 		unavailable = err
 		result = w.result(l, d, fcmRetry, 0, now)
@@ -316,6 +325,10 @@ func (w *worker) step(ctx context.Context) (bool, error) {
 			w.metrics.recordCause("fcm_auth_unavailable")
 			w.warn(&w.nextAuthWarning, clock(), "push_fcm_auth_unavailable",
 				"FCM authorization is unavailable. Check the service account and its token exchange.")
+		}
+		if status == "failed" && result.ErrorCode == "core_category_refused" {
+			w.warn(&w.nextCategoryWarning, clock(), "push_core_category_refused",
+				"core has no push preference for an account or a team task push, so it was closed unsent. Check that core's phone preferences are on.")
 		}
 		if outcome == fcmForbidden || outcome == fcmSenderMismatch {
 			w.metrics.recordCause("fcm_forbidden")

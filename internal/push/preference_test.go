@@ -218,3 +218,93 @@ func TestPushDeliveryStorePreference(t *testing.T) {
 	f.expect(`SELECT status = 'failed' AND error_code = 'opted_out' AND lease_until IS NULL AND done_at IS NOT NULL
 		FROM push_deliveries WHERE id = $1`, id)
 }
+
+func TestPushPreferenceCategories(t *testing.T) {
+	const team = "0b6f1c1e-6a1a-4c55-9b0e-0f0f0f0f0f0f"
+	task := "https://admin.yildizskylab.com/my-teams/" + team + "/tasks/" + ticketUUID
+	for _, tc := range []struct{ typ, link, want string }{
+		{"event.updated", "/events/" + eventUUID, "event:updates"},
+		{"event.reminder", "", "event:reminders"},
+		{"event.message", "", "event:messages"},
+		{"core.certificate", "https://yildizskylab.com/sertifika/X", "event:updates"},
+		{"competition.entry-added", "/events/" + eventUUID, "event:updates"},
+		{"club.team-membership", "https://my.yildizskylab.com/permissions", "account:membership"},
+		{"club.management-term", "", "account:membership"},
+		{"account.security-alert", "", "account:security"},
+		{"team.task.assigned", task, "team:" + team + ":calisma"},
+		{"team.task.changed", "/my-teams/" + team + "/tasks/x", "team:" + team + ":calisma"},
+		{"team.task.assigned", "", ""},
+		{"team.task.assigned", "https://admin.yildizskylab.com/my-teams/" + team, ""},
+		{"team.task.assigned", "https://admin.yildizskylab.com/my-teams/a:b/tasks/x", ""},
+		{"news.decided", "", ""},
+	} {
+		if got := preferenceCategory(tc.typ, tc.link); got != tc.want {
+			t.Errorf("%s of %q: %q, want %q", tc.typ, tc.link, got, tc.want)
+		}
+	}
+}
+
+// A core from before the new switches, or with them off, answers 400 for them.
+// Their waiting push is closed unsent, as a type without a channel is, and it
+// neither holds the queue nor counts as a core without the push channel. An
+// Event's waits as it did.
+func TestPushPreferenceOfAnOldCore(t *testing.T) {
+	for _, tc := range []struct {
+		typ, category, link, status, code string
+		err                               error
+	}{
+		{"club.app-role", "account:membership", "", "failed", "core_category_refused", nil},
+		{"account.security-alert", "account:security", "", "failed", "core_category_refused", nil},
+		{"team.task.assigned", "team:" + eventUUID + ":calisma", "https://admin.yildizskylab.com/my-teams/" + eventUUID + "/tasks/x", "failed", "core_category_refused", nil},
+		{"team.task.assigned", "", "", "failed", "invalid_input", nil},
+		{"event.updated", "event:updates", "/events/" + eventUUID, "pending", "core_channel_refused", errChannelRefused},
+	} {
+		s := testDeliveries()
+		s.target.Fresh, s.target.Input.Type, s.target.Input.Link = false, tc.typ, tc.link
+		w := testWorker(s, testFCMClient(t, func(*http.Request) (*http.Response, error) {
+			t.Errorf("%s was sent", tc.typ)
+			return nil, errors.New("sent")
+		}))
+		w.metrics = new(ResultMetrics)
+		w.preferences = testPreferences(func(_ context.Context, category string, _ []uuid.UUID) (map[uuid.UUID]bool, error) {
+			if category != tc.category {
+				t.Errorf("%s: asked about %q", tc.typ, category)
+			}
+			return nil, consent.ErrPushCategoryRefused
+		})
+		if applied, err := w.step(t.Context()); !applied || err != tc.err || s.finished.Status != tc.status || s.finished.ErrorCode != tc.code {
+			t.Errorf("%s: %q %q, applied %v, error %v", tc.typ, s.finished.Status, s.finished.ErrorCode, applied, err)
+		}
+		if refused := strings.Contains(w.metrics.Prometheus(), "skynotify_push_core_channel_refused_total 1\n"); refused != (tc.err != nil) {
+			t.Errorf("%s: channel refusal counted %v", tc.typ, refused)
+		}
+		if closed := strings.Contains(w.metrics.Prometheus(), `skynotify_push_deliveries_total{result="core_category_refused"} 1`+"\n"); closed != (tc.code == "core_category_refused") {
+			t.Errorf("%s: category refusal counted %v", tc.typ, closed)
+		}
+	}
+}
+
+// Core's refusal of a category is asked about once a minute, whoever waits; a
+// 400 that does not say so closes nothing.
+func TestPushCategoryRefusalIsRemembered(t *testing.T) {
+	refusal, asked := consent.ErrPushCategoryRefused, 0
+	w := worker{mode: On, store: testDeliveries()}
+	w.preferences = testPreferences(func(context.Context, string, []uuid.UUID) (map[uuid.UUID]bool, error) {
+		asked++
+		return nil, refusal
+	})
+	check := func(kind string, after time.Duration, want error, questions int) {
+		t.Helper()
+		d := preparedDelivery{UserID: uuid.New(), Input: fcmInput{Type: kind}}
+		if err := w.checkPreference(t.Context(), d, sampleNow.Add(after)); err != want || asked != questions {
+			t.Fatalf("%s after %s: %v with %d questions, want %v with %d", kind, after, err, asked, want, questions)
+		}
+	}
+	check("club.app-role", 0, errCategoryRefused, 1)
+	check("club.team-membership", 59*time.Second, errCategoryRefused, 1)
+	check("account.security-alert", 59*time.Second, errCategoryRefused, 2)
+	check("club.app-role", time.Minute, errCategoryRefused, 3)
+	refusal = consent.ErrPushRefused
+	check("club.app-role", 2*time.Minute, errPreferenceUnavailable, 4)
+	check("club.app-role", 2*time.Minute, errPreferenceUnavailable, 5)
+}

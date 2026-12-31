@@ -6,6 +6,7 @@ import (
 	"text/template/parse"
 
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/push"
 )
 
 // The inbox text of a type that goes by push stands on a lock screen too, for
@@ -21,8 +22,34 @@ var lockScreenFields = map[string]bool{
 }
 
 // lockScreenTypeFields are a type's own besides them: an event.message is its
-// text, and the phone shows a preview of it.
-var lockScreenTypeFields = map[string]string{"event.message": "Message"}
+// text, and the phone shows a preview of it. The others say which of a few
+// things happened, or name a Group, an app, its role or an award.
+var lockScreenTypeFields = map[string][]string{
+	"event.message":            {"Message"},
+	"club.team-membership":     {"Action", "Role"},
+	"club.role-membership":     {"GroupName", "Action"},
+	"club.group-membership":    {"GroupName", "Action"},
+	"club.app-role":            {"AppName", "RoleName", "Action"},
+	"club.management-term":     {"Notice", "Self", "Count", "GroupName"},
+	"account.security-alert":   {"EventTitle"},
+	"core.award-certificate":   {"AwardName", "CompetitionName"},
+	"core.certificate-revoked": {"AwardName"},
+}
+
+// lockScreenLinkFields are what a type's link alone may read: the phone opens
+// it and does not show it. A certificate's Serial is in the inbox item's link
+// alone; the push has another (internal/push, numbered).
+var lockScreenLinkFields = map[string][]string{
+	"club.management-term":     {"GroupId"},
+	"core.certificate":         {"Serial"},
+	"core.award-certificate":   {"Serial"},
+	"core.certificate-revoked": {"Serial"},
+	"team.task.assigned":       {"TeamId", "TeamTaskId"},
+	"team.task.returned":       {"TeamId", "TeamTaskId"},
+	"team.task.reviewed":       {"TeamId", "TeamTaskId"},
+	"team.task.due-soon":       {"TeamId", "TeamTaskId"},
+	"team.task.changed":        {"TeamId", "TeamTaskId"},
+}
 
 // lockScreenRecords holds the allowed fields that are lists of records: a
 // record has fields a phone may not show (a feedback form's personal link).
@@ -33,6 +60,14 @@ var lockScreenRecords = map[string]bool{"Items": true}
 func lockScreenProblems(key string, text database.NotificationTypeInbox) []InboxTextProblem {
 	var problems []InboxTextProblem
 	for _, field := range []struct{ name, text string }{{"title", text.Title}, {"summary", text.Summary}, {"link", text.Link}} {
+		// The phone shows a fixed sentence in the summary's place.
+		if field.name == "summary" && push.FixedBody(key) != "" {
+			continue
+		}
+		allowed := lockScreenTypeFields[key]
+		if field.name == "link" {
+			allowed = slices.Concat(allowed, lockScreenLinkFields[key])
+		}
 		tmpl, err := textt.New(field.name).Parse(field.text)
 		if err != nil {
 			problems = append(problems, InboxTextProblem{Field: field.name, Code: "syntax"})
@@ -41,7 +76,7 @@ func lockScreenProblems(key string, text database.NotificationTypeInbox) []Inbox
 		if tmpl.Tree == nil {
 			continue
 		}
-		if refused := lockScreenRefusal(key, tmpl.Tree.Root); refused != "" {
+		if refused := lockScreenRefusal(allowed, tmpl.Tree.Root); refused != "" {
 			problems = append(problems, InboxTextProblem{Field: field.name, Code: "not_allowed", Name: refused})
 		}
 	}
@@ -51,8 +86,8 @@ func lockScreenProblems(key string, text database.NotificationTypeInbox) []Inbox
 // lockScreenRefusal names what a text may not show: a field that is not
 // allowed, or a value that holds such fields (the notification's data, an
 // item) used as a whole.
-func lockScreenRefusal(key string, root *parse.ListNode) string {
-	walk := lockScreenWalk{key: key, vars: map[string]lockScreenValue{}}
+func lockScreenRefusal(allowed []string, root *parse.ListNode) string {
+	walk := lockScreenWalk{allowed: allowed, vars: map[string]lockScreenValue{}}
 	for {
 		// A variable a loop sets at its end is read at its start the next
 		// time around, so the text is read until no more is learnt of any.
@@ -83,7 +118,8 @@ type lockScreenValue struct {
 }
 
 type lockScreenWalk struct {
-	key string
+	// allowed are the fields it may read besides lockScreenFields.
+	allowed []string
 	// vars are the variables that hold a record or a list of them, once
 	// anywhere in the text.
 	vars    map[string]lockScreenValue
@@ -163,6 +199,11 @@ func (w *lockScreenWalk) pipe(pipe *parse.PipeNode, dot lockScreenValue) lockScr
 func (w *lockScreenWalk) commands(pipe *parse.PipeNode, dot lockScreenValue) lockScreenValue {
 	var value lockScreenValue
 	for i, command := range pipe.Cmds {
+		// {{index . "Name"}} is .Name, for a field that may be missing.
+		if name := indexedField(command); i == 0 && name != "" && w.allows(name) {
+			value = w.fields([]string{name})
+			continue
+		}
 		var args []lockScreenValue
 		function, isFunction := command.Args[0].(*parse.IdentifierNode)
 		for _, arg := range command.Args {
@@ -183,6 +224,25 @@ func (w *lockScreenWalk) commands(pipe *parse.PipeNode, dot lockScreenValue) loc
 		}
 	}
 	return value
+}
+
+// indexedField is the field of the notification's data that index reads by a
+// name written out; empty for any other command.
+func indexedField(command *parse.CommandNode) string {
+	if len(command.Args) != 3 {
+		return ""
+	}
+	function, isFunction := command.Args[0].(*parse.IdentifierNode)
+	name, isText := command.Args[2].(*parse.StringNode)
+	if !isFunction || function.Ident != "index" || !isText {
+		return ""
+	}
+	if of, ok := command.Args[1].(*parse.VariableNode); !ok || len(of.Ident) != 1 || of.Ident[0] != "$" {
+		if _, dot := command.Args[1].(*parse.DotNode); !dot {
+			return ""
+		}
+	}
+	return name.Text
 }
 
 // call is what a function gives of its arguments (inboxTextFunctions).
@@ -241,10 +301,14 @@ func (w *lockScreenWalk) value(node parse.Node, dot lockScreenValue) lockScreenV
 	return lockScreenValue{}
 }
 
+func (w *lockScreenWalk) allows(name string) bool {
+	return lockScreenFields[name] || slices.Contains(w.allowed, name)
+}
+
 // fields is the value .A.B reads: every name of it must be allowed.
 func (w *lockScreenWalk) fields(names []string) lockScreenValue {
 	for _, name := range names {
-		if !lockScreenFields[name] && lockScreenTypeFields[w.key] != name {
+		if !w.allows(name) {
 			w.refuse(name)
 			return lockScreenValue{}
 		}

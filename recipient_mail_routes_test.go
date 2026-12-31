@@ -162,7 +162,7 @@ func TestARecipientsMailHasItsEventsInOrder(t *testing.T) {
 	}
 	if mail.RecipientFullName != "Ayşe Kaya" || mail.RecipientEmail != "ayse@example.com" || mail.Status != "sent" ||
 		mail.FailureClass != nil || mail.Attempts != 1 || mail.ManualRetries != 1 || mail.LastFailure == nil ||
-		mail.NextAttemptAt != nil || mail.QueuedAt == nil || mail.SentAt == nil || mail.Undelivered || mail.Skipped {
+		mail.NextAttemptAt != nil || mail.QueuedAt == nil || mail.SentAt == nil || mail.Undelivered || mail.UndeliveredReason != nil || mail.Skipped {
 		t.Errorf("delivery = %s", raw)
 	}
 	if !mail.Tracked || mail.TrackingExpired || mail.TrackingSkipReason != nil {
@@ -243,8 +243,27 @@ func TestABouncedMailHasItsReportsAndSuppression(t *testing.T) {
 	if *suppressed.Source != "dsn" || *suppressed.ReasonCode != "5.1.1" || !suppressed.At.Equal(hard.At) {
 		t.Errorf("suppression = %+v", suppressed)
 	}
-	if !mail.Undelivered || mail.Tracked || mail.TrackingSkipReason == nil || *mail.TrackingSkipReason != "no_account" || mail.TrackingExpired {
+	if !mail.Undelivered || mail.UndeliveredReason == nil || *mail.UndeliveredReason != "no_address" || mail.Tracked || mail.TrackingSkipReason == nil || *mail.TrackingSkipReason != "no_account" || mail.TrackingExpired {
 		t.Errorf("mail = %s", raw)
+	}
+}
+
+// A refusal for another reason than a missing address: the mail did not reach
+// Bora either, and says why.
+func TestARefusedMailSaysWhy(t *testing.T) {
+	for status, want := range map[string]string{"5.2.2": "mailbox_full", "5.7.1": "refused"} {
+		t.Run(status, func(t *testing.T) {
+			app, store := recipientMailApp(t, "skynotify:access", "skynotify:mails:read")
+			if _, err := store.Conn.Exec(context.Background(),
+				`UPDATE mail_bounces SET kind = 'soft', status = $2, smtp_code = 552 WHERE queue_id = $1 AND action = 'failed'`, mailBora, status); err != nil {
+				t.Fatal(err)
+			}
+			var mail handlers.RecipientMail
+			code, raw := recipientMailCall(t, app, "/v1/mail_tasks/"+mailSend+"/queue/"+mailBora, &mail)
+			if code != 200 || !mail.Undelivered || mail.UndeliveredReason == nil || *mail.UndeliveredReason != want {
+				t.Errorf("%d %s, want undelivered for %s", code, raw, want)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skylab-kulubu/skynotify-backend/internal/apperrors"
 	"github.com/skylab-kulubu/skynotify-backend/internal/database"
+	"github.com/skylab-kulubu/skynotify-backend/internal/dsn"
 	"github.com/skylab-kulubu/skynotify-backend/internal/keycloak"
 	"github.com/skylab-kulubu/skynotify-backend/internal/mailer"
 	"github.com/skylab-kulubu/skynotify-backend/internal/middlewares"
@@ -793,7 +795,7 @@ func failureCountsOf(rows []database.CountMailTaskFailureClassesRow) FailureCoun
 // GetTaskQueueItems godoc
 //
 //	@Summary		Get mail queue items for a task
-//	@Description	Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one a hard bounce came back for); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.
+//	@Description	Get a send's recipients, one queue row each, newest first with the row id breaking ties so pages neither repeat nor skip a recipient. The status filter keeps only recipients in that queue status, or with skipped the failed ones that were not sent on purpose (a reserved domain, a suppressed or unsubscribed address, a preference, a cancelled send: the rows that never make the send read failed); with not_reached the mail that was tried and did not reach (every other failed row, and a sent one that came back, undelivered); failed still lists every failed row, skipped ones included. q keeps the recipients whose address or name contains it (any case, Turkish capitals included; I, ı, İ and i alike). X-Total-Count counts the filtered recipients.
 //	@Tags			Mail gönderimleri
 //	@Produce		json
 //	@Param			id		path		string	true	"Task ID"
@@ -866,8 +868,21 @@ type QueueItem struct {
 	database.GetMailQueueItemsByTaskIdRow
 	// A failed recipient's class (docs/delivery-failures.md): transient, permanent, suppressed, preference, same_person, reserved, render, cancelled or uncertain (the mail may have gone out; never sent again on its own). Null unless status is failed.
 	FailureClass *string `json:"failure_class" enums:"transient,permanent,suppressed,preference,same_person,reserved,render,cancelled,uncertain"`
+	// Why the mail did not reach an undelivered recipient, by its report's codes: no_address (the address does not exist), mailbox_full, mailbox_disabled, unreachable (the recipient's server was not reached in time) or refused (any other refusal). Null unless undelivered.
+	UndeliveredReason *string `json:"undelivered_reason" enums:"no_address,mailbox_full,mailbox_disabled,unreachable,refused"`
 	// The mail's attachments, by name, type and size; [] when it had none.
 	Attachments []AttachmentInfo `json:"attachments"`
+}
+
+// undeliveredReason names the report an undelivered row's undelivered_reason
+// column holds (GetMailQueueItemsByTaskId): its kind and code.
+func undeliveredReason(report string) *string {
+	if report == "" {
+		return nil
+	}
+	kind, status, _ := strings.Cut(report, " ")
+	reason := dsn.FailureReason(dsn.Kind(kind), status)
+	return &reason
 }
 
 // queueItemsOf is items with their attachments, read for the page at once.
@@ -883,6 +898,7 @@ func queueItemsOf(ctx context.Context, db *database.Store, items []database.GetM
 			class := item.FailureClass
 			out[i].FailureClass = &class
 		}
+		out[i].UndeliveredReason = undeliveredReason(item.UndeliveredReason)
 		ids[i] = item.ID
 	}
 	files, err := db.ListMailAttachmentInfo(ctx, ids)
