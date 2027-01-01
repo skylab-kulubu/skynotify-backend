@@ -291,7 +291,7 @@ jobs:
       # errors); a breaking change against the base branch is reported as a
       # warning and a PR comment, never red. The rules are e-skylab's, pinned to
       # a commit. Route coverage is TestEveryRouteIsDocumented in the root package.
-      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@195ce6a56cdcb92b8826efe96d64ba8650f87e08 # v6.0.0
+      - uses: skylab-kulubu/e-skylab/.github/actions/openapi-gate@2a2e6b0ba0794eaebfbd16a24818f9d2d08ae401 # v6.0.1
         with:
           document: docs/openapi.json
           generate: make docs
